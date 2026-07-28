@@ -83,7 +83,6 @@ class DealContextResolutionConsumer(BaseConsumer):
 
         logger.info(
             "deal_context_resolution_start",
-            event_id=str(event.event_id),
             document_id=str(document_id),
         )
 
@@ -104,13 +103,21 @@ class DealContextResolutionConsumer(BaseConsumer):
 
                 logger.info(
                     "deal_context_resolution_deal_found",
-                    event_id=str(event.event_id),
                     deal_id=str(deal.id),
                 )
 
                 # 2. Resolve Property, buyer, seller
                 resolver = DealContextResolver(session)
                 result = await resolver.resolve(deal, profile)
+
+                logger.info(
+                    "deal_context_resolution_resolved",
+                    event_id=str(event.event_id),
+                    deal_id=str(deal.id),
+                    property_status=result.property_result.status.value if result.property_result else None,
+                    buyer_status=result.buyer_result.status.value if result.buyer_result else None,
+                    seller_status=result.seller_result.status.value if result.seller_result else None,
+                )
 
                 # 3. Log resolution for audit trail
                 await self._log_all_attempts(

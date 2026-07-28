@@ -83,6 +83,7 @@ def configure_logging(
 _LOG_NAMES = frozenset({
     "app", "audit", "lead", "knowledge",
     "integration", "ai", "security",
+    "backend", "backend.infrastructure", "backend.infrastructure.consumers",
 })
 
 
