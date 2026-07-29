@@ -215,6 +215,13 @@ class EventPublisher:
         row_metadata = row.get("metadata", {}) or {}
         corr_id = row_metadata.get("correlation_id", "")
 
+        logger.debug(
+            "publisher_processing_event",
+            event_id=str(event_id),
+            event_type=event_type,
+            correlation_id=corr_id,
+        )
+
         # The payload column contains the full IntegrationEvent dict from to_dict()
         # Extract domain payload from it, or use the legacy format
         if isinstance(payload_data, dict) and "event_id" in payload_data:

@@ -74,12 +74,12 @@ class KnowledgeRuntimeService:
                 title=doc.title,
             )
 
-            await self._ensure_chunks(session, doc)
+            chunks = await self._ensure_chunks(session, doc)
 
             logger.info(
                 "knowledge_runtime_chunks_loaded",
                 document_id=str(doc.id),
-                chunks_count=len(await self._ensure_chunks(session, doc)),
+                chunks_count=len(chunks),
             )
 
             await self._sync_graph_node(session, doc, payload)

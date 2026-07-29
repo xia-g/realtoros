@@ -99,12 +99,14 @@ class DealContextResolutionConsumer(BaseConsumer):
                         "deal_context_resolution_no_deal_found",
                         event_id=str(event.event_id),
                         document_id=str(document_id),
+                        correlation_id=(event.metadata or {}).get("correlation_id", ""),
                     )
                     return ConsumerResult(success=True)  # Not an error — no deal yet
 
                 logger.info(
                     "deal_context_resolution_deal_found",
                     deal_id=str(deal.id),
+                    correlation_id=(event.metadata or {}).get("correlation_id", ""),
                 )
 
                 # 2. Resolve Property, buyer, seller
@@ -115,6 +117,7 @@ class DealContextResolutionConsumer(BaseConsumer):
                     "deal_context_resolution_resolved",
                     event_id=str(event.event_id),
                     deal_id=str(deal.id),
+                    correlation_id=(event.metadata or {}).get("correlation_id", ""),
                     property_status=result.property_result.status.value if result.property_result else None,
                     buyer_status=result.buyer_result.status.value if result.buyer_result else None,
                     seller_status=result.seller_result.status.value if result.seller_result else None,

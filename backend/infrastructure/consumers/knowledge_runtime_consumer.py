@@ -77,5 +77,3 @@ class KnowledgeRuntimeConsumer(BaseConsumer):
             event_id=str(event.event_id),
             correlation_id=(event.metadata or {}).get("correlation_id", ""),
         )
-
-        await self._service.process(payload)

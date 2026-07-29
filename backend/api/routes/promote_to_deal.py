@@ -32,7 +32,7 @@ OCR_NODE_URL = os.environ.get(
     "http://127.0.0.1:8001/api/v1",
 )
 
-DSN = os.getenv("DATABASE_URL", "postgresql+asyncpg://realtoros:realtoros15!@127.0.0.1:5432/realtoros")
+DSN = os.getenv("DATABASE_URL", "postgresql+asyncpg://realtoros:realtoros15pass@127.0.0.1:5432/realtoros")
 DSN = DSN.replace("+asyncpg", "")
 
 
@@ -143,13 +143,17 @@ async def get_pool() -> asyncpg.Pool:
     return await asyncpg.create_pool(dsn=DSN, min_size=1, max_size=3)
 
 
-def _emit_document_ready(conn, public_document_id: str, payload_updates: dict | None = None) -> None:
+def _emit_document_ready(public_document_id: str, payload_updates: dict | None = None) -> None:
     """Emit document.ready via EventAdapter → OutboxRepository.
 
     Unified path for both re-emit (existing deal) and new deal creation.
     Uses canonical DomainEvent → EventAdapter → OutboxRepository.enqueue().
+
+    Creates its own psycopg2 connection (OutboxRepository is psycopg2-based,
+    incompatible with the asyncpg connection used in the promote endpoint).
     """
     from backend.repositories.outbox_repository import OutboxRepository
+    from backend.config import settings
 
     base_payload = {
         "document_id": str(public_document_id),
@@ -172,8 +176,8 @@ def _emit_document_ready(conn, public_document_id: str, payload_updates: dict | 
         metadata={"producer": "promote-to-deal"},
     )
 
-    outbox_repo = OutboxRepository(DSN)
-    outbox_repo.enqueue(integration_event, conn=conn)
+    outbox_repo = OutboxRepository(settings.DATABASE_SYNC_URL)
+    outbox_repo.enqueue(integration_event)
 
 
 # ── POST /documents/{id}/promote-to-deal ──
@@ -190,7 +194,7 @@ async def promote_to_deal(document_id: str):
                           p.profile
                    FROM accounting.document_intake a
                    JOIN public.document_intake p ON p.document_id = a.id::text
-                   WHERE a.id = $1""", document_id
+                   WHERE p.document_id = $1""", document_id
             )
 
             # Fallback: если не найден в accounting, ищем по file_hash через public.document_intake
@@ -218,7 +222,7 @@ async def promote_to_deal(document_id: str):
                         intake.get("checksum") or intake.get("file_hash"),
                     )
                     if row:
-                        _emit_document_ready(conn, row["document_id"])
+                        _emit_document_ready(row["document_id"])
                     return {"deal_id": str(existing["id"]), "status": "existing", "deal_stage": existing["lifecycle_stage"] or "deal_candidate"}
 
             doc_type = intake["classification"] or "unknown"
@@ -338,7 +342,7 @@ async def promote_to_deal(document_id: str):
                     profile_parsed = {}
 
                 # Emit document.ready via EventAdapter (unified path, P0 fix)
-                _emit_document_ready(conn, public_document_id, {
+                _emit_document_ready(public_document_id, {
                     "extracted_fields": extracted,
                     "profile": profile_parsed,
                     "pipeline_stage": "ANALYZED",

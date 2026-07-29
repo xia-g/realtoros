@@ -116,9 +116,11 @@ class DealAccountingConsumer(BaseConsumer):
                 total_debit=str(doc.total_debit),
                 total_credit=str(doc.total_credit),
                 entries_count=len(doc.entries),
+                correlation_id=(event.metadata or {}).get("correlation_id", ""),
             )
         else:
             logger.info(
                 "deal_accounting_intent_skipped_idempotent",
                 deal_id=str(deal_id),
+                correlation_id=(event.metadata or {}).get("correlation_id", ""),
             )
