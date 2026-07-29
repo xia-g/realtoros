@@ -20,6 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models.deal import Deal
 from backend.models.deal_participant import DealParticipant
 from backend.models.resolution_attempt import ResolutionAttempt
+from structlog import get_logger
+
+logger = get_logger(__name__)
 
 
 class DealApplicationService:
@@ -41,9 +44,25 @@ class DealApplicationService:
 
         Idempotent: setting the same value is a no-op.
         """
+        logger.info(
+            "application_service_attach_property_start",
+            deal_id=str(deal_id),
+            property_id=str(property_id),
+        )
+
         deal = await self._session.get(Deal, deal_id)
         if deal is not None:
             deal.property_id = property_id
+            logger.info(
+                "application_service_property_attached",
+                deal_id=str(deal_id),
+                property_id=str(property_id),
+            )
+        else:
+            logger.warning(
+                "application_service_deal_not_found",
+                deal_id=str(deal_id),
+            )
 
     async def add_participant(
         self,
@@ -55,13 +74,36 @@ class DealApplicationService:
 
         Idempotent: SQLAlchemy flush catches duplicate via FK+role unique.
         """
+        logger.info(
+            "application_service_add_participant_start",
+            deal_id=str(deal_id),
+            client_id=str(client_id),
+            role=role,
+        )
+
         participant = DealParticipant(
             deal_id=deal_id,
             client_id=client_id,
             role=role,
         )
         self._session.add(participant)
+
+        logger.info(
+            "application_service_participant_added",
+            deal_id=str(deal_id),
+            client_id=str(client_id),
+            role=role,
+        )
+
         await self._session.flush()
+
+        logger.info(
+            "application_service_participant_flushed",
+            deal_id=str(deal_id),
+            client_id=str(client_id),
+            role=role,
+        )
+
         return participant
 
     async def create_resolution_attempt(

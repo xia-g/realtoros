@@ -21,6 +21,9 @@ from backend.services.deal_context_resolution.models import (
 from backend.services.deal_context_resolution.normalization import (
     normalize_cadastral,
 )
+from structlog import get_logger
+
+logger = get_logger(__name__)
 
 
 class PropertyResolver:
@@ -94,11 +97,21 @@ class PropertyResolver:
                 )
 
         # Priority 3: Create new Property from profile
-        return await self._create_from_profile(
+        result = await self._create_from_profile(
             cadastral_number=cadastral_number,
             address=address,
             property_type=property_type,
         )
+
+        logger.info(
+            "property_resolver_completed",
+            entity_id=str(result.entity_id),
+            status=result.status.value,
+            confidence=result.confidence,
+            created=result.created,
+        )
+
+        return result
 
     async def _find_by_cadastral(
         self, cadastral_number: str
@@ -129,6 +142,13 @@ class PropertyResolver:
         Uses sensible defaults for required fields when profile data
         is incomplete.
         """
+        logger.info(
+            "property_resolver_create_from_profile_start",
+            cadastral_number=cadastral_number,
+            address=address,
+            property_type=property_type,
+        )
+
         prop = Property(
             cadastral_number=cadastral_number,
             address=address or "Адрес не указан (требуется ручной ввод)",
@@ -141,8 +161,27 @@ class PropertyResolver:
             deal_type="buy",
             price=0,
         )
+
+        logger.info(
+            "property_resolver_property_created",
+            property_id=prop.id,
+            cadastral_number=cadastral_number,
+            address=address,
+        )
+
         self._session.add(prop)
+
+        logger.info(
+            "property_resolver_property_added_to_session",
+            property_id=prop.id,
+        )
+
         await self._session.flush()
+
+        logger.info(
+            "property_resolver_property_flushed",
+            property_id=prop.id,
+        )
 
         return ResolutionResult(
             status=ResolutionStatus.NOT_FOUND,

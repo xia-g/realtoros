@@ -22,6 +22,9 @@ from backend.services.deal_context_resolution.models import (
 from backend.services.deal_context_resolution.normalization import (
     normalize_inn,
 )
+from structlog import get_logger
+
+logger = get_logger(__name__)
 
 
 class ClientResolver:
@@ -109,9 +112,19 @@ class ClientResolver:
                 )
 
         # Priority 3: Create new Client from profile
-        return await self._create_from_profile(
+        result = await self._create_from_profile(
             name=name, inn=inn, party_type=party_type
         )
+
+        logger.info(
+            "client_resolver_completed",
+            entity_id=str(result.entity_id),
+            status=result.status.value,
+            confidence=result.confidence,
+            created=result.created,
+        )
+
+        return result
 
     async def _find_by_inn(self, inn: str) -> Client | None:
         """Find a Client by exact INN match."""
@@ -138,14 +151,40 @@ class ClientResolver:
         Uses sensible defaults for required fields when profile data
         is incomplete.
         """
+        logger.info(
+            "client_resolver_create_from_profile_start",
+            name=name,
+            inn=inn,
+            party_type=party_type,
+        )
+
         client = Client(
             inn=inn,
             full_name=name or "Не указано (требуется ручной ввод)",
             type="buyer" if party_type != "legal" else "legal",
             status="lead",
         )
+
+        logger.info(
+            "client_resolver_client_created",
+            client_id=client.id,
+            name=name,
+            inn=inn,
+        )
+
         self._session.add(client)
+
+        logger.info(
+            "client_resolver_client_added_to_session",
+            client_id=client.id,
+        )
+
         await self._session.flush()
+
+        logger.info(
+            "client_resolver_client_flushed",
+            client_id=client.id,
+        )
 
         return ResolutionResult(
             status=ResolutionStatus.NOT_FOUND,
