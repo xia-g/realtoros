@@ -184,11 +184,11 @@ async def promote_to_deal(document_id: str):
                     if row:
                         await conn.execute(
                             """INSERT INTO event_outbox (event_type, aggregate_id, payload, status, created_at)
-                            VALUES ('document.ready', $1, $2, 'pending', NOW())
+                            VALUES ('document.ready', $1, $2::jsonb, 'pending', NOW())
                             ON CONFLICT (aggregate_id, event_type) DO UPDATE
                             SET status = 'pending', created_at = NOW()""",
                             row["document_id"],
-                            {"document_id": str(row["document_id"]), "status": "READY"}
+                            json.dumps({"document_id": str(row["document_id"]), "status": "READY"})
                         )
                     return {"deal_id": str(existing["id"]), "status": "existing", "deal_stage": existing["lifecycle_stage"] or "deal_candidate"}
 
@@ -310,17 +310,17 @@ async def promote_to_deal(document_id: str):
 
                 await conn.execute(
                     """INSERT INTO event_outbox (event_type, aggregate_id, payload, status, created_at)
-                    VALUES ('document.ready', $1, $2, 'pending', NOW())
+                    VALUES ('document.ready', $1, $2::jsonb, 'pending', NOW())
                     ON CONFLICT (aggregate_id, event_type) DO UPDATE
                     SET status = 'pending', created_at = NOW()""",
                     public_document_id,
-                    {
+                    json.dumps({
                         "document_id": str(public_document_id),
                         "status": "READY",
                         "extracted_fields": extracted,
                         "profile": profile_parsed,
                         "pipeline_stage": "ANALYZED"
-                    }
+                    })
                 )
 
             # Create document record
