@@ -63,6 +63,8 @@ async def lifespan(app: FastAPI):
             dsn=settings.DATABASE_SYNC_URL,
             poll_interval=1.0,
             batch_size=50,
+            max_retries=3,
+            backoff_base=1.0,
         )
 
         # Register GraphSync class-based consumer (with dedup via BaseConsumer)

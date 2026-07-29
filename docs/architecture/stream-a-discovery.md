@@ -50,17 +50,13 @@ UPDATE event_outbox
 SET attempts = attempts + 1,
     last_error = %s,
     status = CASE
-        WHEN attempts + 1 >= 3 THEN 'dead'
+        WHEN attempts + 1 >= %s THEN 'dead'
         ELSE 'failed'
     END
 WHERE id = %s
 ```
 
-**⚠️ BUG: Hardcoded dead-letter threshold** — The SQL `CASE` uses hardcoded `>= 3`, NOT the `max_retries` parameter from EventPublisher. Currently they match (both 3), but if EventPublisher is configured with `max_retries=5`, events would still go to `dead` after 3 failures. The divergence:
-- `fetch_failed(max_retries=N)` correctly filters by parameterized `N`
-- `mark_failed()` always uses `>= 3` for dead-letter transition
-
-**Severity**: Medium. Coincidental alignment today, fragile for configuration changes.
+**✅ FIXED (Phase A1):** The SQL `CASE` now uses parameterized `max_retries` (`%s`) instead of hardcoded `>= 3`. The threshold is passed from `EventPublisher` via `mark_failed(event_id, error, max_retries=self._max_retries)`. Both `fetch_failed()` and `mark_failed()` consistently use the same `max_retries` value.
 
 ### 1.3 BaseConsumer (`backend/infrastructure/consumer_base.py`)
 
@@ -411,10 +407,10 @@ Dead:     Logged as event_dead_letter (ERROR)
 
 ### Critical Issues
 
-| # | Issue | Severity | File | Fix |
-|:--|:------|:---------|:-----|:----|
-| A1 | `retry()` doesn't reset `attempts` counter | **High** | `outbox_repository.py:270` | Add `SET attempts = 0` to retry SQL |
-| A2 | Dead-letter threshold hardcoded to 3 in SQL | **Medium** | `outbox_repository.py:172` | Parameterize with `max_retries` |
+| # | Issue | Severity | File | Fix | Status |
+|:--|:------|:---------|:-----|:----|:------|
+| A1 | `retry()` doesn't reset `attempts` counter | **High** | `outbox_repository.py:270` | Add `SET attempts = 0` to retry SQL | ✅ Fixed (Phase A1) |
+| A2 | Dead-letter threshold hardcoded to 3 in SQL | **Medium** | `outbox_repository.py:172` | Parameterize with `max_retries` | ✅ Fixed (Phase A1) |
 
 ### Warnings
 
