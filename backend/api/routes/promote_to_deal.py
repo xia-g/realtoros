@@ -12,6 +12,7 @@ Pipeline:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import uuid
 from datetime import date, datetime
@@ -29,8 +30,10 @@ OCR_NODE_URL = os.environ.get(
     "http://127.0.0.1:8001/api/v1",
 )
 
-DSN = os.getenv("DATABASE_URL", "postgresql+asyncpg://realtoros:realtoros15!@127.0.0.1:5432/realtoros")
+DSN = os.getenv("DATABASE_URL", "postgresql+asyncpg://realtoros:realtoros15pass@127.0.0.1:5432/realtoros")
 DSN = DSN.replace("+asyncpg", "")
+
+logger = logging.getLogger(__name__)
 
 
 class DocumentRole(str, Enum):
@@ -149,9 +152,12 @@ async def promote_to_deal(document_id: str):
     try:
         async with pool.acquire() as conn:
             intake = await conn.fetchrow(
-                """SELECT id, company_id, file_name, classification, confidence,
-                          extracted_fields, status, promoted_deal_id, final_type, file_hash
-                   FROM accounting.document_intake WHERE id = $1""", document_id
+                """SELECT a.id, a.company_id, a.file_name, a.classification, a.confidence,
+                          a.extracted_fields, a.status, a.promoted_deal_id, a.final_type, a.file_hash,
+                          p.profile
+                   FROM accounting.document_intake a
+                   JOIN public.document_intake p ON p.document_id = a.id::text
+                   WHERE a.id = $1""", document_id
             )
 
             # Fallback: если не найден в accounting, ищем по file_hash через public.document_intake
@@ -160,11 +166,19 @@ async def promote_to_deal(document_id: str):
                     "SELECT checksum FROM document_intake WHERE document_id = $1", document_id
                 )
                 if checksum:
-                    intake = await conn.fetchrow(
+                    raw_row = await conn.fetchrow(
                         """SELECT id, company_id, file_name, classification, confidence,
                                   extracted_fields, status, promoted_deal_id, final_type, file_hash
                            FROM accounting.document_intake WHERE file_hash = $1""", checksum
                     )
+                    if raw_row:
+                        # Fetch profile from canonical source (public.document_intake)
+                        raw_profile = await conn.fetchval(
+                            "SELECT profile FROM public.document_intake WHERE document_id = $1",
+                            document_id,
+                        )
+                        intake = dict(raw_row)
+                        intake["profile"] = raw_profile
 
             if not intake:
                 raise HTTPException(status_code=404, detail="Document intake not found")
@@ -173,6 +187,22 @@ async def promote_to_deal(document_id: str):
             if intake["promoted_deal_id"]:
                 existing = await conn.fetchrow("SELECT id, status, lifecycle_stage FROM public.deals WHERE id = $1", intake["promoted_deal_id"])
                 if existing:
+                    # Re-emit document.ready to guarantee consumer processing on re-entry
+                    row = await conn.fetchrow(
+                        "SELECT document_id FROM public.document_intake WHERE checksum = $1",
+                        intake.get("checksum") or intake.get("file_hash"),
+                    )
+                    if row:
+                        await conn.execute(
+                            """
+                            INSERT INTO event_outbox (event_type, aggregate_id, payload, status, created_at)
+                            VALUES ('document.ready', $1, $2, 'pending', NOW())
+                            ON CONFLICT (aggregate_id, event_type) DO UPDATE
+                            SET status = 'pending', created_at = NOW()
+                            """),
+                            row["document_id"],
+                            {"document_id": str(row["document_id"]), "status": "READY"}
+                        )
                     return {"deal_id": str(existing["id"]), "status": "existing", "deal_stage": existing["lifecycle_stage"] or "deal_candidate"}
 
             doc_type = intake["classification"] or "unknown"
@@ -240,40 +270,104 @@ async def promote_to_deal(document_id: str):
                                deal_id, conf_level == ConfidenceLevel.AUTO_PROMOTE, document_id)
 
             # Update public.document_intake with promoted_deal_id for canonical Deal mapping (Epic 3)
-            # Match by file_hash since public.document_intake.document_id may differ from accounting id
-            # First find the correct document_id in public.document_intake by file_hash
-            row = await conn.fetchrow(
-                "SELECT document_id FROM public.document_intake WHERE file_hash = $1",
-                intake["file_hash"]
+            # Match by checksum since public.document_intake.document_id may differ from accounting id
+            # First find the correct document_id in public.document_intake by checksum
+            file_hash_val = intake.get("file_hash", "")
+            row2 = await conn.fetchrow(
+                "SELECT document_id FROM public.document_intake WHERE checksum = $1",
+                file_hash_val
             )
-            if row:
-                public_document_id = row["document_id"]
+            if not row2:
+                # Fallback: search by document_id from our uploaded document
+                row2 = await conn.fetchrow(
+                    "SELECT document_id FROM public.document_intake WHERE document_id = $1",
+                    document_id
+                )
+            if row2:
+                public_document_id = row2["document_id"]
                 await conn.execute(
                     """
                     UPDATE public.document_intake
                     SET promoted_deal_id = $1
                     WHERE document_id = $2
-                    """,
+                    """),
                     deal_id,
                     public_document_id,
                 )
 
-                # Re-emit document.ready for DCR to process with updated promoted_deal_id
-                # TEMPORARY: This is a compatibility layer until the document lifecycle
-                # is redesigned. The long-term architecture should define whether DCR
-                # subscribes to document.ready, deal.document_attached, or another lifecycle event.
-                # See: docs/epic3-remediation-plan.md
+                # Resolve canonical fields from document_intake.extracted_fields (JSONB)
+                # Extracted fields are the structured representation of the document,
+                # populated by the OCR → Normalization pipeline. DCR and Knowledge Runtime
+                # depend on extracted_fields, not flat OCR results.
+                raw_extracted = intake.get("extracted_fields")
+                if raw_extracted is None:
+                    logger.warning(
+                        "document.ready emitted without extracted_fields for document_id=%s — "
+                        "DCR resolution may be incomplete",
+                        public_document_id,
+                    )
+                    extracted = {}
+                elif isinstance(raw_extracted, str):
+                    try:
+                        extracted = json.loads(raw_extracted)
+                    except json.JSONDecodeError:
+                        logger.warning(
+                            "document.ready has unparseable extracted_fields JSON for document_id=%s — using empty dict",
+                            public_document_id,
+                        )
+                        extracted = {}
+                elif isinstance(raw_extracted, dict):
+                    extracted = raw_extracted
+                else:
+                    logger.warning(
+                        "document.ready has unexpected extracted_fields type=%s for document_id=%s",
+                        type(raw_extracted).__name__,
+                        public_document_id,
+                    )
+                    extracted = {}
+
+                # ── Profile resolution from public.document_intake (canonical source) ──
+                # profile lives in public.document_intake, not accounting.document_intake.
+                # accounting.document_intake.extracted_fields is a legacy OCR projection.
+                raw_profile = intake.get("profile")
+                if raw_profile is None:
+                    logger.warning(
+                        "profile is None for document_id=%s — using empty dict",
+                        public_document_id,
+                    )
+                    profile_parsed = {}
+                elif isinstance(raw_profile, str):
+                    try:
+                        profile_parsed = json.loads(raw_profile)
+                    except json.JSONDecodeError:
+                        logger.warning(
+                            "unparseable profile JSON for document_id=%s — using empty dict",
+                            public_document_id,
+                        )
+                        profile_parsed = {}
+                elif isinstance(raw_profile, dict):
+                    profile_parsed = raw_profile
+                else:
+                    logger.warning(
+                        "unexpected profile type=%s for document_id=%s — using empty dict",
+                        type(raw_profile).__name__,
+                        public_document_id,
+                    )
+                    profile_parsed = {}
+
                 await conn.execute(
-                    text("""
+                    """
                     INSERT INTO event_outbox (event_type, aggregate_id, payload, status, created_at)
                     VALUES ('document.ready', $1, $2, 'pending', NOW())
-                    ON CONFLICT (aggregate_id, event_type) DO NOTHING
+                    ON CONFLICT (aggregate_id, event_type) DO UPDATE
+                    SET status = 'pending', created_at = NOW()
                     """),
                     public_document_id,
                     {
                         "document_id": str(public_document_id),
                         "status": "READY",
-                        "profile": intake["extracted_fields"] or {},  # Use existing profile from extracted_fields
+                        "extracted_fields": extracted,
+                        "profile": profile_parsed,
                         "pipeline_stage": "ANALYZED"
                     }
                 )
