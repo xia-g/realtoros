@@ -333,11 +333,13 @@ class TestOutboxRepository:
         mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
 
         with patch.object(repo, '_connect', return_value=mock_conn):
-            repo.mark_failed(uuid4(), "final error")
+            repo.mark_failed(uuid4(), "final error", max_retries=5)
         call_args = mock_cursor.execute.call_args[0]
-        # SQL uses CASE WHEN attempts + 1 >= 3 THEN 'dead'
+        # SQL uses CASE WHEN attempts + 1 >= %s THEN 'dead' (parameterized)
         assert "THEN 'dead'" in call_args[0]
         assert "attempts + 1" in call_args[0]
+        # Verify max_retries is passed as a parameter (not hardcoded)
+        assert call_args[1][1] == 5  # max_retries parameter
 
     def test_6_fetch_failed_excludes_dead(self, repo):
         """fetch_failed only returns events with attempts < max_retries."""
@@ -356,7 +358,7 @@ class TestOutboxRepository:
         assert results[0]["attempts"] == 1
 
     def test_7_retry_resets_status(self, repo):
-        """retry sets status back to 'pending'."""
+        """retry sets status back to 'pending' and resets attempts to 0."""
         mock_conn = MagicMock()
         mock_cursor = MagicMock()
         mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
@@ -364,7 +366,59 @@ class TestOutboxRepository:
         with patch.object(repo, '_connect', return_value=mock_conn):
             repo.retry(uuid4())
         call_args = mock_cursor.execute.call_args[0]
-        assert "status = 'pending'" in call_args[0]
+        sql = call_args[0]
+        assert "status = 'pending'" in sql
+        assert "attempts = 0" in sql
+        assert "last_error = NULL" in sql
+
+    def test_8_retry_gives_fresh_attempts_regression(self, repo):
+        """Regression: retry resets attempts so event gets full retry budget.
+
+        Without the fix, a dead event with attempts=3 would get retried
+        with attempts still=3, and the next mark_failed would immediately
+        dead-letter it again (CASE WHEN 3+1 >= 3 THEN 'dead').
+        """
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+        with patch.object(repo, '_connect', return_value=mock_conn):
+            repo.retry(uuid4())
+        call_args = mock_cursor.execute.call_args[0]
+        sql = call_args[0]
+        # The critical fix: attempts must be reset to 0
+        assert "attempts = 0" in sql, (
+            "BUG: retry() must reset attempts=0 so the event gets a fresh "
+            "retry budget, not just 1 remaining attempt"
+        )
+
+    def test_9_mark_failed_respects_max_retries_parameter(self, repo):
+        """mark_failed uses the max_retries parameter, not hardcoded >= 3."""
+        mock_conn = MagicMock()
+        mock_cursor = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+        # Test with max_retries=7 — should see >= 7 threshold
+        with patch.object(repo, '_connect', return_value=mock_conn):
+            repo.mark_failed(uuid4(), "error", max_retries=7)
+        call_args = mock_cursor.execute.call_args[0]
+        params = call_args[1]
+        # params: (error, max_retries, event_id)
+        assert params[1] == 7, (
+            f"Expected max_retries=7 as second parameter, got {params[1]}"
+        )
+
+        # Test default (max_retries=3)
+        mock_conn2 = MagicMock()
+        mock_cursor2 = MagicMock()
+        mock_conn2.cursor.return_value.__enter__.return_value = mock_cursor2
+        with patch.object(repo, '_connect', return_value=mock_conn2):
+            repo.mark_failed(uuid4(), "error")
+        call_args2 = mock_cursor2.execute.call_args[0]
+        params2 = call_args2[1]
+        assert params2[1] == 3, (
+            f"Expected default max_retries=3, got {params2[1]}"
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════

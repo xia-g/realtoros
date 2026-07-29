@@ -294,7 +294,7 @@ class EventPublisher:
                 correlation_id=corr_id,
             )
         else:
-            self._outbox_repo.mark_failed(event_id, "consumer_error")
+            self._outbox_repo.mark_failed(event_id, "consumer_error", max_retries=self._max_retries)
             logger.warning(
                 "event_publish_failed",
                 event_id=str(event_id),

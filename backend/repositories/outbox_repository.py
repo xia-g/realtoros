@@ -154,10 +154,10 @@ class OutboxRepository:
         finally:
             conn.close()
 
-    def mark_failed(self, event_id: UUID, error: str) -> None:
+    def mark_failed(self, event_id: UUID, error: str, max_retries: int = 3) -> None:
         """Mark event as failed. Increments attempts, sets last_error.
 
-        After 3 failed attempts → status = 'dead'.
+        After max_retries failed attempts → status = 'dead'.
         """
         conn = self._connect()
         try:
@@ -169,12 +169,12 @@ class OutboxRepository:
                     SET attempts = attempts + 1,
                         last_error = %s,
                         status = CASE
-                            WHEN attempts + 1 >= 3 THEN 'dead'
+                            WHEN attempts + 1 >= %s THEN 'dead'
                             ELSE 'failed'
                         END
                     WHERE id = %s
                     """,
-                    (error, str(event_id)),
+                    (error, max_retries, str(event_id)),
                 )
             conn.commit()
             logger.warning(
@@ -268,7 +268,11 @@ class OutboxRepository:
             conn.close()
 
     def retry(self, event_id: UUID) -> None:
-        """Reset event to pending for retry (admin API)."""
+        """Reset event to pending for retry (admin API).
+
+        Resets attempts, last_error and status so the event gets
+        a fresh set of retry attempts (not just 1 more).
+        """
         conn = self._connect()
         try:
             with conn.cursor() as cur:
@@ -276,6 +280,7 @@ class OutboxRepository:
                     """
                     UPDATE event_outbox
                     SET status = 'pending',
+                        attempts = 0,
                         last_error = NULL
                     WHERE id = %s
                     """,
