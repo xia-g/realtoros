@@ -92,6 +92,7 @@ class DealAccountingConsumer(BaseConsumer):
             "deal_accounting_processing",
             deal_id=str(deal_id),
             event_id=str(event.event_id),
+            correlation_id=(event.metadata or {}).get("correlation_id", ""),
         )
 
         # 2. Map payload to AccountingIntentPayload

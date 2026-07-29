@@ -84,6 +84,7 @@ class DealContextResolutionConsumer(BaseConsumer):
         logger.info(
             "deal_context_resolution_start",
             document_id=str(document_id),
+            correlation_id=(event.metadata or {}).get("correlation_id", ""),
         )
 
         async with self._session_factory() as session:
@@ -149,6 +150,7 @@ class DealContextResolutionConsumer(BaseConsumer):
                     "deal_context_resolution_completed",
                     event_id=str(event.event_id),
                     deal_id=str(deal.id),
+                    correlation_id=(event.metadata or {}).get("correlation_id", ""),
                     status=status,
                 )
 
@@ -313,4 +315,5 @@ class DealContextResolutionConsumer(BaseConsumer):
             "deal_accounting_ready_emitted",
             deal_id=str(deal.id),
             original_event_id=str(event.event_id),
+            correlation_id=(event.metadata or {}).get("correlation_id", ""),
         )

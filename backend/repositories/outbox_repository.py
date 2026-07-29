@@ -36,6 +36,9 @@ class OutboxRepository:
     def enqueue(self, event: IntegrationEvent, conn=None) -> None:
         """INSERT event into outbox.
 
+        Idempotent: ON CONFLICT (id) DO UPDATE refreshes status
+        and metadata for re-entrant calls with the same event_id.
+
         Args:
             event: The integration event to enqueue.
             conn: Optional existing connection (for transactional use).
@@ -57,6 +60,10 @@ class OutboxRepository:
                         %s, %s, %s, %s,
                         %s::jsonb, %s::jsonb, 'pending'
                     )
+                    ON CONFLICT (id) DO UPDATE
+                    SET status = 'pending',
+                        metadata = EXCLUDED.metadata,
+                        created_at = NOW()
                     """,
                     (
                         str(event.event_id),
@@ -69,10 +76,12 @@ class OutboxRepository:
                 )
             if own_conn:
                 conn.commit()
+            corr_id = (event.metadata or {}).get("correlation_id", "")
             logger.debug(
                 "outbox_enqueued",
                 event_id=str(event.event_id),
                 event_type=event.event_type,
+                correlation_id=corr_id,
             )
         except Exception:
             if own_conn:

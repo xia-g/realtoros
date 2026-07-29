@@ -76,6 +76,8 @@ class BaseConsumer(ABC):
             )
             return ConsumerResult(success=True)
 
+        corr_id = (event.metadata or {}).get("correlation_id", "")
+
         # 2. Process
         try:
             await self._process(event)
@@ -86,6 +88,7 @@ class BaseConsumer(ABC):
                 consumer=self._consumer_name,
                 event_id=str(event.event_id),
                 event_type=event.event_type,
+                correlation_id=corr_id,
             )
             return ConsumerResult(success=True)
         except Exception as e:
@@ -94,6 +97,7 @@ class BaseConsumer(ABC):
                 consumer=self._consumer_name,
                 event_id=str(event.event_id),
                 event_type=event.event_type,
+                correlation_id=corr_id,
                 error=str(e),
             )
             # 4. Error -> don't mark processed -> retry will pick it up

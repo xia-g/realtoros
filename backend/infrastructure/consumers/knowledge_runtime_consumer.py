@@ -67,6 +67,7 @@ class KnowledgeRuntimeConsumer(BaseConsumer):
         logger.info(
             "knowledge_runtime_start",
             document_id=str(event.aggregate_id),
+            correlation_id=(event.metadata or {}).get("correlation_id", ""),
         )
 
         await self._service.process(payload)
@@ -74,6 +75,7 @@ class KnowledgeRuntimeConsumer(BaseConsumer):
             "knowledge_runtime_completed",
             document_id=str(event.aggregate_id),
             event_id=str(event.event_id),
+            correlation_id=(event.metadata or {}).get("correlation_id", ""),
         )
 
         await self._service.process(payload)

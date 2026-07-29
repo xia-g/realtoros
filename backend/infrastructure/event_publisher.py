@@ -212,6 +212,8 @@ class EventPublisher:
         event_id: UUID = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
         event_type = row["event_type"]
         payload_data = row["payload"]
+        row_metadata = row.get("metadata", {}) or {}
+        corr_id = row_metadata.get("correlation_id", "")
 
         # The payload column contains the full IntegrationEvent dict from to_dict()
         # Extract domain payload from it, or use the legacy format
@@ -234,7 +236,7 @@ class EventPublisher:
             aggregate_id=row["aggregate_id"],
             occurred_at=occurred_at or datetime.now(timezone.utc),
             payload=inner_payload,
-            metadata=row.get("metadata", {}),
+            metadata=row_metadata,
         )
 
         # Find consumers for this event type
@@ -260,6 +262,7 @@ class EventPublisher:
                         "consumer_failed",
                         event_id=str(event.event_id),
                         event_type=event_type,
+                        correlation_id=corr_id,
                         handler=handler.__name__,
                         error=result.error,
                         retryable=result.retryable,
@@ -270,6 +273,7 @@ class EventPublisher:
                     "consumer_exception",
                     event_id=str(event.event_id),
                     event_type=event_type,
+                    correlation_id=corr_id,
                     handler=handler.__name__,
                     error=str(e),
                 )
@@ -280,6 +284,7 @@ class EventPublisher:
                 "event_published",
                 event_id=str(event_id),
                 event_type=event_type,
+                correlation_id=corr_id,
             )
         else:
             self._outbox_repo.mark_failed(event_id, "consumer_error")
@@ -287,6 +292,7 @@ class EventPublisher:
                 "event_publish_failed",
                 event_id=str(event_id),
                 event_type=event_type,
+                correlation_id=corr_id,
             )
 
             # Dead letter alert: if this failure pushes it over max_retries,
@@ -298,6 +304,7 @@ class EventPublisher:
                     "event_dead_letter",
                     event_id=str(event_id),
                     event_type=event_type,
+                    correlation_id=corr_id,
                     attempts=current_attempts + 1,
                     max_retries=self._max_retries,
                 )

@@ -27,7 +27,7 @@ class DomainEvent:
     entity_type: str
     entity_id: UUID
     actor_id: str = "system"
-    correlation_id: str = ""
+    correlation_id: str = field(default_factory=lambda: __import__("uuid").uuid4().hex[:16])
     payload: dict = field(default_factory=dict)
     occurred_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 

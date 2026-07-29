@@ -3,6 +3,7 @@
 Sync lifecycle operations via DocumentRepository (psycopg2).
 Stream 3: outbox-based event delivery instead of fire-and-forget emit.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -21,7 +22,7 @@ from backend.services.document_lifecycle import (
     transition_document,
     VALID_TRANSITIONS,
 )
-from backend.core.integration_event import IntegrationEvent, EventAdapter
+from backend.core.integration_event import EventAdapter
 
 router = APIRouter()
 
@@ -230,20 +231,11 @@ async def mark_document_ready_endpoint(document_id: str, request: Request):
         # 422 Unprocessable Entity for invalid transitions
         raise HTTPException(status_code=422, detail=err)
 
-    # Build IntegrationEvent for outbox delivery
-    integration_event = IntegrationEvent(
-        event_id=uuid.uuid4(),
-        event_type=domain_event.event_type,
+    # Build IntegrationEvent via EventAdapter (single creation point)
+    integration_event = EventAdapter.to_integration(
+        domain_event,
         aggregate_type="Document",
-        aggregate_id=doc.document_id,
-        occurred_at=domain_event.occurred_at or datetime.now(timezone.utc),
-        version=1,
-        payload=domain_event.payload,
-        metadata={
-            "schema_version": 1,
-            "producer": "document-lifecycle",
-            "correlation_id": domain_event.correlation_id or "",
-        },
+        metadata={"producer": "document-lifecycle"},
     )
 
     # Save document + enqueue outbox + append business_events in ONE transaction

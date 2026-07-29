@@ -22,6 +22,9 @@ from fastapi import APIRouter, HTTPException
 import asyncpg
 from sqlalchemy import text
 
+from backend.core.domain_events import DomainEvent, EVENT_DOCUMENT_READY
+from backend.core.integration_event import EventAdapter
+
 router = APIRouter(prefix="/documents", tags=["Document→Deal"])
 
 OCR_NODE_URL = os.environ.get(
@@ -140,6 +143,39 @@ async def get_pool() -> asyncpg.Pool:
     return await asyncpg.create_pool(dsn=DSN, min_size=1, max_size=3)
 
 
+def _emit_document_ready(conn, public_document_id: str, payload_updates: dict | None = None) -> None:
+    """Emit document.ready via EventAdapter → OutboxRepository.
+
+    Unified path for both re-emit (existing deal) and new deal creation.
+    Uses canonical DomainEvent → EventAdapter → OutboxRepository.enqueue().
+    """
+    from backend.repositories.outbox_repository import OutboxRepository
+
+    base_payload = {
+        "document_id": str(public_document_id),
+        "status": "READY",
+    }
+    if payload_updates:
+        base_payload.update(payload_updates)
+
+    domain_event = DomainEvent(
+        event_type=EVENT_DOCUMENT_READY,
+        entity_type="document",
+        entity_id=uuid.UUID(public_document_id),
+        actor_id="system",
+        payload=base_payload,
+    )
+
+    integration_event = EventAdapter.to_integration(
+        domain_event,
+        aggregate_type="Document",
+        metadata={"producer": "promote-to-deal"},
+    )
+
+    outbox_repo = OutboxRepository(DSN)
+    outbox_repo.enqueue(integration_event, conn=conn)
+
+
 # ── POST /documents/{id}/promote-to-deal ──
 
 @router.post("/{document_id}/promote-to-deal")
@@ -182,14 +218,7 @@ async def promote_to_deal(document_id: str):
                         intake.get("checksum") or intake.get("file_hash"),
                     )
                     if row:
-                        await conn.execute(
-                            """INSERT INTO event_outbox (event_type, aggregate_id, payload, status, created_at)
-                            VALUES ('document.ready', $1, $2::jsonb, 'pending', NOW())
-                            ON CONFLICT (aggregate_id, event_type) DO UPDATE
-                            SET status = 'pending', created_at = NOW()""",
-                            row["document_id"],
-                            json.dumps({"document_id": str(row["document_id"]), "status": "READY"})
-                        )
+                        _emit_document_ready(conn, row["document_id"])
                     return {"deal_id": str(existing["id"]), "status": "existing", "deal_stage": existing["lifecycle_stage"] or "deal_candidate"}
 
             doc_type = intake["classification"] or "unknown"
@@ -308,20 +337,12 @@ async def promote_to_deal(document_id: str):
                     logger.warning("unexpected profile type=%s for document_id=%s", type(raw_profile).__name__, public_document_id)
                     profile_parsed = {}
 
-                await conn.execute(
-                    """INSERT INTO event_outbox (event_type, aggregate_id, payload, status, created_at)
-                    VALUES ('document.ready', $1, $2::jsonb, 'pending', NOW())
-                    ON CONFLICT (aggregate_id, event_type) DO UPDATE
-                    SET status = 'pending', created_at = NOW()""",
-                    public_document_id,
-                    json.dumps({
-                        "document_id": str(public_document_id),
-                        "status": "READY",
-                        "extracted_fields": extracted,
-                        "profile": profile_parsed,
-                        "pipeline_stage": "ANALYZED"
-                    })
-                )
+                # Emit document.ready via EventAdapter (unified path, P0 fix)
+                _emit_document_ready(conn, public_document_id, {
+                    "extracted_fields": extracted,
+                    "profile": profile_parsed,
+                    "pipeline_stage": "ANALYZED",
+                })
 
             # Create document record
             doc_id = str(uuid.uuid4())

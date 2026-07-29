@@ -149,10 +149,20 @@ class PropertyResolver:
             property_type=property_type,
         )
 
+        # Normalize property_type — OCR may merge type, floor, cadastral into one field
+        property_type = property_type or "apartment"
+        if len(property_type) > 100:
+            logger.warning(
+                "property_type_truncated",
+                original=property_type,
+                truncated=property_type[:100],
+            )
+            property_type = property_type[:100]
+
         prop = Property(
             cadastral_number=cadastral_number,
             address=address or "Адрес не указан (требуется ручной ввод)",
-            property_type=property_type or "apartment",
+            property_type=property_type,
             title=(
                 f"Объект {cadastral_number}"
                 if cadastral_number

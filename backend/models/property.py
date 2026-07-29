@@ -13,7 +13,7 @@ from backend.models.base import UUIDMixin, TimestampMixin
 class Property(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "properties"
 
-    property_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    property_type: Mapped[str] = mapped_column(String(100), nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="available", nullable=False)
     cadastral_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
     deal_type: Mapped[str] = mapped_column(String(20), nullable=False)

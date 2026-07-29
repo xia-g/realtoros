@@ -69,6 +69,10 @@ class EventAdapter:
 
     This is the bridge between the in-memory DomainEventBus
     and the durable Event Backbone.
+
+    Design principle: EventAdapter is the SINGLE creation point for
+    IntegrationEvents. All code that needs to put an event into the
+    outbox MUST go through EventAdapter.to_integration().
     """
 
     @staticmethod
@@ -76,6 +80,7 @@ class EventAdapter:
         domain_event: DomainEvent,
         aggregate_type: str | None = None,
         metadata: dict | None = None,
+        parent_event_id: str | None = None,
     ) -> IntegrationEvent:
         """Convert a DomainEvent to an IntegrationEvent.
 
@@ -83,10 +88,13 @@ class EventAdapter:
             domain_event: The source domain event.
             aggregate_type: Override for aggregate type (defaults from entity_type).
             metadata: Additional metadata (schema_version, producer, correlation_id).
+            parent_event_id: Optional parent event ID for causation chain.
 
         Returns:
             A new frozen IntegrationEvent.
         """
+        import uuid as _uuid
+
         # Map entity_type to aggregate_type
         if aggregate_type is None:
             aggregate_type = domain_event.entity_type.capitalize()
@@ -101,8 +109,18 @@ class EventAdapter:
             event_metadata["schema_version"] = 1
         if "producer" not in event_metadata:
             event_metadata["producer"] = "domain"
-        if domain_event.correlation_id:
-            event_metadata["correlation_id"] = domain_event.correlation_id
+
+        # Always set correlation_id — auto-generate if missing
+        corr_id = domain_event.correlation_id or _uuid.uuid4().hex[:16]
+        event_metadata["correlation_id"] = corr_id
+
+        # Causation chain: if parent_event_id provided, record it
+        if parent_event_id:
+            event_metadata["causation_id"] = parent_event_id
+
+        # Enrichment metadata
+        event_metadata["adapter_version"] = "1.0"
+        event_metadata["generated_at"] = datetime.now(timezone.utc).isoformat()
 
         return IntegrationEvent(
             event_id=uuid4(),

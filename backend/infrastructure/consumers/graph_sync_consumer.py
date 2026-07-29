@@ -69,4 +69,5 @@ class GraphSyncConsumer(BaseConsumer):
             event_id=str(event.event_id),
             event_type=event.event_type,
             aggregate_id=event.aggregate_id,
+            correlation_id=(event.metadata or {}).get("correlation_id", ""),
         )
