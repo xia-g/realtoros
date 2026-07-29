@@ -35,18 +35,19 @@ async def _load_document_from_intake(session, document_id: UUID) -> Document | N
     row = await session.execute(
         text("""
             SELECT 
-                id AS document_id,
-                file_name,
-                file_size,
-                mime_type,
-                classification AS document_type,
-                extracted_text AS description,
-                confidence,
-                extracted_fields,
+                a.id AS document_id,
+                a.file_name,
+                a.file_size,
+                a.mime_type,
+                a.classification AS document_type,
+                a.extracted_text AS description,
+                a.confidence,
+                a.extracted_fields,
                 'processed' AS status,
                 NOW() AS created_at
-            FROM accounting.document_intake
-            WHERE id = :doc_id
+            FROM accounting.document_intake a
+            JOIN public.document_intake p ON p.checksum = a.file_hash
+            WHERE p.document_id = :doc_id
         """),
         {"doc_id": str(document_id)}
     )
