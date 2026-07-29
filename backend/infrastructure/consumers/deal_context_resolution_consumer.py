@@ -287,18 +287,22 @@ class DealContextResolutionConsumer(BaseConsumer):
     ) -> None:
         """Emit deal.accounting_ready event for accounting event integration.
 
-        Creates a DomainEvent with deal_id, price, commission, deposit_amount
-        so DealAccountingConsumer can create AccountingDocument in READY status.
+        Writes directly to event_outbox via EventAdapter → OutboxRepository.enqueue()
+        (same pattern as _emit_document_ready in promote_to_deal.py).
+        DomainEventBus is NOT used here because no handler bridges
+        deal.accounting_ready to the outbox.
 
         Args:
             deal: The resolved Deal with price/commission/deposit data.
             event: The original document.ready IntegrationEvent (provides correlation_id).
         """
+        from backend.config import settings
         from backend.core.domain_events import (
             DomainEvent,
             EVENT_DEAL_ACCOUNTING_READY,
-            get_event_bus,
         )
+        from backend.core.integration_event import EventAdapter
+        from backend.repositories.outbox_repository import OutboxRepository
 
         payload = {
             "deal_id": str(deal.id),
@@ -318,11 +322,21 @@ class DealContextResolutionConsumer(BaseConsumer):
             payload=payload,
         )
 
-        bus = get_event_bus()
-        await bus.emit(domain_event)
+        integration_event = EventAdapter.to_integration(
+            domain_event,
+            aggregate_type="Deal",
+            metadata={
+                "producer": "dcr-consumer",
+                "correlation_id": str(event.event_id),
+            },
+        )
+
+        outbox_repo = OutboxRepository(settings.DATABASE_SYNC_URL)
+        outbox_repo.enqueue(integration_event)
         logger.info(
-            "deal_accounting_ready_emitted",
+            "deal_accounting_ready_enqueued",
             deal_id=str(deal.id),
+            accounting_event_id=str(integration_event.event_id),
             original_event_id=str(event.event_id),
-            correlation_id=(event.metadata or {}).get("correlation_id", ""),
+            correlation_id=str(event.event_id),
         )
