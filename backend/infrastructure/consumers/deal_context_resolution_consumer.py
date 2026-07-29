@@ -135,6 +135,12 @@ class DealContextResolutionConsumer(BaseConsumer):
                 # 4. Apply resolution
                 await resolver.apply(deal, result)
 
+                # 4a. Transition deal status per ADR-042:
+                #     initiated → verification (status)
+                #     deal_candidate → document_review (lifecycle_stage)
+                deal.status = "verification"
+                deal.lifecycle_stage = "document_review"
+
                 # 5. Commit the transaction
                 await session.commit()
 

@@ -13,7 +13,8 @@ class Deal(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "deals"
 
     deal_type: Mapped[str] = mapped_column(String(20), nullable=False)
-    status: Mapped[str] = mapped_column(String(20), default="negotiation", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="initiated", nullable=False)
+    lifecycle_stage: Mapped[str] = mapped_column(String(20), default="deal_candidate", nullable=False)
     property_id = mapped_column(ForeignKey("properties.id"), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)

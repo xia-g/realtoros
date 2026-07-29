@@ -23,6 +23,7 @@ from backend.infrastructure.consumer_base import (
     BaseConsumer,
     ConsumerResult,
 )
+from backend.models.deal import Deal
 from backend.services.deal_accounting.contracts import AccountingIntentPayload
 
 logger = get_logger(__name__)
@@ -118,6 +119,24 @@ class DealAccountingConsumer(BaseConsumer):
                 entries_count=len(doc.entries),
                 correlation_id=(event.metadata or {}).get("correlation_id", ""),
             )
+
+            # 4. Transition deal lifecycle_stage per ADR-042:
+            #    document_review → ready_for_accounting
+            async with self._session_factory() as session:
+                deal = await session.get(Deal, deal_id)
+                if deal:
+                    deal.lifecycle_stage = "ready_for_accounting"
+                    await session.commit()
+                    logger.info(
+                        "deal_accounting_lifecycle_advanced",
+                        deal_id=str(deal_id),
+                        lifecycle_stage="ready_for_accounting",
+                    )
+                else:
+                    logger.warning(
+                        "deal_accounting_deal_not_found_for_lifecycle_update",
+                        deal_id=str(deal_id),
+                    )
         else:
             logger.info(
                 "deal_accounting_intent_skipped_idempotent",
