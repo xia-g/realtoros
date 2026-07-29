@@ -226,6 +226,47 @@ class OutboxRepository:
         finally:
             conn.close()
 
+    def fetch_dead(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Stream D Phase 3: select dead-letter events for admin inspection.
+
+        Dead events are those that exceeded max retries and were
+        moved to status='dead' by mark_failed().
+        """
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, event_type, aggregate_type, aggregate_id,
+                           payload, metadata, created_at, published_at,
+                           attempts, last_error, status
+                    FROM event_outbox
+                    WHERE status = 'dead'
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                    """,
+                    (limit,),
+                )
+                rows = cur.fetchall()
+            return [
+                {
+                    "id": r[0],
+                    "event_type": r[1],
+                    "aggregate_type": r[2],
+                    "aggregate_id": r[3],
+                    "payload": r[4],
+                    "metadata": r[5],
+                    "created_at": r[6],
+                    "published_at": r[7],
+                    "attempts": r[8],
+                    "last_error": r[9],
+                    "status": r[10],
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
     def retry(self, event_id: UUID) -> None:
         """Reset event to pending for retry (admin API)."""
         conn = self._connect()

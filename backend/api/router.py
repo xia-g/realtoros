@@ -22,6 +22,7 @@ from backend.api.routes.obligations import router as obligations_router
 from backend.api.routes.processing import router as processing_router
 from backend.api.routes.promote_to_deal import router as promote_router, requirements_router, timeline_router
 from backend.api.routes.deal_resolution import router as resolution_router
+from backend.api.routes.admin_events import router as admin_events_router
 from backend.accounting.api.routes import router as accounting_router
 from backend.accounting.ledger.api.routes import router as ledger_router
 from backend.accounting.tax.api.routes import router as tax_router
@@ -59,3 +60,4 @@ api_router.include_router(tax_router, prefix="", tags=["Tax"])
 api_router.include_router(report_router, prefix="", tags=["Reports"])
 api_router.include_router(reconciliation_router, prefix="", tags=["Reconciliation"])
 api_router.include_router(control_router, prefix="", tags=["Control"])
+api_router.include_router(admin_events_router, prefix="", tags=["Admin Events"])

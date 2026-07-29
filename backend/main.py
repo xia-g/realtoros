@@ -20,7 +20,7 @@ from backend.api.router import api_router
 from backend.api.routes.health import router as health_router
 from backend.config import settings
 from backend.core.error_handlers import register_error_handlers
-from backend.core.logging import configure_logging, get_logger
+from backend.core.logging import configure_logging, get_logger, reattach_logging_handler
 from backend.core.middleware import RequestContextMiddleware
 from backend.core.observability import DatabaseHealthCheck
 
@@ -31,6 +31,10 @@ async def lifespan(app: FastAPI):
 
     # ── Startup ────────────────────────────────────────────────
     logger = get_logger("app")
+
+    # Re-attach structlog StreamHandler after uvicorn's logging init
+    # (Stream D Phase 3: uvicorn may have displaced our handler)
+    reattach_logging_handler()
     logger.info("application_starting", version=settings.APP_VERSION)
 
     # Verify database connectivity on startup
