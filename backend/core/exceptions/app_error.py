@@ -70,3 +70,20 @@ class LeadStateError(AppError):
 class DuplicateEntityError(AppError):
     def __init__(self, message: str = "Entity already exists") -> None:
         super().__init__(message=message, code="DUPLICATE_ENTITY", status_code=409)
+
+
+class InvalidTransitionError(AppError):
+    """Raised when a deal lifecycle transition is not allowed."""
+
+    def __init__(
+        self,
+        message: str = "Invalid transition",
+        current: str | None = None,
+        target: str | None = None,
+    ) -> None:
+        details = {}
+        if current is not None:
+            details["current"] = current
+        if target is not None:
+            details["target"] = target
+        super().__init__(message=message, code="INVALID_TRANSITION", status_code=422, details=details)
