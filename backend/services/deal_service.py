@@ -1,39 +1,34 @@
-"""Deal service — lifecycle management, participants, and status machine."""
+"""Deal service — lifecycle management, participants, and status machine.
+
+Transactional status mutations are delegated to DealLifecycleService (ADR-020/ADR-042).
+"""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from uuid import UUID
 
-from backend.core.exceptions import NotFoundError, ValidationError
+from backend.core.exceptions import InvalidTransitionError, NotFoundError, ValidationError
 from backend.core.logging import get_logger
 from backend.models.deal import Deal
 from backend.models.deal_participant import DealParticipant
 from backend.repositories import DealRepository
+from backend.services.deal_lifecycle_service import DealLifecycleService, DealStatus
 
 logger = get_logger("app")
-
-_ALLOWED_DEAL_STATUS_TRANSITIONS: dict[str, set[str]] = {
-    "negotiation": {"offer_made", "cancelled"},
-    "offer_made": {"under_review", "cancelled"},
-    "under_review": {"approved", "cancelled"},
-    "approved": {"closed", "cancelled"},
-    "closed": set(),
-    "cancelled": set(),
-}
 
 
 class DealService:
     def __init__(self, session, deal_repository: DealRepository | None = None):
         self.session = session
         self.repo = deal_repository or DealRepository(session)
+        self._lifecycle = DealLifecycleService(session)
 
     async def create_deal(
         self,
         *,
         property_id: UUID | None = None,
         deal_type: str = "buy",
-        status: str = "negotiation",
+        status: str = DealStatus.INITIATED,
         created_by: UUID | None = None,
         participants: list[UUID] | None = None,
         **extra,
@@ -67,22 +62,41 @@ class DealService:
         )
         return deal
 
-    async def change_status(self, deal_id: UUID, new_status: str) -> Deal:
+    async def change_status(
+        self,
+        deal_id: UUID,
+        new_status: str,
+        actor: str = "api",
+        reason: str = "",
+    ) -> Deal:
+        """Transition a deal to a new status via the lifecycle state machine.
+
+        Delegates to DealLifecycleService.transition() for validation and execution.
+        Supports both ADR-042 statuses and legacy status names (mapped transparently).
+        """
         deal = await self.repo.get(deal_id)
         if deal is None:
             raise NotFoundError(message=f"Deal {deal_id} not found")
 
+        # Map legacy statuses to ADR-042 for backward compatibility
+        new_status = _map_legacy_status(new_status)
+
         if new_status == deal.status:
             return deal
 
-        allowed = _ALLOWED_DEAL_STATUS_TRANSITIONS.get(deal.status, set())
-        if new_status not in allowed:
+        try:
+            await self._lifecycle.transition(
+                deal,
+                new_status,
+                actor=actor,
+                reason=reason or f"Status changed to {new_status}",
+            )
+        except InvalidTransitionError:
             raise ValidationError(
                 message=f"Cannot transition deal from {deal.status} to {new_status}",
                 details={"current": deal.status, "target": new_status},
             )
 
-        deal.status = new_status
         await self.session.flush()
         logger.info(
             "deal_status_changed",
@@ -123,7 +137,40 @@ class DealService:
         await self.session.flush()
 
     async def close_deal(self, deal_id: UUID) -> Deal:
-        return await self.change_status(deal_id, "closed")
+        return await self.change_status(deal_id, DealStatus.COMPLETED, actor="api")
 
     async def cancel_deal(self, deal_id: UUID) -> Deal:
-        return await self.change_status(deal_id, "cancelled")
+        return await self.change_status(deal_id, DealStatus.CANCELLED, actor="api")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Legacy status mapping — backward compatibility bridge
+# ═══════════════════════════════════════════════════════════════════
+
+_LEGACY_STATUS_MAP: dict[str, str] = {
+    "negotiation": DealStatus.INITIATED,
+    "offer_made": DealStatus.VERIFICATION,
+    "under_review": DealStatus.VERIFICATION,
+    "approved": DealStatus.CLOSING,
+    "closed": DealStatus.COMPLETED,
+}
+
+
+def _map_legacy_status(status: str) -> str:
+    """Map legacy status names to ADR-042 DealStatus values.
+
+    No-op if the status is already an ADR-042 value.
+    """
+    # Already ADR-042 (StrEnum value check)
+    if status in {e.value for e in DealStatus}:
+        return status
+    # Legacy status mapping
+    mapped = _LEGACY_STATUS_MAP.get(status)
+    if mapped is not None:
+        logger.info(
+            "legacy_status_mapped",
+            legacy=status,
+            adr042=mapped,
+        )
+        return mapped
+    return status

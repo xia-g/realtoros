@@ -6,9 +6,18 @@ import os
 from uuid import UUID
 from datetime import date, datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy.ext.asyncio import AsyncSession
 import asyncpg
+
+from backend.database import get_session
+from backend.core.exceptions import InvalidTransitionError
+from backend.models.deal import Deal
+from backend.services.deal_lifecycle_service import (
+    DealLifecycleService,
+    DealStatus,
+)
 
 router = APIRouter(tags=["deals"])
 
@@ -89,4 +98,71 @@ def _deal(r) -> DealResponse:
         created_by=str(r["created_by"]) if r.get("created_by") else None,
         created_at=r["created_at"].isoformat() if r.get("created_at") else None,
         updated_at=r["updated_at"].isoformat() if r.get("updated_at") else None,
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Status Transition (PATCH /deals/{deal_id}/status) — ADR-042
+# ═══════════════════════════════════════════════════════════════════
+
+
+class StatusTransitionRequest(BaseModel):
+    """Request body for advancing a deal through the lifecycle state machine."""
+
+    status: str  # Target DealStatus value
+    actor: str = "api"
+    reason: str = ""
+
+
+class StatusTransitionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    status: str
+    lifecycle_stage: str
+    allowed_next: list[str]
+
+
+@router.patch(
+    "/{deal_id}/status",
+    response_model=StatusTransitionResponse,
+    status_code=200,
+)
+async def advance_deal_status(
+    deal_id: UUID,
+    body: StatusTransitionRequest,
+    session: AsyncSession = Depends(get_session),
+):
+    """Advance a deal to the next status via the lifecycle state machine.
+
+    Uses DealLifecycleService.transition() — the canonical source of truth
+    for allowed transitions per ADR-042.
+
+    Returns the updated deal with the list of allowed next statuses.
+    """
+    deal = await session.get(Deal, deal_id)
+    if deal is None:
+        raise HTTPException(status_code=404, detail=f"Deal {deal_id} not found")
+
+    lifecycle = DealLifecycleService(session)
+
+    try:
+        await lifecycle.transition(
+            deal,
+            body.status,
+            actor=body.actor,
+            reason=body.reason,
+        )
+    except InvalidTransitionError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.to_dict(),
+        )
+
+    await session.commit()
+
+    return StatusTransitionResponse(
+        id=str(deal.id),
+        status=deal.status,
+        lifecycle_stage=deal.lifecycle_stage,
+        allowed_next=lifecycle.allowed_transitions(deal),
     )

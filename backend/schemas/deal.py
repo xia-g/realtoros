@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class DealCreate(BaseModel):
     property_id: UUID | None = None
     deal_type: str = "buy"
-    status: str = "negotiation"
+    status: str = "initiated"  # ADR-042: DealStatus.INITIATED
     created_by: UUID | None = None
     participants: list[UUID] = Field(..., min_length=1)
 

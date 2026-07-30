@@ -120,17 +120,27 @@ class DealAccountingConsumer(BaseConsumer):
                 correlation_id=(event.metadata or {}).get("correlation_id", ""),
             )
 
-            # 4. Transition deal lifecycle_stage per ADR-042:
+            # 4. Transition deal lifecycle_stage per ADR-042 via lifecycle service:
             #    document_review → ready_for_accounting
             async with self._session_factory() as session:
                 deal = await session.get(Deal, deal_id)
                 if deal:
-                    deal.lifecycle_stage = "ready_for_accounting"
+                    from backend.services.deal_lifecycle_service import (
+                        DealLifecycleService,
+                        DealLifecycleStage,
+                    )
+
+                    lifecycle = DealLifecycleService(session)
+                    await lifecycle.transition_lifecycle(
+                        deal,
+                        DealLifecycleStage.READY_FOR_ACCOUNTING,
+                        actor="system/accounting",
+                    )
                     await session.commit()
                     logger.info(
                         "deal_accounting_lifecycle_advanced",
                         deal_id=str(deal_id),
-                        lifecycle_stage="ready_for_accounting",
+                        lifecycle_stage=DealLifecycleStage.READY_FOR_ACCOUNTING,
                     )
                 else:
                     logger.warning(

@@ -135,11 +135,27 @@ class DealContextResolutionConsumer(BaseConsumer):
                 # 4. Apply resolution
                 await resolver.apply(deal, result)
 
-                # 4a. Transition deal status per ADR-042:
+                # 4a. Transition deal status per ADR-042 via lifecycle service:
                 #     initiated → verification (status)
                 #     deal_candidate → document_review (lifecycle_stage)
-                deal.status = "verification"
-                deal.lifecycle_stage = "document_review"
+                from backend.services.deal_lifecycle_service import (
+                    DealLifecycleService,
+                    DealStatus,
+                    DealLifecycleStage,
+                )
+
+                lifecycle = DealLifecycleService(session)
+                await lifecycle.transition(
+                    deal,
+                    DealStatus.VERIFICATION,
+                    actor="system/dcr",
+                    reason="document.ready event resolved",
+                )
+                await lifecycle.transition_lifecycle(
+                    deal,
+                    DealLifecycleStage.DOCUMENT_REVIEW,
+                    actor="system/dcr",
+                )
 
                 # 5. Commit the transaction
                 await session.commit()
