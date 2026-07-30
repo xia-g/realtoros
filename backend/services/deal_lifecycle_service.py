@@ -9,6 +9,7 @@ Based on: ADR-042 (Deal Lifecycle State Machine)
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from enum import StrEnum
 from uuid import UUID, uuid4
@@ -196,13 +197,12 @@ class DealLifecycleService:
         actor: str,
         reason: str,
     ) -> None:
-        """Emit deal.status_changed via DomainEvent → EventAdapter → OutboxRepository.
+        """Emit deal.status_changed via DomainEvent → EventAdapter → INSERT into event_outbox.
 
-        Enqueues in the same transaction as the deal status update by
-        using the underlying psycopg2 connection from the async session.
+        INSERTs directly in the same async SQLAlchemy transaction as
+        the deal status update, keeping the transactional outbox pattern.
         """
-        from backend.config import settings
-        from backend.repositories.outbox_repository import OutboxRepository
+        from sqlalchemy import text
 
         new_stage_val = new_stage or None
 
@@ -213,6 +213,7 @@ class DealLifecycleService:
             actor_id=actor,
             payload={
                 "deal_id": str(deal.id),
+                "organization_id": str(deal.organization_id) if deal.organization_id else None,
                 "old_status": old_status,
                 "new_status": new_status,
                 "old_stage": old_stage,
@@ -233,14 +234,32 @@ class DealLifecycleService:
             },
         )
 
-        # Get the underlying psycopg2 connection from the async session
-        # for same-transaction outbox enqueue
-        sync_conn = await self.session.connection()
-        raw_conn = await sync_conn.get_raw_connection()
-        psycopg2_conn = raw_conn.driver_connection
-
-        outbox_repo = OutboxRepository(settings.DATABASE_SYNC_URL)
-        outbox_repo.enqueue(integration_event, conn=psycopg2_conn)
+        event_dict = integration_event.to_dict()
+        await self.session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    metadata = EXCLUDED.metadata,
+                    created_at = NOW()
+                """
+            ),
+            {
+                "id": str(integration_event.event_id),
+                "event_type": integration_event.event_type,
+                "aggregate_type": integration_event.aggregate_type,
+                "aggregate_id": integration_event.aggregate_id,
+                "payload": json.dumps(event_dict, default=str),
+                "metadata": json.dumps(integration_event.metadata or {}, default=str),
+            },
+        )
 
         logger.debug(
             "deal_status_changed_enqueued",

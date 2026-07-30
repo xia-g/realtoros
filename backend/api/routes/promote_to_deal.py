@@ -143,6 +143,66 @@ async def get_pool() -> asyncpg.Pool:
     return await asyncpg.create_pool(dsn=DSN, min_size=1, max_size=3)
 
 
+async def _resolve_organization_id(conn, company_id: str | None) -> str | None:
+    """Resolve organization_id from company_id via compliance.organization_profiles.
+
+    1. If company_id matches an existing OrganizationProfile → use it.
+    2. If not, look up company from public.companies and create OrganizationProfile.
+    3. If company_id is None, return None.
+    """
+    if not company_id:
+        return None
+
+    # Check if OrganizationProfile already exists
+    existing = await conn.fetchval(
+        "SELECT organization_id FROM compliance.organization_profiles "
+        "WHERE organization_id = $1",
+        company_id,
+    )
+    if existing:
+        return str(existing)
+
+    # Look up company from public.companies
+    company = await conn.fetchrow(
+        "SELECT id, name, inn, tax_regime FROM public.companies WHERE id = $1",
+        company_id,
+    )
+    if not company:
+        return None  # No company found, leave null
+
+    # Determine entity type
+    inn = company.get("inn") or ""
+    if len(inn) == 12:
+        entity_type = "individual"
+    else:
+        entity_type = "legal"
+
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+
+    try:
+        await conn.execute(
+            """INSERT INTO compliance.organization_profiles
+                (organization_id, name, entity_type, inn, tax_regime,
+                 has_employees, has_vat, region_code, region_system,
+                 reporting_period, settings, version, status,
+                 created_at, updated_at, created_by, updated_by, source, archived_at)
+            VALUES ($1, $2, $3, $4, $5,
+                    false, false, '', 'okato',
+                    'yearly', '{}', 1, 'active',
+                    $6, $6, 'promote_to_deal', 'promote_to_deal', 'import', NULL)""",
+            company_id,
+            company.get("name") or "",
+            entity_type,
+            inn,
+            company.get("tax_regime") or "usn_income",
+            now,
+        )
+        return company_id
+    except Exception:
+        return None
+
+
 def _emit_document_ready(public_document_id: str, payload_updates: dict | None = None) -> None:
     """Emit document.ready via EventAdapter → OutboxRepository.
 
@@ -214,7 +274,10 @@ async def promote_to_deal(document_id: str):
 
             # Idempotency
             if intake["promoted_deal_id"]:
-                existing = await conn.fetchrow("SELECT id, status, lifecycle_stage FROM public.deals WHERE id = $1", intake["promoted_deal_id"])
+                existing = await conn.fetchrow(
+                    "SELECT id, status, lifecycle_stage, organization_id FROM public.deals WHERE id = $1",
+                    intake["promoted_deal_id"],
+                )
                 if existing:
                     # Re-emit document.ready to guarantee consumer processing on re-entry
                     row = await conn.fetchrow(
@@ -223,7 +286,12 @@ async def promote_to_deal(document_id: str):
                     )
                     if row:
                         _emit_document_ready(row["document_id"])
-                    return {"deal_id": str(existing["id"]), "status": "existing", "deal_stage": existing["lifecycle_stage"] or "deal_candidate"}
+                    return {
+                        "deal_id": str(existing["id"]),
+                        "status": "existing",
+                        "deal_stage": existing["lifecycle_stage"] or "deal_candidate",
+                        "organization_id": str(existing["organization_id"]) if existing.get("organization_id") else None,
+                    }
 
             doc_type = intake["classification"] or "unknown"
             confidence = intake["confidence"] or 0.0
@@ -265,6 +333,9 @@ async def promote_to_deal(document_id: str):
                 try: price = max(float(a) for a in fields["amounts"])
                 except: pass
 
+            # ── Resolve organization_id from document_intake.company_id ──
+            organization_id = await _resolve_organization_id(conn, company_id)
+
             counterparty = ""
             our_name = ""
             for p in parties:
@@ -278,11 +349,12 @@ async def promote_to_deal(document_id: str):
             system_user_id = "5055acf6-e7f2-4b9a-82f7-f19eba6caff6"
             await conn.execute(
                 """INSERT INTO public.deals (id, deal_type, status, lifecycle_stage, property_id, title, description,
-                    price, price_currency, commission, deposit_amount, start_date, source, created_by, created_at, updated_at)
-                   VALUES ($1, $2, 'initiated', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)""",
+                    price, price_currency, commission, deposit_amount, start_date, source, created_by,
+                    organization_id, created_at, updated_at)
+                   VALUES ($1, $2, 'initiated', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)""",
                 deal_id, deal_type, LifecycleStage.DEAL_CANDIDATE.value, None, deal_title[:200],
                 f"Создан из: {file_name}", price, "RUB", 0.0, 0.0, date.today(), "ocr_ingestion",
-                system_user_id, now
+                system_user_id, organization_id, now
             )
 
             # Mark promoted
@@ -406,7 +478,12 @@ async def promote_to_deal(document_id: str):
 
             # Events
             accounting_intent = AccountingIntentClassifier.classify(doc_type)
-            await DealEventService.emit(conn, deal_id, "DEAL_CREATED", f"Сделка: {deal_title[:60]}")
+            event_meta = {
+                "organization_id": organization_id,
+                "deal_type": deal_type,
+                "doc_type": doc_type,
+            }
+            await DealEventService.emit(conn, deal_id, "DEAL_CREATED", f"Сделка: {deal_title[:60]}", event_meta)
             await DealEventService.emit(conn, deal_id, "DOCUMENT_ATTACHED", f"Документ: {file_name[:60]}", {"doc_id": doc_id, "doc_role": doc_role})
             await DealEventService.emit(conn, deal_id, "ACCOUNTING_INTENT_DETECTED", f"Назначение: {accounting_intent.value}", {"intent": accounting_intent.value})
 
@@ -416,6 +493,7 @@ async def promote_to_deal(document_id: str):
                 "document_confidence": round(confidence, 2), "confidence_level": conf_level.value,
                 "accounting_intent": accounting_intent.value, "auto_promoted": conf_level == ConfidenceLevel.AUTO_PROMOTE,
                 "price": price, "counterparty": counterparty, "parties": parties,
+                "organization_id": organization_id,
                 "document_requirements": requirement_results, "missing_count": missing_count}
     finally:
         await pool.close()

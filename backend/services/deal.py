@@ -36,6 +36,7 @@ class DealService(BaseService):
             entity_id=entity_id,
             correlation_id=str(uuid4()),
             actor_id=extra.pop("actor_id", "system"),
+            payload=extra if extra else {},
         ))
 
     async def create(self, **kwargs):

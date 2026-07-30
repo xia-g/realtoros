@@ -44,6 +44,7 @@ class DealResponse(BaseModel):
     source: str | None
     notes: str | None
     created_by: str | None
+    organization_id: str | None
     created_at: str | None
     updated_at: str | None
 
@@ -96,6 +97,7 @@ def _deal(r) -> DealResponse:
         source=r.get("source"),
         notes=r.get("notes"),
         created_by=str(r["created_by"]) if r.get("created_by") else None,
+        organization_id=str(r["organization_id"]) if r.get("organization_id") else None,
         created_at=r["created_at"].isoformat() if r.get("created_at") else None,
         updated_at=r["updated_at"].isoformat() if r.get("updated_at") else None,
     )

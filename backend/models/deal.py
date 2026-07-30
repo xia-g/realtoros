@@ -32,6 +32,12 @@ class Deal(UUIDMixin, TimestampMixin, Base):
     source: Mapped[str] = mapped_column(String(50), default="other", nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by = mapped_column(ForeignKey("users.id"), nullable=False)
+    organization_id = mapped_column(
+        ForeignKey("compliance.organization_profiles.organization_id", ondelete="SET NULL"),
+        nullable=True,
+        default=None,
+        comment="FK to compliance.organization_profiles — Product Layer linkage",
+    )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
     property: Mapped["Property"] = relationship("Property", back_populates="deals")  # noqa: F821
