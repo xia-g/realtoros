@@ -101,6 +101,16 @@ async def lifespan(app: FastAPI):
             session_factory=async_session_factory,
         )
 
+        # Register DealTimeline consumer (B1 Phase 1.5 — deal.status_changed → deal_timeline_events)
+        from backend.infrastructure.consumers.deal_timeline_consumer import (
+            DealTimelineConsumer,
+        )
+
+        deal_timeline = DealTimelineConsumer(
+            dsn=settings.DATABASE_SYNC_URL,
+            session_factory=async_session_factory,
+        )
+
         EVENT_TYPES = [
             "document.ready",
             "document.created",
@@ -131,6 +141,10 @@ async def lifespan(app: FastAPI):
         # Register DealAccounting consumer specifically for deal.accounting_ready
         publisher.register_consumer(
             "deal.accounting_ready", deal_accounting.consume
+        )
+        # Register DealTimeline consumer specifically for deal.status_changed (B1 Phase 1.5)
+        publisher.register_consumer(
+            "deal.status_changed", deal_timeline.consume
         )
         app.state.event_publisher = publisher
         app.state.publisher_task = asyncio.create_task(publisher.start())
