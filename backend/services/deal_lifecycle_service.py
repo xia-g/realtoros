@@ -9,9 +9,13 @@ Based on: ADR-042 (Deal Lifecycle State Machine)
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from enum import StrEnum
+from uuid import UUID, uuid4
 
+from backend.core.domain_events import DomainEvent, EVENT_DEAL_STATUS_CHANGED
 from backend.core.exceptions import InvalidTransitionError
+from backend.core.integration_event import EventAdapter
 from backend.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -155,6 +159,7 @@ class DealLifecycleService:
 
         # Execute transition
         old_status = current
+        old_stage = getattr(deal, 'lifecycle_stage', None)
         deal.status = target
         await self.session.flush()
 
@@ -167,10 +172,84 @@ class DealLifecycleService:
             reason=reason,
         )
 
-        # TODO: emit deal.status_changed (Phase 1.4 — event emission)
-        # TODO: record deal_timeline_events (Phase 1.4 — audit trail)
+        # Emit deal.status_changed event (Phase 1.4)
+        await self._emit_status_changed_event(
+            deal=deal,
+            old_status=old_status,
+            new_status=target,
+            old_stage=old_stage,
+            new_stage=getattr(deal, 'lifecycle_stage', None),
+            actor=actor,
+            reason=reason,
+        )
 
         return deal
+
+    async def _emit_status_changed_event(
+        self,
+        *,
+        deal,
+        old_status: str,
+        new_status: str,
+        old_stage: str | None,
+        new_stage: str | None,
+        actor: str,
+        reason: str,
+    ) -> None:
+        """Emit deal.status_changed via DomainEvent → EventAdapter → OutboxRepository.
+
+        Enqueues in the same transaction as the deal status update by
+        using the underlying psycopg2 connection from the async session.
+        """
+        from backend.config import settings
+        from backend.repositories.outbox_repository import OutboxRepository
+
+        new_stage_val = new_stage or None
+
+        domain_event = DomainEvent(
+            event_type=EVENT_DEAL_STATUS_CHANGED,
+            entity_type="Deal",
+            entity_id=deal.id if isinstance(deal.id, UUID) else UUID(str(deal.id)),
+            actor_id=actor,
+            payload={
+                "deal_id": str(deal.id),
+                "old_status": old_status,
+                "new_status": new_status,
+                "old_stage": old_stage,
+                "new_stage": new_stage_val,
+                "reason": reason,
+                "actor": actor,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+
+        integration_event = EventAdapter.to_integration(
+            domain_event,
+            aggregate_type="Deal",
+            metadata={
+                "producer": "deal-lifecycle-service",
+                "actor": actor,
+                "reason": reason,
+            },
+        )
+
+        # Get the underlying psycopg2 connection from the async session
+        # for same-transaction outbox enqueue
+        sync_conn = await self.session.connection()
+        raw_conn = await sync_conn.get_raw_connection()
+        psycopg2_conn = raw_conn.driver_connection
+
+        outbox_repo = OutboxRepository(settings.DATABASE_SYNC_URL)
+        outbox_repo.enqueue(integration_event, conn=psycopg2_conn)
+
+        logger.debug(
+            "deal_status_changed_enqueued",
+            deal_id=str(deal.id),
+            from_status=old_status,
+            to_status=new_status,
+            event_id=str(integration_event.event_id),
+            correlation_id=domain_event.correlation_id,
+        )
 
     # ── Lifecycle stage (product/business) ────────────────────────
 

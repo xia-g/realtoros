@@ -194,6 +194,17 @@ def service():
     """AsyncMock-backed DealLifecycleService for isolated unit tests."""
     session = AsyncMock()
     session.flush = AsyncMock()
+
+    # Mock the connection chain for _emit_status_changed_event:
+    # session.connection() -> sync_conn.get_raw_connection() -> raw_conn.driver_connection
+    raw_conn_mock = AsyncMock()
+    raw_conn_mock.driver_connection = MagicMock()  # psycopg2 connection
+
+    sync_conn_mock = AsyncMock()
+    sync_conn_mock.get_raw_connection = AsyncMock(return_value=raw_conn_mock)
+
+    session.connection = AsyncMock(return_value=sync_conn_mock)
+
     return DealLifecycleService(session)
 
 
@@ -505,3 +516,145 @@ class TestValidTransitionsAlias:
 
     def test_has_same_keys(self):
         assert set(DealLifecycleService.VALID_TRANSITIONS.keys()) == set(VALID_STATUS_TRANSITIONS.keys())
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Event emission (Phase 1.4)
+# ═══════════════════════════════════════════════════════════════════
+
+
+class TestStatusChangedEventEmission:
+    """Verify deal.status_changed is emitted via EventAdapter -> OutboxRepository.
+
+    Note: OutboxRepository and EventAdapter are lazy-imported inside
+    _emit_status_changed_event(), so we mock their source locations.
+    """
+
+    @pytest.mark.asyncio
+    async def test_emits_event_on_successful_transition(self, service):
+        """A successful transition enqueues a deal.status_changed event."""
+        from unittest.mock import patch
+
+        deal = make_deal("initiated")
+
+        with patch(
+            "backend.repositories.outbox_repository.OutboxRepository"
+        ) as mock_outbox_repo_cls, patch(
+            "backend.services.deal_lifecycle_service.EventAdapter"
+        ) as mock_adapter:
+            mock_outbox = MagicMock()
+            mock_outbox.enqueue = MagicMock()
+            mock_outbox_repo_cls.return_value = mock_outbox
+
+            mock_integration_event = MagicMock()
+            mock_integration_event.event_id = uuid4()
+            mock_adapter.to_integration.return_value = mock_integration_event
+
+            result = await service.transition(
+                deal, "verification", actor="user-1", reason="advance"
+            )
+
+            assert result.status == "verification"
+            service.session.flush.assert_awaited_once()
+
+            # Verify EventAdapter.to_integration was called
+            mock_adapter.to_integration.assert_called_once()
+            call_args = mock_adapter.to_integration.call_args
+            domain_event_arg = call_args[0][0]
+            assert domain_event_arg.event_type == "deal.status_changed"
+            assert domain_event_arg.payload["old_status"] == "initiated"
+            assert domain_event_arg.payload["new_status"] == "verification"
+            assert domain_event_arg.payload["reason"] == "advance"
+            assert domain_event_arg.payload["actor"] == "user-1"
+
+            # Verify OutboxRepository.enqueue was called in same transaction
+            mock_outbox.enqueue.assert_called_once()
+            enqueue_call_args = mock_outbox.enqueue.call_args
+            assert enqueue_call_args[0][0] is mock_integration_event
+            # conn kwarg means same-transaction (passed psycopg2 conn)
+            assert "conn" in enqueue_call_args[1]
+
+    @pytest.mark.asyncio
+    async def test_no_event_on_noop(self, service):
+        """No event emitted when transition is a no-op (same status)."""
+        from unittest.mock import patch
+
+        deal = make_deal("initiated")
+
+        with patch(
+            "backend.repositories.outbox_repository.OutboxRepository"
+        ) as mock_outbox_repo_cls:
+            mock_outbox = MagicMock()
+            mock_outbox.enqueue = MagicMock()
+            mock_outbox_repo_cls.return_value = mock_outbox
+
+            result = await service.transition(
+                deal, "initiated", actor="user-1"
+            )
+
+            assert result.status == "initiated"
+            service.session.flush.assert_not_called()
+            mock_outbox.enqueue.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_event_payload_contains_all_contract_fields(self, service):
+        """Event payload matches DealStatusChanged contract."""
+        from unittest.mock import patch
+
+        deal = make_deal("verification", lifecycle_stage="document_review")
+
+        with patch(
+            "backend.repositories.outbox_repository.OutboxRepository"
+        ) as mock_outbox_repo_cls, patch(
+            "backend.services.deal_lifecycle_service.EventAdapter"
+        ) as mock_adapter:
+            mock_outbox = MagicMock()
+            mock_outbox.enqueue = MagicMock()
+            mock_outbox_repo_cls.return_value = mock_outbox
+
+            mock_integration_event = MagicMock()
+            mock_integration_event.event_id = uuid4()
+            mock_adapter.to_integration.return_value = mock_integration_event
+
+            await service.transition(
+                deal, "mortgage", actor="user-2", reason="docs verified"
+            )
+
+            # Check payload matches DealStatusChanged dataclass contract
+            domain_event = mock_adapter.to_integration.call_args[0][0]
+            payload = domain_event.payload
+
+            assert "deal_id" in payload
+            assert payload["old_status"] == "verification"
+            assert payload["new_status"] == "mortgage"
+            assert payload["old_stage"] == "document_review"
+            assert payload["new_stage"] == "document_review"
+            assert payload["reason"] == "docs verified"
+            assert payload["actor"] == "user-2"
+            assert "timestamp" in payload
+
+    @pytest.mark.asyncio
+    async def test_correlation_id_is_present(self, service):
+        """DomainEvent.correlation_id is auto-generated and present."""
+        from unittest.mock import patch
+
+        deal = make_deal("initiated")
+
+        with patch(
+            "backend.repositories.outbox_repository.OutboxRepository"
+        ) as mock_outbox_repo_cls, patch(
+            "backend.services.deal_lifecycle_service.EventAdapter"
+        ) as mock_adapter:
+            mock_outbox = MagicMock()
+            mock_outbox.enqueue = MagicMock()
+            mock_outbox_repo_cls.return_value = mock_outbox
+
+            mock_integration_event = MagicMock()
+            mock_integration_event.event_id = uuid4()
+            mock_adapter.to_integration.return_value = mock_integration_event
+
+            await service.transition(deal, "verification", actor="system")
+
+            domain_event = mock_adapter.to_integration.call_args[0][0]
+            assert domain_event.correlation_id
+            assert len(domain_event.correlation_id) > 0

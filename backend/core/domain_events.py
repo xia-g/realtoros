@@ -90,6 +90,7 @@ EVENT_LEAD_CONVERTED = "lead.converted"
 EVENT_LEAD_MERGED = "lead.merged"
 
 EVENT_DEAL_ACCOUNTING_READY = "deal.accounting_ready"
+EVENT_DEAL_STATUS_CHANGED = "deal.status_changed"
 
 
 # ─── Singleton ───
