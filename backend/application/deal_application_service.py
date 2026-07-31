@@ -35,6 +35,12 @@ from backend.application.dto import (
     RequirementStatus,
     StatusTransitionResponse,
     TimelineEvent,
+    PaginatedDealResponse,
+)
+from backend.application.deal_repository import (
+    DealFilterParams,
+    DealRepository,
+    SQLAlchemyDealRepository,
 )
 from backend.config import settings
 from backend.core.domain_events import DomainEvent, EVENT_DOCUMENT_READY
@@ -139,51 +145,68 @@ class DealApplicationService:
     Uses SQLAlchemy async session for domain entity operations.
     Uses raw SQL (via session.execute(text(...))) ONLY for cross-schema reads
     where no SQLAlchemy model exists (e.g., accounting.document_intake).
+
+    B4 Phase 3: list_deals and get_deal now use DealRepository (Specification pattern)
+    instead of raw SQL queries. Pagination returns total count.
     """
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        deal_repo: DealRepository | None = None,
+    ) -> None:
         self._session = session
         self._lifecycle = DealLifecycleService(session)
+        self._deal_repo = deal_repo or SQLAlchemyDealRepository()
 
     # ── Deal queries ──────────────────────────────────────────────
 
     async def get_deal(self, deal_id: str) -> DealResponse:
         """Get a single deal by ID."""
-        stmt = text(
-            "SELECT * FROM deals WHERE id = :id AND deleted_at IS NULL"
-        )
-        result = await self._session.execute(stmt, {"id": deal_id})
-        row = result.mappings().first()
+        from uuid import UUID
+
+        row = await self._deal_repo.find_by_id(self._session, UUID(deal_id))
         if row is None:
             raise NotFoundError(message=f"Deal {deal_id} not found")
-        return _row_to_deal_response(dict(row))
+        return _row_to_deal_response(row)
 
-    async def list_deals(self, filters: DealFilters) -> list[DealResponse]:
-        """List deals with optional filters."""
-        where_clauses = ["d.deleted_at IS NULL"]
-        params: dict[str, Any] = {
-            "limit": filters.page_size,
-            "offset": (filters.page - 1) * filters.page_size,
-        }
+    async def list_deals(self, filters: DealFilters) -> PaginatedDealResponse:
+        """List deals with optional filters (B4 Phase 3).
 
-        if filters.status:
-            where_clauses.append("d.status = :status")
-            params["status"] = filters.status
-        if filters.deal_type:
-            where_clauses.append("d.deal_type = :deal_type")
-            params["deal_type"] = filters.deal_type
-        if filters.lifecycle_stage:
-            where_clauses.append("d.lifecycle_stage = :lifecycle_stage")
-            params["lifecycle_stage"] = filters.lifecycle_stage
-
-        where_sql = " AND ".join(where_clauses)
-        query = text(
-            f"SELECT * FROM deals d WHERE {where_sql} "
-            "ORDER BY d.created_at DESC LIMIT :limit OFFSET :offset"
+        Uses DealRepository with Specification pattern — no raw SQL.
+        Returns PaginatedDealResponse with items, total, limit, offset.
+        """
+        params = DealFilterParams(
+            status=filters.status,
+            lifecycle_stage=filters.lifecycle_stage,
+            deal_type=filters.deal_type,
+            organization_id=filters.organization_id,
+            property_id=filters.property_id,
+            date_from=filters.date_from,
+            date_to=filters.date_to,
+            search=filters.search,
+            page=filters.page,
+            page_size=filters.page_size,
         )
-        result = await self._session.execute(query, params)
-        rows = result.mappings().all()
-        return [_row_to_deal_response(dict(r)) for r in rows]
+
+        specs = params.to_specs()
+        offset = max(0, (filters.page - 1) * filters.page_size)
+
+        result = await self._deal_repo.find_all(
+            self._session,
+            specs,
+            limit=filters.page_size,
+            offset=offset,
+            sort_by="created_at",
+            sort_desc=True,
+        )
+
+        return PaginatedDealResponse(
+            items=[_row_to_deal_response(r) for r in result.items],
+            total=result.total,
+            limit=result.limit,
+            offset=result.offset,
+        )
 
     # ── Status transitions ────────────────────────────────────────
 

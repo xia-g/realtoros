@@ -3,11 +3,14 @@
 Thin adapters: validate input → call WorkflowApplicationService → return response.
 No business logic in routes (Freeze v2 I7).
 All through domain services (DealLifecycleService, PlaybookService, CheckpointService).
+
+B4 Phase 3: Routes raise AppError subclasses (InvalidTransitionError, NotFoundError)
+handled by the global AppError handler — no local HTTPException wrapping.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +22,6 @@ from backend.application.workflow_application_service import (
     WorkflowSLA,
     WorkflowStage,
 )
-from backend.core.exceptions import InvalidTransitionError, NotFoundError
 
 router = APIRouter(
     prefix="/deals/{deal_id}/workflow",
@@ -28,52 +30,60 @@ router = APIRouter(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Pydantic models for API
+# Pydantic models for API (OpenAPI-annotated)
 # ═══════════════════════════════════════════════════════════════════
 
 
 class WorkflowStageModel(BaseModel):
-    key: str
-    name: str
-    sequence: int
-    is_required: bool = True
-    sla_days: int | None = None
+    """A workflow stage from the playbook."""
+
+    key: str = Field(..., description="Stage key", examples=["DOCUMENT_COLLECTION", "BANK_APPROVAL"])
+    name: str = Field(..., description="Human-readable stage name", examples=["Сбор документов", "Одобрение банка"])
+    sequence: int = Field(..., description="Stage order in the workflow")
+    is_required: bool = Field(True, description="Whether this stage is mandatory")
+    sla_days: int | None = Field(None, description="SLA deadline in days for this stage")
 
     class Config:
         from_attributes = True
 
 
 class WorkflowCheckpointModel(BaseModel):
-    key: str
-    label: str
-    description: str | None = None
-    is_required: bool = True
-    is_completed: bool = False
-    completed_at: str | None = None
-    completed_by: str | None = None
+    """A checkpoint within a workflow stage."""
+
+    key: str = Field(..., description="Checkpoint key", examples=["document_verification"])
+    label: str = Field(..., description="Human-readable checkpoint label", examples=["Проверка документов"])
+    description: str | None = Field(None, description="Checkpoint description")
+    is_required: bool = Field(True, description="Whether this checkpoint is mandatory")
+    is_completed: bool = Field(False, description="Whether this checkpoint is completed")
+    completed_at: str | None = Field(None, description="ISO timestamp of completion")
+    completed_by: str | None = Field(None, description="User who completed the checkpoint")
 
     class Config:
         from_attributes = True
 
 
 class WorkflowSLAModel(BaseModel):
-    due_date: str | None = None
-    status: str = "pending"
-    progress: float = 0.0
-    is_overdue: bool = False
-    remaining_hours: float | None = None
+    """SLA tracking for the current workflow stage."""
+
+    due_date: str | None = Field(None, description="ISO due date")
+    status: str = Field("pending", description="SLA status", examples=["pending", "active", "warning", "breached", "completed"])
+    progress: float = Field(0.0, description="Progress percentage (0-100)")
+    is_overdue: bool = Field(False, description="Whether the SLA deadline has passed")
+    remaining_hours: float | None = Field(None, description="Remaining hours until deadline")
 
     class Config:
         from_attributes = True
 
 
 class WorkflowResponseModel(BaseModel):
-    deal_id: str
-    current_stage: WorkflowStageModel | None = None
-    checkpoints: list[WorkflowCheckpointModel] = []
-    sla: WorkflowSLAModel | None = None
-    next_stages: list[WorkflowStageModel] = []
-    allowed_next_status: list[str] = []
+    """Complete workflow snapshot for a deal."""
+
+    deal_id: str = Field(..., description="Deal UUID")
+    current_stage: WorkflowStageModel | None = Field(None, description="Current workflow stage")
+    checkpoints: list[WorkflowCheckpointModel] = Field(default_factory=list, description="Checkpoints in the current stage")
+    sla: WorkflowSLAModel | None = Field(None, description="SLA tracking for the current stage")
+    next_stages: list[WorkflowStageModel] = Field(default_factory=list, description="Possible next stages")
+    allowed_next_status: list[str] = Field(default_factory=list, description="Allowed next statuses from DealLifecycleService")
 
     class Config:
         from_attributes = True
@@ -82,16 +92,18 @@ class WorkflowResponseModel(BaseModel):
 class AdvanceWorkflowRequestModel(BaseModel):
     """POST /deals/{id}/workflow/advance — request body."""
 
-    target: str = Field(..., description="Target deal status")
-    actor: str = "api"
-    reason: str = ""
+    target: str = Field(..., description="Target deal status", examples=["verification", "mortgage"])
+    actor: str = Field("api", description="Who initiated the advancement")
+    reason: str = Field("", description="Reason for the advancement")
 
 
 class AdvanceWorkflowResponseModel(BaseModel):
-    deal_id: str
-    status: str
-    lifecycle_stage: str
-    allowed_next: list[str] = []
+    """Response from advancing a workflow."""
+
+    deal_id: str = Field(..., description="Deal UUID")
+    status: str = Field(..., description="New deal status after advancement")
+    lifecycle_stage: str = Field(..., description="Current lifecycle stage")
+    allowed_next: list[str] = Field(default_factory=list, description="List of allowed next statuses")
 
     class Config:
         from_attributes = True
@@ -167,7 +179,7 @@ def _to_response(r: WorkflowResponse) -> WorkflowResponseModel:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Routes
+# Routes — errors handled globally by AppError handler (B4 Phase 3)
 # ═══════════════════════════════════════════════════════════════════
 
 
@@ -179,12 +191,10 @@ async def get_workflow(
     """Get the complete workflow snapshot for a deal.
 
     Returns: current stage, checkpoints, SLA, next steps, allowed next statuses.
+    Raises NotFoundError if deal doesn't exist — handled globally.
     """
-    try:
-        workflow = await service.get_workflow(deal_id)
-        return _to_response(workflow)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+    workflow = await service.get_workflow(deal_id)
+    return _to_response(workflow)
 
 
 @router.post("/advance", response_model=AdvanceWorkflowResponseModel)
@@ -196,32 +206,25 @@ async def advance_workflow(
     """Advance a deal's workflow to the target status.
 
     Uses DealLifecycleService.transition() — canonical source of truth
-    for allowed transitions per ADR-042.
+    for allowed transitions per ADR-042. Compliance gate is applied.
+    Raises InvalidTransitionError, TransitionBlocked, NotFoundError — handled globally.
     """
-    try:
-        result = await service.advance_workflow(
-            deal_id=deal_id,
-            target=body.target,
-            actor=body.actor,
-        )
-        return AdvanceWorkflowResponseModel(
-            deal_id=result.deal_id,
-            status=(
-                result.current_stage.key
-                if result.current_stage
-                else body.target
-            ),
-            lifecycle_stage=(
-                result.current_stage.name
-                if result.current_stage
-                else ""
-            ),
-            allowed_next=result.allowed_next_status,
-        )
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    except InvalidTransitionError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=exc.to_dict(),
-        )
+    result = await service.advance_workflow(
+        deal_id=deal_id,
+        target=body.target,
+        actor=body.actor,
+    )
+    return AdvanceWorkflowResponseModel(
+        deal_id=result.deal_id,
+        status=(
+            result.current_stage.key
+            if result.current_stage
+            else body.target
+        ),
+        lifecycle_stage=(
+            result.current_stage.name
+            if result.current_stage
+            else ""
+        ),
+        allowed_next=result.allowed_next_status,
+    )

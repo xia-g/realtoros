@@ -3,12 +3,15 @@
 Thin adapters: validate input → call DocumentApplicationService → return response.
 No business logic in routes (Freeze v2 I7).
 All through domain services — no raw SQL in routes.
+
+B4 Phase 3: Routes raise AppError subclasses (NotFoundError, ValidationError)
+handled by the global AppError handler — no local HTTPException wrapping.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.dependencies import get_session
@@ -32,24 +35,24 @@ router = APIRouter(
 class DocumentResponseModel(BaseModel):
     """Single document — API response."""
 
-    id: str
-    document_type: str
-    title: str
-    status: str
-    file_name: str
-    file_path: str = ""
-    file_size: int = 0
-    mime_type: str = ""
-    deal_id: str | None = None
-    document_role: str | None = None
-    requirement_status: str | None = None
-    package_id: str | None = None
-    requirement_id: str | None = None
-    requirement_label: str | None = None
-    verified: bool = False
-    attached_at: str | None = None
-    created_at: str = ""
-    updated_at: str = ""
+    id: str = Field(..., description="Document UUID or document_intake ID")
+    document_type: str = Field(..., description="Document type", examples=["contract", "passport", "egrn_extract"])
+    title: str = Field(..., description="Document title / file name")
+    status: str = Field(..., description="Document status", examples=["received", "attached", "verified"])
+    file_name: str = Field("", description="Original file name")
+    file_path: str = Field("", description="File path on disk")
+    file_size: int = Field(0, description="File size in bytes")
+    mime_type: str = Field("", description="MIME type", examples=["application/pdf"])
+    deal_id: str | None = Field(None, description="Linked deal UUID")
+    document_role: str | None = Field(None, description="Document role in the deal", examples=["sale_contract", "passport_seller"])
+    requirement_status: str | None = Field(None, description="Requirement fulfilment status", examples=["requested", "uploaded", "verified"])
+    package_id: str | None = Field(None, description="DealDocumentPackage UUID")
+    requirement_id: str | None = Field(None, description="DocumentRequirement UUID")
+    requirement_label: str | None = Field(None, description="Human-readable requirement label")
+    verified: bool = Field(False, description="Whether the document is verified")
+    attached_at: str | None = Field(None, description="ISO timestamp when document was attached")
+    created_at: str = Field("", description="ISO creation timestamp")
+    updated_at: str = Field("", description="ISO update timestamp")
 
     class Config:
         from_attributes = True
@@ -58,7 +61,7 @@ class DocumentResponseModel(BaseModel):
 class AttachDocumentRequestModel(BaseModel):
     """POST /deals/{id}/documents/attach — request body."""
 
-    document_id: str
+    document_id: str = Field(..., description="Document UUID to attach")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -103,7 +106,7 @@ def _to_response(d: DocumentResponse) -> DocumentResponseModel:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Routes
+# Routes — errors handled globally by AppError handler (B4 Phase 3)
 # ═══════════════════════════════════════════════════════════════════
 
 
@@ -112,12 +115,14 @@ async def get_documents(
     deal_id: str,
     service: DocumentApplicationService = Depends(get_document_service),
 ) -> list[DocumentResponseModel]:
-    """Get all documents attached to a deal."""
-    try:
-        docs = await service.get_documents(deal_id)
-        return [_to_response(d) for d in docs]
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+    """Get all documents attached to a deal.
+
+    Reads from public.documents joined with deal_document_packages,
+    plus accounting.document_intake for promoted documents.
+    Raises NotFoundError if deal doesn't exist — handled globally.
+    """
+    docs = await service.get_documents(deal_id)
+    return [_to_response(d) for d in docs]
 
 
 @router.post("/attach", response_model=DocumentResponseModel, status_code=201)
@@ -126,14 +131,14 @@ async def attach_document(
     body: AttachDocumentRequestModel,
     service: DocumentApplicationService = Depends(get_document_service),
 ) -> DocumentResponseModel:
-    """Attach a document to a deal."""
-    try:
-        doc = await service.attach_document(
-            deal_id=deal_id,
-            document_id=body.document_id,
-        )
-        return _to_response(doc)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    except ValidationError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    """Attach a document to a deal.
+
+    Idempotent: if already attached, returns existing entry.
+    Creates deal_document_packages entry with matching requirement.
+    Raises NotFoundError/ValidationError — handled globally.
+    """
+    doc = await service.attach_document(
+        deal_id=deal_id,
+        document_id=body.document_id,
+    )
+    return _to_response(doc)
