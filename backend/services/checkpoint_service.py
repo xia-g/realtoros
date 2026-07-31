@@ -11,12 +11,18 @@ advance the deal to the next legal status.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.domain_events import (
+    DomainEvent,
+    EVENT_CHECKPOINT_COMPLETED,
+)
+from backend.core.integration_event import EventAdapter
 from backend.core.logging import get_logger
 from backend.models.deal import Deal
 from backend.models.deal_checkpoint import DealCheckpoint
@@ -145,6 +151,9 @@ class CheckpointService:
         # Emit timeline event for checkpoint completion
         await self._emit_checkpoint_completed(deal, checkpoint, actor)
 
+        # Emit integration event to event_outbox for automation consumers
+        await self._emit_checkpoint_event(deal, checkpoint, evidence, completed_by)
+
         # Check if stage is now complete → advance if ready
         await self._advance_stage_if_ready(deal, actor)
 
@@ -264,4 +273,82 @@ class CheckpointService:
             "checkpoint_timeline_event_emitted",
             deal_id=str(deal.id),
             checkpoint_key=checkpoint.checkpoint_key,
+        )
+
+    async def _emit_checkpoint_event(
+        self,
+        deal: Deal,
+        checkpoint: DealCheckpoint,
+        evidence: str | None = None,
+        completed_by: UUID | None = None,
+    ) -> None:
+        """Emit checkpoint.completed integration event to event_outbox.
+
+        This is the integration event that automation consumers
+        (CheckpointReminderConsumer) subscribe to.  Separate from the
+        timeline event (which is purely for the audit trail).
+        """
+        payload = {
+            "deal_id": str(deal.id),
+            "organization_id": str(deal.organization_id) if deal.organization_id else None,
+            "checkpoint_key": checkpoint.checkpoint_key,
+            "stage": checkpoint.stage,
+            "label": checkpoint.label,
+            "description": checkpoint.notes,
+            "is_required": checkpoint.is_required,
+            "completed_by": str(completed_by) if completed_by else None,
+            "evidence": evidence,
+        }
+
+        domain_event = DomainEvent(
+            event_type=EVENT_CHECKPOINT_COMPLETED,
+            entity_type="DealCheckpoint",
+            entity_id=checkpoint.id,
+            actor_id=str(completed_by) if completed_by else "system",
+            payload=payload,
+        )
+
+        integration_event = EventAdapter.to_integration(
+            domain_event,
+            aggregate_type="Deal",
+            metadata={
+                "producer": "checkpoint-engine",
+                "deal_id": str(deal.id),
+            },
+        )
+
+        event_dict = integration_event.to_dict()
+        await self.session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    metadata = EXCLUDED.metadata,
+                    created_at = NOW()
+                """
+            ),
+            {
+                "id": str(integration_event.event_id),
+                "event_type": integration_event.event_type,
+                "aggregate_type": integration_event.aggregate_type,
+                "aggregate_id": integration_event.aggregate_id,
+                "payload": json.dumps(event_dict, default=str),
+                "metadata": json.dumps(integration_event.metadata or {}, default=str),
+            },
+        )
+
+        logger.info(
+            "checkpoint_event_enqueued",
+            event_type=EVENT_CHECKPOINT_COMPLETED,
+            deal_id=str(deal.id),
+            checkpoint_key=checkpoint.checkpoint_key,
+            stage=checkpoint.stage,
+            correlation_id=domain_event.correlation_id,
         )

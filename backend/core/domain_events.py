@@ -98,6 +98,8 @@ EVENT_SLA_WARNING = "sla.warning"
 EVENT_COMPLIANCE_CHECK_PASSED = "compliance.check_passed"
 EVENT_COMPLIANCE_CHECK_FAILED = "compliance.check_failed"
 
+EVENT_CHECKPOINT_COMPLETED = "checkpoint.completed"
+
 
 # ─── Singleton ───
 

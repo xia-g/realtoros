@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from backend.api.router import api_router
 from backend.api.routes.health import router as health_router
@@ -111,6 +112,32 @@ async def lifespan(app: FastAPI):
             session_factory=async_session_factory,
         )
 
+        # Register B5 automation consumers
+        from backend.infrastructure.consumers.sla_breach_consumer import (
+            SLABreachConsumer,
+        )
+        from backend.infrastructure.consumers.compliance_check_consumer import (
+            ComplianceCheckConsumer,
+        )
+        from backend.infrastructure.consumers.checkpoint_reminder_consumer import (
+            CheckpointReminderConsumer,
+        )
+
+        sla_breach = SLABreachConsumer(
+            dsn=settings.DATABASE_SYNC_URL,
+            session_factory=async_session_factory,
+        )
+
+        compliance_check = ComplianceCheckConsumer(
+            dsn=settings.DATABASE_SYNC_URL,
+            session_factory=async_session_factory,
+        )
+
+        checkpoint_reminder = CheckpointReminderConsumer(
+            dsn=settings.DATABASE_SYNC_URL,
+            session_factory=async_session_factory,
+        )
+
         EVENT_TYPES = [
             "document.ready",
             "document.created",
@@ -127,6 +154,12 @@ async def lifespan(app: FastAPI):
             "deal.accounting_ready",
             "lead.converted",
             "lead.merged",
+            # B5: previously unregistered events (dark events)
+            "sla.breached",
+            "sla.warning",
+            "compliance.check_passed",
+            "compliance.check_failed",
+            "checkpoint.completed",
         ]
         for et in EVENT_TYPES:
             publisher.register_consumer(et, graph_sync.consume)
@@ -146,6 +179,24 @@ async def lifespan(app: FastAPI):
         publisher.register_consumer(
             "deal.status_changed", deal_timeline.consume
         )
+        # ── B5 Automation Consumer Registrations ──────────────────
+        # SLABreachConsumer: sla.breached → escalation notification
+        publisher.register_consumer(
+            "sla.breached", sla_breach.consume
+        )
+        # ComplianceCheckConsumer: compliance.check_failed → notification
+        publisher.register_consumer(
+            "compliance.check_failed", compliance_check.consume
+        )
+        # ComplianceCheckConsumer: also listen for check_passed (logging only)
+        publisher.register_consumer(
+            "compliance.check_passed", compliance_check.consume
+        )
+        # CheckpointReminderConsumer: checkpoint.completed → next reminder
+        publisher.register_consumer(
+            "checkpoint.completed", checkpoint_reminder.consume
+        )
+
         app.state.event_publisher = publisher
         app.state.publisher_task = asyncio.create_task(publisher.start())
         logger.info("event_publisher_started")
@@ -153,6 +204,59 @@ async def lifespan(app: FastAPI):
         logger.warning("event_publisher_start_failed", error=str(e))
         app.state.event_publisher = None
         app.state.publisher_task = None
+
+    # ── Activate APScheduler (B5 Phase 1) ───────────────────────
+    try:
+        from backend.core.scheduler import start_scheduler, register_task
+
+        # Register cron job: SLA overdue checker (every 15 min)
+        async def sla_overdue_checker(job_id, payload):
+            """Cron job: scan active SLAs and check for overdue/warning."""
+            from backend.database import async_session_factory as asf
+            from backend.services.sla_service import SLAService
+            from backend.services.sla_repository import SLARepository
+            from backend.services.playbook_repository import PlaybookRepository
+            from backend.models.deal import Deal
+
+            async with asf() as session:
+                # Fetch all active deals with non-completed SLAs
+                rows = await session.execute(
+                    text(
+                        """
+                        SELECT DISTINCT d.id
+                        FROM deals d
+                        JOIN deal_slas ds ON ds.deal_id = d.id
+                        WHERE ds.status NOT IN ('completed')
+                          AND d.status NOT IN ('completed', 'cancelled', 'archived')
+                        """
+                    )
+                )
+                deal_ids = [row[0] for row in rows.fetchall()]
+                if not deal_ids:
+                    logger.debug("sla_overdue_checker_no_active_slas")
+                    return
+
+                sla_repo = SLARepository(session)
+                playbook_repo = PlaybookRepository(session)
+                sla_service = SLAService(session, playbook_repo, sla_repo)
+
+                for deal_id in deal_ids:
+                    result = await session.get(Deal, deal_id)
+                    if result is None:
+                        continue
+                    await sla_service.check_and_emit(result)
+
+            logger.info(
+                "sla_overdue_checker_completed",
+                deals_checked=len(deal_ids),
+            )
+
+        register_task("sla-overdue-checker", sla_overdue_checker)
+
+        await start_scheduler()
+        logger.info("apscheduler_started")
+    except Exception as e:
+        logger.warning("apscheduler_start_failed", error=str(e))
 
     # ── Knowledge Runtime Bootstrap ────────────────────────────
     try:
@@ -195,6 +299,15 @@ async def lifespan(app: FastAPI):
 
     # ── Shutdown ───────────────────────────────────────────────
     logger.info("application_stopping")
+
+    # Stop APScheduler (B5 Phase 1)
+    try:
+        from backend.core.scheduler import stop_scheduler
+        await stop_scheduler()
+        logger.info("apscheduler_stopped")
+    except Exception as e:
+        logger.warning("apscheduler_stop_failed", error=str(e))
+
     if hasattr(app.state, "publisher_task") and app.state.publisher_task:
         if hasattr(app.state, "event_publisher") and app.state.event_publisher:
             await app.state.event_publisher.stop()
