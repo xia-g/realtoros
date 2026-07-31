@@ -1,328 +1,431 @@
-"""Compliance Engine — проверка сделки на полноту.
+"""B3 Phase 4: Compliance Gate — ALLOW/DENY before DealLifecycleService.transition().
 
-Оценивает сделку по чекпоинтам, документам и регуляторным требованиям.
-Возвращает compliance score и список недостающих элементов.
+ComplianceService runs pre-transition checks:
+  1. All required documents uploaded?
+  2. All required checkpoints completed?
+  3. SLA not breached?
+  4. No duplicate transitions?
+
+Returns ComplianceResult (ALLOW/DENY/NEEDS_REVIEW).
+Emits compliance.check_failed / compliance.check_passed to event_outbox.
+
+Never mutates Deal state. Read-only on Deal + related entities.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from enum import StrEnum
 from uuid import UUID
 
-from structlog import get_logger
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.core.domain_events import (
+    DomainEvent,
+    EVENT_COMPLIANCE_CHECK_FAILED,
+    EVENT_COMPLIANCE_CHECK_PASSED,
+)
+from backend.core.integration_event import EventAdapter
+from backend.core.logging import get_logger
+from backend.models.deal import Deal
 
 logger = get_logger(__name__)
 
 
-@dataclass
-class ComplianceItem:
-    """Один элемент проверки compliance."""
-    item_type: str  # checkpoint | document | regulation
-    key: str
-    label: str
-    status: str  # completed | missing | pending
-    severity: str = "required"  # required | recommended | optional
-    details: str | None = None
+# ═══════════════════════════════════════════════════════════════════
+# Domain types
+# ═══════════════════════════════════════════════════════════════════
+
+
+class ComplianceDecision(StrEnum):
+    """Result of a compliance check."""
+
+    ALLOW = "ALLOW"
+    DENY = "DENY"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
 
 
 @dataclass
 class ComplianceResult:
-    """Результат проверки compliance."""
-    deal_id: UUID
-    compliance_score: float  # 0.0 - 100.0
-    total_items: int
-    completed_items: int
-    missing_items: int
-    items: list[ComplianceItem] = field(default_factory=list)
-    stage_summary: dict[str, dict] = field(default_factory=dict)
-    status: str = "compliant"
+    """Result of check_transition().
+
+    Attributes:
+        decision: ALLOW, DENY, or NEEDS_REVIEW
+        reasons: List of human-readable reasons why transition is blocked
+        requires_documents: Document types that are missing
+        requires_checkpoints: Checkpoint keys that are incomplete
+    """
+
+    decision: ComplianceDecision
+    reasons: list[str] = field(default_factory=list)
+    requires_documents: list[str] = field(default_factory=list)
+    requires_checkpoints: list[str] = field(default_factory=list)
+
+    @property
+    def is_allowed(self) -> bool:
+        return self.decision == ComplianceDecision.ALLOW
+
+    @property
+    def is_denied(self) -> bool:
+        return self.decision == ComplianceDecision.DENY
+
+
+@dataclass
+class DocumentRequirement:
+    """A single document requirement for a deal transition."""
+
+    document_type: str
+    required: bool
+    uploaded: bool
+    status: str  # missing / uploaded / validated
+
+
+@dataclass
+class DocumentValidation:
+    """Result of validate_documents()."""
+
+    all_valid: bool
+    missing: list[str] = field(default_factory=list)
+    invalid: list[str] = field(default_factory=list)
+    valid: list[str] = field(default_factory=list)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Service
+# ═══════════════════════════════════════════════════════════════════
 
 
 class ComplianceService:
-    """Проверяет сделку на соответствие требованиям."""
+    """Compliance Gate: pre-transition checks before DealLifecycleService.transition().
 
-    # Статическая карта этапов и чекпоинтов для каждого типа сделки
-    DEAL_STAGES = {
-        "SALE_APARTMENT": [
-            ("NEW", [
-                ("client_verified", "Клиент верифицирован"),
-                ("object_verified", "Объект проверен"),
-                ("ownership_verified", "Право собственности подтверждено"),
-            ]),
-            ("PREPARATION", [
-                ("agreement_draft", "Проект договора"),
-                ("bank_documents", "Банковские документы"),
-                ("seller_documents", "Документы продавца"),
-            ]),
-            ("SIGNING", [
-                ("contract_signed", "Договор подписан"),
-                ("transfer_act_signed", "Акт приёма-передачи подписан"),
-            ]),
-            ("REGISTRATION", [
-                ("rosreestr_submitted", "Документы поданы в Росреестр"),
-                ("registration_completed", "Регистрация завершена"),
-            ]),
-        ],
-        "MORTGAGE": [
-            ("NEW", [
-                ("client_verified", "Клиент верифицирован"),
-                ("object_verified", "Объект проверен"),
-                ("ownership_verified", "Право собственности подтверждено"),
-            ]),
-            ("PREPARATION", [
-                ("mortgage_approval", "Одобрение ипотеки"),
-                ("insurance", "Страхование"),
-                ("income_confirmation", "Подтверждение дохода"),
-                ("bank_documents", "Банковские документы"),
-            ]),
-            ("SIGNING", [
-                ("contract_signed", "Кредитный договор подписан"),
-                ("insurance_policy", "Полис страхования оформлен"),
-            ]),
-            ("REGISTRATION", [
-                ("rosreestr_submitted", "Документы поданы в Росреестр"),
-                ("registration_completed", "Регистрация завершена"),
-            ]),
-        ],
-        "RENT": [
-            ("NEW", [
-                ("client_verified", "Клиент верифицирован"),
-                ("object_verified", "Объект проверен"),
-            ]),
-            ("PREPARATION", [
-                ("agreement_draft", "Проект договора аренды"),
-                ("deposit_received", "Депозит получен"),
-            ]),
-            ("SIGNING", [
-                ("contract_signed", "Договор аренды подписан"),
-                ("transfer_act_signed", "Акт приёма-передачи подписан"),
-            ]),
-        ],
-    }
+    Read-only on Deal state. Emits compliance events to event_outbox.
+    Never mutates any entity — ALLOW/DENY is the only output.
 
-    # Документы по типам сделок
-    DEAL_DOCUMENTS = {
-        "SALE_APARTMENT": [
-            ("passport_seller", "Паспорт продавца", True),
-            ("passport_buyer", "Паспорт покупателя", True),
-            ("ownership_extract", "Выписка ЕГРН", True),
-            ("purchase_agreement", "Договор купли-продажи", True),
-            ("spouse_consent", "Согласие супруга", False),
-            ("encumbrance_check", "Проверка обременений", True),
-        ],
-        "MORTGAGE": [
-            ("mortgage_approval", "Одобрение ипотеки", True),
-            ("insurance", "Полис страхования", True),
-            ("income_confirmation", "Подтверждение дохода", True),
-            ("passport_buyer", "Паспорт заёмщика", True),
-            ("ownership_extract", "Выписка ЕГРН", True),
-        ],
-        "RENT": [
-            ("passport_tenant", "Паспорт арендатора", True),
-            ("passport_landlord", "Паспорт арендодателя", True),
-            ("rental_agreement", "Договор аренды", True),
-            ("deposit_receipt", "Расписка о депозите", False),
-        ],
-    }
+    Injection pattern (optional dependency injection in DealLifecycleService):
+        compliance = ComplianceService(session)
+        result = await compliance.check_transition(deal, target_status)
+        if not result.is_allowed:
+            raise TransitionBlocked(result.reasons)
+        await lifecycle.transition(deal, target_status)
+    """
 
     def __init__(
         self,
-        checkpoint_repo=None,
-        document_repo=None,
-        regulation_repo=None,
+        session: AsyncSession,
     ):
-        self._checkpoint_repo = checkpoint_repo
-        self._document_repo = document_repo
-        self._regulation_repo = regulation_repo
+        self.session = session
 
-    async def evaluate_deal(
+    # ── Core gate ───────────────────────────────────────────────────
+
+    async def check_transition(
         self,
-        deal_id: UUID,
-        deal_type: str,
-        completed_checkpoints: list[str] | None = None,
-        uploaded_documents: list[str] | None = None,
+        deal: Deal,
+        target_status: str,
     ) -> ComplianceResult:
-        """Оценить сделку: чекпоинты + документы + регуляции."""
-        items: list[ComplianceItem] = []
-        stage_summary: dict[str, dict] = {}
-        completed = 0
-        total = 0
+        """Run all compliance checks before allowing a transition.
 
-        completed_checkpoints = completed_checkpoints or []
-        uploaded_documents = uploaded_documents or []
+        Args:
+            deal: The Deal ORM instance.
+            target_status: The target deal.status value.
 
-        # 1. Проверка чекпоинтов
-        stages = self.DEAL_STAGES.get(deal_type, self.DEAL_STAGES["SALE_APARTMENT"])
-        for stage_name, checkpoints in stages:
-            stage_total = len(checkpoints)
-            stage_done = sum(1 for ck, _ in checkpoints if ck in completed_checkpoints)
-            stage_summary[stage_name] = {
-                "total": stage_total,
-                "completed": stage_done,
-                "percent": round(stage_done / stage_total * 100, 1) if stage_total else 100,
-            }
+        Returns:
+            ComplianceResult with decision=ALLOW if all checks pass,
+            otherwise DENY with detailed reasons.
+        """
+        reasons: list[str] = []
+        missing_docs: list[str] = []
+        missing_cps: list[str] = []
 
-            for ck, label in checkpoints:
-                total += 1
-                if ck in completed_checkpoints:
-                    completed += 1
-                    items.append(ComplianceItem(
-                        item_type="checkpoint", key=ck, label=label,
-                        status="completed", severity="required",
-                    ))
-                else:
-                    items.append(ComplianceItem(
-                        item_type="checkpoint", key=ck, label=label,
-                        status="missing", severity="required",
-                    ))
+        # ── Check 1: Required documents ─────────────────────────
+        doc_validation = await self.validate_documents(deal)
+        if not doc_validation.all_valid:
+            # Only block on truly missing required docs
+            if doc_validation.missing:
+                missing_docs = doc_validation.missing
+                reasons.append(
+                    f"Missing required documents: {', '.join(missing_docs)}"
+                )
 
-        # 2. Проверка документов
-        docs = self.DEAL_DOCUMENTS.get(deal_type, self.DEAL_DOCUMENTS["SALE_APARTMENT"])
-        for doc_type, label, is_required in docs:
-            total += 1
-            if doc_type in uploaded_documents:
-                completed += 1
-                items.append(ComplianceItem(
-                    item_type="document", key=doc_type, label=label,
-                    status="completed", severity="required" if is_required else "recommended",
-                ))
-            else:
-                items.append(ComplianceItem(
-                    item_type="document", key=doc_type, label=label,
-                    status="missing", severity="required" if is_required else "recommended",
-                ))
+        # ── Check 2: Required checkpoints ───────────────────────
+        missing_cps = await self._check_required_checkpoints(deal, target_status)
+        if missing_cps:
+            reasons.append(
+                f"Incomplete checkpoints for transition "
+                f"{deal.status}→{target_status}: {', '.join(missing_cps)}"
+            )
 
-        score = round(completed / total * 100, 1) if total else 100.0
-        missing = total - completed
-        status = "compliant" if score >= 100 else "partial" if score >= 50 else "non_compliant"
+        # ── Check 3: SLA breach ─────────────────────────────────
+        sla_breached = await self._check_sla_breach(deal)
+        if sla_breached:
+            reasons.append(
+                "SLA is breached for the current deal stage — "
+                "resolve before transitioning"
+            )
+
+        # ── Check 4: Duplicate transition ───────────────────────
+        is_duplicate = await self._check_duplicate_transition(deal, target_status)
+        if is_duplicate:
+            reasons.append(
+                f"Duplicate transition to '{target_status}' detected "
+                f"— already in event_outbox"
+            )
+
+        # ── Decision ────────────────────────────────────────────
+        if not reasons:
+            await self._emit_compliance_event(
+                deal,
+                target_status,
+                event_type=EVENT_COMPLIANCE_CHECK_PASSED,
+            )
+            return ComplianceResult(decision=ComplianceDecision.ALLOW)
+
+        await self._emit_compliance_event(
+            deal,
+            target_status,
+            event_type=EVENT_COMPLIANCE_CHECK_FAILED,
+            extra_payload={"reasons": reasons},
+        )
 
         return ComplianceResult(
-            deal_id=deal_id,
-            compliance_score=score,
-            total_items=total,
-            completed_items=completed,
-            missing_items=missing,
-            items=items,
-            stage_summary=stage_summary,
-            status=status,
+            decision=ComplianceDecision.DENY,
+            reasons=reasons,
+            requires_documents=missing_docs,
+            requires_checkpoints=missing_cps,
         )
 
-    async def check_deal_completeness(self, deal_id: UUID, deal_type: str, **kwargs) -> dict:
-        """MCP-ready: возвращает словарь с результатом проверки."""
-        result = await self.evaluate_deal(deal_id, deal_type, **kwargs)
+    # ── Document check ──────────────────────────────────────────────
 
-        missing_items = [
-            {"key": i.key, "label": i.label, "type": i.item_type, "severity": i.severity}
-            for i in result.items if i.status == "missing"
+    async def required_documents(
+        self,
+        deal: Deal,
+        target: str | None = None,
+    ) -> list[DocumentRequirement]:
+        """Return the list of document requirements for this deal.
+
+        Reads from document_requirements (global template) and
+        deal_document_packages (deal-specific status).
+
+        Args:
+            deal: The Deal ORM instance.
+            target: Optional target status (unused for now; future: per-stage rules).
+
+        Returns:
+            List of DocumentRequirement with their statuses.
+        """
+        rows = await self.session.execute(
+            text(
+                """
+                SELECT
+                    dr.document_type,
+                    dr.is_required,
+                    COALESCE(ddp.status, 'missing') AS status,
+                    CASE WHEN ddp.document_id IS NOT NULL THEN true ELSE false END AS uploaded
+                FROM document_requirements dr
+                LEFT JOIN deal_document_packages ddp
+                    ON ddp.requirement_id = dr.id AND ddp.deal_id = :deal_id
+                WHERE dr.deal_type = :deal_type
+                   OR dr.deal_type = 'any'
+                ORDER BY dr.sort_order
+                """
+            ),
+            {"deal_id": deal.id, "deal_type": deal.deal_type},
+        )
+        results = rows.mappings().all()
+
+        return [
+            DocumentRequirement(
+                document_type=row["document_type"],
+                required=row["is_required"],
+                uploaded=row["uploaded"],
+                status=row["status"],
+            )
+            for row in results
         ]
 
-        return {
-            "deal_id": str(deal_id),
-            "compliance_score": result.compliance_score,
-            "status": result.status,
-            "total_items": result.total_items,
-            "completed_items": result.completed_items,
-            "missing_items_count": result.missing_items,
-            "missing_items": missing_items,
-            "stage_summary": result.stage_summary,
-        }
+    async def validate_documents(self, deal: Deal) -> DocumentValidation:
+        """Validate that all required documents are present for this deal.
 
-    async def validate_document_package(self, deal_type: str, uploaded: list[str]) -> dict:
-        """MCP-ready: проверяет комплект документов."""
-        docs = self.DEAL_DOCUMENTS.get(deal_type, self.DEAL_DOCUMENTS["SALE_APARTMENT"])
+        Returns:
+            DocumentValidation with lists of missing, invalid, and valid docs.
+        """
+        reqs = await self.required_documents(deal)
+        missing: list[str] = []
+        invalid: list[str] = []
+        valid: list[str] = []
 
-        present = []
-        missing_required = []
-        missing_recommended = []
-
-        for doc_type, label, is_required in docs:
-            entry = {"type": doc_type, "label": label, "is_required": is_required}
-            if doc_type in uploaded:
-                entry["status"] = "present"
-                present.append(entry)
-            elif is_required:
-                entry["status"] = "missing_required"
-                missing_required.append(entry)
+        for req in reqs:
+            if not req.required:
+                continue
+            if req.status == "missing":
+                missing.append(req.document_type)
+            elif not req.uploaded:
+                invalid.append(req.document_type)
             else:
-                entry["status"] = "missing_recommended"
-                missing_recommended.append(entry)
+                valid.append(req.document_type)
 
-        completeness = round(
-            (len(present) / len(docs)) * 100, 1
-        ) if docs else 100.0
-
-        return {
-            "deal_type": deal_type,
-            "document_completeness": completeness,
-            "total_required": len(docs),
-            "present": len(present),
-            "missing_required": missing_required,
-            "missing_recommended": missing_recommended,
-        }
-
-    async def check_registration_readiness(self, deal_id: UUID, deal_type: str, **kwargs) -> dict:
-        """Проверить готовность сделки к регистрации в Росреестре."""
-        result = await self.evaluate_deal(deal_id, deal_type, **kwargs)
-        required_for_registration = [
-            "contract_signed", "transfer_act_signed",
-            "passport_seller", "passport_buyer", "ownership_extract",
-        ]
-        has_contract = any(
-            i.status == "completed" and i.key in ("contract_signed", "purchase_agreement")
-            for i in result.items
+        return DocumentValidation(
+            all_valid=(len(missing) == 0 and len(invalid) == 0),
+            missing=missing,
+            invalid=invalid,
+            valid=valid,
         )
-        has_passports = all(
-            any(i.status == "completed" and i.key == k for i in result.items)
-            for k in ["passport_seller", "passport_buyer"]
-        )
-        has_extract = any(
-            i.status == "completed" and i.key == "ownership_extract" for i in result.items
-        )
-        ready = has_contract and has_passports and has_extract
-        missing = []
-        if not has_contract: missing.append("Подписанный договор")
-        if not has_passports: missing.append("Паспорта сторон")
-        if not has_extract: missing.append("Выписка ЕГРН")
-        return {
-            "deal_id": str(deal_id),
-            "registration_ready": ready,
-            "compliance_score": result.compliance_score,
-            "missing_for_registration": missing,
-        }
 
-    async def check_stage_compliance(self, deal_id: UUID, deal_type: str, stage: str, **kwargs) -> dict:
-        """Проверить compliance для конкретного этапа сделки."""
-        result = await self.evaluate_deal(deal_id, deal_type, **kwargs)
-        stage_items = [i for i in result.items if getattr(i, "stage", "") == stage]
-        stage_score = 0.0
-        stage_total = len(stage_items)
-        if stage_total:
-            stage_completed = sum(1 for i in stage_items if i.status == "completed")
-            stage_score = round(stage_completed / stage_total * 100, 1)
-        return {
-            "deal_id": str(deal_id),
-            "stage": stage,
-            "stage_score": stage_score,
-            "stage_items": [{"key": i.key, "status": i.status, "severity": i.severity} for i in stage_items],
-        }
+    # ── Private: checkpoint check ────────────────────────────────────
 
-    async def generate_compliance_report(self, deal_id: UUID, deal_type: str, **kwargs) -> dict:
-        """Сгенерировать полный compliance-отчёт по сделке."""
-        result = await self.evaluate_deal(deal_id, deal_type, **kwargs)
-        readiness = await self.check_registration_readiness(deal_id, deal_type, **kwargs)
-        blocking_issues = [
-            {"key": i.key, "label": i.label} for i in result.items
-            if i.status == "missing" and i.severity == "required"
-        ]
-        return {
-            "deal_id": str(deal_id),
-            "compliance_score": result.compliance_score,
-            "status": result.status,
-            "stage_summary": result.stage_summary,
-            "total_items": result.total_items,
-            "completed_items": result.completed_items,
-            "missing_items": result.missing_items,
-            "blocking_issues": blocking_issues,
-            "registration_readiness": readiness.get("registration_ready", False),
-            "missing_for_registration": readiness.get("missing_for_registration", []),
+    async def _check_required_checkpoints(
+        self, deal: Deal, target_status: str
+    ) -> list[str]:
+        """Check if required checkpoints for the current→target transition are done.
+
+        Reads from deal_checkpoints using the REQUIRED_CHECKPOINTS table
+        from DealLifecycleService.
+        """
+        from backend.services.deal_lifecycle_service import REQUIRED_CHECKPOINTS
+
+        transition_key = (deal.status, target_status)
+        required_keys = REQUIRED_CHECKPOINTS.get(transition_key, [])
+        if not required_keys:
+            return []
+
+        rows = await self.session.execute(
+            text(
+                """
+                SELECT checkpoint_key, is_completed
+                FROM deal_checkpoints
+                WHERE deal_id = :deal_id
+                  AND checkpoint_key = ANY(:keys)
+                """
+            ),
+            {"deal_id": deal.id, "keys": required_keys},
+        )
+        completed_map = {row.checkpoint_key: row.is_completed for row in rows}
+
+        return [key for key in required_keys if not completed_map.get(key, False)]
+
+    # ── Private: SLA breach ─────────────────────────────────────────
+
+    async def _check_sla_breach(self, deal: Deal) -> bool:
+        """Check if the current stage SLA is breached.
+
+        Reads from deal_slas. Returns True if breached.
+        """
+        row = await self.session.execute(
+            text(
+                """
+                SELECT 1
+                FROM deal_slas
+                WHERE deal_id = :deal_id
+                  AND status = 'breached'
+                LIMIT 1
+                """
+            ),
+            {"deal_id": deal.id},
+        )
+        return row.scalar() is not None
+
+    # ── Private: duplicate transition ───────────────────────────────
+
+    async def _check_duplicate_transition(
+        self, deal: Deal, target_status: str
+    ) -> bool:
+        """Check if this exact transition already exists in event_outbox.
+
+        Prevents duplicate transition events within a time window (5 min).
+        """
+        row = await self.session.execute(
+            text(
+                """
+                SELECT 1
+                FROM event_outbox
+                WHERE aggregate_type = 'Deal'
+                  AND aggregate_id = :deal_id
+                  AND event_type = 'deal.status_changed'
+                  AND payload::text LIKE :pattern
+                  AND created_at > NOW() - INTERVAL '5 minutes'
+                LIMIT 1
+                """
+            ),
+            {
+                "deal_id": str(deal.id),
+                "pattern": f'%"new_status":"{target_status}"%',
+            },
+        )
+        return row.scalar() is not None
+
+    # ── Private: event emission ─────────────────────────────────────
+
+    async def _emit_compliance_event(
+        self,
+        deal: Deal,
+        target_status: str,
+        *,
+        event_type: str,
+        extra_payload: dict | None = None,
+    ) -> None:
+        """Emit compliance event via DomainEvent → EventAdapter → INSERT into event_outbox."""
+        payload = {
+            "deal_id": str(deal.id),
+            "organization_id": str(deal.organization_id) if deal.organization_id else None,
+            "current_status": deal.status,
+            "target_status": target_status,
+            "lifecycle_stage": getattr(deal, "lifecycle_stage", None),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
+        if extra_payload:
+            payload.update(extra_payload)
+
+        domain_event = DomainEvent(
+            event_type=event_type,
+            entity_type="Deal",
+            entity_id=deal.id,
+            actor_id="system",
+            payload=payload,
+        )
+
+        integration_event = EventAdapter.to_integration(
+            domain_event,
+            aggregate_type="Deal",
+            metadata={
+                "producer": "compliance-gate",
+                "deal_id": str(deal.id),
+            },
+        )
+
+        event_dict = integration_event.to_dict()
+        await self.session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    metadata = EXCLUDED.metadata,
+                    created_at = NOW()
+                """
+            ),
+            {
+                "id": str(integration_event.event_id),
+                "event_type": integration_event.event_type,
+                "aggregate_type": integration_event.aggregate_type,
+                "aggregate_id": integration_event.aggregate_id,
+                "payload": json.dumps(event_dict, default=str),
+                "metadata": json.dumps(integration_event.metadata or {}, default=str),
+            },
+        )
+
+        logger.info(
+            "compliance_event_enqueued",
+            event_type=event_type,
+            deal_id=str(deal.id),
+            current=deal.status,
+            target=target_status,
+            correlation_id=domain_event.correlation_id,
+        )

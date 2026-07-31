@@ -1,4 +1,4 @@
-from backend.core.exceptions.app_error import AppError, ValidationError, NotFoundError, ConflictError, ForbiddenError, UnauthorizedError, LeadStateError, DuplicateEntityError, InvalidTransitionError
+from backend.core.exceptions.app_error import AppError, ValidationError, NotFoundError, ConflictError, ForbiddenError, UnauthorizedError, LeadStateError, DuplicateEntityError, InvalidTransitionError, TransitionBlocked
 
 __all__ = [
     "AppError",
@@ -10,4 +10,5 @@ __all__ = [
     "LeadStateError",
     "DuplicateEntityError",
     "InvalidTransitionError",
+    "TransitionBlocked",
 ]

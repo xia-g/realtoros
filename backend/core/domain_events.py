@@ -95,6 +95,9 @@ EVENT_DEAL_STATUS_CHANGED = "deal.status_changed"
 EVENT_SLA_BREACHED = "sla.breached"
 EVENT_SLA_WARNING = "sla.warning"
 
+EVENT_COMPLIANCE_CHECK_PASSED = "compliance.check_passed"
+EVENT_COMPLIANCE_CHECK_FAILED = "compliance.check_failed"
+
 
 # ─── Singleton ───
 

@@ -87,3 +87,28 @@ class InvalidTransitionError(AppError):
         if target is not None:
             details["target"] = target
         super().__init__(message=message, code="INVALID_TRANSITION", status_code=422, details=details)
+
+
+class TransitionBlocked(AppError):
+    """Raised when a transition is blocked by the Compliance Gate.
+
+    Contains the list of blocking reasons from ComplianceService.check_transition().
+    """
+
+    def __init__(
+        self,
+        reasons: list[str],
+        current: str | None = None,
+        target: str | None = None,
+    ) -> None:
+        details = {"reasons": reasons}
+        if current is not None:
+            details["current"] = current
+        if target is not None:
+            details["target"] = target
+        super().__init__(
+            message=f"Transition blocked: {'; '.join(reasons)}",
+            code="TRANSITION_BLOCKED",
+            status_code=422,
+            details=details,
+        )

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from enum import StrEnum
+from typing import Any
 from uuid import UUID, uuid4
 
 from backend.core.domain_events import DomainEvent, EVENT_DEAL_STATUS_CHANGED
@@ -93,13 +94,24 @@ class DealLifecycleService:
     Canonical source of truth for allowed transitions on deals.status
     and deals.lifecycle_stage. All mutation points must route through
     this service — never raw attribute writes on Deal.
+
+    Optional compliance gate: pass a ComplianceService in __init__
+    to enable pre-transition compliance checks (B3 Phase 4).
+    When enabled, transition() calls compliance.check_transition()
+    before executing the status change, raising TransitionBlocked
+    if any check fails.
     """
 
     # Backward-compatible alias matching the task specification
     VALID_TRANSITIONS = VALID_STATUS_TRANSITIONS
 
-    def __init__(self, session):
+    def __init__(
+        self,
+        session,
+        compliance_service: Any | None = None,
+    ):
         self.session = session
+        self._compliance = compliance_service
 
     # ── Status (legal/transactional) ──────────────────────────────
 
@@ -157,6 +169,19 @@ class DealLifecycleService:
                 current=current,
                 target=target,
             )
+
+        # Compliance Gate (B3 Phase 4): pre-transition checks
+        # Optional — only runs when compliance_service is injected.
+        # If any check fails, raises TransitionBlocked with reasons.
+        if self._compliance is not None:
+            result = await self._compliance.check_transition(deal, target)
+            if not result.is_allowed:
+                from backend.core.exceptions import TransitionBlocked
+                raise TransitionBlocked(
+                    reasons=result.reasons,
+                    current=current,
+                    target=target,
+                )
 
         # Execute transition
         old_status = current

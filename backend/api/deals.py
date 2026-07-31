@@ -12,8 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import asyncpg
 
 from backend.database import get_session
-from backend.core.exceptions import InvalidTransitionError
+from backend.core.exceptions import InvalidTransitionError, TransitionBlocked
 from backend.models.deal import Deal
+from backend.services.compliance_service import ComplianceService
 from backend.services.deal_lifecycle_service import (
     DealLifecycleService,
     DealStatus,
@@ -146,6 +147,25 @@ async def advance_deal_status(
         raise HTTPException(status_code=404, detail=f"Deal {deal_id} not found")
 
     lifecycle = DealLifecycleService(session)
+    compliance = ComplianceService(session)
+
+    # Compliance Gate (B3 Phase 4): pre-transition checks
+    result = await compliance.check_transition(deal, body.status)
+    if not result.is_allowed:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "TRANSITION_BLOCKED",
+                "message": f"Transition blocked: {'; '.join(result.reasons)}",
+                "details": {
+                    "reasons": result.reasons,
+                    "current": deal.status,
+                    "target": body.status,
+                    "requires_documents": result.requires_documents,
+                    "requires_checkpoints": result.requires_checkpoints,
+                },
+            },
+        )
 
     try:
         await lifecycle.transition(

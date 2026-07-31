@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from backend.core.exceptions import InvalidTransitionError, NotFoundError, ValidationError
+from backend.core.exceptions import InvalidTransitionError, NotFoundError, TransitionBlocked, ValidationError
 from backend.core.logging import get_logger
 from backend.models.deal import Deal
 from backend.models.deal_participant import DealParticipant
 from backend.repositories import DealRepository
+from backend.services.compliance_service import ComplianceService
 from backend.services.deal_lifecycle_service import DealLifecycleService, DealStatus
 
 logger = get_logger("app")
@@ -21,7 +22,8 @@ class DealService:
     def __init__(self, session, deal_repository: DealRepository | None = None):
         self.session = session
         self.repo = deal_repository or DealRepository(session)
-        self._lifecycle = DealLifecycleService(session)
+        compliance = ComplianceService(session)
+        self._lifecycle = DealLifecycleService(session, compliance_service=compliance)
 
     async def create_deal(
         self,
@@ -95,6 +97,11 @@ class DealService:
             raise ValidationError(
                 message=f"Cannot transition deal from {deal.status} to {new_status}",
                 details={"current": deal.status, "target": new_status},
+            )
+        except TransitionBlocked as exc:
+            raise ValidationError(
+                message=f"Compliance gate blocked transition: {'; '.join(exc.details.get('reasons', []))}",
+                details=exc.details,
             )
 
         await self.session.flush()
