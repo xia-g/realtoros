@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from uuid import UUID
-from sqlalchemy import Date, DateTime, ForeignKey, String, Text
+from sqlalchemy import CheckConstraint, Date, DateTime, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from backend.models.base import Base, TimestampMixin, UUIDMixin
 
@@ -15,6 +15,16 @@ class DealSLA(UUIDMixin, TimestampMixin, Base):
     stage_key = mapped_column(String(50), nullable=False, index=True)
     sla_type = mapped_column(String(30), nullable=False, default="stage")
     due_date = mapped_column(Date, nullable=False)
+    progress: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.0)
     completed_at = mapped_column(DateTime(timezone=True), nullable=True)
+    breached_at = mapped_column(DateTime(timezone=True), nullable=True)
+    warned_at = mapped_column(DateTime(timezone=True), nullable=True)
     status = mapped_column(String(20), nullable=False, default="pending")
     notes = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'active', 'warning', 'breached', 'completed')",
+            name="ck_sla_status",
+        ),
+    )

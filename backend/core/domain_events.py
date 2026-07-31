@@ -92,6 +92,9 @@ EVENT_LEAD_MERGED = "lead.merged"
 EVENT_DEAL_ACCOUNTING_READY = "deal.accounting_ready"
 EVENT_DEAL_STATUS_CHANGED = "deal.status_changed"
 
+EVENT_SLA_BREACHED = "sla.breached"
+EVENT_SLA_WARNING = "sla.warning"
+
 
 # ─── Singleton ───
 
