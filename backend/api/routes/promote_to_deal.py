@@ -24,6 +24,7 @@ from sqlalchemy import text
 
 from backend.core.domain_events import DomainEvent, EVENT_DOCUMENT_READY
 from backend.core.integration_event import EventAdapter
+from backend.config import settings
 
 router = APIRouter(prefix="/documents", tags=["Document→Deal"])
 
@@ -345,8 +346,8 @@ async def promote_to_deal(document_id: str):
 
             deal_title = f"{our_name + ' - ' if our_name else ''}{'Покупка' if deal_type == 'purchase' else 'Платёж'} - {counterparty[:100] if counterparty else file_name[:80]}"
 
-            # Use first system user as created_by (deals FK references users)
-            system_user_id = "5055acf6-e7f2-4b9a-82f7-f19eba6caff6"
+            # Use system user as created_by (configured in settings.SYSTEM_USER_ID)
+            system_user_id = settings.SYSTEM_USER_ID
             await conn.execute(
                 """INSERT INTO public.deals (id, deal_type, status, lifecycle_stage, property_id, title, description,
                     price, price_currency, commission, deposit_amount, start_date, source, created_by,
@@ -609,7 +610,7 @@ async def bind_document_to_deal(document_id: str, deal_id: str):
 
             doc_id = str(uuid.uuid4())
             now = datetime.utcnow()
-            system_user_id = "5055acf6-e7f2-4b9a-82f7-f19eba6caff6"
+            system_user_id = settings.SYSTEM_USER_ID
             await conn.execute(
                 """INSERT INTO public.documents (id, document_type, status, title, file_name, file_path, file_size,
                     mime_type, uploaded_by, deal_id, created_at, updated_at)
