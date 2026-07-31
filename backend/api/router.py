@@ -29,6 +29,9 @@ from backend.accounting.tax.api.routes import router as tax_router
 from backend.accounting.report.routes import router as report_router
 from backend.accounting.reconciliation.routes import router as reconciliation_router
 from backend.accounting.control.routes import router as control_router
+from backend.api.routes.organizations_v2 import router as org_v2_router
+from backend.api.routes.deal_workflow import router as deal_workflow_router
+from backend.api.routes.deal_documents import router as deal_documents_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -61,3 +64,6 @@ api_router.include_router(report_router, prefix="", tags=["Reports"])
 api_router.include_router(reconciliation_router, prefix="", tags=["Reconciliation"])
 api_router.include_router(control_router, prefix="", tags=["Control"])
 api_router.include_router(admin_events_router, prefix="", tags=["Admin Events"])
+api_router.include_router(org_v2_router, prefix="", tags=["Organizations"])
+api_router.include_router(deal_workflow_router, prefix="", tags=["Deal Workflow"])
+api_router.include_router(deal_documents_router, prefix="", tags=["Deal Documents"])

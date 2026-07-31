@@ -16,7 +16,7 @@ from typing import Any
 # ═══════════════════════════════════════════════════════════════════
 
 
-class DocumentRole(str, StrEnum):
+class DocumentRole(StrEnum):
     SALE_CONTRACT = "sale_contract"
     TRANSFER_ACT = "transfer_act"
     EGRN_EXTRACT = "egrn_extract"
@@ -30,7 +30,7 @@ class DocumentRole(str, StrEnum):
     UNKNOWN = "unknown"
 
 
-class RequirementStatus(str, StrEnum):
+class RequirementStatus(StrEnum):
     REQUESTED = "requested"
     UPLOADED = "uploaded"
     VERIFIED = "verified"
@@ -38,18 +38,18 @@ class RequirementStatus(str, StrEnum):
     WAIVED = "waived"
 
 
-class ConfidenceLevel(str, StrEnum):
+class ConfidenceLevel(StrEnum):
     AUTO_PROMOTE = "auto_promote"
     REVIEW_REQUIRED = "review_required"
     MANUAL_CLASSIFICATION = "manual_classification"
 
 
-class AccountingIntent(str, StrEnum):
+class AccountingIntent(StrEnum):
     POSTABLE = "postable"
     NON_POSTABLE = "non_postable"
 
 
-class LifecycleStage(str, StrEnum):
+class LifecycleStage(StrEnum):
     DEAL_CANDIDATE = "deal_candidate"
     DOCUMENT_REVIEW = "document_review"
     READY_FOR_ACCOUNTING = "ready_for_accounting"

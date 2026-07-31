@@ -1,7 +1,10 @@
 """Application layer — use cases and DTOs.
 
 DealApplicationService is the canonical entry point for deal operations.
-API routes delegate to this service — they never contain business logic (Freeze v2 I7).
+OrganizationApplicationService wraps compliance OrganizationProfileService.
+WorkflowApplicationService orchestrates DealLifecycleService + Playbook + Checkpoint.
+DocumentApplicationService manages deal document attachments.
+API routes delegate to these services — they never contain business logic (Freeze v2 I7).
 """
 
 from backend.application.deal_application_service import DealApplicationService
@@ -15,8 +18,28 @@ from backend.application.dto import (
     StatusTransitionRequest,
     StatusTransitionResponse,
 )
+from backend.application.organization_application_service import (
+    OrganizationApplicationService,
+    OrganizationResponse,
+    OrganizationUpsertRequest,
+    OrganizationFilters,
+)
+from backend.application.workflow_application_service import (
+    WorkflowApplicationService,
+    WorkflowResponse,
+    AdvanceWorkflowRequest,
+    WorkflowStage,
+    WorkflowCheckpoint,
+    WorkflowSLA,
+)
+from backend.application.document_application_service import (
+    DocumentApplicationService,
+    DocumentResponse,
+    AttachDocumentRequest,
+)
 
 __all__ = [
+    # Deal
     "DealApplicationService",
     "DealResponse",
     "DealFilters",
@@ -26,4 +49,20 @@ __all__ = [
     "PromoteToDealResponse",
     "StatusTransitionRequest",
     "StatusTransitionResponse",
+    # Organization
+    "OrganizationApplicationService",
+    "OrganizationResponse",
+    "OrganizationUpsertRequest",
+    "OrganizationFilters",
+    # Workflow
+    "WorkflowApplicationService",
+    "WorkflowResponse",
+    "AdvanceWorkflowRequest",
+    "WorkflowStage",
+    "WorkflowCheckpoint",
+    "WorkflowSLA",
+    # Document
+    "DocumentApplicationService",
+    "DocumentResponse",
+    "AttachDocumentRequest",
 ]
