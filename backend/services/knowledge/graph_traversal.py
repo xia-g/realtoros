@@ -116,18 +116,21 @@ class GraphTraversalService:
         *,
         entity_type: str | None = None,
         edge_types: set[str] | None = None,
+        organization_ids: set[UUID] | None = None,
     ) -> list[GraphNeighbor]:
         """Соседние сущности на глубину `depth` (BFS, cycle-safe).
 
         entity_id — CRM entity id (или graph node id, если совпадает).
         entity_type — уточнение типа (для неоднозначных entity_id).
         edge_types — фильтр типов рёбер (например {"SAME_AS"}).
+        organization_ids — multi-tenant scope (Wave D): при активном scope
+        видны только узлы с meta.organization_id из набора (ADR-005).
         """
         if depth < 1:
             return []
         depth = min(depth, MAX_TRAVERSAL_DEPTH)
 
-        root_node = await self._find_node(entity_id, entity_type)
+        root_node = await self._find_node(entity_id, entity_type, organization_ids)
         if root_node is None:
             logger.warning("graph_traversal_node_not_found", entity_id=str(entity_id))
             return []
@@ -154,7 +157,9 @@ class GraphTraversalService:
                     continue
                 visited.add(neighbor_id)
 
-                neighbor_node = await self._get_node_by_id(neighbor_id)
+                neighbor_node = await self._get_node_by_id(
+                    neighbor_id, organization_ids=organization_ids
+                )
                 if neighbor_node is None:
                     continue
 
@@ -186,19 +191,23 @@ class GraphTraversalService:
         *,
         source_type: str | None = None,
         target_type: str | None = None,
+        organization_ids: set[UUID] | None = None,
     ) -> list[GraphPath]:
         """Кратчайшие пути между двумя сущностями (BFS, cycle-safe).
 
         Возвращает до MAX_PATHS путей минимальной длины. Пути строятся
         от source к target по направлению рёбер (и в обратную сторону —
         рёбра ненаправленные в смысле достижимости).
+
+        organization_ids — multi-tenant scope (Wave D): узлы вне scope
+        невидимы и исключаются из путей (ADR-005).
         """
         if max_depth < 1:
             return []
         max_depth = min(max_depth, MAX_TRAVERSAL_DEPTH)
 
-        source_node = await self._find_node(source, source_type)
-        target_node = await self._find_node(target, target_type)
+        source_node = await self._find_node(source, source_type, organization_ids)
+        target_node = await self._find_node(target, target_type, organization_ids)
         if source_node is None or target_node is None:
             return []
         if source_node.id == target_node.id:
@@ -235,7 +244,9 @@ class GraphTraversalService:
                     continue
                 visited.add(next_id)
 
-                next_node = await self._get_node_by_id(next_id)
+                next_node = await self._get_node_by_id(
+                    next_id, organization_ids=organization_ids
+                )
                 if next_node is None:
                     continue
 
@@ -272,17 +283,20 @@ class GraphTraversalService:
         depth: int = 2,
         *,
         entity_type: str | None = None,
+        organization_ids: set[UUID] | None = None,
     ) -> ImpactAnalysis | None:
         """Что затронет изменение сущности.
 
         Возвращает достижимый подграф (все узлы + все рёбра внутри него).
         None, если сущность не найдена в графе.
+
+        organization_ids — multi-tenant scope (Wave D, ADR-005).
         """
         if depth < 1:
             return None
         depth = min(depth, MAX_TRAVERSAL_DEPTH)
 
-        root_node = await self._find_node(entity_id, entity_type)
+        root_node = await self._find_node(entity_id, entity_type, organization_ids)
         if root_node is None:
             logger.warning("graph_impact_node_not_found", entity_id=str(entity_id))
             return None
@@ -324,7 +338,9 @@ class GraphTraversalService:
                     continue
                 visited.add(next_id)
 
-                next_node = await self._get_node_by_id(next_id)
+                next_node = await self._get_node_by_id(
+                    next_id, organization_ids=organization_ids
+                )
                 if next_node is None:
                     continue
                 nodes[next_node.id] = self._node_dict(next_node, depth=node_depth + 1)
@@ -356,17 +372,20 @@ class GraphTraversalService:
         depth: int = 2,
         *,
         entity_type: str | None = None,
+        organization_ids: set[UUID] | None = None,
     ) -> DependencyResult:
         """Зависимые сущности: incoming-рёбра (кто ссылается на entity_id).
 
         Изменение entity_id влияет на зависимые сущности (документы →
         сделки → участники). Обходит incoming-рёбра рекурсивно.
+
+        organization_ids — multi-tenant scope (Wave D, ADR-005).
         """
         if depth < 1:
             return DependencyResult(entity_id=entity_id)
         depth = min(depth, MAX_TRAVERSAL_DEPTH)
 
-        root_node = await self._find_node(entity_id, entity_type)
+        root_node = await self._find_node(entity_id, entity_type, organization_ids)
         if root_node is None:
             return DependencyResult(entity_id=entity_id)
 
@@ -385,7 +404,9 @@ class GraphTraversalService:
                     continue
                 visited.add(edge.source_node_id)
 
-                dep_node = await self._get_node_by_id(edge.source_node_id)
+                dep_node = await self._get_node_by_id(
+                    edge.source_node_id, organization_ids=organization_ids
+                )
                 if dep_node is None:
                     continue
 
@@ -413,13 +434,20 @@ class GraphTraversalService:
     # ── Внутренние хелперы ─────────────────────────────────────
 
     async def _find_node(
-        self, entity_id: UUID, entity_type: str | None
+        self,
+        entity_id: UUID,
+        entity_type: str | None,
+        organization_ids: set[UUID] | None = None,
     ) -> GraphNode | None:
         """Найти graph-узел по entity_id (с уточнением по типу при наличии).
 
         Сначала ищет по source_entity (GraphSyncConsumer узлы), затем по
         node_type+entity_id (KnowledgeGraphBuilder узлы). Если entity_type
         не указан — первый активный узел с таким entity_id.
+
+        organization_ids — multi-tenant scope (Wave D): узел виден, только
+        если meta.organization_id ∈ scope (ADR-005); узлы без organization_id
+        в meta при активном scope невидимы.
         """
         if entity_type:
             result = await self.session.execute(
@@ -431,7 +459,7 @@ class GraphTraversalService:
             )
             node = result.scalar_one_or_none()
             if node is not None:
-                return node
+                return node if self._org_visible(node, organization_ids) else None
 
             result = await self.session.execute(
                 select(GraphNode).where(
@@ -442,7 +470,7 @@ class GraphTraversalService:
             )
             node = result.scalar_one_or_none()
             if node is not None:
-                return node
+                return node if self._org_visible(node, organization_ids) else None
             return None
 
         # Без типа: попробовать оба ключа
@@ -455,13 +483,37 @@ class GraphTraversalService:
                 GraphNode.deleted_at.is_(None),
             )
         )
-        return result.scalars().first()
+        for node in result.scalars().all():
+            if self._org_visible(node, organization_ids):
+                return node
+        return None
 
-    async def _get_node_by_id(self, node_id: UUID) -> GraphNode | None:
+    async def _get_node_by_id(
+        self,
+        node_id: UUID,
+        organization_ids: set[UUID] | None = None,
+    ) -> GraphNode | None:
         result = await self.session.execute(
             select(GraphNode).where(GraphNode.id == node_id, GraphNode.deleted_at.is_(None))
         )
-        return result.scalar_one_or_none()
+        node = result.scalar_one_or_none()
+        if node is None:
+            return None
+        return node if self._org_visible(node, organization_ids) else None
+
+    @staticmethod
+    def _org_visible(node: GraphNode, organization_ids: set[UUID] | None) -> bool:
+        """Узел виден, если org-scope не задан или meta.organization_id ∈ scope."""
+        if not organization_ids:
+            return True
+        meta = getattr(node, "meta", None) or {}
+        raw = meta.get("organization_id")
+        if raw is None:
+            return False
+        try:
+            return UUID(str(raw)) in organization_ids
+        except (ValueError, TypeError):
+            return False
 
     async def _get_edges(self, node_id: UUID) -> list[GraphEdge]:
         result = await self.session.execute(
