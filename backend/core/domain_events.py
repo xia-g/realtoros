@@ -100,6 +100,12 @@ EVENT_COMPLIANCE_CHECK_FAILED = "compliance.check_failed"
 
 EVENT_CHECKPOINT_COMPLETED = "checkpoint.completed"
 
+# ─── Entity Resolution Events (ADR-051) ───
+
+EVENT_ENTITY_RESOLVED = "entity.resolved"
+EVENT_ENTITY_MERGED = "entity.merged"
+EVENT_ENTITY_REVIEW_NEEDED = "entity.review_needed"
+
 
 # ─── Singleton ───
 

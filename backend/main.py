@@ -138,6 +138,16 @@ async def lifespan(app: FastAPI):
             session_factory=async_session_factory,
         )
 
+        # Register EntityResolved consumer (Program C / ADR-052 — entity.resolved → SAME_AS edge)
+        from backend.infrastructure.consumers.entity_resolved_consumer import (
+            EntityResolvedConsumer,
+        )
+
+        entity_resolved = EntityResolvedConsumer(
+            dsn=settings.DATABASE_SYNC_URL,
+            session_factory=async_session_factory,
+        )
+
         EVENT_TYPES = [
             "document.ready",
             "document.created",
@@ -195,6 +205,12 @@ async def lifespan(app: FastAPI):
         # CheckpointReminderConsumer: checkpoint.completed → next reminder
         publisher.register_consumer(
             "checkpoint.completed", checkpoint_reminder.consume
+        )
+        # EntityResolvedConsumer (ADR-052): entity.resolved → SAME_AS edge
+        # (не добавляется в EVENT_TYPES — graph_sync не должен создавать узел
+        #  для resolution-события; узлы обеспечивает сам consumer через sync_entity)
+        publisher.register_consumer(
+            "entity.resolved", entity_resolved.consume
         )
 
         app.state.event_publisher = publisher
