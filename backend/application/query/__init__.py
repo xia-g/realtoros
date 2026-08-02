@@ -44,6 +44,25 @@ from backend.application.query.specifications import (
     build_specs,
     resolve_sort,
 )
+from backend.application.query.projections import (
+    DealProjection,
+    DocumentProjection,
+    OrganizationProjection,
+    Projection,
+    WorkflowProjection,
+    document_intake,
+)
+from backend.application.query.projection_repository import (
+    DealProjectionRepository,
+    DocumentProjectionRepository,
+    OrganizationProjectionRepository,
+    ProjectionRepository,
+    WorkflowProjectionRepository,
+)
+from backend.application.query.universal_search import (
+    UniversalSearchService,
+    default_repositories,
+)
 
 __all__ = [
     # Errors
@@ -72,6 +91,22 @@ __all__ = [
     "TextSearchSpec",
     "build_specs",
     "resolve_sort",
+    # D1.3 — Read projections (read-side)
+    "Projection",
+    "DealProjection",
+    "DocumentProjection",
+    "OrganizationProjection",
+    "WorkflowProjection",
+    "document_intake",
+    # D1.3 — ProjectionRepository (read-only)
+    "ProjectionRepository",
+    "DealProjectionRepository",
+    "DocumentProjectionRepository",
+    "OrganizationProjectionRepository",
+    "WorkflowProjectionRepository",
+    # D1.3 — UniversalSearchService (orchestrator)
+    "UniversalSearchService",
+    "default_repositories",
     # API schemas
     "FilterSchema",
     "SortSchema",
