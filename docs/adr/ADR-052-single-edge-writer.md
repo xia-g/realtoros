@@ -1,6 +1,7 @@
 ---
-status: Draft
+status: Accepted
 date: 2026-08-01
+accepted: 2026-08-02
 author: Architect (RealtorOS)
 context: Program C Wave B — Single Edge Writer
 based_on:
@@ -264,7 +265,7 @@ entity.resolved
 
 ## 4. Статус
 
-**Draft** — предложение для Program C Wave B review. Реализация: `KnowledgeEdgeWriter` + `EntityResolvedConsumer` + миграция 046.
+**Accepted** — принято 2026-08-02 (Program C, Wave B review). Реализация: `KnowledgeEdgeWriter` + `EntityResolvedConsumer` + миграция 046; I13 verified (Architecture Freeze v3 §4).
 
 ---
 

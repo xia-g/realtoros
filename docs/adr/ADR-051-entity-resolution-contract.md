@@ -1,6 +1,7 @@
 ---
-status: Draft
+status: Accepted
 date: 2026-07-31
+accepted: 2026-08-02
 author: Architect (RealtorOS)
 context: Program C Wave A — Entity Resolution Contract
 based_on:
@@ -316,7 +317,7 @@ PENDING → SEARCHING → SCORING → DECIDED → APPLIED
 
 ## 4. Статус
 
-**Draft** — предложение для Program C Wave A review.
+**Accepted** — принято 2026-08-02 (Program C, Wave A review). Контракт и data-модель заморожены (Architecture Freeze v3 §1.1); event-driven pipeline (`entity.resolved` → SAME_AS) реализован в Wave B; human-review UI и embedding-based matching (ADR-0007 Stage 3) — Program D.
 
 ---
 
