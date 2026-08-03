@@ -71,6 +71,7 @@ def _http_status(code: str) -> int:
         "DUPLICATE_ENTITY": 409,
         "INVALID_TRANSITION": 422,
         "TRANSITION_BLOCKED": 422,
+        "QUERY_VALIDATION_ERROR": 422,
         "APP_ERROR": 500,
     }
     return mapping.get(code, 500)
