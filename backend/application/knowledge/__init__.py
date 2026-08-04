@@ -62,6 +62,12 @@ from backend.application.knowledge.query import (
     validate_query_object,
     with_tie_breaker,
 )
+from backend.application.knowledge.read_service import (
+    KnowledgeReadService,
+    KnowledgeRevisionReader,
+    KnowledgeRevisionRecord,
+    subject_type_for_node_type,
+)
 
 __all__ = [
     # Errors
@@ -106,4 +112,9 @@ __all__ = [
     # Helpers
     "validate_query_object",
     "with_tie_breaker",
+    # D2.3 Knowledge Read Layer
+    "KnowledgeReadService",
+    "KnowledgeRevisionReader",
+    "KnowledgeRevisionRecord",
+    "subject_type_for_node_type",
 ]
