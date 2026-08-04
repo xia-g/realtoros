@@ -70,6 +70,8 @@ class WorkflowResponse:
     """Complete workflow snapshot for a deal."""
 
     deal_id: str
+    status: str = ""
+    lifecycle_stage: str = ""
     current_stage: WorkflowStage | None = None
     checkpoints: list[WorkflowCheckpoint] = field(default_factory=list)
     sla: WorkflowSLA | None = None
@@ -128,7 +130,11 @@ class WorkflowApplicationService:
         deal = await self._get_deal(deal_id)
         playbook = await self._playbook_repo.get_playbook(deal.id)
 
-        response = WorkflowResponse(deal_id=deal_id)
+        response = WorkflowResponse(
+            deal_id=deal_id,
+            status=deal.status,
+            lifecycle_stage=deal.lifecycle_stage,
+        )
 
         # Current stage
         stage_key = await self._playbook_repo.get_current_stage_key(deal.id)

@@ -216,15 +216,7 @@ async def advance_workflow(
     )
     return AdvanceWorkflowResponseModel(
         deal_id=result.deal_id,
-        status=(
-            result.current_stage.key
-            if result.current_stage
-            else body.target
-        ),
-        lifecycle_stage=(
-            result.current_stage.name
-            if result.current_stage
-            else ""
-        ),
+        status=result.status,
+        lifecycle_stage=result.lifecycle_stage,
         allowed_next=result.allowed_next_status,
     )

@@ -44,25 +44,25 @@ router = APIRouter(
 class OrganizationResponseModel(BaseModel):
     """Single organization — API response."""
 
-    organization_id: str
-    name: str
-    entity_type: str
-    inn: str
-    tax_regime: str
-    has_employees: bool
-    has_vat: bool
-    region_code: str
-    region_system: str
-    reporting_period: str
-    settings: dict[str, Any]
-    version: int
-    status: str
-    archived_at: str | None = None
-    created_at: str = ""
-    updated_at: str = ""
-    created_by: str = ""
-    updated_by: str = ""
-    source: str = ""
+    organization_id: str = Field(..., description="Organization UUID", examples=["550e8400-e29b-41d4-a716-446655440000"])
+    name: str = Field(..., description="Organization legal name", examples=["ООО Ромашка"])
+    entity_type: str = Field(..., description="Entity type", examples=["individual", "legal"])
+    inn: str = Field(..., description="INN (10-12 digits)", examples=["7701234567"])
+    tax_regime: str = Field(..., description="Tax regime", examples=["osn", "usn_income"])
+    has_employees: bool = Field(False, description="Whether the organization has employees")
+    has_vat: bool = Field(False, description="Whether the organization is VAT-registered")
+    region_code: str = Field(..., description="Region code", examples=["77"])
+    region_system: str = Field(..., description="Region code system", examples=["okato"])
+    reporting_period: str = Field(..., description="Reporting period", examples=["yearly"])
+    settings: dict[str, Any] = Field(default_factory=dict, description="Organization settings")
+    version: int = Field(..., description="Optimistic-locking version", examples=[1])
+    status: str = Field(..., description="Organization status", examples=["active", "archived"])
+    archived_at: str | None = Field(None, description="ISO archive timestamp")
+    created_at: str = Field("", description="ISO creation timestamp")
+    updated_at: str = Field("", description="ISO update timestamp")
+    created_by: str = Field("", description="Creating user UUID")
+    updated_by: str = Field("", description="Last-updating user UUID")
+    source: str = Field("", description="Creation source", examples=["api", "import"])
 
     class Config:
         from_attributes = True
@@ -86,12 +86,15 @@ class OrganizationUpsertRequestModel(BaseModel):
 
 
 class ListOrganizationsResponseModel(BaseModel):
-    """GET /organizations — list response."""
+    """GET /organizations — list response (B4 pagination contract).
 
-    organizations: list[OrganizationResponseModel]
-    total: int
-    page: int
-    page_size: int
+    Format: ``{"items": [...], "total": N, "limit": N, "offset": N}``
+    """
+
+    items: list[OrganizationResponseModel] = Field(..., description="Organizations for the current page")
+    total: int = Field(..., description="Total number of organizations matching the filter", examples=[42])
+    limit: int = Field(..., description="Page size (items per page)", examples=[100])
+    offset: int = Field(..., description="Zero-based offset of the first item", examples=[0])
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -185,18 +188,18 @@ def _to_response(r: OrganizationResponse) -> OrganizationResponseModel:
 
 @router.get("", response_model=ListOrganizationsResponseModel)
 async def list_organizations(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(100, ge=1, le=500),
+    page: int = Query(1, ge=1, description="Page number (1-indexed)"),
+    page_size: int = Query(100, ge=1, le=500, description="Items per page"),
     service: OrganizationApplicationService = Depends(get_org_service),
 ) -> ListOrganizationsResponseModel:
-    """List all organizations with pagination."""
+    """List all organizations with pagination (B4: ``{items, total, limit, offset}``)."""
     filters = OrganizationFilters(page=page, page_size=page_size)
     profiles = await service.list_organizations(filters)
     return ListOrganizationsResponseModel(
-        organizations=[_to_response(p) for p in profiles],
+        items=[_to_response(p) for p in profiles],
         total=len(profiles),
-        page=page,
-        page_size=page_size,
+        limit=page_size,
+        offset=(page - 1) * page_size,
     )
 
 

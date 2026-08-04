@@ -30,6 +30,52 @@ UPLOAD_DIR = os.path.join(settings.DATA_DIR, "uploads") if hasattr(settings, "DA
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 
+@router.get("/list")
+async def list_documents_sync(
+    status: str = Query(None, description="Filter by lifecycle status"),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """List documents, optionally filtered by status."""
+    repo = _get_repo()
+    if status:
+        docs = repo.list_by_status(status)
+    else:
+        import psycopg2
+        import psycopg2.extras
+        conn = repo._connect()
+        try:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("SELECT * FROM document_intake ORDER BY created_at DESC LIMIT %s", (limit,))
+                rows = cur.fetchall()
+        finally:
+            conn.close()
+        docs = [
+            Document(
+                document_id=str(r["document_id"]),
+                organization_id=r.get("organization_id", ""),
+                uploaded_by=r.get("uploaded_by", ""),
+                uploaded_at=r.get("uploaded_at"),
+                status=r.get("status", "UPLOADED"),
+                pipeline_stage=r.get("pipeline_stage", ""),
+                original_filename=r.get("original_filename", ""),
+                mime_type=r.get("mime_type", ""),
+                page_count=r.get("page_count", 0),
+                size_bytes=r.get("size_bytes", 0),
+                checksum=r.get("checksum", ""),
+                metadata=r.get("metadata") or {},
+                profile=r.get("profile") or {},
+                created_at=r.get("created_at") or r.get("uploaded_at"),
+                updated_at=r.get("updated_at") or r.get("uploaded_at"),
+            )
+            for r in rows
+        ]
+
+    return {
+        "documents": [_serialize_doc(d) for d in docs],
+        "total": len(docs),
+    }
+
+
 @router.get("/{doc_id}")
 async def get_document(doc_id: str):
     """Get document details via sync DocumentRepository."""
@@ -158,52 +204,6 @@ async def transition_document_status(
     repo.save(doc)
 
     return _serialize_doc(doc)
-
-
-@router.get("/list")
-async def list_documents_sync(
-    status: str = Query(None, description="Filter by lifecycle status"),
-    limit: int = Query(50, ge=1, le=200),
-):
-    """List documents, optionally filtered by status."""
-    repo = _get_repo()
-    if status:
-        docs = repo.list_by_status(status)
-    else:
-        import psycopg2
-        import psycopg2.extras
-        conn = repo._connect()
-        try:
-            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("SELECT * FROM document_intake ORDER BY created_at DESC LIMIT %s", (limit,))
-                rows = cur.fetchall()
-        finally:
-            conn.close()
-        docs = [
-            Document(
-                document_id=str(r["document_id"]),
-                organization_id=r.get("organization_id", ""),
-                uploaded_by=r.get("uploaded_by", ""),
-                uploaded_at=r.get("uploaded_at"),
-                status=r.get("status", "UPLOADED"),
-                pipeline_stage=r.get("pipeline_stage", ""),
-                original_filename=r.get("original_filename", ""),
-                mime_type=r.get("mime_type", ""),
-                page_count=r.get("page_count", 0),
-                size_bytes=r.get("size_bytes", 0),
-                checksum=r.get("checksum", ""),
-                metadata=r.get("metadata") or {},
-                profile=r.get("profile") or {},
-                created_at=r.get("created_at") or r.get("uploaded_at"),
-                updated_at=r.get("updated_at") or r.get("uploaded_at"),
-            )
-            for r in rows
-        ]
-
-    return {
-        "documents": [_serialize_doc(d) for d in docs],
-        "total": len(docs),
-    }
 
 
 @router.post("/{document_id}/mark-ready")
