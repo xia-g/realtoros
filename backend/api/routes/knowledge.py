@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -348,7 +347,7 @@ async def traverse_paths(
     }
 
 
-# ── Wave D: Knowledge Query API (D1/D2/D3) ─────────────────────
+# ── Wave D: Knowledge Query API (D1) ────────────────────────────
 
 
 @router.get("/entities/{entity_id}")
@@ -395,106 +394,3 @@ async def get_entity_detail(
     }
 
 
-@router.get("/search")
-async def search_graph(
-    q: str | None = Query(None, description="Free-text query (title ILIKE)"),
-    type: str | None = Query(None, alias="type", description="Entity type filter (node_type)"),
-    min_confidence: float | None = Query(None, ge=0, le=1, description="Min confidence of an incident edge"),
-    organization_id: str | None = Query(None, description="Comma-separated organization UUIDs (multi-tenant scope, ADR-005)"),
-    date_from: date | None = Query(None, description="Created-at lower bound (ISO date)"),
-    date_to: date | None = Query(None, description="Created-at upper bound (ISO date)"),
-    limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    sort: str = Query("relevance", pattern="^(relevance|created_at|title)$"),
-    session: AsyncSession = Depends(get_session),
-):
-    """Search the knowledge graph (D2) — paginated, B4 items/total/limit/offset format."""
-    from backend.services.knowledge.knowledge_query import KnowledgeQueryService
-
-    svc = KnowledgeQueryService(session)
-    page = await svc.search(
-        q or "",
-        entity_type=type,
-        min_confidence=min_confidence,
-        organization_ids=_parse_org_scope(organization_id),
-        date_from=date_from,
-        date_to=date_to,
-        limit=limit,
-        offset=offset,
-        sort=sort,
-    )
-    return {
-        "items": [
-            {
-                "node_id": str(hit.node_id),
-                "entity_type": hit.entity_type,
-                "entity_id": str(hit.entity_id),
-                "title": hit.title,
-                "confidence": hit.confidence,
-                "created_at": _iso(hit.created_at),
-            }
-            for hit in page.items
-        ],
-        "total": page.total,
-        "limit": page.limit,
-        "offset": page.offset,
-    }
-
-
-@router.get("/explain")
-async def explain_relationship(
-    source: UUID = Query(..., description="Source entity ID"),
-    target: UUID = Query(..., description="Target entity ID"),
-    max_depth: int = Query(6, ge=1, le=6),
-    source_type: str | None = Query(None, description="Optional source entity type"),
-    target_type: str | None = Query(None, description="Optional target entity type"),
-    organization_id: str | None = Query(None, description="Comma-separated organization UUIDs (multi-tenant scope, ADR-005)"),
-    session: AsyncSession = Depends(get_session),
-):
-    """Why two entities are connected (D3) — shortest path + edge confidence/provenance."""
-    from backend.services.knowledge.knowledge_query import KnowledgeQueryService
-
-    svc = KnowledgeQueryService(session)
-    result = await svc.explain(
-        source,
-        target,
-        max_depth=max_depth,
-        source_type=source_type,
-        target_type=target_type,
-        organization_ids=_parse_org_scope(organization_id),
-    )
-    if result is None:
-        raise HTTPException(
-            status_code=404,
-            detail="No path between entities (or entity missing from graph)",
-        )
-    return {
-        "source": str(result.source),
-        "target": str(result.target),
-        "length": result.length,
-        "overall_confidence": result.overall_confidence,
-        "path": {
-            "node_ids": list(result.path[0]),
-            "entity_ids": list(result.path[1]),
-            "edge_types": list(result.path[2]),
-        },
-        "edges": [
-            {
-                "source_node_id": str(e.source_node_id),
-                "target_node_id": str(e.target_node_id),
-                "edge_type": e.edge_type,
-                "confidence": e.confidence,
-                "provenance": e.provenance,
-            }
-            for e in result.edges
-        ],
-        "nodes": [
-            {
-                "node_id": str(n.node_id),
-                "entity_type": n.entity_type,
-                "entity_id": str(n.entity_id),
-                "title": n.title,
-            }
-            for n in result.nodes
-        ],
-    }
