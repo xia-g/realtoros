@@ -50,91 +50,21 @@ class UTCClock:
 
 
 # ---------------------------------------------------------------------------
-# Organization membership (ADR-054 §9.1 — cross-branch contract, 740335c)
+# Organization membership (ADR-054 §9.1/§9.2 — canonical OM ports)
+#
+# Single source of truth: the Organization Domain owns these contracts
+# (backend/services/organization/ports.py, freeze I27). Automation consumes the
+# interface ONLY — never membership persistence. Signatures are the frozen B5 S1
+# contract (role_key naming); changing them requires an ADR (freeze §16).
 # ---------------------------------------------------------------------------
 
-
-@dataclass(frozen=True, slots=True)
-class MemberRef:
-    """Reference to an organization member (ADR-054 §9.1)."""
-
-    user_id: UUID
-    role_key: str
-    status: str = "active"
-
-
-@dataclass(frozen=True, slots=True)
-class Membership:
-    """Full membership record (ADR-054 §9.1)."""
-
-    organization_id: UUID
-    user_id: UUID
-    role_key: str
-    status: str = "active"
-    version: int = 1
-
-
-@dataclass(frozen=True, slots=True)
-class ValidationResult:
-    """Result of ``validate_member`` (ADR-054 §9.1)."""
-
-    is_member: bool
-    is_active: bool
-    role_ok: bool
-    reasons: tuple[str, ...] = ()
-
-
-@runtime_checkable
-class OrganizationMembershipReader(Protocol):
-    """Read-only membership port (ADR-054 §9.1).
-
-    Org-scoped by construction — results are ALWAYS filtered by the org_id
-    argument; cross-org queries are impossible by design. No cache in v1.
-    Called inside the assignment transaction (same session, read-your-writes).
-
-    G0-B: when the membership capability is not live, every method raises
-    ``MembershipCapabilityUnavailable`` — the caller (AssignmentService) falls
-    back to deal-scoped resolution + audit + metric ``automation_assignment_fallback``.
-    """
-
-    async def is_active_member(self, organization_id: UUID, user_id: UUID) -> bool:
-        """True if user is an active member of org."""
-        ...
-
-    async def get_membership(
-        self, organization_id: UUID, user_id: UUID
-    ) -> Membership | None:
-        """Full membership for (org, user), or None."""
-        ...
-
-    async def list_active_members(
-        self,
-        organization_id: UUID,
-        *,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> list[MemberRef]:
-        """Active members of org (B4 pagination, sorted by joined_at, id)."""
-        ...
-
-    async def list_members_by_role(
-        self,
-        organization_id: UUID,
-        role_key: str,
-        *,
-        statuses: tuple[str, ...] = ("active",),
-    ) -> list[MemberRef]:
-        """Members of org with the given role key."""
-        ...
-
-    async def validate_member(
-        self,
-        organization_id: UUID,
-        user_id: UUID,
-        role_keys: set[str] | None = None,
-    ) -> ValidationResult:
-        """Membership + activity + role validation for (org, user)."""
-        ...
+from backend.services.organization.ports import (
+    MemberRef,
+    Membership,
+    OrganizationMembershipReader,
+    RolePoolResolver,
+    ValidationResult,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -177,30 +107,6 @@ class AssignmentCandidateProvider(Protocol):
 
     async def resolve(self, context: TaskAssignmentContext) -> AssignmentDecision:
         """Return the assignment decision for the task context."""
-        ...
-
-
-@runtime_checkable
-class RolePoolResolver(Protocol):
-    """Org-scoped role pool (ADR-054 §9.2, plan §2)."""
-
-    async def resolve_candidates(
-        self,
-        organization_id: UUID,
-        role_key: str,
-        *,
-        exclude_user_ids: set[UUID] | None = None,
-    ) -> list[MemberRef]:
-        """Active members of org with role; empty list → caller falls back to system."""
-        ...
-
-    async def validate_role_eligibility(
-        self,
-        organization_id: UUID,
-        user_id: UUID,
-        role_key: str,
-    ) -> bool:
-        """True if user is an active org member with the role (explicit assignee check)."""
         ...
 
 
