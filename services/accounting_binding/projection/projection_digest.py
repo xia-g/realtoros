@@ -7,8 +7,26 @@ without full rebuild.
 """
 from __future__ import annotations
 
+import dataclasses
+import json
 from dataclasses import dataclass
 from typing import Optional
+
+
+def _stable_serialize(value: object) -> str:
+    """Детерминированная сериализация значения (без hash()).
+
+    hash() нестабилен между процессами (PYTHONHASHSEED рандомизация) и
+    падает на dict/list (unhashable). Для digest'а нужна чистая функция
+    от состояния — json с sort_keys даёт детерминированный вывод.
+    """
+    if value is None:
+        return "0"
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        value = dataclasses.asdict(value)
+    if isinstance(value, dict):
+        return json.dumps(value, sort_keys=True, default=str, ensure_ascii=False)
+    return str(value)
 
 
 @dataclass(frozen=True)
@@ -29,19 +47,24 @@ class ProjectionDigest:
         """Build digest from a KnowledgeRevision.
 
         This is the ONLY place where Digest touches Domain.
+
+        Digest строится из детерминированных идентификаторов ревизии
+        (revision_id + revision_number) вместо hash() объектов состояния:
+        - hash() нестабилен между процессами (PYTHONHASHSEED рандомизация);
+        - граф/метаданные содержат dict/list → unhashable (TypeError);
+        - ревизия иммутабельна → пара (revision_id, revision_number) однозначно
+          идентифицирует состояние (P8 детерминизм, P10 ProjectionVersion =
+          f(knowledge_revision, schema_version)).
         """
         rid = str(getattr(revision, 'revision_id', ''))
         rn = int(getattr(getattr(revision, 'revision_number', None), 'number', 0))
-        snapshot = getattr(revision, 'snapshot', None) or None
 
-        if snapshot is not None:
-            graph = getattr(snapshot, 'graph', None)
-            graph_hash = str(hash(graph)) if graph is not None else '0'
-        else:
-            graph_hash = '0'
+        # Детерминированный fingerprint состояния (вместо hash(graph)).
+        # Ревизия неизменяема — id + номер уникально определяют snapshot.
+        graph_hash = f"{rid}:{rn}"
 
         meta = getattr(revision, 'metadata', None)
-        metadata_hash = str(hash(meta)) if meta is not None else '0'
+        metadata_hash = _stable_serialize(meta)
 
         return cls(
             revision_id=rid,

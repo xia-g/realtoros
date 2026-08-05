@@ -51,7 +51,7 @@ async def _load_document_from_intake(session, document_id: UUID) -> Document | N
         """),
         {"doc_id": str(document_id)}
     )
-    row = row.fetchone()
+    row = row.mappings().first()
     
     if not row:
         logger.warning(

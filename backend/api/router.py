@@ -12,6 +12,7 @@ from backend.api.routes.documents import router as documents_router
 from backend.api.routes.notifications import router as notifications_router
 from backend.api.routes.system_jobs import router as system_jobs_router
 from backend.api.routes.knowledge import router as knowledge_router
+from backend.api.routes.knowledge_query import router as knowledge_query_router
 from backend.api.routes.knowledge_explorer import router as explorer_router
 from backend.api.routes.knowledge_sessions import router as sessions_router
 from backend.api.routes.platform_settings import router as platform_router
@@ -22,12 +23,17 @@ from backend.api.routes.obligations import router as obligations_router
 from backend.api.routes.processing import router as processing_router
 from backend.api.routes.promote_to_deal import router as promote_router, requirements_router, timeline_router
 from backend.api.routes.deal_resolution import router as resolution_router
+from backend.api.routes.admin_events import router as admin_events_router
 from backend.accounting.api.routes import router as accounting_router
 from backend.accounting.ledger.api.routes import router as ledger_router
 from backend.accounting.tax.api.routes import router as tax_router
 from backend.accounting.report.routes import router as report_router
 from backend.accounting.reconciliation.routes import router as reconciliation_router
 from backend.accounting.control.routes import router as control_router
+from backend.api.routes.organizations_v2 import router as org_v2_router
+from backend.api.routes.deal_workflow import router as deal_workflow_router
+from backend.api.routes.deal_documents import router as deal_documents_router
+from backend.api.routes.search import router as search_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -41,6 +47,7 @@ api_router.include_router(documents_router, prefix="/documents", tags=["Document
 api_router.include_router(notifications_router, prefix="/notifications", tags=["Notifications"])
 api_router.include_router(system_jobs_router, prefix="/jobs", tags=["System Jobs"])
 api_router.include_router(knowledge_router, prefix="/knowledge", tags=["Knowledge"])
+api_router.include_router(knowledge_query_router, prefix="", tags=["Knowledge"])
 api_router.include_router(explorer_router, tags=["Knowledge Explorer"])
 api_router.include_router(sessions_router, prefix="/agent/sessions", tags=["Knowledge Sessions"])
 api_router.include_router(platform_router, prefix="/platform", tags=["Platform"])
@@ -59,3 +66,8 @@ api_router.include_router(tax_router, prefix="", tags=["Tax"])
 api_router.include_router(report_router, prefix="", tags=["Reports"])
 api_router.include_router(reconciliation_router, prefix="", tags=["Reconciliation"])
 api_router.include_router(control_router, prefix="", tags=["Control"])
+api_router.include_router(admin_events_router, prefix="", tags=["Admin Events"])
+api_router.include_router(org_v2_router, prefix="", tags=["Organizations"])
+api_router.include_router(deal_workflow_router, prefix="", tags=["Deal Workflow"])
+api_router.include_router(deal_documents_router, prefix="", tags=["Deal Documents"])
+api_router.include_router(search_router, prefix="", tags=["Search"])

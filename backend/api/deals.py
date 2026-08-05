@@ -1,92 +1,257 @@
-"""Deals API — direct asyncpg (bypasses SQLAlchemy session issues)."""
+"""Deals API — consolidated (B4 Phase 3).
+
+Thin adapters: validate input → call DealApplicationService → return response.
+No business logic in routes (Freeze v2 I7).
+No raw SQL — all queries through DealRepository (Specification pattern).
+
+Endpoints:
+  GET  /deals            — List deals with filtering, search, pagination
+  GET  /deals/{id}       — Get deal by ID
+  PATCH /deals/{id}/status — Status transition via DealLifecycleService
+"""
 
 from __future__ import annotations
 
-import os
+from datetime import date
 from uuid import UUID
-from datetime import date, datetime
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict
-import asyncpg
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field
 
-router = APIRouter(tags=["deals"])
+from backend.api.dependencies import get_session
+from backend.application.deal_application_service import DealApplicationService
+from backend.application.dto import (
+    DealFilters,
+    PaginatedDealResponse,
+    StatusTransitionRequest,
+)
+from backend.core.exceptions import AppError
+from backend.database import get_session as legacy_get_session  # noqa: F811
 
-DSN = os.getenv("DATABASE_URL", "postgresql+asyncpg://realtoros:realtoros15!@127.0.0.1:5432/realtoros")
-DSN = DSN.replace("+asyncpg", "")
+router = APIRouter(tags=["Deals"])
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Pydantic models for API (OpenAPI-annotated)
+# ═══════════════════════════════════════════════════════════════════
 
 
 class DealResponse(BaseModel):
+    """Single deal — API response."""
+
     model_config = ConfigDict(from_attributes=True)
-    id: str
-    deal_type: str
-    status: str
-    property_id: str | None
-    title: str
-    description: str | None
-    price: float | None
-    price_currency: str | None
-    commission: float | None
-    commission_percent: float | None
-    deposit_amount: float | None
-    start_date: str | None
-    end_date: str | None
-    closing_date: str | None
-    source: str | None
-    notes: str | None
-    created_by: str | None
-    created_at: str | None
-    updated_at: str | None
+
+    id: str = Field(..., description="Deal UUID", examples=["550e8400-e29b-41d4-a716-446655440000"])
+    deal_type: str = Field(..., description="Deal type", examples=["purchase", "payment", "registration"])
+    status: str = Field(
+        ...,
+        description="Current deal status (canonical: DealLifecycleService)",
+        examples=["initiated", "verification", "mortgage", "registration", "closing", "completed", "cancelled"],
+    )
+    lifecycle_stage: str | None = Field(
+        None,
+        description="Lifecycle stage",
+        examples=["deal_candidate", "document_review", "ready_for_accounting", "completed"],
+    )
+    property_id: str | None = Field(None, description="Linked property UUID")
+    title: str = Field("", description="Deal title", examples=["Покупка - ООО Ромашка - ДКП №123"])
+    description: str | None = Field(None, description="Deal description")
+    price: float | None = Field(None, description="Deal price", examples=[5000000.0])
+    price_currency: str | None = Field(None, description="Currency code", examples=["RUB"])
+    commission: float | None = Field(None, description="Commission amount")
+    commission_percent: float | None = Field(None, description="Commission percentage")
+    deposit_amount: float | None = Field(None, description="Deposit amount")
+    start_date: str | None = Field(None, description="Deal start date (ISO)", examples=["2026-01-15"])
+    end_date: str | None = Field(None, description="Deal end date (ISO)")
+    closing_date: str | None = Field(None, description="Closing date (ISO)")
+    source: str | None = Field(None, description="Deal source", examples=["ocr_ingestion", "manual", "import"])
+    notes: str | None = Field(None, description="Free-text notes")
+    created_by: str | None = Field(None, description="Creating user UUID")
+    organization_id: str | None = Field(None, description="Organization UUID (FK to compliance.organization_profiles)")
+    created_at: str | None = Field(None, description="ISO creation timestamp")
+    updated_at: str | None = Field(None, description="ISO update timestamp")
 
 
-@router.get("", response_model=list[DealResponse])
-async def list_deals(page: int = 1, page_size: int = 50):
-    conn = await asyncpg.connect(DSN)
-    try:
-        offset = (page - 1) * page_size
-        rows = await conn.fetch(
-            "SELECT * FROM deals WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-            page_size, offset
-        )
-        return [_deal(r) for r in rows]
-    finally:
-        await conn.close()
+class PaginatedDealResponseModel(BaseModel):
+    """Unified paginated list response for deals.
+
+    Format: ``{"items": [...], "total": N, "limit": N, "offset": N}``
+    All list endpoints use this contract for consistency (B4 Phase 3).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    items: list[DealResponse] = Field(..., description="List of deal items for the current page")
+    total: int = Field(..., description="Total number of deals matching the filter", examples=[42])
+    limit: int = Field(..., description="Page size (items per page)", examples=[20])
+    offset: int = Field(..., description="Zero-based offset of the first item", examples=[0])
+
+
+class StatusTransitionRequestModel(BaseModel):
+    """Request body for advancing a deal through the lifecycle state machine."""
+
+    status: str = Field(
+        ...,
+        description="Target DealStatus value (canonical: DealLifecycleService)",
+        examples=["verification", "mortgage", "registration", "closing", "completed"],
+    )
+    actor: str = Field("api", description="Who initiated the transition", examples=["api", "user-uuid"])
+    reason: str = Field("", description="Reason for the transition", examples=["checkpoints_completed:DOCUMENT_COLLECTION→BANK_APPROVAL"])
+
+
+class StatusTransitionResponseModel(BaseModel):
+    """Response from a status transition."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str = Field(..., description="Deal UUID")
+    status: str = Field(..., description="New status after transition")
+    lifecycle_stage: str = Field(..., description="Current lifecycle stage")
+    allowed_next: list[str] = Field(default_factory=list, description="List of allowed next statuses")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Dependency injection
+# ═══════════════════════════════════════════════════════════════════
+
+
+async def get_deal_service(session=Depends(get_session)) -> DealApplicationService:
+    """FastAPI dependency — provides DealApplicationService."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    if not isinstance(session, AsyncSession):
+        # Fallback: use legacy get_session
+        from backend.database import get_session as gs
+
+        async for s in gs():
+            session = s
+            break
+
+    return DealApplicationService(session)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Helpers
+# ═══════════════════════════════════════════════════════════════════
+
+
+def _to_deal_response(dto) -> DealResponse:
+    """Convert application DTO to Pydantic response."""
+    return DealResponse(
+        id=dto.id,
+        deal_type=dto.deal_type,
+        status=dto.status,
+        lifecycle_stage=dto.lifecycle_stage,
+        property_id=dto.property_id,
+        title=dto.title,
+        description=dto.description,
+        price=dto.price,
+        price_currency=dto.price_currency,
+        commission=dto.commission,
+        commission_percent=dto.commission_percent,
+        deposit_amount=dto.deposit_amount,
+        start_date=dto.start_date,
+        end_date=dto.end_date,
+        closing_date=dto.closing_date,
+        source=dto.source,
+        notes=dto.notes,
+        created_by=dto.created_by,
+        organization_id=dto.organization_id,
+        created_at=dto.created_at,
+        updated_at=dto.updated_at,
+    )
+
+
+def _to_paginated_response(result: PaginatedDealResponse) -> PaginatedDealResponseModel:
+    """Convert PaginatedDealResponse DTO to Pydantic response."""
+    return PaginatedDealResponseModel(
+        items=[_to_deal_response(item) for item in result.items],
+        total=result.total,
+        limit=result.limit,
+        offset=result.offset,
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Routes
+# ═══════════════════════════════════════════════════════════════════
+
+
+@router.get("", response_model=PaginatedDealResponseModel)
+async def list_deals(
+    page: int = Query(1, ge=1, description="Page number (1-indexed)"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    status: str | None = Query(None, description="Filter by deal status", examples=["verification"]),
+    deal_type: str | None = Query(None, description="Filter by deal type", examples=["purchase"]),
+    lifecycle_stage: str | None = Query(None, description="Filter by lifecycle stage", examples=["document_review"]),
+    organization_id: str | None = Query(None, description="Filter by organization UUID"),
+    property_id: str | None = Query(None, description="Filter by property UUID"),
+    date_from: date | None = Query(None, description="Filter: created at or after (ISO date)", examples=["2026-01-01"]),
+    date_to: date | None = Query(None, description="Filter: created at or before (ISO date)", examples=["2026-12-31"]),
+    search: str | None = Query(None, description="Full-text search (title, description, source)", examples=["ДКП №123"]),
+    service: DealApplicationService = Depends(get_deal_service),
+) -> PaginatedDealResponseModel:
+    """List deals with filtering, search, and pagination (B4 Phase 3).
+
+    All filters are optional. Combine them for precise queries.
+    Search covers title, description, and source fields (ILIKE).
+    Pagination: ``{"items": [...], "total": N, "limit": N, "offset": N}``
+    """
+    filters = DealFilters(
+        page=page,
+        page_size=page_size,
+        status=status,
+        deal_type=deal_type,
+        lifecycle_stage=lifecycle_stage,
+        organization_id=organization_id,
+        property_id=property_id,
+        date_from=date_from,
+        date_to=date_to,
+        search=search,
+    )
+
+    result = await service.list_deals(filters)
+    return _to_paginated_response(result)
 
 
 @router.get("/{deal_id}", response_model=DealResponse)
-async def get_deal(deal_id: UUID):
-    conn = await asyncpg.connect(DSN)
-    try:
-        r = await conn.fetchrow(
-            "SELECT * FROM deals WHERE id=$1 AND deleted_at IS NULL",
-            str(deal_id)
-        )
-        if not r:
-            raise HTTPException(status_code=404, detail="Deal not found")
-        return _deal(r)
-    finally:
-        await conn.close()
+async def get_deal(
+    deal_id: str,
+    service: DealApplicationService = Depends(get_deal_service),
+) -> DealResponse:
+    """Get a single deal by its UUID.
+
+    Returns 404 if the deal doesn't exist or is soft-deleted.
+    """
+    dto = await service.get_deal(deal_id)
+    return _to_deal_response(dto)
 
 
-def _deal(r) -> DealResponse:
-    return DealResponse(
-        id=str(r["id"]),
-        deal_type=r["deal_type"],
-        status=r["status"],
-        property_id=str(r["property_id"]) if r.get("property_id") else None,
-        title=r["title"],
-        description=r.get("description"),
-        price=float(r["price"]) if r.get("price") else None,
-        price_currency=r.get("price_currency"),
-        commission=float(r["commission"]) if r.get("commission") else None,
-        commission_percent=float(r["commission_percent"]) if r.get("commission_percent") else None,
-        deposit_amount=float(r["deposit_amount"]) if r.get("deposit_amount") else None,
-        start_date=r["start_date"].isoformat() if r.get("start_date") else None,
-        end_date=r["end_date"].isoformat() if r.get("end_date") else None,
-        closing_date=r["closing_date"].isoformat() if r.get("closing_date") else None,
-        source=r.get("source"),
-        notes=r.get("notes"),
-        created_by=str(r["created_by"]) if r.get("created_by") else None,
-        created_at=r["created_at"].isoformat() if r.get("created_at") else None,
-        updated_at=r["updated_at"].isoformat() if r.get("updated_at") else None,
+@router.patch(
+    "/{deal_id}/status",
+    response_model=StatusTransitionResponseModel,
+    status_code=200,
+)
+async def advance_deal_status(
+    deal_id: str,
+    body: StatusTransitionRequestModel,
+    service: DealApplicationService = Depends(get_deal_service),
+) -> StatusTransitionResponseModel:
+    """Advance a deal to the next status via the lifecycle state machine.
+
+    Uses DealLifecycleService.transition() — the canonical source of truth
+    for allowed transitions per ADR-042. Compliance gate is applied.
+    Raises AppError (INVALID_TRANSITION, TRANSITION_BLOCKED) — handled globally.
+    """
+    dto = await service.advance_status(
+        deal_id=deal_id,
+        target=body.status,
+        actor=body.actor,
+        reason=body.reason,
+    )
+    return StatusTransitionResponseModel(
+        id=dto.id,
+        status=dto.status,
+        lifecycle_stage=dto.lifecycle_stage,
+        allowed_next=dto.allowed_next,
     )

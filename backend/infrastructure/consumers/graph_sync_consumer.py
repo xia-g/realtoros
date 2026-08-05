@@ -46,8 +46,17 @@ class GraphSyncConsumer(BaseConsumer):
 
         entity_type = event.aggregate_type
         entity_id = event.aggregate_id
+        corr_id = (event.metadata or {}).get("correlation_id", "")
         # Use the event_type prefix as a human-readable title/description
         source_label = event.event_type.split(".")[0]
+
+        logger.info(
+            "graph_sync_consumer_start",
+            event_id=str(event.event_id),
+            event_type=event.event_type,
+            aggregate_id=event.aggregate_id,
+            correlation_id=corr_id,
+        )
 
         try:
             entity_id_uuid = UUID(str(entity_id))
@@ -69,4 +78,5 @@ class GraphSyncConsumer(BaseConsumer):
             event_id=str(event.event_id),
             event_type=event.event_type,
             aggregate_id=event.aggregate_id,
+            correlation_id=corr_id,
         )

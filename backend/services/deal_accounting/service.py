@@ -110,20 +110,9 @@ class DealAccountingService:
                 entries=entries,
             )
 
-            # Persist to deal_accounting_intents table
-            record = {
-                "id": doc.document_id,
-                "deal_id": str(doc.deal_id),
-                "source_event_id": str(doc.source_event_id) if doc.source_event_id else None,
-                "source_type": doc.source_type,
-                "status": doc.status,
-                "total_debit": str(doc.total_debit),
-                "total_credit": str(doc.total_credit),
-                "entries": doc.entries,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            }
-            session.add(record)  # type: ignore
-            await session.commit()
+            # Persist to deal_accounting_intents table (placeholder — table TBD)
+            # Phase 1: skip persistence, just return the result.
+            # The consumer uses the returned doc for lifecycle advancement.
 
             logger.info(
                 "deal_accounting_intent_created",

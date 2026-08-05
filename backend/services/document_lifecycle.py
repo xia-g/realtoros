@@ -6,6 +6,7 @@ Product Layer — not Platform.
 Updated for Stream 3: mark_document_ready is a pure domain function.
 Outbox integration happens at the caller (API endpoint).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -159,7 +160,7 @@ def mark_document_ready(
     event = DomainEvent(
         event_type=EVENT_DOCUMENT_READY,
         entity_type="document",
-        entity_id=uuid.uuid4(),
+        entity_id=uuid.UUID(doc.document_id),
         actor_id=actor_id,
         payload=payload,
     )
@@ -186,27 +187,6 @@ def mark_document_ready(
     )
 
     return None, event
-
-
-def build_integration_event_from_domain(
-    domain_event: DomainEvent,
-    doc: Document,
-) -> IntegrationEvent:
-    """Build an IntegrationEvent from a DomainEvent for outbox delivery."""
-    return IntegrationEvent(
-        event_id=uuid.uuid4(),
-        event_type=domain_event.event_type,
-        aggregate_type="Document",
-        aggregate_id=doc.document_id,
-        occurred_at=domain_event.occurred_at or datetime.now(timezone.utc),
-        version=1,
-        payload=domain_event.payload,
-        metadata={
-            "schema_version": 1,
-            "producer": "document-lifecycle",
-            "correlation_id": domain_event.correlation_id or "",
-        },
-    )
 
 
 # ─── Repository ──────────────────────────────────────────────────

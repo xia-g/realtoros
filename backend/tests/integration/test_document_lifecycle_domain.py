@@ -10,6 +10,7 @@ import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
+import uuid
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -25,11 +26,12 @@ from backend.core.domain_events import DomainEvent, EVENT_DOCUMENT_READY
 
 # ─── Helpers ───────────────────────────────────────────────────────
 
+TEST_DOC_ID = str(uuid.uuid4())  # Use valid UUID for entity_id validation
 
 def _make_doc(status: str = "UPLOADED", profile: dict | None = None) -> Document:
     """Create a minimal Document with given status."""
     return Document(
-        document_id="test-doc-001",
+        document_id=TEST_DOC_ID,
         organization_id="org-001",
         uploaded_by="user-001",
         uploaded_at=datetime.now(timezone.utc),
@@ -156,7 +158,7 @@ class TestMarkDocumentReady:
 
         assert err is None
         assert event is not None
-        assert event.payload["document_id"] == "test-doc-001"
+        assert event.payload["document_id"] == TEST_DOC_ID
         assert event.payload["contract_number"] == "CN-001"
 
     def test_10_profile_in_event_payload(self):

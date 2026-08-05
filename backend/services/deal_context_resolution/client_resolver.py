@@ -161,8 +161,8 @@ class ClientResolver:
         client = Client(
             inn=inn,
             full_name=name or "Не указано (требуется ручной ввод)",
-            type="buyer" if party_type != "legal" else "legal",
-            status="lead",
+            type="buyer" if party_type != "legal" else "seller",
+            status="active",
         )
 
         logger.info(

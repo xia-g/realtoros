@@ -5,7 +5,15 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, Float, ForeignKey, String, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    String,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,6 +23,19 @@ from backend.models.base import UUIDMixin
 
 class GraphEdge(UUIDMixin, Base):
     __tablename__ = "graph_edges"
+    __table_args__ = (
+        # ADR-052: идемпотентность рёбер — ON CONFLICT (source, target, edge_type)
+        UniqueConstraint(
+            "source_node_id", "target_node_id", "edge_type",
+            name="uq_graph_edges_source_target_type",
+        ),
+        # ADR-052 §2.2: канонический словарь edge types
+        CheckConstraint(
+            "edge_type IN ('BELONGS_TO', 'REFERENCES', 'SAME_AS', 'RELATED_TO', "
+            "'OWNS', 'PARTICIPATES_IN', 'GENERATED_FROM', 'CONVERTS_TO', 'MENTIONED_IN')",
+            name="ck_graph_edges_edge_type",
+        ),
+    )
 
     source_node_id: Mapped[UUID] = mapped_column(ForeignKey("graph_nodes.id", ondelete="CASCADE"), nullable=False, index=True)
     target_node_id: Mapped[UUID] = mapped_column(ForeignKey("graph_nodes.id", ondelete="CASCADE"), nullable=False, index=True)

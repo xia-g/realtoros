@@ -1,0 +1,372 @@
+"""Deal Lifecycle Service — centralized state machine for deals.status.
+
+ADR-020 Phase 1 foundation. Single source of truth for allowed transitions.
+All consumers and API endpoints MUST use this service — never raw attribute writes.
+
+See: docs/adr/ADR-020-deal-lifecycle.md
+Based on: ADR-042 (Deal Lifecycle State Machine)
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from enum import StrEnum
+from typing import Any
+from uuid import UUID, uuid4
+
+from backend.core.domain_events import DomainEvent, EVENT_DEAL_STATUS_CHANGED
+from backend.core.exceptions import InvalidTransitionError
+from backend.core.integration_event import EventAdapter
+from backend.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Transition Enums
+# ═══════════════════════════════════════════════════════════════════
+
+
+class DealStatus(StrEnum):
+    """Canonical deal.status values per ADR-042."""
+
+    INITIATED = "initiated"
+    VERIFICATION = "verification"
+    MORTGAGE = "mortgage"
+    REGISTRATION = "registration"
+    CLOSING = "closing"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
+class DealLifecycleStage(StrEnum):
+    """Canonical deal.lifecycle_stage values per ADR-042."""
+
+    DEAL_CANDIDATE = "deal_candidate"
+    DOCUMENT_REVIEW = "document_review"
+    READY_FOR_ACCOUNTING = "ready_for_accounting"
+    COMPLETED = "completed"
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Canonical Transition Tables
+# ═══════════════════════════════════════════════════════════════════
+
+# deals.status — legal/transactional dimension (ADR-020 §2.1.1)
+VALID_STATUS_TRANSITIONS: dict[str, list[str]] = {
+    DealStatus.INITIATED: [DealStatus.VERIFICATION],
+    DealStatus.VERIFICATION: [DealStatus.MORTGAGE, DealStatus.REGISTRATION],
+    DealStatus.MORTGAGE: [DealStatus.REGISTRATION],
+    DealStatus.REGISTRATION: [DealStatus.CLOSING],
+    DealStatus.CLOSING: [DealStatus.COMPLETED],
+}
+
+# Terminal states — no further transitions allowed
+STATUS_TERMINAL: set[str] = {DealStatus.COMPLETED, DealStatus.CANCELLED}
+
+# deals.lifecycle_stage — product/business dimension (ADR-020 §2.1.2)
+VALID_LIFECYCLE_TRANSITIONS: dict[str, list[str]] = {
+    DealLifecycleStage.DEAL_CANDIDATE: [DealLifecycleStage.DOCUMENT_REVIEW],
+    DealLifecycleStage.DOCUMENT_REVIEW: [DealLifecycleStage.READY_FOR_ACCOUNTING],
+    DealLifecycleStage.READY_FOR_ACCOUNTING: [DealLifecycleStage.COMPLETED],
+}
+
+LIFECYCLE_TERMINAL: set[str] = {DealLifecycleStage.COMPLETED}
+
+# Checkpoints required for each status transition (ADR-020 §2.2.1)
+REQUIRED_CHECKPOINTS: dict[tuple[str, str], list[str]] = {
+    (DealStatus.VERIFICATION, DealStatus.MORTGAGE): ["document_verification"],
+    (DealStatus.MORTGAGE, DealStatus.REGISTRATION): ["bank_confirmation"],
+    (DealStatus.REGISTRATION, DealStatus.CLOSING): ["registration_submitted"],
+    (DealStatus.CLOSING, DealStatus.COMPLETED): ["funds_transferred"],
+}
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Service
+# ═══════════════════════════════════════════════════════════════════
+
+
+class DealLifecycleService:
+    """Centralized Deal lifecycle state machine.
+
+    Canonical source of truth for allowed transitions on deals.status
+    and deals.lifecycle_stage. All mutation points must route through
+    this service — never raw attribute writes on Deal.
+
+    Optional compliance gate: pass a ComplianceService in __init__
+    to enable pre-transition compliance checks (B3 Phase 4).
+    When enabled, transition() calls compliance.check_transition()
+    before executing the status change, raising TransitionBlocked
+    if any check fails.
+    """
+
+    # Backward-compatible alias matching the task specification
+    VALID_TRANSITIONS = VALID_STATUS_TRANSITIONS
+
+    def __init__(
+        self,
+        session,
+        compliance_service: Any | None = None,
+    ):
+        self.session = session
+        self._compliance = compliance_service
+
+    # ── Status (legal/transactional) ──────────────────────────────
+
+    async def transition(
+        self,
+        deal,
+        target: str,
+        actor: str,
+        reason: str = "",
+    ):
+        """Validate and execute a status transition.
+
+        Args:
+            deal: Deal ORM instance.
+            target: Target status (must be in VALID_STATUS_TRANSITIONS[deal.status]).
+            actor: Human-readable actor identifier (user_id or "system/dcr", etc.).
+            reason: Optional reason for the transition (audit trail).
+
+        Returns:
+            The updated deal.
+
+        Raises:
+            InvalidTransitionError: If the transition is not allowed.
+        """
+        current = deal.status
+
+        # Idempotency: same status is a no-op
+        if current == target:
+            logger.debug(
+                "deal_transition_noop",
+                deal_id=str(deal.id),
+                status=current,
+            )
+            return deal
+
+        # Terminal guard
+        if current in STATUS_TERMINAL:
+            raise InvalidTransitionError(
+                message=(
+                    f"Cannot transition from terminal status '{current}' "
+                    f"to '{target}'"
+                ),
+                current=current,
+                target=target,
+            )
+
+        # Validate transition
+        allowed = self.VALID_TRANSITIONS.get(current, [])
+        if target not in allowed:
+            raise InvalidTransitionError(
+                message=(
+                    f"Invalid transition: '{current}' → '{target}' "
+                    f"is not allowed"
+                ),
+                current=current,
+                target=target,
+            )
+
+        # Compliance Gate (B3 Phase 4): pre-transition checks
+        # Optional — only runs when compliance_service is injected.
+        # If any check fails, raises TransitionBlocked with reasons.
+        if self._compliance is not None:
+            result = await self._compliance.check_transition(deal, target)
+            if not result.is_allowed:
+                from backend.core.exceptions import TransitionBlocked
+                raise TransitionBlocked(
+                    reasons=result.reasons,
+                    current=current,
+                    target=target,
+                )
+
+        # Execute transition
+        old_status = current
+        old_stage = getattr(deal, 'lifecycle_stage', None)
+        deal.status = target
+        await self.session.flush()
+
+        logger.info(
+            "deal_status_transitioned",
+            deal_id=str(deal.id),
+            from_status=old_status,
+            to_status=target,
+            actor=actor,
+            reason=reason,
+        )
+
+        # Emit deal.status_changed event (Phase 1.4)
+        await self._emit_status_changed_event(
+            deal=deal,
+            old_status=old_status,
+            new_status=target,
+            old_stage=old_stage,
+            new_stage=getattr(deal, 'lifecycle_stage', None),
+            actor=actor,
+            reason=reason,
+        )
+
+        return deal
+
+    async def _emit_status_changed_event(
+        self,
+        *,
+        deal,
+        old_status: str,
+        new_status: str,
+        old_stage: str | None,
+        new_stage: str | None,
+        actor: str,
+        reason: str,
+    ) -> None:
+        """Emit deal.status_changed via DomainEvent → EventAdapter → INSERT into event_outbox.
+
+        INSERTs directly in the same async SQLAlchemy transaction as
+        the deal status update, keeping the transactional outbox pattern.
+        """
+        from sqlalchemy import text
+
+        new_stage_val = new_stage or None
+
+        domain_event = DomainEvent(
+            event_type=EVENT_DEAL_STATUS_CHANGED,
+            entity_type="Deal",
+            entity_id=deal.id if isinstance(deal.id, UUID) else UUID(str(deal.id)),
+            actor_id=actor,
+            payload={
+                "deal_id": str(deal.id),
+                "organization_id": str(deal.organization_id) if deal.organization_id else None,
+                "old_status": old_status,
+                "new_status": new_status,
+                "old_stage": old_stage,
+                "new_stage": new_stage_val,
+                "reason": reason,
+                "actor": actor,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+
+        integration_event = EventAdapter.to_integration(
+            domain_event,
+            aggregate_type="Deal",
+            metadata={
+                "producer": "deal-lifecycle-service",
+                "actor": actor,
+                "reason": reason,
+            },
+        )
+
+        event_dict = integration_event.to_dict()
+        await self.session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    metadata = EXCLUDED.metadata,
+                    created_at = NOW()
+                """
+            ),
+            {
+                "id": str(integration_event.event_id),
+                "event_type": integration_event.event_type,
+                "aggregate_type": integration_event.aggregate_type,
+                "aggregate_id": integration_event.aggregate_id,
+                "payload": json.dumps(event_dict, default=str),
+                "metadata": json.dumps(integration_event.metadata or {}, default=str),
+            },
+        )
+
+        logger.debug(
+            "deal_status_changed_enqueued",
+            deal_id=str(deal.id),
+            from_status=old_status,
+            to_status=new_status,
+            event_id=str(integration_event.event_id),
+            correlation_id=domain_event.correlation_id,
+        )
+
+    # ── Lifecycle stage (product/business) ────────────────────────
+
+    async def transition_lifecycle(
+        self,
+        deal,
+        target: str,
+        actor: str,
+    ):
+        """Validate and execute a lifecycle_stage transition.
+
+        Args:
+            deal: Deal ORM instance.
+            target: Target lifecycle stage.
+            actor: Actor identifier.
+
+        Returns:
+            The updated deal.
+
+        Raises:
+            InvalidTransitionError: If the transition is not allowed.
+        """
+        current = deal.lifecycle_stage
+
+        if current == target:
+            return deal
+
+        if current in LIFECYCLE_TERMINAL:
+            raise InvalidTransitionError(
+                message=(
+                    f"Cannot transition from terminal lifecycle stage "
+                    f"'{current}' to '{target}'"
+                ),
+                current=current,
+                target=target,
+            )
+
+        allowed = VALID_LIFECYCLE_TRANSITIONS.get(current, [])
+        if target not in allowed:
+            raise InvalidTransitionError(
+                message=(
+                    f"Invalid lifecycle transition: '{current}' → '{target}' "
+                    f"is not allowed"
+                ),
+                current=current,
+                target=target,
+            )
+
+        old_stage = current
+        deal.lifecycle_stage = target
+        await self.session.flush()
+
+        logger.info(
+            "deal_lifecycle_transitioned",
+            deal_id=str(deal.id),
+            from_stage=old_stage,
+            to_stage=target,
+            actor=actor,
+        )
+
+        # TODO: emit deal.lifecycle_advanced (Phase 1.4)
+        return deal
+
+    # ── Query helpers ─────────────────────────────────────────────
+
+    def allowed_transitions(self, deal) -> list[str]:
+        """Return list of allowed next statuses for a deal."""
+        if deal.status in STATUS_TERMINAL:
+            return []
+        return self.VALID_TRANSITIONS.get(deal.status, [])
+
+    def can_transition(self, deal, target: str) -> bool:
+        """Check if a status transition is allowed."""
+        if deal.status in STATUS_TERMINAL:
+            return False
+        return target in self.VALID_TRANSITIONS.get(deal.status, [])

@@ -72,6 +72,62 @@ class EmbeddingHealthCheck(HealthCheckInterface):
         return {"status": "not_implemented"}
 
 
+class OutboxMetricsHealthCheck(HealthCheckInterface):
+    """Stream D Phase 3: event_outbox backlog metrics.
+
+    Reports pending/failed/dead event counts and consumer lag.
+    """
+
+    @property
+    def name(self) -> str:
+        return "outbox_metrics"
+
+    async def check(self) -> dict[str, Any]:
+        try:
+            async with async_session_factory() as session:
+                # Pending events count
+                pending_result = await session.execute(
+                    text("SELECT COUNT(*) FROM event_outbox WHERE status = 'pending'")
+                )
+                pending_count = pending_result.scalar_one()
+
+                # Failed events count (includes 'dead' status for full backlog picture)
+                failed_result = await session.execute(
+                    text(
+                        "SELECT COUNT(*) FROM event_outbox "
+                        "WHERE status IN ('failed', 'dead')"
+                    )
+                )
+                failed_count = failed_result.scalar_one()
+
+                # Dead events count
+                dead_result = await session.execute(
+                    text("SELECT COUNT(*) FROM event_outbox WHERE status = 'dead'")
+                )
+                dead_count = dead_result.scalar_one()
+
+                # Consumer lag: age of oldest pending event (seconds)
+                lag_result = await session.execute(
+                    text(
+                        "SELECT EXTRACT(EPOCH FROM (NOW() - MIN(created_at))) "
+                        "FROM event_outbox WHERE status = 'pending'"
+                    )
+                )
+                lag_seconds = lag_result.scalar_one()
+                consumer_lag = float(lag_seconds) if lag_seconds is not None else 0.0
+
+                return {
+                    "status": "ok",
+                    "event_outbox_pending_count": pending_count,
+                    "consumer_lag_seconds": round(consumer_lag, 1),
+                    "failed_events_count": failed_count,
+                    "dead_events_count": dead_count,
+                }
+        except Exception as exc:
+            logger.error("outbox_metrics_check_failed", error=str(exc))
+            return {"status": "error", "error": str(exc)}
+
+
 class TelegramHealthCheck(HealthCheckInterface):
     """Future: verify Telegram bot connectivity."""
 

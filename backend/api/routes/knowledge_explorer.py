@@ -12,9 +12,15 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+
+# Add services/accounting_binding to path for domain/application/infrastructure imports
+_services_root = Path(__file__).resolve().parents[3] / "services" / "accounting_binding"
+if str(_services_root) not in sys.path:
+    sys.path.insert(0, str(_services_root))
 
 from domain.business_relationship.knowledge_revision_id import KnowledgeRevisionId
 

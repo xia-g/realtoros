@@ -23,6 +23,7 @@ from backend.infrastructure.consumer_base import (
     BaseConsumer,
     ConsumerResult,
 )
+from backend.models.deal import Deal
 from backend.services.deal_accounting.contracts import AccountingIntentPayload
 
 logger = get_logger(__name__)
@@ -92,6 +93,7 @@ class DealAccountingConsumer(BaseConsumer):
             "deal_accounting_processing",
             deal_id=str(deal_id),
             event_id=str(event.event_id),
+            correlation_id=(event.metadata or {}).get("correlation_id", ""),
         )
 
         # 2. Map payload to AccountingIntentPayload
@@ -115,9 +117,39 @@ class DealAccountingConsumer(BaseConsumer):
                 total_debit=str(doc.total_debit),
                 total_credit=str(doc.total_credit),
                 entries_count=len(doc.entries),
+                correlation_id=(event.metadata or {}).get("correlation_id", ""),
             )
+
+            # 4. Transition deal lifecycle_stage per ADR-042 via lifecycle service:
+            #    document_review → ready_for_accounting
+            async with self._session_factory() as session:
+                deal = await session.get(Deal, deal_id)
+                if deal:
+                    from backend.services.deal_lifecycle_service import (
+                        DealLifecycleService,
+                        DealLifecycleStage,
+                    )
+
+                    lifecycle = DealLifecycleService(session)
+                    await lifecycle.transition_lifecycle(
+                        deal,
+                        DealLifecycleStage.READY_FOR_ACCOUNTING,
+                        actor="system/accounting",
+                    )
+                    await session.commit()
+                    logger.info(
+                        "deal_accounting_lifecycle_advanced",
+                        deal_id=str(deal_id),
+                        lifecycle_stage=DealLifecycleStage.READY_FOR_ACCOUNTING,
+                    )
+                else:
+                    logger.warning(
+                        "deal_accounting_deal_not_found_for_lifecycle_update",
+                        deal_id=str(deal_id),
+                    )
         else:
             logger.info(
                 "deal_accounting_intent_skipped_idempotent",
                 deal_id=str(deal_id),
+                correlation_id=(event.metadata or {}).get("correlation_id", ""),
             )

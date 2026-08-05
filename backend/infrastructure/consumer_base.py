@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Protocol
 
 from structlog import get_logger
@@ -66,6 +67,10 @@ class BaseConsumer(ABC):
         3. Mark processed on success
         4. On error -> don't mark processed -> retry picks it up
         """
+        corr_id = (event.metadata or {}).get("correlation_id", "")
+        document_id = str(event.aggregate_id) if event.aggregate_type == "document" else ""
+        started_at = datetime.now(timezone.utc)
+
         # 1. Dedup check
         if self._state_repo.is_processed(self._consumer_name, event.event_id):
             logger.debug(
@@ -73,6 +78,8 @@ class BaseConsumer(ABC):
                 consumer=self._consumer_name,
                 event_id=str(event.event_id),
                 event_type=event.event_type,
+                document_id=document_id,
+                correlation_id=corr_id,
             )
             return ConsumerResult(success=True)
 
@@ -81,20 +88,36 @@ class BaseConsumer(ABC):
             await self._process(event)
             # 3. Mark processed
             self._state_repo.mark_processed(self._consumer_name, event.event_id)
+            finished_at = datetime.now(timezone.utc)
+            duration = (finished_at - started_at).total_seconds()
             logger.info(
                 "consumer_processed",
                 consumer=self._consumer_name,
                 event_id=str(event.event_id),
                 event_type=event.event_type,
+                document_id=document_id,
+                correlation_id=corr_id,
+                started_at=started_at.isoformat(),
+                finished_at=finished_at.isoformat(),
+                duration=duration,
+                result="success",
             )
             return ConsumerResult(success=True)
         except Exception as e:
+            finished_at = datetime.now(timezone.utc)
+            duration = (finished_at - started_at).total_seconds()
             logger.error(
                 "consumer_failed",
                 consumer=self._consumer_name,
                 event_id=str(event.event_id),
                 event_type=event.event_type,
-                error=str(e),
+                document_id=document_id,
+                correlation_id=corr_id,
+                started_at=started_at.isoformat(),
+                finished_at=finished_at.isoformat(),
+                duration=duration,
+                result="failed",
+                exception=str(e),
             )
             # 4. Error -> don't mark processed -> retry will pick it up
             return ConsumerResult(success=False, error=str(e), retryable=True)

@@ -53,6 +53,11 @@ class KnowledgeRuntimeService:
         """
         document_id = payload.document_id
 
+        logger.info(
+            "knowledge_runtime_processing_start",
+            document_id=str(document_id),
+        )
+
         # Step 1-3: Load document, chunks, sync graph (own transaction)
         async with self._session_factory() as session:
             doc = await self._load_document(session, document_id)
@@ -63,8 +68,27 @@ class KnowledgeRuntimeService:
                 )
                 return
 
-            await self._ensure_chunks(session, doc)
+            logger.info(
+                "knowledge_runtime_document_loaded",
+                document_id=str(doc.id),
+                title=doc.title,
+            )
+
+            chunks = await self._ensure_chunks(session, doc)
+
+            logger.info(
+                "knowledge_runtime_chunks_loaded",
+                document_id=str(doc.id),
+                chunks_count=len(chunks),
+            )
+
             await self._sync_graph_node(session, doc, payload)
+
+            logger.info(
+                "knowledge_runtime_graph_node_created",
+                document_id=str(doc.id),
+            )
+
             await session.commit()
 
         # Step 4: Embed chunks (separate session — may be long-running)
@@ -91,6 +115,7 @@ class KnowledgeRuntimeService:
             "search_index_update",
             document_id=str(document_id),
         )
+
         logger.info(
             "knowledge_runtime_completed",
             document_id=str(document_id),

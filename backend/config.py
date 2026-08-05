@@ -73,5 +73,8 @@ class Settings(BaseSettings):
     SECURITY_SANITIZE_CDATA: bool = True
     SECURITY_LOG_SNIPPET_LENGTH: int = 100
 
+    # ── System ────────────────────────────────────────────────────
+    SYSTEM_USER_ID: str = "5055acf6-e7f2-4b9a-82f7-f19eba6caff6"
+
 
 settings = Settings()

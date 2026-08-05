@@ -1,4 +1,17 @@
-"""Deal Workflow — управляемый жизненный цикл сделки."""
+"""Deal Workflow — управляемый жизненный цикл сделки.
+
+Per ADR-042, Deal uses a two-tier lifecycle model:
+  - deals.status (legal/transactional): initiated → verification → mortgage → registration → closing → completed
+  - deals.lifecycle_stage (product/business): deal_candidate → document_review → ready_for_accounting → completed
+
+DealWorkflow.current_stage maps to deals.status clusters:
+  LEAD, PROPERTY_SELECTION, NEGOTIATION → initiated
+  ADVANCE_PAYMENT, DOCUMENT_COLLECTION      → verification
+  BANK_APPROVAL                             → mortgage
+  SIGNING                                   → registration
+  REGISTRATION, TRANSFER                    → closing
+  CLOSED                                    → completed
+"""
 
 from __future__ import annotations
 

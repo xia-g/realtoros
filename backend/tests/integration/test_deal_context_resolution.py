@@ -364,7 +364,7 @@ class TestResolverPipeline:
         deal = Deal(
             id=uuid4(),
             deal_type="buy",
-            status="negotiation",
+            status="initiated",  # ADR-042: DealStatus.INITIATED
             title="Test Deal",
             price=10000000,
             start_date=datetime.now(timezone.utc).date(),

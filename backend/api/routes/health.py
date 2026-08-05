@@ -1,6 +1,7 @@
 """Health check endpoints.
 
-Provides liveness, readiness, database connectivity, and version info.
+Provides liveness, readiness, database connectivity, version info,
+and Stream D Phase 3 backlog metrics.
 """
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from backend.config import settings
-from backend.core.observability import HealthService
+from backend.core.observability import HealthService, OutboxMetricsHealthCheck
 
 router = APIRouter(tags=["health"])
 
@@ -36,6 +37,23 @@ async def liveness_check():
 async def readiness_check():
     """Readiness probe — verifies database connectivity."""
     result = await HealthService.check_all()
+    return result
+
+
+@router.get("/health/metrics")
+async def backlog_metrics():
+    """Stream D Phase 3: event_outbox backlog metrics.
+
+    Returns:
+        event_outbox_pending_count: events waiting for consumer
+        consumer_lag_seconds: age of oldest pending event
+        failed_events_count: events in 'failed' or 'dead' status
+        dead_events_count: events in 'dead' status (DLQ size)
+    """
+    check = OutboxMetricsHealthCheck()
+    result = await check.check()
+    if result.get("status") == "error":
+        return {"status": "error", "detail": result.get("error", "unknown")}
     return result
 
 

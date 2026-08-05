@@ -249,6 +249,14 @@ class TestDealAccountingConsumer:
         c._state_repo = MagicMock()
         c._state_repo.is_processed.return_value = False
         c.consumer_name = "deal_accounting"
+
+        # Mock session factory for ADR-042 lifecycle_stage update
+        mock_session = AsyncMock()
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=None)
+        mock_session.get = AsyncMock()
+        mock_session.commit = AsyncMock()
+        c._session_factory = MagicMock(return_value=mock_session)
         return c
 
     def test_consumer_name(self, consumer):

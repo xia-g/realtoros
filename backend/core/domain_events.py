@@ -27,7 +27,7 @@ class DomainEvent:
     entity_type: str
     entity_id: UUID
     actor_id: str = "system"
-    correlation_id: str = ""
+    correlation_id: str = field(default_factory=lambda: __import__("uuid").uuid4().hex[:16])
     payload: dict = field(default_factory=dict)
     occurred_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -90,6 +90,21 @@ EVENT_LEAD_CONVERTED = "lead.converted"
 EVENT_LEAD_MERGED = "lead.merged"
 
 EVENT_DEAL_ACCOUNTING_READY = "deal.accounting_ready"
+EVENT_DEAL_STATUS_CHANGED = "deal.status_changed"
+
+EVENT_SLA_BREACHED = "sla.breached"
+EVENT_SLA_WARNING = "sla.warning"
+
+EVENT_COMPLIANCE_CHECK_PASSED = "compliance.check_passed"
+EVENT_COMPLIANCE_CHECK_FAILED = "compliance.check_failed"
+
+EVENT_CHECKPOINT_COMPLETED = "checkpoint.completed"
+
+# ─── Entity Resolution Events (ADR-051) ───
+
+EVENT_ENTITY_RESOLVED = "entity.resolved"
+EVENT_ENTITY_MERGED = "entity.merged"
+EVENT_ENTITY_REVIEW_NEEDED = "entity.review_needed"
 
 
 # ─── Singleton ───

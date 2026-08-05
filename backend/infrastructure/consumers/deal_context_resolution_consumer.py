@@ -84,6 +84,7 @@ class DealContextResolutionConsumer(BaseConsumer):
         logger.info(
             "deal_context_resolution_start",
             document_id=str(document_id),
+            correlation_id=(event.metadata or {}).get("correlation_id", ""),
         )
 
         async with self._session_factory() as session:
@@ -98,12 +99,14 @@ class DealContextResolutionConsumer(BaseConsumer):
                         "deal_context_resolution_no_deal_found",
                         event_id=str(event.event_id),
                         document_id=str(document_id),
+                        correlation_id=(event.metadata or {}).get("correlation_id", ""),
                     )
                     return ConsumerResult(success=True)  # Not an error — no deal yet
 
                 logger.info(
                     "deal_context_resolution_deal_found",
                     deal_id=str(deal.id),
+                    correlation_id=(event.metadata or {}).get("correlation_id", ""),
                 )
 
                 # 2. Resolve Property, buyer, seller
@@ -114,6 +117,7 @@ class DealContextResolutionConsumer(BaseConsumer):
                     "deal_context_resolution_resolved",
                     event_id=str(event.event_id),
                     deal_id=str(deal.id),
+                    correlation_id=(event.metadata or {}).get("correlation_id", ""),
                     property_status=result.property_result.status.value if result.property_result else None,
                     buyer_status=result.buyer_result.status.value if result.buyer_result else None,
                     seller_status=result.seller_result.status.value if result.seller_result else None,
@@ -131,7 +135,32 @@ class DealContextResolutionConsumer(BaseConsumer):
                 # 4. Apply resolution
                 await resolver.apply(deal, result)
 
-                # 5. Commit the transaction
+                # 4a. Transition deal status per ADR-042 via lifecycle service:
+                #     initiated → verification (status)
+                #     deal_candidate → document_review (lifecycle_stage)
+                from backend.services.deal_lifecycle_service import (
+                    DealLifecycleService,
+                    DealStatus,
+                    DealLifecycleStage,
+                )
+
+                lifecycle = DealLifecycleService(session)
+                await lifecycle.transition(
+                    deal,
+                    DealStatus.VERIFICATION,
+                    actor="system/dcr",
+                    reason="document.ready event resolved",
+                )
+                await lifecycle.transition_lifecycle(
+                    deal,
+                    DealLifecycleStage.DOCUMENT_REVIEW,
+                    actor="system/dcr",
+                )
+
+                # 5. Emit deal.accounting_ready BEFORE commit (transactional outbox)
+                await self._emit_accounting_ready(session, deal, event)
+
+                # 6. Commit the transaction (deal update + outbox event atomic)
                 await session.commit()
 
                 # Determine overall status for logging
@@ -149,11 +178,9 @@ class DealContextResolutionConsumer(BaseConsumer):
                     "deal_context_resolution_completed",
                     event_id=str(event.event_id),
                     deal_id=str(deal.id),
+                    correlation_id=(event.metadata or {}).get("correlation_id", ""),
                     status=status,
                 )
-
-                # Emit deal.accounting_ready for accounting event integration
-                await self._emit_accounting_ready(deal, event)
             except Exception:
                 await session.rollback()
                 raise
@@ -271,23 +298,29 @@ class DealContextResolutionConsumer(BaseConsumer):
 
     async def _emit_accounting_ready(
         self,
+        session,
         deal: Deal,
         event: IntegrationEvent,
     ) -> None:
         """Emit deal.accounting_ready event for accounting event integration.
 
-        Creates a DomainEvent with deal_id, price, commission, deposit_amount
-        so DealAccountingConsumer can create AccountingDocument in READY status.
+        INSERTs directly in the same async SQLAlchemy transaction as
+        the deal update, keeping the transactional outbox pattern.
+        Same approach as _emit_status_changed_event in DealLifecycleService.
 
         Args:
+            session: The SQLAlchemy async session (same transaction as deal update).
             deal: The resolved Deal with price/commission/deposit data.
             event: The original document.ready IntegrationEvent (provides correlation_id).
         """
+        import json
+        from sqlalchemy import text
+
         from backend.core.domain_events import (
             DomainEvent,
             EVENT_DEAL_ACCOUNTING_READY,
-            get_event_bus,
         )
+        from backend.core.integration_event import EventAdapter
 
         payload = {
             "deal_id": str(deal.id),
@@ -295,6 +328,7 @@ class DealContextResolutionConsumer(BaseConsumer):
             "price_currency": deal.price_currency,
             "commission": float(deal.commission or 0),
             "deposit_amount": float(deal.deposit_amount or 0),
+            "organization_id": str(deal.organization_id) if deal.organization_id else None,
             "original_event_id": str(event.event_id),
             "original_event_type": event.event_type,
         }
@@ -307,10 +341,46 @@ class DealContextResolutionConsumer(BaseConsumer):
             payload=payload,
         )
 
-        bus = get_event_bus()
-        await bus.emit(domain_event)
+        integration_event = EventAdapter.to_integration(
+            domain_event,
+            aggregate_type="Deal",
+            metadata={
+                "producer": "dcr-consumer",
+                "correlation_id": str(event.event_id),
+            },
+        )
+
+        event_dict = integration_event.to_dict()
+        await session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    metadata = EXCLUDED.metadata,
+                    created_at = NOW()
+                """
+            ),
+            {
+                "id": str(integration_event.event_id),
+                "event_type": integration_event.event_type,
+                "aggregate_type": integration_event.aggregate_type,
+                "aggregate_id": integration_event.aggregate_id,
+                "payload": json.dumps(event_dict, default=str),
+                "metadata": json.dumps(integration_event.metadata or {}, default=str),
+            },
+        )
+
         logger.info(
-            "deal_accounting_ready_emitted",
+            "deal_accounting_ready_enqueued",
             deal_id=str(deal.id),
+            accounting_event_id=str(integration_event.event_id),
             original_event_id=str(event.event_id),
+            correlation_id=str(event.event_id),
         )

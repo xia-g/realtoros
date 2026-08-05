@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from backend.core.logging import get_logger
 from backend.models.graph_node import GraphNode
 from backend.models.graph_edge import GraphEdge
+from backend.services.knowledge_edge_writer import EdgeType
 
 logger = get_logger("knowledge")
 
@@ -46,7 +47,7 @@ class KnowledgeGraphBuilder:
             # Properties owned by this client
             for prop in (client.properties or []):
                 await self._upsert_node("property", prop.id, prop.title or prop.address)
-                await self._upsert_edge(client.id, prop.id, "owns", source_type="client", target_type="property")
+                await self._upsert_edge(client.id, prop.id, EdgeType.OWNS, source_type="client", target_type="property")
                 created_nodes += 1
                 created_edges += 1
 
@@ -57,7 +58,7 @@ class KnowledgeGraphBuilder:
             created_nodes += 1
 
             if deal.property_id:
-                await self._upsert_edge(deal.id, deal.property_id, "relates_to", source_type="deal", target_type="property")
+                await self._upsert_edge(deal.id, deal.property_id, EdgeType.REFERENCES, source_type="deal", target_type="property")
                 created_edges += 1
 
         # Leads -> nodes
