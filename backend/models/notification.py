@@ -14,6 +14,13 @@ from backend.models.base import UUIDMixin
 class Notification(UUIDMixin, Base):
     __tablename__ = "notifications"
 
+    # Additive nullable org column (B5 M7/N2, migration 052): old rows stay NULL;
+    # backfill from payload JSONB is optional (data-quality step, not required).
+    organization_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("compliance.organization_profiles.organization_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     notification_type: Mapped[str] = mapped_column(String(50), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)

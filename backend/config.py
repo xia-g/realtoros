@@ -76,5 +76,17 @@ class Settings(BaseSettings):
     # ── System ────────────────────────────────────────────────────
     SYSTEM_USER_ID: str = "5055acf6-e7f2-4b9a-82f7-f19eba6caff6"
 
+    # ── Automation (B5) ───────────────────────────────────────────
+    # Plan §15 feature flags — all defaults OFF (safe), env-scoped. Rollback =
+    # set flag back to default (or revert migrations 049–052, I31). Removal
+    # condition per flag documented in implementation-plan.md §15.
+    # Mapping: <plan flag name (implementation-plan §15)> ↔ env var below.
+    AUTOMATION_PERSISTENCE_ENABLED: bool = False   # automation.persistence — migrations 049–052 applied; models active (P1–P2). Removal: G1 passed, DDL in prod.
+    AUTOMATION_SCHEDULER_ENABLED: bool = False     # automation.scheduler — ScheduleService tick + advisory lock + restore (P5). Removal: G4 passed (claiming crash-tests).
+    AUTOMATION_SLA_SCANNING_ENABLED: bool = False  # automation.sla-scan — backup breach scan + real sla-overdue-checker triggers (P6/R5). Removal: G5 passed, SLA loop operational.
+    AUTOMATION_NOTIFICATION_DISPATCH_ENABLED: bool = False  # automation.notify — notification-request writer active (P8/N1). Removal: G6/G7 delivery verified.
+    AUTOMATION_ASSIGNMENT_STRATEGY: str = "deal_scoped"  # automation.assignment-strategy — deal_scoped|membership (P3/G6). Membership default after ADR-054 in prod.
+    AUTOMATION_DLQ_REPLAY_ENABLED: bool = False   # automation.dlq-replay — DLQ resolve RETRY API (P7/P9). Removal: G7 passed.
+
 
 settings = Settings()
