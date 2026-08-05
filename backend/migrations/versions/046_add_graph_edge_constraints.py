@@ -35,15 +35,27 @@ CANONICAL_EDGE_TYPES = (
 
 
 def upgrade() -> None:
-    # 1. Маппинг legacy edge_type (созданных KnowledgeGraphBuilder до ADR-052)
-    op.execute("""
-    UPDATE graph_edges SET edge_type = 'OWNS' WHERE edge_type = 'owns';
-    UPDATE graph_edges SET edge_type = 'PARTICIPATES_IN' WHERE edge_type = 'participates_in';
-    UPDATE graph_edges SET edge_type = 'REFERENCES' WHERE edge_type IN ('refers_to', 'relates_to');
-    UPDATE graph_edges SET edge_type = 'GENERATED_FROM' WHERE edge_type = 'generated_from';
-    UPDATE graph_edges SET edge_type = 'CONVERTS_TO' WHERE edge_type = 'converts_to';
-    UPDATE graph_edges SET edge_type = 'RELATED_TO' WHERE edge_type = 'related_to';
-    """)
+    # 1. Маппинг legacy edge_type (созданных KnowledgeGraphBuilder до ADR-052).
+    #    Каждый UPDATE отдельным op.execute(): asyncpg не поддерживает несколько
+    #    команд в одном prepared statement ("cannot insert multiple commands").
+    op.execute(
+        "UPDATE graph_edges SET edge_type = 'OWNS' WHERE edge_type = 'owns'"
+    )
+    op.execute(
+        "UPDATE graph_edges SET edge_type = 'PARTICIPATES_IN' WHERE edge_type = 'participates_in'"
+    )
+    op.execute(
+        "UPDATE graph_edges SET edge_type = 'REFERENCES' WHERE edge_type IN ('refers_to', 'relates_to')"
+    )
+    op.execute(
+        "UPDATE graph_edges SET edge_type = 'GENERATED_FROM' WHERE edge_type = 'generated_from'"
+    )
+    op.execute(
+        "UPDATE graph_edges SET edge_type = 'CONVERTS_TO' WHERE edge_type = 'converts_to'"
+    )
+    op.execute(
+        "UPDATE graph_edges SET edge_type = 'RELATED_TO' WHERE edge_type = 'related_to'"
+    )
 
     # 2. Дедупликация перед UNIQUE index (защита непустых окружений)
     op.execute("""
