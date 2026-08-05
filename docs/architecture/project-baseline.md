@@ -1,18 +1,19 @@
 ---
-title: "Project Baseline — Checkpoint после D2.2"
-status: Active (checkpoint)
-date: 2026-08-04
+title: "Project Baseline — Platform Baseline v2 (Final)"
+status: Approved (final)
+date: 2026-08-05
 author: RealtorOS Architecture
-version: 1.0.0
-context: Project Baseline — фактическое состояние после HEAD 955bc07 (D2.2 complete)
+version: 2.0.0
+context: Platform Baseline v2 — финальный статус после HEAD 65de3c5 (Program D D1–D2.6 complete, approved for merge)
 based_on:
   - docs/architecture/architecture-freeze-v4.md (Frozen, base 688eb68)
+  - docs/architecture/final-verification-v2.md (Approved, 7b68b2d)
   - docs/architecture/program-d-backlog.md (PD-01, PD-02)
   - docs/epics/program-d/d1-search-platform/proposal.md
   - docs/epics/program-d/d2-knowledge-intelligence/proposal.md
   - docs/epics/program-d/d2-knowledge-intelligence/query-model-conditions.md
   - docs/epics/program-b/* (B1–B5)
-  - git log (проверено 2026-08-04, HEAD 955bc07)
+  - git log (проверено 2026-08-05, HEAD 65de3c5)
 ---
 
 # Project Baseline — Checkpoint после D2.2
@@ -26,6 +27,24 @@ based_on:
 > **Проверено по git log:** все статусы ниже сверены с коммитами, а не
 > переписаны из старых планов. Тестовые числа — из фактического прогона
 > pytest на HEAD (2026-08-04).
+
+---
+
+## 0. Final status — Platform Baseline v2 (approved for merge)
+
+> **Назначение:** финальный статус Platform Baseline v2 — сверено с git log
+> на HEAD `65de3c5` (2026-08-05) и `docs/architecture/final-verification-v2.md`
+> (APPROVED, `7b68b2d`). Разделы 1–6 ниже — исторический checkpoint после D2.2
+> (2026-08-04); актуальные статусы — в этой секции.
+
+| Позиция | Статус |
+|---------|--------|
+| **Architecture** | ✅ **APPROVED** — финальная архитектурная верификация v2, `docs/architecture/final-verification-v2.md` (коммит `7b68b2d`) |
+| **Program D** | ✅ **COMPLETE (D1–D2.6)** — D1.1–D1.4, D2.1–D2.6 закрыты на ветке `epic3-stream-a-lifecycle-hardening` (см. §3: вердикты D2.2–D2.6 — Done) |
+| **Migrations** | ✅ **RESOLVED** — единый Alembic head `048` (forked history 038/046 объединён через `047_merge_038_046`, коммит `65de3c5`) |
+| **Merge readiness** | ✅ **READY** — ветка +46 от master; merge commit без переписывания истории |
+| **Knowledge API** | ⚠️ **post-merge redeploy required** — production-сервер предшествует D2.4 routes (`e333b38`); redeploy — отдельная задача, вне этого baseline |
+| **ADR-043** | 📋 **Draft** — статус не менялся; entry point для Program B5 / Automation Runtime (таблицы и сервисы — открытая работа) |
 
 ---
 
@@ -251,3 +270,5 @@ Pagination B4 `{items, total, limit, offset}`; org-visibility B2/ADR-005; вне
 ---
 
 *Создан 2026-08-04. HEAD `955bc07` (D2.2). Freeze v4 — без изменений. Коммит: `docs: project baseline — checkpoint после D2.2`.*
+
+*Обновлён 2026-08-05 (Platform Baseline v2): Final status — §0, HEAD `65de3c5` (Program D D1–D2.6 complete), APPROVED for merge. Freeze v4 — без изменений. Коммит: `docs: Platform Baseline v2 — final (approved for merge)`.*
