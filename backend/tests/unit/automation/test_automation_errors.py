@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from backend.services.automation.errors import (
     AutomationError,
+    AutomationNotFound,
     ConcurrencyConflict,
     DuplicateCommand,
     InvalidLifecycleTransition,
@@ -27,6 +28,7 @@ EXPECTED_CODES = {
     InvalidLifecycleTransition: "INVALID_LIFECYCLE_TRANSITION",
     ConcurrencyConflict: "CONCURRENCY_CONFLICT",
     UnsupportedAssignmentStrategy: "UNSUPPORTED_ASSIGNMENT_STRATEGY",
+    AutomationNotFound: "NOT_FOUND",
 }
 
 
@@ -42,6 +44,7 @@ class TestErrorCodesStable:
             InvalidLifecycleTransition: InvalidLifecycleTransition("automation_tasks", "PENDING", "COMPLETED"),
             ConcurrencyConflict: ConcurrencyConflict("automation_tasks", uuid4()),
             UnsupportedAssignmentStrategy: UnsupportedAssignmentStrategy("membership"),
+            AutomationNotFound: AutomationNotFound("automation_task", uuid4()),
         }
         for exc_cls, code in EXPECTED_CODES.items():
             assert exc_cls.code == code

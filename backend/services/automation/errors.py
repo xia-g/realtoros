@@ -104,6 +104,33 @@ class MissingOrganization(AutomationError):
         super().__init__(message, code=self.code, details=details)
 
 
+class AutomationNotFound(AutomationError):
+    """Aggregate/row not found under the required org scope (I28, ADR-005).
+
+    Raised by repositories when an org-scoped get-by-id or CAS update matches
+    no row. Cross-org exposure is impossible by construction: the caller that
+    lacks the org gets the same result as a caller whose id does not exist
+    (404 semantics — existence is never revealed across orgs).
+    """
+
+    code = "NOT_FOUND"
+
+    def __init__(
+        self,
+        aggregate: str,
+        aggregate_id: UUID,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        self.aggregate = aggregate
+        self.aggregate_id = aggregate_id
+        super().__init__(
+            f"{aggregate} {aggregate_id} not found under org scope",
+            code=self.code,
+            details=details,
+        )
+
+
 class DuplicateCommand(AutomationError):
     """Idempotency violation — deterministic job_key already processed (ID4/ID5/I22)."""
 

@@ -822,6 +822,29 @@ CREATE TABLE automation_schedules (
 
 ---
 
+## 12. Ревизия 2026-08-05 (B5.5/S1) — blocker evidence update
+
+Основание: слайс S1 (commits `39864c5`, `a0dabf4`, `feat(b5): S1 repositories and organization isolation`), Gate G0-A closed, трекер `docs/epics/program-b/b5-business-automation/implementation-tracker.md`. **Статус ADR-043 не меняется — остаётся Draft** (решение R10: Accepted только после закрытия ВСЕХ условий B1–B6 + верификации B5.5 delivery на gate G8). Ниже — только evidence-обновления там, где код/DDL/тесты появились; разделы без нового evidence не трогаются.
+
+### 12.1 Diff (B5.5/S1, evidence-only)
+
+| # | Блокер | Было (B5.3) | Стало (S1 evidence) | Условие закрыто? |
+|---|--------|-------------|---------------------|:----------------:|
+| E1 | **B1** (membership) | нет кода; только архитектурное решение B (ADR-054 draft) | G0-A **CLOSED** (`740335c`, ветка org-membership): ADR-054 + архитектурные доки; порт `OrganizationMembershipReader` (ADR-054 §9.1 сигнатура) и `AssignmentCandidateProvider`/`RolePoolResolver` в `backend/services/automation/ports.py`; репозитории НЕ резолвят membership (никакого inference, G0-B contract) | ⛔ НЕТ — runtime (OM.P0–P3, G0-B) по-прежнему отсутствует; v1 = deal-scoped |
+| E2 | **B2** (org-less deals) | freeze I17/O2 | DDL 049 **применён**: `organization_id NOT NULL` на tasks/reminders/escalations; репозитории отклоняют org-less create (`MissingOrganization`) + org-scoped read/update (cross-org → not-found, I28) + тесты (72, `test_automation_repositories.py`) | ⚠️ ЧАСТИЧНО — DB-уровень и repository-уровень закрыты; consumer-level skip+audit (`automation_skip_no_org`) — S9/S10 |
+| E3 | **B3** (SLA DATE) | freeze I19/T3 | `SlaDeadline` value object (exclusive next-day UTC boundary) + spec-тесты (plan §10.2 набор) — `backend/services/automation/sla/deadline.py` | ⛔ НЕТ — runtime-адаптер (`SlaDeadlineAdapter`, чтение deal_slas) — S6 |
+| E4 | **B4** (DDL идемпотентность) | freeze §4 | DDL 049–051 **применены**: job_key UNIQUE на агрегатах (ID5), UNIQUE(job_key, attempt) (ID2), UNIQUE(job_key) на DLQ (ID7), VARCHAR+CHECK (D5); репозитории: lookup-first + `ON CONFLICT DO NOTHING` → `DuplicateCommand` без поломки session; SUCCESS-check (`find_success`, ID3) | ⚠️ ЧАСТИЧНО — DDL + repository-слой закрыты; grep-инвариант I22 (все side-effects через `execute_job`) — S6 |
+| E5 | **B5** (god-service) | freeze §3 | 8 service-контрактов (Protocols) в `backend/services/automation/contracts.py` + отдельные repository-порты/адаптеры на агрегат (assignment-поля пишет ТОЛЬКО `update_assignment`, S2-boundary в репозитории) | ⛔ НЕТ — реализации сервисов S2–S8 не написаны |
+
+### 12.2 Неизменное
+
+Статус §9 (Draft), решения §2.1–§2.8, Appendix A/B, а также B6 (API-контракт —
+нового evidence нет: mutation API заблокированы до стабилизации identity, план §12 P9) — не трогались.
+
+**Дальше:** закрытие B1 через G0-B (OM.P0–P3, ветка org-membership) — рекомендованный следующий слайс; затем S2 (TaskOrchestrator/AssignmentService); финальное снятие всех условий — на gate G8, затем `status: Accepted` отдельной ревизией.
+
+---
+
 ## Appendix A: Automation Consumer Registration
 
 ```python
