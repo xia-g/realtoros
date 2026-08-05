@@ -754,7 +754,7 @@ CREATE TABLE automation_schedules (
 
 ## 9. Статус
 
-**Draft** — предложен 2026-07-31. **Ревизия 2026-08-05 (B5.2)** — актуализация по аудиту B5.0 и Proposal B5.1. **НЕ Accepted**: решение вступает в силу только после architecture review (B5.3 freeze). До этого момента: контекст Automation заморожен в Freeze v2/v3/v4 как Draft; события `task.*`/`reminder.*`/`escalation.*` НЕ заморожены; `automation_*` таблицы не создаются.
+**Draft** — предложен 2026-07-31. **Ревизия 2026-08-05 (B5.2)** — актуализация по аудиту B5.0 и Proposal B5.1. **Ревизия 2026-08-05 (B5.3)** — architecture review: вердикт «accept-with-changes» + blocking conditions B1–B6 (см. §11). **НЕ Accepted**: решение вступает в силу только после закрытия blocking conditions и верификации B5.5 delivery (gates в `docs/architecture/b5-automation-freeze.md` §18). До этого момента: контекст Automation заморожен в Freeze v2/v3/v4 как Draft; события `task.*`/`reminder.*`/`escalation.*` НЕ заморожены; `automation_*` таблицы не создаются.
 
 ---
 
@@ -777,6 +777,48 @@ CREATE TABLE automation_schedules (
 **Что НЕ трогалось ревизией:** §2.1 границы, §2.2/§2.3 Task/Assignment, §2.5 trigger-таблица, §2.7 idempotency, §3 матрица сервисов, §4 event flow, §6 API контракты, Appendix A/B.
 
 **Дальше:** B5.3 — architecture review (freeze контрактов: события, таблицы, ownership, scope guard) → только после review ADR-043 может стать Accepted.
+
+---
+
+## 11. Ревизия 2026-08-05 (B5.3) — architecture review verdict
+
+Основание: `docs/epics/program-b/b5-business-automation/b5-3-conditions.md` (B5.3 review) + `docs/architecture/b5-automation-freeze.md` (freeze, инварианты I16–I31). Код не писался; миграции не создавались.
+
+**Вердикт review: «accept-with-changes» — решение-набор ADR-043 остаётся валидным, НО статус остаётся Draft из-за blocking conditions B1–B6.**
+
+### 11.1 Diff (B5.3, точечные правки по результатам review)
+
+| # | Раздел | Было (B5.2) | Стало (B5.3) | Причина |
+|---|--------|-------------|--------------|---------|
+| D8 | §2.2/§5 DDL | нет job_key-колонок на агрегатах; PG enums (D5 открыт); escalation без status | **job_key VARCHAR UNIQUE NOT NULL** на tasks/reminders/escalations; **VARCHAR+CHECK** (D5 закрыт); escalation status CHECK (TRIGGERED/RESOLVED/DISMISSED) | идемпотентность доказуема только с UNIQUE job_key на агрегатах (freeze §4) |
+| D9 | §2.2 | `organization_id NOT NULL` (B5.2) | подтверждён; + политика org-less deals: skip + audit-лог (freeze O2); снимок org при создании, не join (I17) | `deals.organization_id` nullable (F3) — join-org-scope недоказуем |
+| D10 | §2.4 | «TIMESTAMPTZ-семантика» | канонический SLA deadline = **`deal_slas.due_date` (DATE)**; reminder offset anchor = конец UTC-суток; warning/breach timestamps из событий (freeze T3/I19) | код: `deal_sla.py:17` Date, `sla_service.py:84,147` (F5) |
+| D11 | §2.6 | advisory lock на schedule_key + heartbeat | **per-tick transaction-scoped `pg_try_advisory_xact_lock`** на той же connection, что работа tick; явно: leader election ≠ job claiming ≠ execution idempotency (freeze S1/S2/I20) | crash-safe лидерство без failover-окна; lock без claiming+idempotency дубли не предотвращает |
+| D12 | §2.5 | `document.ready` → CONTEXT_REVIEW | **убран из v1** (payload не содержит DCR-статус); добавлен **`entity.review_needed`** → REVIEW (ADR-051) | F14: AMBIGUOUS вычисляется DealContextResolutionConsumer'ом, не виден из события |
+| D13 | §3 | TaskOrchestrator (assign внутри), JobIdempotencyService, AutomationScheduler, NotificationService | **8 сервисов**: TaskOrchestrator, **AssignmentService** (отделён), ReminderService, EscalationService, **ScheduleService**, **AutomationExecutionService**, **AutomationPolicyService**, **AutomationRecoveryService**; NotificationService — контракт, не сервис (freeze §3) | god-service отклонён (B5); разделение execution vs DLQ vs policies |
+| D14 | §6 | `{tasks, total, page}` | **B4-контракт** `{items, total, limit, offset}` + org-scope (ADR-005) на всех endpoints (freeze §14) | freeze v4 §4.2 |
+| D15 | §9 | Draft, ожидает B5.3 | Draft + **blocking conditions B1–B6**; Accepted — только после закрытия условий + верификации B5.5 | R10 |
+
+### 11.2 Blocking conditions (ADR-043 → Accepted)
+
+| # | Условие | Закрытие |
+|---|---------|----------|
+| **B1** | Источник user↔org membership для recipient resolution (AssignmentService) | v1: deal-scoped resolution + role-pool fallback; обязательная модель org-мембершипа (Organization Domain extension / новый ADR) |
+| **B2** | Политика org-less deals при `deals.organization_id` nullable | I17/O2 (skip + audit-лог); явный org на агрегатах |
+| **B3** | DATE-гранулярность SLA-дедлайнов учтена | T3/I19 (anchor end-of-UTC-day) |
+| **B4** | DDL с job_key UNIQUE + VARCHAR+CHECK | freeze §4 (D8) |
+| **B5** | Разделение сервисов (нет god-service) | freeze §3 (D13) |
+| **B6** | API-контракт приведён к B4 | freeze §14 (D14) |
+
+### 11.3 Неизменные решения (подтверждены B5.3)
+
+7-й bounded context; Task state machine; Assignment в Automation (не Workflow); двухуровневая идемпотентность (job_key + execution table); dead letter = ручное вмешательство; Automation никогда не пишет `deal.status`/`deal.lifecycle_stage`/`deal_slas`/`deal_checkpoints`; все automation-события через Transactional Outbox; UTC-only; schema `automation`; org ← `deals.organization_id` (НЕ `compliance.organization_profiles`).
+
+### 11.4 Что НЕ трогалось ревизией (B5.3)
+
+§2.1 границы (кроме document.ready → entity.review_needed), §2.3 Assignment-принципы, §2.7 idempotency-алгоритм, §4 event flow, §7–§8 последствия/связи, Appendix A/B.
+
+**Дальше:** B5.4 — impl plan (сначала фиксация B1); ADR-043 → Accepted на gate B5.5 (после delivery + верификации).
 
 ---
 
