@@ -38,10 +38,23 @@ __all__ = [
     "Regulation",
     "AgentToolCall",
     "SystemJob",
+    "AutomationTask",
+    "AutomationReminder",
+    "AutomationEscalation",
+    "AutomationJobExecution",
+    "AutomationDeadLetter",
+    "AutomationSchedule",
 ]
 
 from backend.models.notification import Notification
 from backend.models.system_job import SystemJob
+
+from backend.models.automation_task import AutomationTask
+from backend.models.automation_reminder import AutomationReminder
+from backend.models.automation_escalation import AutomationEscalation
+from backend.models.automation_job_execution import AutomationJobExecution
+from backend.models.automation_dead_letter import AutomationDeadLetter
+from backend.models.automation_schedule import AutomationSchedule
 
 from backend.models.document_chunk import DocumentChunk
 from backend.models.embedding import Embedding

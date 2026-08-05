@@ -2,16 +2,20 @@
 title: "B5 Automation — Ownership Matrix"
 status: Draft
 date: 2026-07-31
+revised: 2026-08-05
 author: RealtorOS Architecture
 context: Program B — B5 Business Automation
 based_on:
-  - Architecture Freeze v2 §1 (Bounded Context Map) + §2 (Domain Service Ownership)
-  - ADR-043 (Automation Bounded Context)
+  - Architecture Freeze v4 §3 (Ownership Matrix)
+  - ADR-043 (Automation Bounded Context, Draft, revised 2026-08-05)
+  - current-state-audit.md (B5.0)
 ---
 
 # B5 Automation — Ownership Matrix
 
-> Полная матрица владения для Automation Bounded Context. Кто владеет состоянием, таблицами, переходами, событиями.
+> **Полная матрица владения для Automation Bounded Context.** Кто владеет состоянием, таблицами, переходами, событиями.
+
+> **⚠️ Ревизия 2026-08-05 (B5.2):** эта матрица описывает **ЦЕЛЕВОЕ** состояние (после B5.4/B5.5). **Фактическое** состояние (B5.0): ни один из перечисленных сервисов не существует; `automation_*` таблиц нет (0/6); реализованы только 3 consumer'а, пишущие в `notifications` (hardcoded recipient), + per-event dedup + APScheduler ядро. Расхождение «факт vs матрица» — в `current-state-audit.md` §5–§6. До B5.3 freeze эта матрица НЕ является обязательной к исполнению.
 
 ---
 

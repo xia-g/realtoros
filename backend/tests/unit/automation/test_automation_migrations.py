@@ -1,0 +1,145 @@
+"""Migration-structure tests for B5 P1 (049–052).
+
+Verifies the revision chain (048 → 049 → 050 → 051 → 052, single head),
+deterministic naming, upgrade/downgrade presence, and that B5 migrations create
+exactly the frozen surface (freeze §4, plan §6) — and nothing of org-membership
+(053+ is reserved for ADR-054, `public.organization_members`).
+
+DB-level upgrade/downgrade battery (empty → head, 048 → head, downgrade 052 →
+048, constraint enforcement) runs against a throwaway PostgreSQL database in
+the P1 verification script (plan §16 P1 / G1) — not in this file.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "migrations" / "versions"
+
+# (filename, revision, down_revision)
+B5_MIGRATIONS = (
+    ("049_automation_schema_core_tables.py", "049_automation_schema_core_tables", "048_create_document_intake_table"),
+    ("050_automation_execution_schedules.py", "050_automation_execution_schedules", "049_automation_schema_core_tables"),
+    ("051_automation_dead_letters.py", "051_automation_dead_letters", "050_automation_execution_schedules"),
+    ("052_notifications_organization_id.py", "052_notifications_organization_id", "051_automation_dead_letters"),
+)
+
+
+def _load(filename: str):
+    path = MIGRATIONS_DIR / filename
+    assert path.exists(), f"missing migration file {filename}"
+    spec = importlib.util.spec_from_file_location(f"b5_migration_{filename[:-3]}", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _source(filename: str) -> str:
+    return (MIGRATIONS_DIR / filename).read_text(encoding="utf-8")
+
+
+def test_linear_chain_048_to_052_single_head():
+    for filename, revision, down_revision in B5_MIGRATIONS:
+        module = _load(filename)
+        assert module.revision == revision, f"{filename}: revision mismatch"
+        assert module.down_revision == down_revision, f"{filename}: down_revision mismatch"
+
+
+def test_no_other_migration_references_b5_revisions():
+    """Nothing OUTSIDE 049–052 may branch from or continue the B5 chain."""
+    b5_revisions = {rev for _, rev, _ in B5_MIGRATIONS}
+    b5_filenames = {f for f, _, _ in B5_MIGRATIONS}
+    for path in MIGRATIONS_DIR.glob("*.py"):
+        if path.name.startswith("__") or path.name in b5_filenames:
+            continue
+        module = _load(path.name)
+        downs = module.down_revision
+        if isinstance(downs, str):
+            downs = [downs]
+        for down in downs or []:
+            assert down not in b5_revisions, f"{path.name} references B5 revision {down}"
+
+
+def test_revision_ids_match_filenames():
+    for filename, revision, _ in B5_MIGRATIONS:
+        assert filename.startswith(revision), f"{filename} does not start with revision id {revision}"
+
+
+def test_upgrade_and_downgrade_present():
+    for filename, _, _ in B5_MIGRATIONS:
+        module = _load(filename)
+        assert callable(getattr(module, "upgrade", None)), f"{filename}: no upgrade()"
+        assert callable(getattr(module, "downgrade", None)), f"{filename}: no downgrade()"
+
+
+def test_049_creates_schema_and_three_core_tables():
+    src = _source("049_automation_schema_core_tables.py")
+    assert "CREATE SCHEMA IF NOT EXISTS automation" in src
+    for table in ("automation_tasks", "automation_reminders", "automation_escalations"):
+        assert f'"{table}"' in src, f"{table} missing from 049"
+    # org snapshot NOT NULL (I17) — one per org aggregate
+    assert src.count('"organization_id", sa.Uuid(), nullable=False') == 3, "I17: 3 org aggregates must have organization_id NOT NULL"
+
+
+def test_050_creates_executions_and_schedules():
+    src = _source("050_automation_execution_schedules.py")
+    assert '"automation_job_executions"' in src
+    assert '"automation_schedules"' in src
+    assert "uq_automation_job_executions_job_key_attempt" in src, "UNIQUE(job_key, attempt) missing (ID2)"
+    assert "uq_automation_schedules_schedule_key" in src
+    # O6: executions organization_id nullable
+    assert '"organization_id", sa.Uuid(), nullable=True' in src
+    # claim lease fields (plan §7.2)
+    assert '"claimed_by"' in src and '"claim_expires_at"' in src and '"next_attempt_at"' in src
+
+
+def test_051_creates_dead_letters():
+    src = _source("051_automation_dead_letters.py")
+    assert '"automation_dead_letters"' in src
+    assert "uq_automation_dead_letters_job_key" in src, "UNIQUE(job_key) missing (ID7)"
+    assert '"organization_id", sa.Uuid(), nullable=True' in src, "O6: DLQ org nullable"
+    assert "fk_automation_dead_letters_resolved_by" in src
+
+
+def test_052_adds_notifications_organization_id():
+    src = _source("052_notifications_organization_id.py")
+    assert '"organization_id", sa.Uuid(), nullable=True' in src, "052 must add nullable organization_id"
+    assert "ix_notifications_organization_id" in src
+    assert "fk_notifications_organization_id" in src
+    assert "referent_schema=\"compliance\"" in src or "referent_schema='compliance'" in src
+
+
+def test_052_is_guarded_and_idempotent():
+    """Additive ALTER on an existing table must carry inspector guards
+    (remediation pattern 044/048 — re-runnable on partially-applied DBs)."""
+    src = _source("052_notifications_organization_id.py")
+    assert "sa.inspect(bind).get_columns" in src
+    assert "sa.inspect(bind).get_indexes" in src
+    assert "sa.inspect(bind).get_foreign_keys" in src
+
+
+def test_no_organization_membership_in_b5_migrations():
+    """053+ is reserved for org-membership (ADR-054); 049–052 must not contain it."""
+    for filename, _, _ in B5_MIGRATIONS:
+        assert "organization_members" not in _source(filename), f"{filename} must not create membership tables"
+
+
+def test_deterministic_constraint_naming():
+    """All B5 constraint/index names are explicit and deterministic (no auto-hash names)."""
+    src = "".join(_source(f) for f, _, _ in B5_MIGRATIONS)
+    assert "uq_automation" in src and "ck_automation" in src and "ix_automation" in src
+    assert "ix_notifications_organization_id" in src
+
+
+def test_b5_migrations_do_not_touch_workflow_tables():
+    for filename, _, _ in B5_MIGRATIONS:
+        src = _source(filename)
+        for forbidden in ("deal_workflow", "deal_checkpoints", "playbook", "compliance.organization_profiles",
+                          "organization_members"):
+            if forbidden == "compliance.organization_profiles":
+                # 052 references compliance.organization_profiles as FK target (plan §6) — allowed.
+                if filename.startswith("052"):
+                    continue
+            assert forbidden not in src, f"{filename} must not touch {forbidden} (I24/I30/B5.4)"
