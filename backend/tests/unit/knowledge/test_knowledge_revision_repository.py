@@ -419,3 +419,77 @@ def test_read_service_timeline_with_real_reader_returns_events():
     assert result.events[0]["revision_id"] == "rev-1"
     assert result.events[0]["source_document_id"] == str(ENTITY)
     assert result.metadata.total_count == 1
+
+
+def test_naive_utc_normalizes_aware_bounds():
+    """_naive_utc: tz-aware → naive UTC; naive/None — no-op (D2.6).
+
+    Колонка created_at — naive timestamp (write-side пишет datetime.utcnow());
+    asyncpg отклоняет tz-aware datetime для naive-колонки. FastAPI парсит
+    ``2026-08-05T00:00:00Z`` в aware (TzInfo(0)) → reader нормализует границы.
+    """
+    from datetime import timezone
+
+    repo = PostgreSQLKnowledgeRevisionRepository(session=AsyncMock())
+
+    assert repo._naive_utc(None) is None
+    assert repo._naive_utc(datetime(2026, 8, 5)) == datetime(2026, 8, 5)
+
+    aware = datetime(2026, 8, 5, tzinfo=timezone.utc)
+    assert repo._naive_utc(aware) == datetime(2026, 8, 5)
+    assert repo._naive_utc(aware).tzinfo is None
+
+    aware_plus3 = datetime(2026, 8, 5, 0, 0, tzinfo=timezone.utc)
+    # 2026-08-05T03:00+03:00 == 2026-08-05T00:00Z
+    from datetime import timedelta
+
+    tz3 = timezone(timedelta(hours=3))
+    assert repo._naive_utc(
+        datetime(2026, 8, 5, 3, 0, tzinfo=tz3)
+    ) == aware_plus3.replace(tzinfo=None)
+
+
+def test_list_for_entity_time_range_aware_bounds_ok():
+    """tz-aware date_from/date_to (как из FastAPI ``...Z``) не падает.
+
+    Поведенческая проверка на SQLite: границы диапазона нормализуются
+    _naive_utc, фильтр по created_at режет корректно (D2.6 регрессия на
+    asyncpg DataError из real-PG smoke).
+    """
+    import asyncio
+    from datetime import timezone
+
+    engine = create_async_engine("sqlite+aiosqlite://", echo=False)
+
+    async def _run() -> int:
+        async with engine.begin() as conn:
+            await conn.run_sync(_knowledge_revisions.metadata.create_all)
+        maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with maker() as s:
+            await s.execute(
+                insert(_knowledge_revisions),
+                [
+                    _row("tz-1", 1, str(ENTITY), org=ORG_A,
+                         created_at=datetime(2026, 8, 1, 10, 0, 0)),
+                    _row("tz-2", 2, str(ENTITY), org=ORG_A,
+                         created_at=datetime(2026, 8, 10, 10, 0, 0)),
+                ],
+            )
+            await s.commit()
+            repo = PostgreSQLKnowledgeRevisionRepository(session=s)
+            rows = await repo.list_for_entity(
+                entity_id=ENTITY,
+                organization_id=ORG_A,
+                time_range=TemporalRange(
+                    start=datetime(2026, 8, 5, tzinfo=timezone.utc),
+                    end=datetime(2026, 8, 12, tzinfo=timezone.utc),
+                ),
+            )
+            return len(rows)
+
+    try:
+        count = asyncio.run(_run())
+    finally:
+        asyncio.run(engine.dispose())
+
+    assert count == 1

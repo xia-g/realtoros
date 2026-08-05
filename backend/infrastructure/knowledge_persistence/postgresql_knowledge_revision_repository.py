@@ -25,7 +25,7 @@ SQLite — тестовый харнесс (``json_extract``, ``json_each``, JSO
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Sequence
 from uuid import UUID
 
@@ -116,12 +116,14 @@ class PostgreSQLKnowledgeRevisionRepository:
             from operator import ge, gt, le, lt
 
             created_at = _knowledge_revisions.c.created_at
-            if time_range.start is not None:
+            start = self._naive_utc(time_range.start)
+            end = self._naive_utc(time_range.end)
+            if start is not None:
                 op = ge if time_range.inclusive_start else gt
-                stmt = stmt.where(op(created_at, time_range.start))
-            if time_range.end is not None:
+                stmt = stmt.where(op(created_at, start))
+            if end is not None:
                 op = le if time_range.inclusive_end else lt
-                stmt = stmt.where(op(created_at, time_range.end))
+                stmt = stmt.where(op(created_at, end))
 
         stmt = stmt.order_by(
             _knowledge_revisions.c.created_at.asc(),
@@ -132,6 +134,21 @@ class PostgreSQLKnowledgeRevisionRepository:
         return tuple(self._to_record(row) for row in result.mappings().all())
 
     # ── Внутренние хелперы ─────────────────────────────────────
+
+    @staticmethod
+    def _naive_utc(value: Optional[datetime]) -> Optional[datetime]:
+        """tz-aware граница → naive UTC (колонка created_at — naive timestamp).
+
+        Write-side пишет ``datetime.utcnow()`` (naive UTC); колонка в PG —
+        ``timestamp without time zone``. asyncpg отклоняет tz-aware datetime
+        для naive-колонки (DataError "can't subtract offset-naive and
+        offset-aware datetimes") — FastAPI парсит ``2026-08-05T00:00:00Z`` в
+        aware (TzInfo(0)), поэтому границы диапазона нормализуются к naive
+        UTC перед связыванием. Naive-вход — no-op.
+        """
+        if value is None or value.tzinfo is None:
+            return value
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
 
     def _dialect_name(self) -> str:
         """Имя диалекта bind'а (sqlite — тестовый харнесс, иначе postgresql)."""
