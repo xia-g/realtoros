@@ -22,9 +22,10 @@ endpoint'ах — строгий boundary (D2.2 ``_require_org_scope`` → 422 �
 Пробрасывается в KnowledgeReadService как ``{organization_id}``.
 
 DI: ``KnowledgeReadService(session=session)`` строится лениво внутри
-handler'а (как UniversalSearchService в D1.4). ``revisions_reader`` для
-timeline — D2.5 wiring (адаптер knowledge_revisions); до D2.5 endpoint
-покрывается моком на уровне класса в тестах.
+handler'а (как UniversalSearchService в D1.4). Для timeline (D2.5) в сервис
+инжектируется реальный ``PostgreSQLKnowledgeRevisionRepository`` (read-only
+адаптер knowledge_revisions, backend/infrastructure/knowledge_persistence);
+в unit-тестах endpoint мокается на уровне класса.
 """
 
 from __future__ import annotations
@@ -363,9 +364,9 @@ async def knowledge_relations(
         "KnowledgeRevisionReader). B4-пагинация {items, total, limit, offset} "
         "над событиями.\n\n"
         "organization_id обязателен (ADR-005). 404 — у сущности нет "
-        "knowledge-данных (пустые events). 422 — невалидный параметр.\n\n"
-        "Примечание: ``revisions_reader`` (адаптер knowledge_revisions) — "
-        "D2.5 wiring; в тестах endpoint мокается на уровне класса."
+        "knowledge-данных (пустые events). 422 — невалидный параметр.\\n\\n"
+        "Источник событий — knowledge_revisions через "
+        "PostgreSQLKnowledgeRevisionRepository (D2.5 DI wiring)."
     ),
 )
 async def knowledge_timeline(
@@ -422,8 +423,14 @@ async def knowledge_timeline(
     query = TimelineQuery(**timeline_kwargs)
 
     from backend.application.knowledge import KnowledgeReadService  # lazy
+    from backend.infrastructure.knowledge_persistence import (  # lazy (D2.5)
+        PostgreSQLKnowledgeRevisionRepository,
+    )
 
-    service = KnowledgeReadService(session=session)
+    service = KnowledgeReadService(
+        session=session,
+        revisions_reader=PostgreSQLKnowledgeRevisionRepository(session=session),
+    )
     result = await service.timeline(query)
     if not result.events:
         raise NotFoundError("Сущность не найдена в knowledge graph (нет timeline-данных)")
