@@ -1,13 +1,15 @@
 ---
 status: Draft
 date: 2026-07-31
+revised: 2026-08-05
 author: Architect (RealtorOS)
 context: Program B — B5 Business Automation
 based_on:
-  - Architecture Freeze v2 (2026-07-31)
+  - Architecture Freeze v4 (Program D Complete → Baseline for Program B5)
   - ADR-042 (Deal Lifecycle State Machine)
   - ADR-020 (Deal Lifecycle Validation Contract)
   - ADR-030 (Append-only Event Log vs Full Event Sourcing)
+  - B5.0 current-state audit + B5.1 proposal (docs/epics/program-b/b5-business-automation/, 2026-08-05)
 supersedes: None
 extends: Architecture Freeze v2 §1.7 (new bounded context)
 ---
@@ -28,7 +30,7 @@ Architecture Freeze v2 (2026-07-31) фиксирует состояние пос
 - **DealLifecycleService** эмитит `deal.status_changed` события
 - **Event Backbone** (Stream 3) обеспечивает at-least-once доставку через Transactional Outbox
 
-**Чего нет:**
+**Чего нет (на момент 2026-07-31):**
 
 - ❌ Нет Task state machine — кто владеет задачами, их жизненным циклом?
 - ❌ Нет ReminderService — кто отправляет напоминания о приближающихся SLA?
@@ -37,6 +39,19 @@ Architecture Freeze v2 (2026-07-31) фиксирует состояние пос
 - ❌ Нет AutomationScheduler — периодические процессы (SLA breach detection, due reminders)
 - ❌ Нет idempotency mechanism для automated jobs
 - ❌ Нет observability контура для automation failures
+
+### 1.1a Реализованный срез B5 Phase 1 (2026-07-31…08-05, по аудиту B5.0)
+
+После commit `375e139` (feat(b5): consumers + ADR-043) и follow-up'ов реализовано **частично** (см. `docs/epics/program-b/b5-business-automation/current-state-audit.md`):
+
+- ✅ **3 consumer'а** (production, registered в `main.py`): `SLABreachConsumer` (`sla.breached`), `ComplianceCheckConsumer` (`compliance.check_failed`/`check_passed`), `CheckpointReminderConsumer` (`checkpoint.completed`) — пишут в `notifications` (hardcoded system-user recipient, org только в payload JSONB).
+- ✅ **Idempotency per-event**: `BaseConsumer` + `ConsumerStateRepository` (таблица `consumer_processed_events`) — at-least-once dedup. (НЕ job_key/execution-table схема из §2.7 — это ещё не реализовано.)
+- ✅ **События в outbox**: `sla.breached`/`sla.warning` (SLAService), `checkpoint.completed` (CheckpointService — исправлен gap «timeline-only»), `compliance.check_passed/failed` (ComplianceService). `EVENT_TYPES` + `register_consumer` в main.py.
+- ✅ **APScheduler ядро**: `backend/core/scheduler.py` (AsyncIOScheduler in-process), `start_scheduler()` в lifespan; SystemJob API (`/api/v1/system-jobs`) — единственный реальный планировщик.
+- ⚠️ **Cron-хендлеры зарегистрированы, но НЕ запланированы**: `sla-overdue-checker` (main.py:270) и 6 AI-pipeline хендлеров — `register_task()` без `schedule_job()`. Периодика в проде фактически не работает (gap G4/G5 аудита).
+- ❌ **`automation_*` таблицы: 0** (6 таблиц ADR-043 не созданы). Сервисы TaskOrchestrator/ReminderService/EscalationService/NotificationService/JobIdempotencyService: 0 файлов. События `task.*`/`reminder.*`/`escalation.*`: отсутствуют в `domain_events.py`.
+
+**Вывод аудита:** реализован «реактивный уведомительный срез» — это НЕ полновесный Automation bounded context. Данная ревизия ADR-043 приводит решение в соответствие с фактом и фиксирует целевое состояние (B5.3 freeze → B5.4 impl).
 
 ### 1.2 Ручной режим vs автоматизация
 
@@ -120,7 +135,7 @@ class AutomationTask(UUIDMixin, TimestampMixin, Base):
     assigned_to: UUID | None  # FK → users.id (nullable — может быть системным)
     assigned_role: str | None # ROLE_MANAGER, ROLE_ADMIN, ROLE_AGENT
     deal_id: UUID | None    # FK → deals.id (опционально)
-    organization_id: UUID   # FK → compliance.organization_profiles.organization_id
+    organization_id: UUID   # NOT NULL — источник: deals.organization_id (НЕ compliance.organization_profiles — Known Baseline Issue)
     trigger_event_id: UUID  # event_outbox.id — событие, создавшее задачу
     trigger_event_type: str # document.ready, sla.breached, etc.
     due_date: datetime | None
@@ -230,6 +245,8 @@ SLAService (B4) уже владеет tracking SLA (create, progress, breach det
 
 Automation **не управляет SLA clock напрямую**. Он реагирует на SLA события (warning, breached).
 
+**Timezone semantics (ревизия 2026-08-05, подтверждено B5.1 Proposal §3):** все automation-вычисления (`due_date`, `send_at`, `next_run_at`, expiry) — **UTC** (TIMESTAMPTZ; сравнение с `datetime.now(timezone.utc)`, как уже делает `SLAService.check_and_emit`). Орг-local tz — явно v2-возможность, НЕ входит в B5. Риск ложных breach-окон на границе суток фиксируется в Known Issues, а не лечится частичной tz-логикой (единый clock без per-org tz-конфигурации).
+
 ### 2.5 Domain Events, триггерящие Automation
 
 | Incoming Event | Automation Action | Создаёт Task | Отправляет Reminder | Триггерит Escalation |
@@ -243,15 +260,20 @@ Automation **не управляет SLA clock напрямую**. Он реаг
 
 ### 2.6 Scheduled Processes
 
-Scheduled процессы живут в `AutomationScheduler` — отдельном процессе, запускаемом через systemd timer или cron.
+**Решение (ревизия 2026-08-05):** Scheduled процессы живут на **in-process APScheduler** (`backend/core/scheduler.py`, AsyncIOScheduler) — уже реализован и работает в проде (SystemJob API). Отдельный процесс/systemd timer — **отклонён** как основная архитектура (дублировал бы уже работающий механизм); остаётся альтернативой только при вынужденном выносе тяжёлых job'ов из uvicorn-процесса.
 
-**Архитектура:**
+**Известные gaps (B5.4 обязаны закрыть, аудит B5.0 G4/G5):**
+- cron-хендлеры (`sla-overdue-checker`, AI-pipeline) зарегистрированы через `register_task()`, но НЕ привязаны к триггерам `schedule_job()` — периодика фактически не запускается;
+- jobstore in-memory: после рестарта процесса расписания теряются;
+- leader election отсутствует (при мульти-реплике — дубли).
+
+**Целевая архитектура:**
 
 ```python
-# backend/services/automation_scheduler.py
+# backend/core/scheduler.py + backend/services/automation/automation_scheduler.py
 class AutomationScheduler:
     """
-    Runs periodically (every 60s by default).
+    Runs periodically (every 60s by default) — единственный лидер.
     Responsibilities:
     1. Due reminder check — find reminders where send_at <= now() AND status = PENDING
     2. Task expiration — find tasks where due_date < now() AND status = PENDING → mark EXPIRED
@@ -268,15 +290,11 @@ class AutomationScheduler:
         )
 ```
 
-**Конфигурация (systemd):**
+**Persistence (B5.4):** `automation_schedules` (schema `automation`) как источник расписаний; при старте lifespan'а расписания восстанавливаются из БД (`schedule_job` для каждого active `schedule_key`). Опционально — APScheduler SQLAlchemyJobStore на ту же таблицу.
 
-```
-[Timer]
-OnBootSec=60
-OnUnitActiveSec=60
-```
+**Leader election (B5.5+, deferred при одно-инстансном проде):** advisory lock на `automation_schedules.schedule_key` (`pg_try_advisory_lock`) + heartbeat `updated_at` каждые 30 с. Отдельный leader-election сервис не требуется для v1.
 
-**Idempotency гарантия:** Каждый `tick` обрабатывает только записи со статусом PENDING. После перехода в другой статус повторная обработка невозможна.
+**Idempotency гарантия:** каждый `tick` обрабатывает только записи со статусом PENDING; переход статуса — в той же транзакции, что и действие. После перехода в другой статус повторная обработка невозможна. Дополнительно — advisory lock на весь tick.
 
 ### 2.7 Idempotency для Jobs
 
@@ -465,6 +483,8 @@ Dead letter записи НЕ дублируют `automation_job_executions` —
 ---
 
 ## 5. Database Schema (Automation Bounded Context)
+
+**Namespace (ревизия 2026-08-05):** таблицы создаются в **отдельной schema `automation`** (не `public`) — консистентно с `compliance`/`accounting`. Alembic: `op.execute(sa.text("CREATE SCHEMA IF NOT EXISTS automation"))` перед DDL.
 
 ```sql
 -- automation_tasks: Task state
@@ -734,7 +754,29 @@ CREATE TABLE automation_schedules (
 
 ## 9. Статус
 
-**Draft** — предложен 2026-07-31. Ожидает acceptance review.
+**Draft** — предложен 2026-07-31. **Ревизия 2026-08-05 (B5.2)** — актуализация по аудиту B5.0 и Proposal B5.1. **НЕ Accepted**: решение вступает в силу только после architecture review (B5.3 freeze). До этого момента: контекст Automation заморожен в Freeze v2/v3/v4 как Draft; события `task.*`/`reminder.*`/`escalation.*` НЕ заморожены; `automation_*` таблицы не создаются.
+
+---
+
+## 10. Ревизия 2026-08-05 (B5.2) — diff summary
+
+Основание: `docs/epics/program-b/b5-business-automation/current-state-audit.md` (B5.0) + `proposal.md` (B5.1). Изменения — **точечные**, решение-набор ADR-043 остаётся валидным; сущностные правки:
+
+| # | Раздел | Было (2026-07-31) | Стало (2026-08-05) | Причина |
+|---|--------|-------------------|--------------------|---------|
+| D1 | §1.1 | «Чего нет» — всё отсутствует | + §1.1a: реализованный срез (3 consumer'а, notifications, per-event dedup, outbox-эмиссия, APScheduler ядро) | Аудит B5.0: код ушёл вперёд (commit 375e139 + follow-ups) |
+| D2 | §2.4 | — (tz не определена) | **UTC-семантика** всех automation clocks; org-local tz → v2 | Единый clock; консистентность с `check_and_emit` |
+| D3 | §2.6 | Отдельный процесс (systemd timer/cron) | **In-process APScheduler** (уже в проде) + persistent jobstore (`automation_schedules`) + leader election через advisory lock (B5.5+) | Не дублировать работающий механизм; фикс G4/G5 |
+| D4 | §2.2/§5 | org из `compliance.organization_profiles` (комментарий); namespace не определён | `organization_id` ← `deals.organization_id` (NOT NULL); schema **`automation`** | Known Baseline Issue compliance.organization_profiles — НЕ смешивать; консистентность с compliance/accounting |
+| D5 | §5 | PG enum-типы в DDL | Вопрос enum-стратегии (PG enums vs VARCHAR+CHECK) **открыт до B5.4** | Консистентность с существующим кодом; решение на impl-фазе |
+| D6 | §7.2 | «AutomationScheduler добавляет внешнюю зависимость (systemd timer)» | Риск переформулирован: scheduler in-process; внешняя зависимость снята; добавлены риски дублей при мульти-реплике | Следствие D3 |
+| D7 | §9 | Draft, ожидает review | Draft, ревизия 2026-08-05, **ожидает B5.3** | Статус не меняется (см. §9) |
+
+**Неизменные решения (подтверждены аудитом):** 7-й bounded context; Task state machine; Assignment в Automation (не Workflow); двухуровневая идемпотентность (job_key + execution table); dead letter = ручное вмешательство; Automation никогда не пишет `deal.status`/`deal.lifecycle_stage`/`deal_slas`/`deal_checkpoints`; все automation-события через Transactional Outbox.
+
+**Что НЕ трогалось ревизией:** §2.1 границы, §2.2/§2.3 Task/Assignment, §2.5 trigger-таблица, §2.7 idempotency, §3 матрица сервисов, §4 event flow, §6 API контракты, Appendix A/B.
+
+**Дальше:** B5.3 — architecture review (freeze контрактов: события, таблицы, ownership, scope guard) → только после review ADR-043 может стать Accepted.
 
 ---
 
