@@ -19,7 +19,7 @@ G0–G8, backlog S1–S10).
 | S1 P3 | repositories (порты + SQLAlchemy адаптеры), org isolation, CAS, transaction boundaries, SYSTEM_USER_ID handling | `01ee1a7 feat(b5): S1 repositories and organization isolation` | 72 новых → 207 всего | ✅ CLOSED |
 | S2 P1 | TaskOrchestrator + AssignmentService core: assign_explicit, assign_role_pool, reassign_task, `task.assigned` events, audit, outbox; merge org-membership (OM.P0–P3, G0-B closed) | `ea2367b` → `1f95baa` | 109 новых → 316 всего | ✅ CLOSED |
 | S2 P2 | **deal-scoped fallback + strategy flag**: `assign_deal_scoped` (creator → role-pool → stable unassigned), `AUTOMATION_ASSIGNMENT_STRATEGY` (deal_scoped default / membership G6), flag docs §flag | **этот слайс** (см. §flag) | 18 новых → 334 всего | ✅ CLOSED (этот документ) |
-| S3 | ReminderService + EscalationService | — | — | ⏳ backlog |
+| S3 | ReminderService + EscalationService: lifecycle (schedule/send/ack/cancel, trigger/resolve/dismiss), notification boundary (org/recipient/dedup/no-hardcoded, N1–N4), outbox-атомарность; claim semantics → execution-core (S6); scheduler off, consumers не тронуты, R5 unresolved, G6 остаётся PARTIAL | этот слайс (см. §S3, §G4) | 15 новых (интеграция) → 394 всего (automation) | ✅ CLOSED (этот документ) |
 | S5/S6 | ScheduleService + AutomationExecutionService (execution core) | — | — | ⏳ backlog |
 | S7/S8 | AutomationPolicyService + AutomationRecoveryService (DLQ) | — | — | ⏳ backlog |
 | S9/S10 | consumer wiring, notification-request writer (N1), API (P9) | — | — | ⏳ backlog |
@@ -351,5 +351,89 @@ deal-scoped + audit» удовлетворено на уровне deal-scoped +
 
 ---
 
-*Обновлено 2026-08-06 (S2 P2 — deal-scoped fallback + strategy flag; docs closure: Gate G6 evaluation). Predecessors: b5-3-conditions.md,
+## §S3 — ReminderService + EscalationService + G4 evidence (этот слайс)
+
+**Commits:** `5a9ff26` (S3 ReminderService core), `43d46bd` (S3 EscalationService
+core), `feat(b5): S3 integration tests, docs, Gate G4` (этот слайс).
+
+### Статус компонентов
+
+| Компонент | Статус | Evidence |
+|-----------|:------:|----------|
+| ReminderService lifecycle | ✅ schedule/send/ack/cancel | `reminder_service.py` (core `5a9ff26`); интеграция — `test_s3_integration.py` (15 тестов) |
+| EscalationService lifecycle | ✅ trigger/resolve/dismiss | `escalation_service.py` (core `43d46bd`); интеграция — `test_s3_integration.py` |
+| Notification boundary (N1–N4) | ✅ org/recipient/dedup/provenance | `test_notification_request_boundary_org_recipient_dedup`, `test_no_hardcoded_recipient_any_request`, `test_escalation_trigger_without_recipient_no_system_inference` |
+| Claim semantics (execution) | ⏳ deferred → execution-core S6 | runtime claiming loop (SKIP LOCKED multi-worker, crash re-claim, lease) — P5/S5, план §18/§16 |
+| Scheduler | ⛔ не включён | `AUTOMATION_SCHEDULER_ENABLED=False` (с S1); S3-команды — чистые сервисные команды, оркестрация не требуется |
+| Consumers | ⛔ без изменений | 3 consumer'а на notification-only пути с hardcoded recipient (S8) |
+| R5 | ⛔ UNRESOLVED | sla-overdue-checker фикс / health (план P6) |
+| G6 | ⛔ остаётся PARTIAL | §G6: открыты consumer migration (S8), hardcoded recipient (N5), M3, ADR-054, API/auth (E8) |
+
+### Интеграционный тест-файл
+
+`backend/tests/unit/automation/test_s3_integration.py` (новый, 15 тестов, ~1000
+строк): реальные SQLAlchemy-адаптеры (task/reminder/escalation repositories) +
+реальный outbox-эмиттер + `SQLAlchemyTransaction` на SQLite in-memory harness
+(диалект-оверврайд PG UUID; та же конвенция, что `test_automation_repositories.py`
+/ `test_task_events.py`). Notification-request boundary — test-only
+`notification_requests` таблица (raw DDL в файле): production N1 writer (план §14,
+S9) будет писать в `notifications`; boundary DTO и его транзакционная семантика —
+собственность S3, доказана на реальных строках (rollback убирает request-строку).
+
+### ADR-043 blockers — evidence этого слайса
+
+| Блокер | Статус | Evidence |
+|--------|:------:|----------|
+| B1 (нет user↔org membership) | частично | без изменений с S2 P2: runtime membership ЕСТЬ (G0-B); полное снятие — G6 (ADR-054 accepted, §19 плана) |
+| B5 (god-service) | прогресс | ReminderService ≠ EscalationService ≠ TaskOrchestrator — раздельные модули, раздельный ownership; интеграционный файл гоняет все три через общий стек без god-object |
+| Hardcoded recipient (N5) | **новые данные** | сервисная граница чиста: `test_no_hardcoded_recipient_any_request` (user_id == резолвнутый получатель, никогда SYSTEM_UUID) и `test_escalation_trigger_without_recipient_no_system_inference` (NULL user_id, org присутствует, N3) — константа/system-fallback отсутствует в boundary. Production-потребители (consumer'ы) всё ещё hardcode `5055acf6…` — снятие N5 — S8 |
+
+---
+
+## §G4 — Gate G4 evaluation (этот слайс)
+
+**Определение gate (plan §18):** «G4 — Claiming/idempotency crash tests:
+multi-worker SKIP LOCKED; leader crash mid-tick → re-claim; claim expiry recovery;
+duplicate event → 1 агрегат; UNIQUE(job_key,attempt) conflict handling».
+
+### Evidence matrix
+
+| # | Требование | Статус | Evidence |
+|---|------------|:------:|----------|
+| 1 | lifecycle CAS | ✅ | `test_escalation_resolve_dismiss_cas` (TRIGGERED→RESOLVED, repeat resolve no-op, RESOLVED→DISMISSED frozen-invalid), `test_reminder_send_after_ack_rejected_no_duplicate`, `test_reminder_acknowledge_cancel_lifecycle_outbox` (repeat ack no-op, cancel on CANCELLED no-op) |
+| 2 | idempotency (duplicate event → 1 агрегат) | ✅ | `test_task_create_idempotent_no_duplicate_outbox` (t1==t2, 1 outbox row), `test_escalation_trigger_notification_and_outbox_atomic` (deterministic job_key replay → SAME escalation id, 1 request, 1 event), `test_reminder_send_notification_and_outbox_atomic` (repeat send no-op, dedup N4) |
+| 3 | org isolation | ✅ | `test_cross_org_operations_not_found_full_stack` (cross-org complete/send/resolve → AutomationNotFound, org A state untouched), `test_second_org_isolated_workflow`, `test_reminder_schedule_cross_org_task_rejected_atomic` (rollback: no row/request/outbox residue) |
+| 4 | notification boundary | ✅ | `test_notification_request_boundary_org_recipient_dedup` (org ALWAYS present I5/I17, resolved recipient N3, stable dedup_key N4, UTC requested_at I18, no workflow linkage W1) |
+| 5 | no hardcoded recipient | ✅ | `test_no_hardcoded_recipient_any_request`, `test_escalation_trigger_without_recipient_no_system_inference` (NULL user_id, org STILL present) |
+| 6 | outbox atomicity | ✅ | `test_reminder_send_outbox_failure_rolls_back_atomic` (emitter fail → reminder stays PENDING, request row GONE, no sent row — real DB rows), `test_escalation_trigger_notification_and_outbox_atomic` (one tx: row + request + event) |
+| 7 | claim-token / send-CAS | ✅ | `test_reminder_send_notification_and_outbox_atomic` (send = атомарный CAS `PENDING AND sent_at IS NULL` → SENT; repeat — idempotent no-op), `test_reminder_send_after_ack_rejected_no_duplicate` (после ACK send rejected, request row не создаётся), repo CAS read-back (S1 §4) |
+| 8 | scheduler independence | ✅ | `AUTOMATION_SCHEDULER_ENABLED=False` (config с S1); S3-команды — чистые сервисные команды, корректность не зависит от оркестрации |
+| 9 | regressions | ✅ | automation 394 + organization 164 = 558 passed (прогон ниже); alembic current == heads == 054; `import main` OK |
+
+### Вердикт: **PARTIAL**
+
+**Закрыто (idempotency-измерение G4, plan §18):** детерминированный job_key
+(duplicate → 1 агрегат, 1 событие, 1 request — task/reminder/escalation),
+CAS-lifecycle (reminder send/ack/cancel; escalation trigger/resolve/dismiss),
+org-изоляция на всём S3-стеке, outbox-атомарность (rollback реальных строк при
+отказе эмиттера), notification boundary без hardcoded-получателя (N3),
+scheduler-независимость.
+
+**НЕ закрыто (runtime claiming loop — P5/S5, план §18/§16):** multi-worker
+SKIP LOCKED claiming (2 сессии, одна строка — один воркер), leader crash mid-tick
+→ re-claim, claim expiry recovery, lease-механика, `UNIQUE(job_key, attempt)`
+conflict handling на живом PG. Интеграционный файл S3 гоняет один session/один
+воркер на SQLite — мульти-воркерный claim-цикл требует живого PG + параллельных
+сессий. Обоснование дефера: claim-протокол живёт в execution-core
+(ScheduleService + AutomationExecutionService, S5/S6), а не в Reminder/
+EscalationService — этот слайс закрывает всю command-семантику сервисов;
+runtime-цикл закрепляется crash-тестами в S6.
+
+**Нужно для полного G4:** S5/S6 — multi-worker claiming (SKIP LOCKED, advisory
+lock, leader crash re-claim, claim expiry), затем crash-тесты на живом PG.
+
+---
+
+*Обновлено 2026-08-06 (S3 — ReminderService + EscalationService integration,
+docs closure: Gate G4 evaluation; 15 интеграционных тестов). Predecessors: b5-3-conditions.md,
 b5-automation-freeze.md, implementation-plan.md, proposal.md.*
