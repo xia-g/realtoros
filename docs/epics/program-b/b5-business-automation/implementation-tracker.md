@@ -16,8 +16,9 @@ G0–G8, backlog S1–S10).
 |-------|------------|--------|-------|:------:|
 | S1 P1 | contracts + domain primitives (порты, контракты 8 сервисов, event-схемы, errors, enums, primitives, SlaDeadline spec, policy registry v1) | `39864c5 feat(b5): S1 contracts and domain primitives` | 98 (unit/automation) | ✅ CLOSED |
 | S1 P2 | persistence foundation: models `automation_*` (6) + миграции 049–052 + config-флаги (все off) | `a0dabf4 feat(b5): S1 persistence foundation (migrations 049-052)` | 37 новых → 135 всего | ✅ CLOSED |
-| S1 P3 | repositories (порты + SQLAlchemy адаптеры), org isolation, CAS, transaction boundaries, SYSTEM_USER_ID handling | **этот слайс** (см. §1) | 72 новых → 207 всего | ✅ CLOSED (этот документ) |
-| S2 | TaskOrchestrator + AssignmentService (deal-scoped v1 provider, embedded assignment) | — | — | ⏳ backlog |
+| S1 P3 | repositories (порты + SQLAlchemy адаптеры), org isolation, CAS, transaction boundaries, SYSTEM_USER_ID handling | `01ee1a7 feat(b5): S1 repositories and organization isolation` | 72 новых → 207 всего | ✅ CLOSED |
+| S2 P1 | TaskOrchestrator + AssignmentService core: assign_explicit, assign_role_pool, reassign_task, `task.assigned` events, audit, outbox; merge org-membership (OM.P0–P3, G0-B closed) | `ea2367b` → `1f95baa` | 109 новых → 316 всего | ✅ CLOSED |
+| S2 P2 | **deal-scoped fallback + strategy flag**: `assign_deal_scoped` (creator → role-pool → stable unassigned), `AUTOMATION_ASSIGNMENT_STRATEGY` (deal_scoped default / membership G6), flag docs §flag | **этот слайс** (см. §flag) | 18 новых → 334 всего | ✅ CLOSED (этот документ) |
 | S3 | ReminderService + EscalationService | — | — | ⏳ backlog |
 | S5/S6 | ScheduleService + AutomationExecutionService (execution core) | — | — | ⏳ backlog |
 | S7/S8 | AutomationPolicyService + AutomationRecoveryService (DLQ) | — | — | ⏳ backlog |
@@ -224,5 +225,28 @@ deal-scoped v1)** — исполним без membership (v1 provider = `deals.c
 
 ---
 
-*Обновлено 2026-08-05 (S1 P3). Predecessors: b5-3-conditions.md,
+## §flag — `automation.assignment-strategy` (S2 P2, plan §15)
+
+| Поле | Значение |
+|------|----------|
+| **Exact flag name** | `AUTOMATION_ASSIGNMENT_STRATEGY` |
+| **Default** | `deal_scoped` (SAFE — restricted fallback; НЕ включён глобально этим слайсом) |
+| **Env scope** | env-переменная, читается при старте в `backend/config.py` (Settings); application boundary — composition root инжектит значение в `AssignmentService(strategy=…)` (и в будущем в провайдер/оркестратор при DI). Сервисный слой stdlib-only, config не импортирует |
+| **Values** | `deal_scoped` \| `membership`; любое другое значение → `UnsupportedAssignmentStrategy` при конструировании (никогда не infer, errors.py контракт) |
+| **Что включает** | `deal_scoped` = approved restricted fallback (план §2 variant C v1): explicit (всегда membership-валидируется через `assign_explicit`) → deal creator (`deals.created_by` + active membership, G0-B; org-less → `SourceOrganizationMissing`, cross-org → `SourceOrganizationMismatch`) → role-pool first (детерминированный порядок пула) → stable unassigned (`assignment.no_candidate` audit, NO `task.assigned`, NO system-user fallback — I28). Capability-absent membership (G0-B) TOLERATED (capability_unavailable в audit). `membership` = полная membership-backed цепочка через OM reader (`select_candidate`); SYSTEM-source decision → stable unassigned (`system_fallback_not_assignable`) |
+| **Enabling condition** | `membership` ТОЛЬКО после B5 G6 (ADR-054 membership в проде + consumer wiring) — OM freeze: G0-B runtime closed (OM.P3), переключение — B5-сторона G6. Этим слайсом флаг НЕ переключается — default остаётся `deal_scoped` |
+| **Rollback** | Вернуть env-значение на `deal_scoped` + рестарт — БЕЗ schema changes, БЕЗ миграций (тест `test_rollback_flag_value_no_schema_change`). Нет dual writes: один command = одна транзакция (1 update + 1 event + 1 audit, тест `test_eligible_creator_assigned_deal_scoped_no_dual_writes`) |
+| **Removal condition** | G6 пройден → default становится `membership`; `deal_scoped` остаётся fallback (план §15); удаление ветки `deal_scoped` — после того как membership-режим подтверждён операционно (вне этого слайса) |
+| **НЕ делает** | Не включает глобально; не меняет explicit-валидацию (всегда через `validate_explicit_candidate`); не создаёт `automation_assignments`; не пишет в OM; не вводит least-loaded/system-assign fallback |
+
+### S2 P2 — файлы и evidence
+
+- `backend/services/automation/assignment_service.py` — `AssignmentService` (+`strategy` param/property, `assign_deal_scoped`, `_resolve_deal_scoped_chain`, `_resolve_membership_chain`, `_apply_assignment`)
+- `backend/services/automation/domain/enums.py` — `AssignmentStrategy` (deal_scoped|membership)
+- `backend/tests/unit/automation/test_assignment_strategy.py` (новый, 18 тестов)
+- Provider (`assignment_provider.py`) и config-флаг существовали с S2 P1/OM-слияния; config-тесты флага — `test_automation_models.py` (default + env-scoped)
+
+---
+
+*Обновлено 2026-08-06 (S2 P2 — deal-scoped fallback + strategy flag). Predecessors: b5-3-conditions.md,
 b5-automation-freeze.md, implementation-plan.md, proposal.md.*

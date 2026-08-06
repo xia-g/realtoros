@@ -54,6 +54,26 @@ class AssignmentState(StrEnum):
     REASSIGNED = "REASSIGNED"
 
 
+class AssignmentStrategy(StrEnum):
+    """``automation.assignment-strategy`` flag values (plan §15).
+
+    - ``DEAL_SCOPED`` (default, safe): approved restricted fallback —
+      explicit assignee → deal creator (``deals.created_by`` + active
+      membership validation) → role-pool first candidate → leave unassigned
+      with a stable reason. Capability-absent membership (G0-B) is tolerated.
+    - ``MEMBERSHIP``: full membership-backed chain via the OM reader
+      (G6-gated) — the provider's complete chain (explicit → deal → role
+      pool → system decision); the SYSTEM fallback is never an assignee
+      (I28/ADR-054 §2.9) and maps to a stable unassigned outcome.
+
+    Env flag: ``AUTOMATION_ASSIGNMENT_STRATEGY`` (config.py). Rollback =
+    revert the env value to ``deal_scoped`` — no schema changes.
+    """
+
+    DEAL_SCOPED = "deal_scoped"
+    MEMBERSHIP = "membership"
+
+
 class ReminderStatus(StrEnum):
     """automation_reminders.status (freeze §4.2, plan §5.3)."""
 
