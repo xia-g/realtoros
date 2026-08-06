@@ -1,6 +1,6 @@
 ---
 title: "Organization Membership — Architecture Freeze"
-status: Draft (freeze контрактов, pending ADR-054 review)
+status: Implemented — G0-B CLOSED (OM.P3); ADR-054 остаётся Draft до формального review
 date: 2026-08-05
 author: RealtorOS Architecture
 context: Organization Membership capability — Gate G0 (B5). Расширяет Architecture Freeze v4 (I1–I15); новые инварианты I16+ (продолжение конвенции).
@@ -134,10 +134,10 @@ base_commit: ed62d30
 
 ## 12. Migration constraints
 
-- Head 048; эта ветка НЕ создаёт миграций — контракт 053 для OM.P1.
-- 053: `public.organization_members` (DDL proposal §5.1) — аддитивная (I31), downgrade = drop
-  (допустим до активации в проде), verification SQL, rollout: после review ADR-054, до B5 G6.
-- 049–052 зарезервированы B5 (automation); конфликт нумерации → symbolic order, перенумерация при merge.
+- **054 applied (OM.P1)**: `054_organization_members` → `public.organization_members` (DDL
+  proposal §5.1) — аддитивная (I30/I31), downgrade = drop (допустим до активации в проде),
+  verification SQL PASS на throwaway PG. Файл перенумерован **053 → 054**: B5 049–052 влились
+  первыми, symbolic order сохранён (membership раньше G6, линейная цепочка без ветвления).
 - FK: RESTRICT (org/user), без каскадов, без стирания истории (I30).
 
 ## 13. Accepted risks
@@ -162,8 +162,30 @@ least-loaded assignment (B5 v2).
 | Gate | Evidence |
 |------|----------|
 | **G0-A** (архитектура закрыта) | ADR-054 Draft + audit + proposal + этот freeze закоммичены → **этот коммит**; B5 S1 стартует |
-| **G0-B** (runtime capability) | OM.P0–P3: миграция 053 applied (verification SQL PASS), OrganizationMembershipService + Reader/RolePoolResolver реализованы, порт-тесты зелёные; swap `assignment-strategy=membership` возможен |
+| **G0-B** (runtime capability) | **CLOSED** (OM.P3-коммит) — OM.P0–P3: миграция 054 applied (verification SQL PASS), OrganizationMembershipService + Reader/RolePoolResolver реализованы (stateless), порт-тесты зелёные (371 passed org+automation); swap `assignment-strategy=membership` возможен (флаг остаётся `deal_scoped` — переключение B5-сторона, G6) |
 | ADR-054 Accepted | После review + verified G0-B + готовности B5 G6 (ADR-043 остаётся Draft до B1–B6 + B5.5) |
+
+### Implementation evidence (OM.P0–P3, G0-B)
+
+| Что | Статус | Evidence |
+|-----|--------|----------|
+| Read adapter (`OrganizationMembershipReader`) | Реализован, stateless | `MembershipQueryService` (services/organization/service.py) — структурно удовлетворяет Protocol; org-scope by construction (I23); pagination limit=100/offset=0; статус-фильтр active по умолчанию (I24); no cache, read-your-writes |
+| Role pool (`RolePoolResolver`) | Реализован, stateless | `RolePoolResolverService` (services/organization/role_pool.py) — делегирует MembershipQueryService, собственного состояния нет; `exclude_user_ids` kwonly; кандидаты — только `MemberRef{user_id, role_key, status}` (membership_id/org_id/profile/auth НЕ экспонируются) |
+| Composition root | `build_membership_read_ports(session)` | infrastructure/organization/__init__.py — возвращает reader+role_pool, структурно и по identity удовлетворяющие B5-портам (re-export identity, I27) |
+| SYSTEM_USER_ID policy (I28) | Реализована | `validate_role_eligibility(org, SYSTEM_USER_ID, …)` → False; system user никогда не кандидат (test_system_user_never_eligible); фейковое членство не создаётся |
+| Auth stub (E8) | НЕ заявляется | `get_current_user` — stub; полная API security НЕ заявляется (§11); domain-correctness изоляция ≠ application authorization |
+| Mutation APIs | **Disabled** | POST/PUT-мутации членства НЕ зарегистрированы (freeze §8; регистрация — OM.P5 после auth) |
+| event_id replay fix | **Production correctness fix** (OM.P2) | Outbox row id PINNED к caller `event_id` (ранее `EventAdapter.to_integration` чеканил свой id → re-emit дублировал outbox row); re-emit того же события → `ON CONFLICT (id) DO UPDATE`, без дубликатов; зафиксировано test_event_replay_regression.py (9 тестов) |
+| Тесты | 371 passed | org 164 (108 baseline + 56 новых) + automation 207, без failures; app import smoke OK; полный unit suite — см. OM.P3-отчёт (baseline collection errors вне scope) |
+
+**Deferred (B5-owned, НЕ входят в G0-B):** least-loaded assignment (B5 v2), активация
+scheduler/consumers, публичные read APIs (B4), swap `automation.assignment-strategy=membership` —
+всё остаётся за B5-воротами (B5.4 §15), G0-B их НЕ открывает.
+
+**B5 dependency note:** реализация G0-B НЕ добавляет зависимости B5-кода на organization
+persistence — Automation потребляет только порты (I27); organization domain НЕ импортирует automation
+(проверено test_automation_ports_import_does_not_pull_infrastructure /
+test_organization_domain_imports_do_not_pull_automation).
 
 ## 16. Что НЕ заморожено (изменения — через ADR)
 

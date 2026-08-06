@@ -257,12 +257,13 @@ version bump только при breaking change (ADR-006 heritage).
 |---------|----------|
 | Текущий head | `048_create_document_intake_table` (единственный, verified на проде 2026-08-05) |
 | Зарезервировано B5 | **049–052** (schema `automation` + `notifications.organization_id`) — на B5-ветке, НЕ создано |
-| Эта ветка | **053+**, schema `public` |
-| **053** `organization_members` | Таблица §5.1 + 3 индекса + UNIQUE + CHECK. Dependencies: users, compliance.organization_profiles (существуют). Backward compat: ✅ аддитивная (старый код таблицу не читает; I30). Downgrade: `DROP TABLE organization_members` (обратимо до активации в проде). Verification SQL: `SELECT count(*) FROM pg_tables WHERE tablename='organization_members'` = 1; `\d` — UNIQUE(organization_id,user_id), CHECK status; duplicate-insert → error. Rollout dependency: **после ADR-054 accepted; до B5 G6** (membership раньше org-aware assignment). |
+| Эта ветка | **054 applied**, schema `public` |
+| **054** `organization_members` (**applied**, OM.P1) | Таблица §5.1 + 3 индекса + UNIQUE + CHECK. Dependencies: users, compliance.organization_profiles (существуют). Backward compat: ✅ аддитивная (старый код таблицу не читает; I30). Downgrade: `DROP TABLE organization_members` (обратимо до активации в проде). Verification SQL: `SELECT count(*) FROM pg_tables WHERE tablename='organization_members'` = 1; `\d` — UNIQUE(organization_id,user_id), CHECK status; duplicate-insert → error. Rollout dependency: **после ADR-054 accepted; до B5 G6** (membership раньше org-aware assignment). |
 | **054+** | зарезервированы для `organization_member_roles` (v2) — **НЕ создавать** |
-| Нумерация при конфликте | Если B5 (049–052) вольётся первой: файл 053 переименовать в 054+ с сохранением линейного порядка (symbolic order: membership до G6). Никакой параллельной ветки миграций не создавать. |
+| Нумерация при конфликте | ✅ **Разрешено при merge (OM.P0)**: B5 049–052 влились первой → файл перенумерован 053 → **054** (линейный порядок сохранён: membership до G6, symbolic order). Никакой параллельной ветки миграций не создано. |
 
-**Запрет:** НЕ создавать миграции в этой ветке (документация только). DDL — контракт для OM.P1.
+**Исполнено:** миграция создана в OM.P1 как `054_organization_members` (перенумерация 053→054
+при merge B5 049–052) и **applied** (verification SQL PASS). DDL — контракт §5.1, frozen.
 
 ## 14. API proposal
 
@@ -286,7 +287,7 @@ API-лимитация (нет авторизации) фиксируется я
 | Gate | Определение | Exact evidence (что закрывает) | Что может B5 |
 |------|-------------|--------------------------------|--------------|
 | **G0-A — architecture dependency resolved** | Архитектура + контракты закрыты | ADR-054 (Draft, review-вердикт) закоммичен; proposal + audit + freeze закоммичены; порт `OrganizationMembershipReader` (сигнатуры) + RolePoolResolver зафиксированы; миграция 053+ зарезервирована; G0-A в этом пакете = **этот коммит** | **P0/P1 B5**: contracts (`ports.py`, `contracts.py`), persistence foundation (049–052), policy registry — с зафиксированным портом; AssignmentCandidateProvider deal-scoped (вариант C) как v1 |
-| **G0-B — runtime membership capability available** | Реализация + миграции + read adapter доступны | OM.P0–P2 (contracts+domain, migration 053 applied, repositories) + OM.P3 read ports (`OrganizationMembershipReader`/`RolePoolResolver` реализованы, org-scoped, verified) — evidence: verification SQL 053 PASS, порт-тесты зелёные, prod-строка появилась | Full org-aware candidate selection: `automation.assignment-strategy=membership`, recipient resolution по членству; swap провайдера без изменения вызывающего кода |
+| **G0-B — runtime membership capability available** | Реализация + миграции + read adapter доступны | **CLOSED (OM.P3-коммит).** OM.P0–P2 (contracts+domain, migration 054 applied, repositories) + OM.P3 read ports (`OrganizationMembershipReader`/`RolePoolResolver` реализованы, org-scoped, stateless, verified) — evidence: verification SQL 054 PASS, порт-тесты зелёные (371 passed org+automation), app import smoke OK. **Вне G0-B (B5-owned):** swap `automation.assignment-strategy=membership`, recipient resolution по членству, активация scheduler/consumers, публичные read APIs (B4) | Full org-aware candidate selection: `automation.assignment-strategy=membership`, recipient resolution по членству; swap провайдера без изменения вызывающего кода |
 
 **Рекомендуемая интерпретация (зафиксирована):** G0-A = архитектура+контракты закрыты
 (этот пакет); G0-B = реализация+миграции+read adapter доступны (OM.P0–P3, отдельный

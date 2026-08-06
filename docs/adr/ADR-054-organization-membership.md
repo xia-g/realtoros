@@ -17,8 +17,9 @@ base_commit: ed62d30
 
 # ADR-054: Organization Membership — canonical user↔org membership
 
-> **Статус: Draft.** Остаётся Draft до review (Gate G0-A) и до verified реализации (G0-B).
-> Принятие — отдельным review-вердиктом после закрытия условий §10.
+> **Статус: Draft (реализация verified — G0-B CLOSED).** G0-A пройден; реализация OM.P0–P3
+> закоммичена и verified (evidence — §7). Draft сохраняется до формального review-вердикта и
+> принятия (условия §10 proposal); после принятия — контракты frozen.
 
 ---
 
@@ -116,10 +117,10 @@ organization_id (I5), metadata содержит correlation_id (I4).
 
 ### 2.8 Migration approach
 
-Head `048`. Миграция **053_organization_members** (public, аддитивная, I30; downgrade = drop;
-verification SQL; rollout: после review ADR-054, до B5 G6). B5 зарезервировала 049–052 (automation);
-при конфликте нумерации — symbolic order (membership раньше G6), файл перенумеровывается, порядок
-линейной цепочки сохраняется. НЕ создавать миграции в этой ветке — контракт для OM.P1.
+Head после merge B5 — `052`. Миграция **054_organization_members** (public, аддитивная, I30;
+downgrade = drop; verification SQL; rollout: после review ADR-054, до B5 G6) — создана в OM.P1 и
+**applied**. Перенумерована 053 → 054 (B5 049–052 влились первыми; symbolic order: membership
+раньше G6, линейная цепочка сохранена, без ветвления).
 
 ### 2.9 System actor policy
 
@@ -163,7 +164,8 @@ System-actions bypass membership validation с `actor=system`/`source=system`; s
 ## 5. Rollout
 
 1. **G0-A** (этот пакет): ADR-054 Draft + audit + proposal + freeze закоммичены → B5 S1 стартует.
-2. Review ADR-054 → GO → **OM.P0–P3** (contracts → migration 053 → repos → read ports) → **G0-B**.
+2. Review ADR-054 → GO → **OM.P0–P3** (contracts → migration 054 → repos → read ports) →
+   **G0-B** — ✅ **выполнено** (реализация закоммичена на feature/org-membership; evidence §7).
 3. **OM.P4–P5**: read API (B4), auth integration, мутирующий API.
 4. **OM.P6**: B5 swap `assignment-strategy=membership` (флаг), recipient resolution.
 5. **OM.P7**: observability, деградационные метрики, финальная верификация.
@@ -176,12 +178,40 @@ invited/onboarding · reactivate · мульти-роль (`organization_member_
 таблица · metadata JSONB · глобальный user lifecycle sync · auth (JWT verify, org-claim, авторизация
 операторов) · выделенный system-user seed · cross-org admin · least-loaded assignment (B5 v2).
 
-## 7. Статус
+## 7. Implementation evidence (G0-B, OM.P0–P3)
 
-**Draft** — предложен 2026-08-05. Ожидает review Gate G0-A. Принятие — после review-вердикта и
-verified реализации OM.P0–P3 (G0-B). До принятия: контракты этого ADR — proposal-level, не frozen.
+Реализация на ветке `feature/org-membership` (коммиты OM.P0–P3). G0-B **CLOSED**.
 
-## 8. Связь с другими ADR
+| Артефакт | Статус | Детали |
+|----------|--------|--------|
+| Миграция | **054 applied** | `backend/migrations/versions/054_organization_members.py` (перенумерована 053→054 при merge B5 049–052; verification SQL PASS на throwaway PG; аддитивная I30, downgrade=drop) |
+| ORM + repositories | OM.P2 | `backend/infrastructure/organization/` — SQLAlchemy-адаптер, version-check (I22), RESTRICT-семантика (I19/I20) |
+| Service (sole writer) | OM.P2 | `OrganizationMembershipService` — tx, события через outbox (I26), статусная машина (I21), system-actor provenance (I28) |
+| Read adapter | OM.P3 | `MembershipQueryService` — stateless, org-scope by construction (I23), pagination limit=100/offset=0, статус-фильтр active по умолчанию (I24), no cache |
+| Role pool | OM.P3 | `RolePoolResolverService` — stateless, делегирует MembershipQueryService; кандидаты — `MemberRef{user_id, role_key, status}`; `exclude_user_ids` kwonly |
+| Composition root | OM.P3 | `build_membership_read_ports(session)` в `backend/infrastructure/organization/__init__.py` — удовлетворяет B5-портам (структурно + re-export identity, I27) |
+| Порт-тесты | 371 passed | `pytest backend/tests/unit/organization/ backend/tests/unit/automation/` — org 164 (108 baseline + 56 новых) + automation 207, без failures; app import smoke (`import main`) OK |
+| SYSTEM_USER_ID (I28) | Реализована | `validate_role_eligibility(org, SYSTEM_USER_ID, …)` → False; system user никогда не кандидат; фейковое членство не создаётся |
+| Auth stub (E8) | НЕ заявляется | `get_current_user` — stub (api/dependencies.py); полная API security НЕ заявляется (§2.7); мутирующие routes НЕ зарегистрированы (OM.P5) |
+| Mutation APIs | **Disabled** | POST/PUT-мутации членства не регистрируются до OM.P5 (freeze §8) |
+| event_id replay fix | **Production correctness fix** (OM.P2) | Outbox row id PINNED к caller `event_id` (ранее EventAdapter чеканил свой → re-emit дублировал outbox row); re-emit → `ON CONFLICT (id) DO UPDATE`, без дубликатов; зафиксировано test_event_replay_regression.py (9 тестов) |
+
+**Deferred (B5-owned, НЕ входят в G0-B):** least-loaded assignment (B5 v2), активация
+scheduler/consumers, публичные read APIs (B4), swap `automation.assignment-strategy=membership`
+(B5 G6). G0-B их НЕ открывает.
+
+**B5 dependency note:** Automation потребляет членство только через порты (I27); organization
+domain не импортирует automation-модули (проверено тестами изоляции импортов в
+test_b5_protocol_compat.py).
+
+## 8. Статус
+
+**Draft (реализация verified — G0-B CLOSED).** Предложен 2026-08-05. G0-A пройден (review-вердикт
+на proposal-пакет); реализация OM.P0–P3 закоммичена на feature/org-membership и verified
+(evidence — §7). Принятие — отдельным review-вердиктом после закрытия условий (§15 proposal) и
+подтверждения B5 G6-готовности. До принятия: контракты этого ADR — proposal-level, не frozen.
+
+## 9. Связь с другими ADR
 
 | ADR | Связь |
 |-----|-------|
