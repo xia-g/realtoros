@@ -12,6 +12,8 @@ import pytest
 from backend.services.automation.domain.enums import (
     DEAD_LETTER_TERMINAL_STATES,
     ESCALATION_TERMINAL_STATES,
+    EXECUTION_ACTIVE_CLAIM_STATES,
+    EXECUTION_CLAIMABLE_STATES,
     EXECUTION_TERMINAL_STATES,
     REMINDER_TERMINAL_STATES,
     TASK_TERMINAL_STATES,
@@ -64,10 +66,37 @@ class TestEscalationStatus:
 
 
 class TestExecutionAttemptStatus:
-    def test_values_match_freeze_44(self) -> None:
-        assert {s.value for s in ExecutionAttemptStatus} == {"RETRYING", "SUCCESS", "FAILED"}
+    def test_values_match_freeze_44_and_s6(self) -> None:
+        # Freeze §4.4 lifecycle (RETRYING → SUCCESS/FAILED) refined by S6 part 1
+        # (migration 055): PENDING → CLAIMED → RUNNING → SUCCEEDED /
+        # RETRYABLE_FAILED / PERMANENTLY_FAILED / ABANDONED / DEAD_LETTERED.
+        assert {s.value for s in ExecutionAttemptStatus} == {
+            "PENDING",
+            "CLAIMED",
+            "RUNNING",
+            "SUCCEEDED",
+            "RETRYABLE_FAILED",
+            "PERMANENTLY_FAILED",
+            "ABANDONED",
+            "DEAD_LETTERED",
+        }
+
+    def test_terminal_states_exact(self) -> None:
         assert EXECUTION_TERMINAL_STATES == frozenset(
-            {ExecutionAttemptStatus.SUCCESS, ExecutionAttemptStatus.FAILED}
+            {
+                ExecutionAttemptStatus.SUCCEEDED,
+                ExecutionAttemptStatus.PERMANENTLY_FAILED,
+                ExecutionAttemptStatus.ABANDONED,
+                ExecutionAttemptStatus.DEAD_LETTERED,
+            }
+        )
+
+    def test_claimable_and_active_claim_sets(self) -> None:
+        assert EXECUTION_CLAIMABLE_STATES == frozenset(
+            {ExecutionAttemptStatus.PENDING, ExecutionAttemptStatus.RETRYABLE_FAILED}
+        )
+        assert EXECUTION_ACTIVE_CLAIM_STATES == frozenset(
+            {ExecutionAttemptStatus.CLAIMED, ExecutionAttemptStatus.RUNNING}
         )
 
 

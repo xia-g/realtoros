@@ -306,7 +306,8 @@ class AutomationExecutionService(Protocol):
         action: object,
         organization_id: UUID | None = None,
     ) -> ExecutionAttemptStatus:
-        """Execute an action idempotently; RETRYING → SUCCESS/FAILED (attempt N)."""
+        """Execute an action idempotently (attempt N): PENDING → CLAIMED →
+        RUNNING → SUCCEEDED | RETRYABLE_FAILED | PERMANENTLY_FAILED (S6 part 1)."""
         ...
 
 
@@ -507,6 +508,156 @@ class EscalationResolvedEvent(AutomationEvent):
     notes: str | None
 
 
+# ===========================================================================
+# S6 — Execution lifecycle events (durable claiming observability, plan §7.2)
+# ===========================================================================
+# Frozen outbound contracts for the execution state machine (S6 part 1):
+# claimed / started / succeeded / retry_scheduled / permanently_failed /
+# recovered / dead_letter.created. Emitted by AutomationExecutionService (S6)
+# / AutomationRecoveryService (S8) in the SAME transaction as the state change
+# (I10 — Transactional Outbox). organization_id is NULLABLE here (O6): system
+# jobs (org-less executions) emit events without an org — the base AutomationEvent
+# type is relaxed ONLY for execution events, which are org-preserving.
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionEvent(AutomationEvent):
+    """Base execution-lifecycle event (S6).
+
+    Relaxes ``organization_id`` to nullable (O6): system-wide executions
+    (org NULL) emit events without an org scope.
+    """
+
+    organization_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionClaimedEvent(ExecutionEvent):
+    """execution.claimed — a worker claimed the execution (lease held)."""
+
+    execution_id: UUID
+    execution_key: str
+    work_type: str
+    work_id: str | None
+    attempt: int
+    claimed_by: str
+    claim_expires_at: datetime
+    scheduled_for: datetime | None
+    handler_version: str
+
+    def __post_init__(self) -> None:
+        AutomationEvent.__post_init__(self)
+        object.__setattr__(
+            self, "claim_expires_at", require_utc_aware(self.claim_expires_at, what="claim_expires_at")
+        )
+        object.__setattr__(self, "scheduled_for", require_utc_aware(self.scheduled_for, what="scheduled_for"))
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionStartedEvent(ExecutionEvent):
+    """execution.started — handler began running (claim confirmed)."""
+
+    execution_id: UUID
+    execution_key: str
+    work_type: str
+    work_id: str | None
+    attempt: int
+    claimed_by: str
+    started_at: datetime
+    handler_version: str
+
+    def __post_init__(self) -> None:
+        AutomationEvent.__post_init__(self)
+        object.__setattr__(self, "started_at", require_utc_aware(self.started_at, what="started_at"))
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionSucceededEvent(ExecutionEvent):
+    """execution.succeeded — terminal success (SUCCESS-check target, ID3)."""
+
+    execution_id: UUID
+    execution_key: str
+    work_type: str
+    work_id: str | None
+    attempt: int
+    completed_at: datetime
+    handler_version: str
+
+    def __post_init__(self) -> None:
+        AutomationEvent.__post_init__(self)
+        object.__setattr__(self, "completed_at", require_utc_aware(self.completed_at, what="completed_at"))
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionRetryScheduledEvent(ExecutionEvent):
+    """execution.retry_scheduled — retryable failure; backoff scheduled (R1)."""
+
+    execution_id: UUID
+    execution_key: str
+    work_type: str
+    work_id: str | None
+    attempt: int
+    retry_at: datetime
+    failure_classification: str
+    error_summary: str | None
+    handler_version: str
+
+    def __post_init__(self) -> None:
+        AutomationEvent.__post_init__(self)
+        object.__setattr__(self, "retry_at", require_utc_aware(self.retry_at, what="retry_at"))
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionPermanentlyFailedEvent(ExecutionEvent):
+    """execution.permanently_failed — poison / max attempts (R2 → DLQ)."""
+
+    execution_id: UUID
+    execution_key: str
+    work_type: str
+    work_id: str | None
+    attempt: int
+    failure_classification: str
+    error_summary: str | None
+    handler_version: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionRecoveredEvent(ExecutionEvent):
+    """execution.recovered — recovery (S8) reclaimed/re-queued an expired claim.
+
+    ``recovery_owner`` is the recovery worker that acted; ``recovered_from``
+    is the stale state the execution was in (CLAIMED/RUNNING/ABANDONED).
+    """
+
+    execution_id: UUID
+    execution_key: str
+    work_type: str
+    work_id: str | None
+    attempt: int
+    recovery_owner: str
+    recovered_from: str
+    scheduled_for: datetime | None
+    handler_version: str
+
+    def __post_init__(self) -> None:
+        AutomationEvent.__post_init__(self)
+        object.__setattr__(self, "scheduled_for", require_utc_aware(self.scheduled_for, what="scheduled_for"))
+
+
+@dataclass(frozen=True, slots=True)
+class DeadLetterCreatedEvent(ExecutionEvent):
+    """dead_letter.created — execution moved to ``automation_dead_letters`` (S8, R2)."""
+
+    execution_id: UUID
+    execution_key: str
+    work_type: str
+    work_id: str | None
+    attempt: int
+    dead_letter_id: UUID
+    failure_classification: str
+    error_summary: str | None
+
+
 # Event type constants (freeze §5.2). Added to backend/core/domain_events.py
 # at P8/B5.5 (freeze §5: «Названия добавляются … при B5.5» — NOT before).
 EVENT_TASK_CREATED = "task.created"
@@ -519,3 +670,10 @@ EVENT_REMINDER_SENT = "reminder.sent"
 EVENT_REMINDER_ACKNOWLEDGED = "reminder.acknowledged"
 EVENT_ESCALATION_TRIGGERED = "escalation.triggered"
 EVENT_ESCALATION_RESOLVED = "escalation.resolved"
+EVENT_EXECUTION_CLAIMED = "execution.claimed"
+EVENT_EXECUTION_STARTED = "execution.started"
+EVENT_EXECUTION_SUCCEEDED = "execution.succeeded"
+EVENT_EXECUTION_RETRY_SCHEDULED = "execution.retry_scheduled"
+EVENT_EXECUTION_PERMANENTLY_FAILED = "execution.permanently_failed"
+EVENT_EXECUTION_RECOVERED = "execution.recovered"
+EVENT_DEAD_LETTER_CREATED = "dead_letter.created"

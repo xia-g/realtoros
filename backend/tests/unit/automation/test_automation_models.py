@@ -53,7 +53,7 @@ CHECK_LITERALS = {
     "ck_automation_reminders_reminder_type": "reminder_type IN ('SLA_WARNING', 'STAGE_ENTRY')",
     "ck_automation_escalations_status": "status IN ('TRIGGERED', 'RESOLVED', 'DISMISSED')",
     "ck_automation_escalations_level": "level >= 1",
-    "ck_automation_job_executions_status": "status IN ('RETRYING', 'SUCCESS', 'FAILED')",
+    "ck_automation_job_executions_status": "status IN ('PENDING', 'CLAIMED', 'RUNNING', 'SUCCEEDED', 'RETRYABLE_FAILED', 'PERMANENTLY_FAILED', 'ABANDONED', 'DEAD_LETTERED')",
     "ck_automation_job_executions_attempt": "attempt >= 1",
     "ck_automation_dead_letters_status": "status IN ('PENDING_REVIEW', 'RESOLVED', 'IGNORED')",
     "ck_automation_dead_letters_max_attempts": "max_attempts >= 1",
@@ -170,6 +170,18 @@ def test_executions_unique_job_key_attempt():
     ), "UNIQUE(job_key, attempt) missing (ID2)"
 
 
+def test_executions_claim_token_unique_and_work_id_column():
+    """S6 part 1 (migration 055): claim_token is UNIQUE (uuid4 per claim, NULLs
+    never conflict) and work_id materializes the ExecutionWork descriptor."""
+    table = _table("automation_job_executions")
+    assert frozenset({"claim_token"}) in _unique_constraint_cols(table), (
+        "UNIQUE(claim_token) missing (S6 claiming protocol)"
+    )
+    assert "work_id" in table.c, "work_id column missing (ExecutionWork.work_id)"
+    assert table.c.work_id.nullable is True, "work_id must be nullable (system-wide work may omit it)"
+    assert table.c.claim_token.nullable is True, "claim_token nullable until claimed"
+
+
 def test_dead_letters_unique_job_key():
     assert frozenset({"job_key"}) in _unique_constraint_cols(
         _table("automation_dead_letters")
@@ -194,13 +206,15 @@ def test_check_constraints_match_frozen_literals():
 
 
 def test_check_literals_present_in_migrations():
-    """Models and migrations 049–051 must agree on every CHECK literal (D5)."""
+    """Models and migrations 049–051 (+ 055 for the S6 execution lifecycle)
+    must agree on every CHECK literal (D5)."""
     sources = "".join(
         (MIGRATIONS_DIR / f).read_text(encoding="utf-8")
         for f in (
             "049_automation_schema_core_tables.py",
             "050_automation_execution_schedules.py",
             "051_automation_dead_letters.py",
+            "055_execution_lifecycle_states.py",  # S6: execution status CHECK widened (055)
         )
     )
     for literal in CHECK_LITERALS.values():
@@ -263,8 +277,8 @@ def test_partial_indexes_present():
             "ix_automation_reminders_send_at_pending": "status = 'PENDING' AND sent_at IS NULL",
         },
         "automation_job_executions": {
-            "ix_automation_job_executions_status_failed": "status = 'FAILED'",
-            "ix_automation_job_executions_next_attempt_at_retrying": "status = 'RETRYING'",
+            "ix_automation_job_executions_claimable_due": "status IN ('PENDING', 'RETRYABLE_FAILED')",
+            "ix_automation_job_executions_claim_expires_at": "status IN ('CLAIMED', 'RUNNING')",
         },
         "automation_dead_letters": {
             "ix_automation_dead_letters_status_pending_review": "status = 'PENDING_REVIEW'",

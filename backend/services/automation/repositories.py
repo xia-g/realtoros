@@ -181,7 +181,14 @@ class EscalationRecord:
 
 @dataclass(frozen=True, slots=True)
 class JobExecutionRecord:
-    """``automation.automation_job_executions`` read-model (freeze §4.4, plan §7)."""
+    """``automation.automation_job_executions`` read-model (freeze §4.4, plan §7).
+
+    Lifecycle (S6 part 1, migration 055): PENDING → CLAIMED → RUNNING →
+    SUCCEEDED / RETRYABLE_FAILED / PERMANENTLY_FAILED / ABANDONED /
+    DEAD_LETTERED. ``next_attempt_at`` plays both roles of the work model:
+    ``scheduled_for`` (initial due) and ``retry_at`` (after a retryable
+    failure, R1 backoff).
+    """
 
     job_key: str
     attempt: int
@@ -189,13 +196,17 @@ class JobExecutionRecord:
     id: UUID | None = None
     # O6: org-scoped when the job is org-scoped; NULL for system jobs.
     organization_id: UUID | None = None
-    status: str = "RETRYING"
+    # Work identity (S6 descriptor) — the aggregate the work refers to.
+    work_id: str | None = None
+    status: str = "PENDING"
     started_at: datetime | None = None
     completed_at: datetime | None = None
     next_attempt_at: datetime | None = None
     claimed_by: str | None = None
     claimed_at: datetime | None = None
     claim_expires_at: datetime | None = None
+    # Statistically-unique claim token (uuid4), minted by the claiming protocol.
+    claim_token: str | None = None
     error_message: str | None = None
     error_type: str | None = None
     created_at: datetime | None = None
@@ -212,6 +223,36 @@ class JobExecutionRecord:
             "updated_at",
         ):
             object.__setattr__(self, what, _utc(getattr(self, what), what=what))
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimDescriptor:
+    """Immutable claim receipt returned by ``claim_due_work`` (S6 part 1, plan §7.2).
+
+    Carries everything a worker needs to execute the claimed work WITHOUT
+    re-reading the row: the execution identity (``execution_id`` /
+    ``execution_key``), the work to run (``work_type`` / ``work_id``), the org
+    scope (O6: None = system-wide), the due time (``scheduled_for``), the
+    attempt, and the lease (``claim_token`` / ``claimed_by`` /
+    ``claim_expires_at``). Frozen and immutable by construction.
+    """
+
+    execution_id: UUID
+    execution_key: str
+    work_type: str
+    work_id: str | None
+    attempt: int
+    scheduled_for: datetime | None
+    organization_id: UUID | None
+    claim_token: str
+    claimed_by: str
+    claim_expires_at: datetime
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "scheduled_for", _utc(self.scheduled_for, what="scheduled_for"))
+        object.__setattr__(
+            self, "claim_expires_at", require_utc_aware(self.claim_expires_at, what="claim_expires_at")
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -499,7 +540,7 @@ class AutomationJobExecutionRepository(Protocol):
         ...
 
     async def find_success(self, job_key: str) -> JobExecutionRecord | None:
-        """SUCCESS-check (ID3): any SUCCESS attempt for the job_key, else None."""
+        """SUCCESS-check (ID3): any SUCCEEDED attempt for the job_key, else None."""
         ...
 
     async def get(self, organization_id: UUID, execution_id: UUID) -> JobExecutionRecord | None:
@@ -542,19 +583,49 @@ class AutomationJobExecutionRepository(Protocol):
     async def list_eligible_retries(
         self, *, now: datetime, limit: int = 50
     ) -> list[JobExecutionRecord]:
-        """Eligible retry batch (plan §7.2 step 1, read-only):
-        status=RETRYING AND next_attempt_at <= now AND (unclaimed OR lease expired).
-        Deterministic order (next_attempt_at ASC, id ASC).
+        """Eligible batch scan (plan §7.2 step 1, READ-ONLY — no row locks):
+
+        status IN (PENDING, RETRYABLE_FAILED) AND next_attempt_at <= now AND
+        (unclaimed OR lease expired). Deterministic order (next_attempt_at ASC,
+        id ASC). The claiming primitive is ``claim_due_work``; this method is
+        the lock-free inspection view.
+        """
+        ...
+
+    async def claim_due_work(
+        self,
+        batch_size: int,
+        worker_id: str,
+        *,
+        lease_seconds: int,
+        now: datetime | None = None,
+    ) -> list[ClaimDescriptor]:
+        """Durable batch claim (S6 part 1, plan §7.2): SELECT … FOR UPDATE
+        SKIP LOCKED + atomic claim UPDATE + COMMIT, in one transaction.
+
+        - Eligible: claimable status (PENDING/RETRYABLE_FAILED), due
+          (next_attempt_at <= now), claim absent or lease expired.
+        - Deterministic ordering: next_attempt_at ASC, id ASC (FIFO tie-break).
+        - Atomic claim per row: status → CLAIMED, claimed_by, claim_token
+          (uuid4, UNIQUE), claimed_at, claim_expires_at = now + lease.
+        - Multi-worker safe: SKIP LOCKED skips rows locked by other workers
+          (PG); the CAS guard re-checks on every dialect (SQLite).
+        - COMMITS before returning: no long-running tx during the handler —
+          the lease, not the tx, protects the work while it executes.
+        - ``now`` is the eligibility/lease anchor; when None, the DATABASE
+          clock is used (less clock skew, T5). Pass a clock in tests.
+        - Returns immutable ClaimDescriptors; a row whose CAS claim lost the
+          race (rowcount 0) is silently skipped, not an error.
         """
         ...
 
     async def claim(
         self, execution_id: UUID, *, worker_id: str, lease_seconds: int, now: datetime
     ) -> JobExecutionRecord | None:
-        """Atomic row-claim (plan §7.2 step 2): CAS on unclaimed-or-expired lease.
-
-        Returns None when another worker holds the lease (skip, not an error).
-        """
+        """Atomic single-row claim (plan §7.2 step 2): CAS on claimable status
+        (PENDING/RETRYABLE_FAILED) AND unclaimed-or-expired lease; mints a
+        claim_token. Returns None when another worker holds the lease (skip,
+        not an error)."""
         ...
 
     async def finalize(
@@ -567,14 +638,16 @@ class AutomationJobExecutionRepository(Protocol):
         error_message: str | None = None,
         error_type: str | None = None,
     ) -> JobExecutionRecord:
-        """RETRYING → SUCCESS/FAILED (CAS; same tx as the action, plan §7.2 step 3)."""
+        """CLAIMED/RUNNING → SUCCEEDED | RETRYABLE_FAILED | PERMANENTLY_FAILED
+        (CAS; same tx as the action, plan §7.2 step 3)."""
         ...
 
     async def list_expired_claims(
         self, *, now: datetime, limit: int = 50
     ) -> list[JobExecutionRecord]:
-        """Stale-lease lookup: RETRYING AND claimed_by IS NOT NULL AND lease expired
-        (observability/recovery; plan §7.3 abandoned-claim recovery)."""
+        """Stale-lease lookup: status IN (CLAIMED, RUNNING) AND claimed_by IS
+        NOT NULL AND lease expired (observability/recovery; plan §7.3
+        abandoned-claim recovery)."""
         ...
 
 

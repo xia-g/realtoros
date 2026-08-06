@@ -119,16 +119,50 @@ class ScheduleStatus(StrEnum):
 
 
 class ExecutionAttemptStatus(StrEnum):
-    """automation_job_executions.status (freeze §4.4, plan §5.6)."""
+    """``automation_job_executions.status`` (freeze §4.4, plan §5.6/§7.2, S6 part 1).
 
-    RETRYING = "RETRYING"
-    SUCCESS = "SUCCESS"
-    FAILED = "FAILED"
+    Lifecycle (migration 055): PENDING → CLAIMED → RUNNING → SUCCEEDED /
+    RETRYABLE_FAILED (backoff scheduled) / PERMANENTLY_FAILED (poison, max
+    attempts) / ABANDONED (expired claim, recovery) / DEAD_LETTERED (DLQ).
+    """
+
+    #: Created, awaiting its due time (next_attempt_at). Claimable.
+    PENDING = "PENDING"
+    #: Lease held by a worker (claim_due_work). Not claimable until lease expiry.
+    CLAIMED = "CLAIMED"
+    #: Handler executing (claim confirmed, started). Not claimable until lease expiry.
+    RUNNING = "RUNNING"
+    #: Terminal success — SUCCESS-check target (ID3).
+    SUCCEEDED = "SUCCEEDED"
+    #: Failed but retryable — backoff scheduled via next_attempt_at (R1). Claimable.
+    RETRYABLE_FAILED = "RETRYABLE_FAILED"
+    #: Terminal poison failure (max attempts / non-retryable, R2 → DLQ).
+    PERMANENTLY_FAILED = "PERMANENTLY_FAILED"
+    #: Terminal — claim expired and recovery decided to abandon the work.
+    ABANDONED = "ABANDONED"
+    #: Terminal — moved to ``automation_dead_letters`` (R2, ID7).
+    DEAD_LETTERED = "DEAD_LETTERED"
 
 
-#: Terminal execution states: SUCCESS / FAILED
+#: Terminal execution states: SUCCEEDED / PERMANENTLY_FAILED / ABANDONED /
+#: DEAD_LETTERED (no further automatic transition).
 EXECUTION_TERMINAL_STATES: frozenset[ExecutionAttemptStatus] = frozenset(
-    {ExecutionAttemptStatus.SUCCESS, ExecutionAttemptStatus.FAILED}
+    {
+        ExecutionAttemptStatus.SUCCEEDED,
+        ExecutionAttemptStatus.PERMANENTLY_FAILED,
+        ExecutionAttemptStatus.ABANDONED,
+        ExecutionAttemptStatus.DEAD_LETTERED,
+    }
+)
+
+#: Claimable states — eligible for the claim_due_work batch scan (S6 part 1).
+EXECUTION_CLAIMABLE_STATES: frozenset[ExecutionAttemptStatus] = frozenset(
+    {ExecutionAttemptStatus.PENDING, ExecutionAttemptStatus.RETRYABLE_FAILED}
+)
+
+#: States holding an active claim lease (expired-claim lookup / recovery).
+EXECUTION_ACTIVE_CLAIM_STATES: frozenset[ExecutionAttemptStatus] = frozenset(
+    {ExecutionAttemptStatus.CLAIMED, ExecutionAttemptStatus.RUNNING}
 )
 
 

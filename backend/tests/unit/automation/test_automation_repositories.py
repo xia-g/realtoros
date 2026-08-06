@@ -633,7 +633,7 @@ class TestJobExecutionRepository:
         key = f"sla:breach:{uuid4()}"
         a1 = await repo.create(make_execution(job_key=key, attempt=1, organization_id=org))
         await repo.claim(a1.id, worker_id="worker:1", lease_seconds=120, now=NOW)
-        await repo.finalize(a1.id, status="SUCCESS", completed_at=NOW)
+        await repo.finalize(a1.id, status="SUCCEEDED", completed_at=NOW)
         assert (await repo.find_success(key)).attempt == 1
         await repo.create(make_execution(job_key=key, attempt=2, organization_id=org))
         assert (await repo.find_success(key)).attempt == 1  # ID3: SUCCESS-check still hits
@@ -646,8 +646,10 @@ class TestJobExecutionRepository:
         claimed = await repo.claim(rec.id, worker_id="worker:host:1", lease_seconds=120, now=NOW)
         assert claimed.claimed_by == "worker:host:1"
         assert claimed.claim_expires_at == NOW + timedelta(seconds=120)
-        done = await repo.finalize(rec.id, status="SUCCESS", completed_at=NOW)
-        assert done.status == "SUCCESS"
+        assert claimed.status == "CLAIMED"  # claiming transitions PENDING → CLAIMED
+        assert claimed.claim_token is not None  # uuid4 claim token minted
+        done = await repo.finalize(rec.id, status="SUCCEEDED", completed_at=NOW)
+        assert done.status == "SUCCEEDED"
 
     @pytest.mark.asyncio
     async def test_claim_second_worker_skipped(self, session):
@@ -659,13 +661,19 @@ class TestJobExecutionRepository:
         assert await repo.claim(rec.id, worker_id="worker:b", lease_seconds=120, now=NOW) is None
 
     @pytest.mark.asyncio
-    async def test_claim_after_lease_expiry_reclaims(self, session):
+    async def test_claim_after_lease_expiry_requires_recovery(self, session):
+        """An expired CLAIMED row is NOT directly re-claimable (S6 state machine:
+        expired claimed/running → ABANDONED|PENDING is a RECOVERY transition, part 3).
+        After recovery re-queues the row to PENDING, the next worker claims it."""
         repo = SQLAlchemyAutomationJobExecutionRepository(session)
         org = uuid4()
         rec = await repo.create(make_execution(organization_id=org))
         await repo.claim(rec.id, worker_id="worker:a", lease_seconds=120, now=NOW)
-        # simulate lease expiry (worker hung) → next worker re-claims
+        # simulate lease expiry (worker hung) → direct re-claim is refused
         await force_update(session, AutomationJobExecution, rec.id, claim_expires_at=NOW - timedelta(seconds=1))
+        assert await repo.claim(rec.id, worker_id="worker:b", lease_seconds=120, now=NOW) is None
+        # recovery (S8, part 3) re-queues the row → now claimable again
+        await force_update(session, AutomationJobExecution, rec.id, status="PENDING")
         reclaimed = await repo.claim(rec.id, worker_id="worker:b", lease_seconds=120, now=NOW)
         assert reclaimed.claimed_by == "worker:b"
 
@@ -675,9 +683,9 @@ class TestJobExecutionRepository:
         org = uuid4()
         rec = await repo.create(make_execution(organization_id=org))
         await repo.claim(rec.id, worker_id="w", lease_seconds=120, now=NOW)
-        await repo.finalize(rec.id, status="SUCCESS", completed_at=NOW)
+        await repo.finalize(rec.id, status="SUCCEEDED", completed_at=NOW)
         with pytest.raises(InvalidLifecycleTransition):
-            await repo.finalize(rec.id, status="FAILED", completed_at=NOW)
+            await repo.finalize(rec.id, status="RETRYABLE_FAILED", completed_at=NOW)
 
     @pytest.mark.asyncio
     async def test_list_eligible_retries(self, session):

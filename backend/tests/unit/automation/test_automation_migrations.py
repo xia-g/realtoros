@@ -133,6 +133,51 @@ def test_052_is_guarded_and_idempotent():
     assert "sa.inspect(bind).get_foreign_keys" in src
 
 
+# ---------------------------------------------------------------------------
+# 055 — S6 execution lifecycle states + durable claiming columns
+# (linear continuation of the chain: 054 → 055; single head).
+# ---------------------------------------------------------------------------
+
+
+def test_055_continues_chain_from_054():
+    module = _load("055_execution_lifecycle_states.py")
+    assert module.revision == "055_execution_lifecycle_states"
+    assert module.down_revision == "054_organization_members"
+    assert callable(module.upgrade) and callable(module.downgrade)
+
+
+def test_055_widens_status_check_and_adds_claiming_columns():
+    """Schema insufficiency proof (S6 part 1): the 3-state CHECK cannot store
+    PENDING/CLAIMED/RUNNING/etc. — 055 widens it and adds claim_token/work_id."""
+    src = _source("055_execution_lifecycle_states.py")
+    assert "ck_automation_job_executions_status" in src
+    for state in ("PENDING", "CLAIMED", "RUNNING", "SUCCEEDED",
+                  "RETRYABLE_FAILED", "PERMANENTLY_FAILED", "ABANDONED", "DEAD_LETTERED"):
+        assert state in src, f"055 must allow status {state}"
+    assert '"claim_token", sa.String(36)' in src
+    assert '"work_id", sa.String(128)' in src
+    assert "uq_automation_job_executions_claim_token" in src
+
+
+def test_055_repoints_partial_indexes():
+    """Old partial-index predicates reference states that no longer exist;
+    055 replaces them with the claimable-due and expired-claim indexes."""
+    src = _source("055_execution_lifecycle_states.py")
+    assert "ix_automation_job_executions_claimable_due" in src
+    assert "ix_automation_job_executions_claim_expires_at" in src
+    assert "ix_automation_job_executions_status_failed" in src  # dropped
+    assert "ix_automation_job_executions_next_attempt_at_retrying" in src  # dropped
+
+
+def test_055_downgrade_restores_previous_surface():
+    src = _source("055_execution_lifecycle_states.py")
+    downgrade = src.split("def downgrade()")[1]
+    assert "status IN ('RETRYING', 'SUCCESS', 'FAILED')" in downgrade
+    assert "'RETRYING'" in downgrade
+    assert "drop_column" in downgrade
+    assert "ix_automation_job_executions_status_failed" in downgrade
+
+
 def test_no_organization_membership_in_b5_migrations():
     """053+ is reserved for org-membership (ADR-054); 049–052 must not contain it."""
     for filename, _, _ in B5_MIGRATIONS:
