@@ -13,6 +13,7 @@ Codes (freeze §8 API constraints + proposal §9):
 - ROLE_NOT_FOUND              — role_code unknown to OrganizationRoleRegistry (I25); 422
 - CONCURRENCY_CONFLICT        — version mismatch on optimistic mutation (I22); 409
 - UNSUPPORTED_SYSTEM_ACTOR_MEMBERSHIP — create for SYSTEM_USER_ID (I28); 409
+- MISSING_ORGANIZATION        — membership write without org scope (I23, OM.P2); 422
 """
 
 from __future__ import annotations
@@ -76,3 +77,9 @@ class ConcurrencyConflictError(OrganizationMembershipError):
 
 class UnsupportedSystemActorMembershipError(OrganizationMembershipError):
     code = "UNSUPPORTED_SYSTEM_ACTOR_MEMBERSHIP"
+
+
+class MissingOrganizationError(OrganizationMembershipError):
+    """Membership write without an organization scope (I23) — rejected (OM.P2)."""
+
+    code = "MISSING_ORGANIZATION"
