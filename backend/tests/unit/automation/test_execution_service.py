@@ -222,7 +222,20 @@ class _RecordingDeadLetterWriter:
     def __init__(self) -> None:
         self.calls: list[dict] = []
 
-    async def move_to_dead_letter(self, *, job_key, job_type, last_error, last_error_type, max_attempts=3, organization_id=None):
+    async def move_to_dead_letter(
+        self,
+        *,
+        job_key,
+        job_type,
+        last_error,
+        last_error_type,
+        max_attempts=3,
+        organization_id=None,
+        execution_id=None,
+        execution_key=None,
+        work_id=None,
+        attempt=None,
+    ):
         self.calls.append(
             dict(
                 job_key=job_key,
@@ -231,6 +244,10 @@ class _RecordingDeadLetterWriter:
                 last_error_type=last_error_type,
                 max_attempts=max_attempts,
                 organization_id=organization_id,
+                execution_id=execution_id,
+                execution_key=execution_key,
+                work_id=work_id,
+                attempt=attempt,
             )
         )
         return uuid4()

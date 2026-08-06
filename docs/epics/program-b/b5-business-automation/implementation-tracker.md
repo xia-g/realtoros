@@ -20,8 +20,8 @@ G0–G8, backlog S1–S10).
 | S2 P1 | TaskOrchestrator + AssignmentService core: assign_explicit, assign_role_pool, reassign_task, `task.assigned` events, audit, outbox; merge org-membership (OM.P0–P3, G0-B closed) | `ea2367b` → `1f95baa` | 109 новых → 316 всего | ✅ CLOSED |
 | S2 P2 | **deal-scoped fallback + strategy flag**: `assign_deal_scoped` (creator → role-pool → stable unassigned), `AUTOMATION_ASSIGNMENT_STRATEGY` (deal_scoped default / membership G6), flag docs §flag | **этот слайс** (см. §flag) | 18 новых → 334 всего | ✅ CLOSED (этот документ) |
 | S3 | ReminderService + EscalationService: lifecycle (schedule/send/ack/cancel, trigger/resolve/dismiss), notification boundary (org/recipient/dedup/no-hardcoded, N1–N4), outbox-атомарность; claim semantics → execution-core (S6); scheduler off, consumers не тронуты, R5 unresolved, G6 остаётся PARTIAL | этот слайс (см. §S3, §G4) | 15 новых (интеграция) → 394 всего (automation) | ✅ CLOSED (этот документ) |
-| S5/S6 | ScheduleService + AutomationExecutionService (execution core) | — | — | ⏳ backlog |
-| S7/S8 | AutomationPolicyService + AutomationRecoveryService (DLQ) | — | — | ⏳ backlog |
+| S5/S6 | S6 execution core: durable claiming (`352a20f`), execution service + handlers (`3023679`), recovery + DLQ + observability (**этот слайс**); S5 ScheduleService — ⏳ backlog | `352a20f` + `3023679` + этот слайс | 23 новых → 535 всего | ✅ S6 CLOSED (S5 backlog) |
+| S7/S8 | AutomationRecoveryService (DLQ): ✅ закрыт в рамках S6-P3 (**этот слайс**); AutomationPolicyService — ⏳ backlog (policy v1 примитивы — `domain/retry_policy.py`) | этот слайс (recovery-часть) | см. S6 | ⏳ S7 backlog / S8 ✅ (S6-P3) |
 | S9/S10 | consumer wiring, notification-request writer (N1), API (P9) | — | — | ⏳ backlog |
 
 ---
@@ -434,6 +434,141 @@ lock, leader crash re-claim, claim expiry), затем crash-тесты на ж�
 
 ---
 
-*Обновлено 2026-08-06 (S3 — ReminderService + EscalationService integration,
-docs closure: Gate G4 evaluation; 15 интеграционных тестов). Predecessors: b5-3-conditions.md,
-b5-automation-freeze.md, implementation-plan.md, proposal.md.*
+## §S6-P3 — Execution core final: recovery + DLQ + observability (этот слайс)
+
+**Commits:** `352a20f` (S6 durable claiming), `3023679` (S6 execution service and
+handlers), `feat(b5): S6 execution core — recovery, DLQ, observability, docs`
+(этот слайс).
+
+### Статус компонентов
+
+| Компонент | Статус | Evidence |
+|-----------|:------:|----------|
+| Multi-worker claiming | ✅ | `claim_due_work`: `SELECT … FOR UPDATE SKIP LOCKED` + per-row CAS (портируемый guard на любом диалекте), детерминированный порядок, bounded batch; чужой воркер не забирает строку — `test_claim_from_another_worker_rejected` |
+| Claim token | ✅ | `claim_token` (uuid4, UNIQUE) на строке; CAS `mark_running` (token + status CLAIMED→RUNNING); stale/foreign token → CONFLICT — `test_stale_claim_token_rejected_conflict`; повторный ack того же токена → `NO_OP_IDEMPOTENT_SUCCESS` — `test_repeated_success_same_token_is_idempotent_noop` |
+| Crash recovery | ✅ | `AutomationRecoveryService.recover_expired_claims`: истёкший lease (CLAIMED/RUNNING) → RETRYABLE_FAILED + attempt+1 (R1 backoff) либо ABANDONED + DLQ; single CAS re-check lease; lost race → skip; handler никогда не запускается inline — `test_crash_after_claim_recovered`, `test_crash_after_running_recovered`, `test_failure_window_lost_ack_recovery_no_duplicate`, `test_two_recovery_workers_never_recover_same_row`, `test_success_ack_wins_over_recovery_cas` |
+| Execution idempotency | ✅ | ID2/ID5: lookup-first на `UNIQUE(job_key, attempt)` — `test_create_attempt_idempotent_returns_existing`; ID3: success-check до handler → no-op — `test_repeated_execution_does_not_duplicate_request`, `test_event_id_preserved_reemission_idempotent` |
+| Retry persistence | ✅ | history row (этот attempt) финализируется `next_attempt_at=NULL` — никогда не re-claimable (R5-след), attempt+1 PENDING создаётся в ТОЙ ЖЕ транзакции — `test_retryable_failure_schedules_attempt_plus_one`, `test_retry_count_increments_and_backoff_grows` |
+| Permanent failure + DLQ | ✅ | poison (classification вне retryable allowlist / attempts исчерпаны / unknown handler / unbuildable descriptor) → `_ack_permanent`: строка + `DeadLetterCreatedEvent` + DLQ-строка атомарно — `test_poison_ack_creates_dead_letter_atomically`, `test_permanent_failure_poison_with_dlq_seam`, `test_retryable_allowlist_is_not_everything`, `test_org_and_not_found_are_permanent`, `test_unknown_handler_is_poison`, `test_unbuildable_claim_unknown_work_type_poisoned` |
+| Org isolation | ✅ | org-scoped repo-методы (I17/O1): cross-org → не найдено/не тронуто; DLQ сохраняет org, system-tenant отдельно — `test_dlq_org_preserved_and_system_tenant_separate` |
+| Handler delegation | ✅ | registry dispatch (closed set, без dynamic import по строке); `_handler_instances` инъекция; handler выполняется ВНЕ транзакций исполнения — `test_handler_failure_classification_passthrough`, `test_claimed_reminder_execution_notification_once`, `test_escalation_execution_triggers_once` |
+| Observability | ✅ | `AutomationMetrics` (bounded inventory §17.2, без org/work-лейблов §11.2) + `AutomationHealthBuilder` (org-less агрегат I28 — counts, никогда rows) — §наблюдаемость ниже |
+| Scheduler | ⛔ не включён | `AUTOMATION_SCHEDULER_ENABLED=False`; execution core — чистые сервисные команды (claim → execute → ack), корректность не зависит от оркестрации |
+| Leader election | ⛔ не требуется | протоколу достаточно SKIP LOCKED + lease + CAS (multi-worker safety доказана тестами); лидер-выборы вне scope |
+| Consumers | ⛔ без изменений | 3 consumer'а на notification-only путях с hardcoded recipient (S8/S9) |
+| R5 | ⛔ UNRESOLVED | sla-overdue-checker фикс / health (план P6) |
+| Notifications | ⛔ не закрыто | N1-писатель (notification-request writer) — S9 |
+
+### Recovery semantics (S6 part 3, план §7.3)
+
+- Сканирование: истёкшие lease (`claim_expires_at <= now`) со статусом CLAIMED/RUNNING,
+  `FOR UPDATE SKIP LOCKED`, bounded batch, детерминированный порядок.
+- Решение ДО CAS: attempts остались → retryable; `attempt >= max` → abandon.
+- Один CAS на строку: статус всё ещё активен И lease всё ещё истёк; claim-поля
+  (claimed_by/claim_token/claimed_at/claim_expires_at) очищаются атомарно —
+  безопасный release stale-токена. Проигравший гонку → skip, никогда не ошибка.
+- Retryable: history row → RETRYABLE_FAILED (`next_attempt_at=NULL`), attempt+1 →
+  PENDING с `next_attempt_at = now + backoff` (R1, jitter от execution_key) — одна
+  транзакция.
+- Abandon: row → ABANDONED (терминальный) + DLQ-строка в той же транзакции
+  (rollback убирает оба) — `test_dlq_abandon_atomicity_rollback_removes_both`,
+  `test_recovery_exhaustion_abandons_and_dead_letters`.
+- Флаг `automation.recovery` off → ноль мутаций — `test_recovery_disabled_mutates_nothing`,
+  `test_recovery_flag_off_never_mutates_rows`. Per-row atomicity: падение одной
+  строки откатывает только её — `test_recover_row_failure_rolls_back_only_that_row`.
+- Повторный recovery идемпотентен — `test_repeated_recovery_idempotent`.
+
+### DLQ criteria (кто попадает в dead letter)
+
+1. **Poison в ack-пути**: classification вне retryable allowlist (UNKNOWN,
+   INVALID_PAYLOAD, org/not-found — `test_org_and_not_found_are_permanent`) или
+   попытки исчерпаны в момент ack (`test_retry_exhaustion_goes_permanent_with_dlq`);
+   unbuildable descriptor (unknown work_type / нет work_id) — `test_invalid_payload_no_work_id_poisoned`.
+2. **Recovery exhaustion**: истёкший claim при `attempt >= max` → ABANDONED + DLQ.
+3. Атомарность: DLQ-строка + `DeadLetterCreatedEvent` + финализация строки — один
+   tx (`test_execution_ack_atomicity_rollback_removes_dlq`); duplicate permanent
+   ack → одна DLQ-строка (`test_duplicate_permanent_ack_idempotent_single_dlq_row`);
+   без DLQ-writer'а — seam skip (`test_no_dlq_writer_wired_skips_seam`).
+
+### Transaction boundaries (S6 part 3)
+
+- **Claim** — `claim_due_work` единственный repo-метод, владеющий своим COMMIT
+  (deviation от flush-only конвенции, требуется claiming-протоколом): во время
+  handler'а работу защищает lease, а не транзакция.
+- **Tx A** — `mark_running`: CAS CLAIMED→RUNNING + `execution.started` event +
+  audit, commit.
+- **Handler run** — ВНЕ любой транзакции исполнения.
+- **Tx B** — ack: finalize + outcome event + audit (+ DLQ-строка для permanent)
+  одним commit; отказ эмиттера/audit → rollback реальных строк —
+  `test_outbox_atomicity_emitter_failure_rolls_back_ack`,
+  `test_outbox_atomicity_rollback_removes_event`.
+- **Recovery** — одна транзакция на строку (CAS → retry/abandon + DLQ + события).
+
+### Observability (план §17)
+
+- `AutomationMetrics` — stdlib-only in-memory агрегатор, bounded inventory §17.2:
+  8 counters / 3 durations / 4 gauges; НЕТ org/work-лейблов (§11.2 high-cardinality
+  rule) — `test_no_org_or_work_labels`.
+- Counters фиксируются ТОЛЬКО на committed outcomes (после commit Tx B) —
+  `test_full_stack_counters_increment_on_committed_outcomes` (real stack: execution
+  + recovery + SQLAlchemy-адаптеры). No-op успехи (ID3 / повторный ack того же
+  токена) тоже считаются в `succeeded_total` ровно один раз —
+  `test_claim_conflict_counter_on_lost_mark_running_cas`.
+- `claim_conflict_total` — lost mark-running CAS → CONFLICT (stale/foreign token).
+- Durations: `execution_duration` (started_at → ack), `claim_latency` (claim →
+  ack), `retry_delay` (backoff) — `test_durations_recorded`.
+- `AutomationHealthBuilder` — org-less агрегат (I28): флаги + due count + stale
+  claims + DLQ backlog + backlog age, counts никогда rows —
+  `test_health_snapshot_counts_and_flags`, `test_health_snapshot_org_less_and_empty_queue`.
+
+### ADR-043 blockers — evidence этого слайса
+
+| Блокер | Статус | Evidence |
+|--------|:------:|----------|
+| B1 (нет user↔org membership) | частично | без изменений с S2/S3: runtime membership ЕСТЬ (G0-B); execution core org-scoped (I17/O1) — cross-org claim/execute/recover не находит и не мутирует; полное снятие — G6 (ADR-054 accepted, §19 плана) |
+| B5 (god-service) | прогресс | AutomationExecutionService и AutomationRecoveryService — отдельные модули с раздельным ownership; handler-делегация через registry (closed set); ни один сервис не тянет чужой lifecycle |
+| Execution-identity без системного пользователя | ✅ (ADR-054 §2.9) | `SourceIdentity.system()` в ExecutionContext — actor-поля NULL, никогда SYSTEM_USER_ID row; события несут execution/org identity (I4/I5), не пользователя |
+
+### ADR-054
+
+Остаётся **Draft** (формальный review pending, §19 плана). Integration evidence
+этого слайса: execution/recovery события и audit используют system-actor конвенцию
+§2.9 (NULL actor-поля), org всегда присутствует (I5); принятие — после
+формального review + B5 G6.
+
+### Follow-up (зафиксировано, НЕ блокер)
+
+- `DeadLetterCreatedEvent.execution_id`: sentinel `UUID(int=0)` когда execution
+  неизвестен — уже используется при эмиссии (`recovery_service.py`:
+  `execution_id or UUID(int=0)`); TODO — задокументировать sentinel-значение
+  в контракте события (`contracts.py`, dead_letter.created).
+
+### Тесты
+
+`PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/
+--asyncio-mode=auto -q` → **535 passed, 0 failed** (512 baseline + 23 новых:
+16 recovery + 7 observability; execution service — 37 из `3023679`).
+`PYTHONPATH=.:backend python -c "import main"` → OK.
+
+### Gates
+
+**G4 (plan §18) / G7 — execution/claiming core: CLOSED (service/runtime-core
+portion).**
+
+**Закрыто:** multi-worker claiming (SKIP LOCKED + per-row CAS, 2 воркера/2 сессии),
+claim token (CAS + idempotent re-ack), crash recovery (истёкший lease → retry/DLQ,
+ack-wins-over-recovery), execution idempotency (ID2/ID3/ID5, `UNIQUE(job_key, attempt)`),
+retry persistence (history row + attempt+1 атомарно), permanent failure + DLQ
+(poison/max-attempts/recovery-exhaustion, атомарно), org isolation, handler
+delegation, no scheduler dependency.
+
+**НЕ закрыто:** scheduler (офф; S5 ScheduleService — backlog), leader election
+(протоколу не требуется — SKIP LOCKED + lease достаточно), consumers (S8/S9),
+R5 (P6), notifications (S9).
+
+---
+
+*Обновлено 2026-08-06 (S6 part 3 — recovery + DLQ + observability: 23 новых теста,
+automation 535 passed; Gate G4/G7 execution/claiming core CLOSED — service/runtime-core
+portion). Predecessors: b5-3-conditions.md, b5-automation-freeze.md,
+implementation-plan.md, proposal.md.*

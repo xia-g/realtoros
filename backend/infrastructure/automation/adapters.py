@@ -32,12 +32,16 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.services.automation.contracts import (
+    EVENT_DEAD_LETTER_CREATED,
     EVENT_EXECUTION_PERMANENTLY_FAILED,
+    EVENT_EXECUTION_RECOVERED,
     EVENT_EXECUTION_RETRY_SCHEDULED,
     EVENT_EXECUTION_STARTED,
     EVENT_EXECUTION_SUCCEEDED,
     EVENT_TASK_ASSIGNED,
+    DeadLetterCreatedEvent,
     ExecutionPermanentlyFailedEvent,
+    ExecutionRecoveredEvent,
     ExecutionRetryScheduledEvent,
     ExecutionStartedEvent,
     ExecutionSucceededEvent,
@@ -50,7 +54,7 @@ from backend.services.automation.contracts import (
 from backend.services.automation.execution_service import (
     ExecutionEventEmitter,
 )
-from backend.services.automation.ports import DealRef
+from backend.services.automation.ports import AuditEntry, DealRef
 from backend.services.automation.task_orchestrator import (
     PRODUCER,
     TASK_CANCELLED,
@@ -60,6 +64,7 @@ from backend.services.automation.task_orchestrator import (
     TaskEventEmitter,
     TransactionBoundary,
 )
+from structlog import get_logger
 
 #: event_version for every task.* event (freeze §5.2: event_version=1; additive
 #: fields only, version bump on breaking change — ADR-006 heritage).
@@ -187,6 +192,36 @@ class SQLAlchemyAutomationTaskEventEmitter:
         )
 
 
+class StructlogAuditWriter:
+    """Production ``AuditWriter`` (plan §11.2): audit = structlog event + metric.
+
+    No dedicated audit table — the structlog pipeline (JSON to stdout) is the
+    sink. Entry fields are bound as event kwargs; the metric name mirrors the
+    event_name (``automation.audit.<event_name>`` style, flat counter) when a
+    metrics collector is wired. Never raises: a logging failure must not abort
+    the caller's transaction (audit is best-effort observability).
+    """
+
+    def __init__(self, metrics: object | None = None) -> None:
+        self._logger = get_logger("automation.audit")
+        self._metrics = metrics
+
+    async def write(self, entry: AuditEntry) -> None:
+        try:
+            self._logger.info(
+                entry.event_name,
+                occurred_at=entry.occurred_at.isoformat(),
+                organization_id=str(entry.organization_id) if entry.organization_id else None,
+                deal_id=str(entry.deal_id) if entry.deal_id else None,
+                trigger_event_id=str(entry.trigger_event_id) if entry.trigger_event_id else None,
+                **(entry.details or {}),
+            )
+            if self._metrics is not None and hasattr(self._metrics, "increment"):
+                self._metrics.increment(f"audit.{entry.event_name}")
+        except Exception:  # noqa: BLE001 — audit must never break the caller's tx
+            self._logger.exception("audit_write_failed", event_name=entry.event_name)
+
+
 class SQLAlchemyAutomationExecutionEventEmitter:
     """Writes ``execution.*`` lifecycle events into ``event_outbox`` (I10, S6 part 2).
 
@@ -235,6 +270,38 @@ class SQLAlchemyAutomationExecutionEventEmitter:
     ) -> None:
         await self._emit(EVENT_EXECUTION_PERMANENTLY_FAILED, event, causation_id=causation_id, event_id=event_id)
 
+    async def emit_recovered(
+        self,
+        event: ExecutionRecoveredEvent,
+        *,
+        causation_id: str | None = None,
+        event_id: UUID | None = None,
+    ) -> None:
+        """Write ``execution.recovered`` (S8 recovery) into the same outbox."""
+        await self._emit(EVENT_EXECUTION_RECOVERED, event, causation_id=causation_id, event_id=event_id)
+
+    async def emit_dead_letter_created(
+        self,
+        event: DeadLetterCreatedEvent,
+        *,
+        causation_id: str | None = None,
+        event_id: UUID | None = None,
+    ) -> None:
+        """Write ``dead_letter.created`` (S8 R2) into the same outbox.
+
+        The outbox ``aggregate_id`` is the DEAD LETTER row (the event's own
+        aggregate); ``event.execution_id`` may be the sentinel ``UUID(int=0)``
+        when the writer had no execution row (system/other producers) and is
+        NOT a stable aggregate id.
+        """
+        await self._emit(
+            EVENT_DEAD_LETTER_CREATED,
+            event,
+            causation_id=causation_id,
+            event_id=event_id,
+            aggregate_id=event.dead_letter_id,
+        )
+
     # ------------------------------------------------------------------ #
     # internals                                                          #
     # ------------------------------------------------------------------ #
@@ -247,10 +314,13 @@ class SQLAlchemyAutomationExecutionEventEmitter:
             | ExecutionSucceededEvent
             | ExecutionRetryScheduledEvent
             | ExecutionPermanentlyFailedEvent
+            | ExecutionRecoveredEvent
+            | DeadLetterCreatedEvent
         ),
         *,
         causation_id: str | None,
         event_id: UUID | None,
+        aggregate_id: UUID | None = None,
     ) -> None:
         eid = event_id or uuid4()
         envelope = asdict(event)
@@ -281,7 +351,7 @@ class SQLAlchemyAutomationExecutionEventEmitter:
                 "id": str(eid),
                 "event_type": event_type,
                 "aggregate_type": "AutomationJobExecution",
-                "aggregate_id": str(event.execution_id),
+                "aggregate_id": str(aggregate_id or event.execution_id),
                 "payload": json.dumps(envelope, sort_keys=True, default=str),
                 "metadata": json.dumps(metadata, sort_keys=True, default=str),
             },

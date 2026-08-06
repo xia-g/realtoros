@@ -641,7 +641,12 @@ class ExecutionRecoveredEvent(ExecutionEvent):
 
     def __post_init__(self) -> None:
         AutomationEvent.__post_init__(self)
-        object.__setattr__(self, "scheduled_for", require_utc_aware(self.scheduled_for, what="scheduled_for"))
+        # scheduled_for is Optional — None means "no retry scheduled" (recovery
+        # abandon path); only validate when a value is present.
+        if self.scheduled_for is not None:
+            object.__setattr__(
+                self, "scheduled_for", require_utc_aware(self.scheduled_for, what="scheduled_for")
+            )
 
 
 @dataclass(frozen=True, slots=True)

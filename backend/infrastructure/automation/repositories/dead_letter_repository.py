@@ -145,6 +145,16 @@ class SQLAlchemyAutomationDeadLetterRepository:
         row = result.scalar_one_or_none()
         return self._to_record(row) if row is not None else None
 
+    async def count_pending_review(self) -> int:
+        """Observability: PENDING_REVIEW DLQ rows (``dead_letter_backlog`` gauge,
+        freeze R6 alert source). Org-less aggregate count — never rows (I28)."""
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(AutomationDeadLetter)
+            .where(AutomationDeadLetter.status == "PENDING_REVIEW")
+        )
+        return int(result.scalar_one())
+
     async def list(
         self,
         organization_id: UUID,

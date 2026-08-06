@@ -247,12 +247,16 @@ class ClaimDescriptor:
     claim_token: str
     claimed_by: str
     claim_expires_at: datetime
+    #: When the lease was granted (claim transaction timestamp) — the anchor
+    #: for the claim→finalize latency metric (plan §17.2 claim_latency).
+    claimed_at: datetime | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "scheduled_for", _utc(self.scheduled_for, what="scheduled_for"))
         object.__setattr__(
             self, "claim_expires_at", require_utc_aware(self.claim_expires_at, what="claim_expires_at")
         )
+        object.__setattr__(self, "claimed_at", _utc(self.claimed_at, what="claimed_at"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -668,6 +672,55 @@ class AutomationJobExecutionRepository(Protocol):
         abandoned-claim recovery)."""
         ...
 
+    async def list_expired_claims_locked(
+        self, *, now: datetime, limit: int = 50
+    ) -> list[JobExecutionRecord]:
+        """Recovery scan: expired CLAIMED/RUNNING leases, ``SELECT … FOR UPDATE
+        SKIP LOCKED`` (S6 part 3). PostgreSQL: rows locked by another recovery
+        worker are skipped at scan time; every dialect is still protected by
+        the per-row CAS in ``recover_claim`` (SQLite has no FOR UPDATE).
+        Deterministic order (claim_expires_at ASC, id ASC), bounded batch."""
+        ...
+
+    async def recover_claim(
+        self,
+        execution_id: UUID,
+        *,
+        status: str,
+        now: datetime,
+        next_attempt_at: datetime | None = None,
+        error_message: str | None = None,
+        error_type: str | None = None,
+    ) -> JobExecutionRecord | None:
+        """Recover ONE expired claim (S6 part 3): single CAS on
+        ``status IN (CLAIMED, RUNNING) AND claim_expires_at <= now`` (the lease
+        must STILL be expired) that atomically clears the stale claim token
+        (claimed_by/claim_token/claimed_at/claim_expires_at → NULL) and writes
+        the recovery outcome (RETRYABLE_FAILED history / ABANDONED terminal).
+        Returns None on a lost race (already acked / already recovered /
+        lease refreshed) — the caller skips, never errors."""
+        ...
+
+    async def db_now(self) -> datetime:
+        """Database clock (T5): ``SELECT now()`` — lease/eligibility anchor."""
+        ...
+
+    async def count_claimable_due(self, *, now: datetime) -> int:
+        """Observability: claimable due executions (PENDING/RETRYABLE_FAILED,
+        due, unclaimed-or-expired) — the ``execution_due_count`` gauge (plan
+        §17.2). Org-less aggregate count, never rows (I28)."""
+        ...
+
+    async def count_expired_claims(self, *, now: datetime) -> int:
+        """Observability: expired CLAIMED/RUNNING leases (``stale_claim_count``,
+        plan §17.2). Org-less aggregate count."""
+        ...
+
+    async def oldest_claimable_due_at(self, *, now: datetime) -> datetime | None:
+        """Observability: min(next_attempt_at) over the claimable due set —
+        backlog-age anchor (``backlog_age``, plan §17.2). None = queue empty."""
+        ...
+
 
 @runtime_checkable
 class AutomationDeadLetterRepository(Protocol):
@@ -713,6 +766,11 @@ class AutomationDeadLetterRepository(Protocol):
         offset: int = 0,
     ) -> Page[DeadLetterRecord]:
         """System-scope list (organization_id IS NULL rows); separate path."""
+        ...
+
+    async def count_pending_review(self) -> int:
+        """Observability: PENDING_REVIEW DLQ rows (``dead_letter_backlog`` gauge,
+        freeze R6 alert source). Org-less aggregate count."""
         ...
 
     async def resolve(

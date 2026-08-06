@@ -391,6 +391,7 @@ class SQLAlchemyAutomationJobExecutionRepository:
             claim_token=token,
             claimed_by=worker_id,
             claim_expires_at=lease_until,
+            claimed_at=claimed_at,
         )
 
     async def claim(
@@ -508,3 +509,125 @@ class SQLAlchemyAutomationJobExecutionRepository:
             .limit(max(1, min(limit, MAX_PAGE_SIZE)))
         )
         return [self._to_record(r) for r in result.scalars().all()]
+
+    async def list_expired_claims_locked(
+        self, *, now: datetime, limit: int = 50
+    ) -> list[JobExecutionRecord]:
+        """Recovery scan (S6 part 3): expired CLAIMED/RUNNING leases with
+        ``SELECT … FOR UPDATE SKIP LOCKED`` (PostgreSQL). SQLite has no FOR
+        UPDATE — the per-row CAS in ``recover_claim`` is the portable guard
+        (SKIP LOCKED only reduces contention; correctness never depends on it).
+        Deterministic order (claim_expires_at ASC, id ASC), bounded batch.
+        """
+        now = require_utc_aware(now, what="now")
+        result = await self._session.execute(
+            select(AutomationJobExecution)
+            .where(
+                AutomationJobExecution.status.in_(_ACTIVE_CLAIM),
+                AutomationJobExecution.claimed_by.is_not(None),
+                AutomationJobExecution.claim_expires_at < now,
+            )
+            .order_by(AutomationJobExecution.claim_expires_at.asc(), AutomationJobExecution.id.asc())
+            .limit(max(1, min(limit, MAX_PAGE_SIZE)))
+            .with_for_update(skip_locked=True)
+        )
+        return [self._to_record(r) for r in result.scalars().all()]
+
+    async def recover_claim(
+        self,
+        execution_id: UUID,
+        *,
+        status: str,
+        now: datetime,
+        next_attempt_at: datetime | None = None,
+        error_message: str | None = None,
+        error_type: str | None = None,
+    ) -> JobExecutionRecord | None:
+        """Recover ONE expired claim (S6 part 3): single CAS on
+        ``status IN (CLAIMED, RUNNING) AND claim_expires_at <= now`` that
+        atomically clears the stale claim token (claimed_by/claim_token/
+        claimed_at/claim_expires_at → NULL) and writes the recovery outcome.
+
+        The lease guard in the WHERE re-checks the scan predicate at UPDATE
+        time: an executor ack (row now SUCCEEDED/…), another recovery worker,
+        or a lease refresh that landed between the scan and this UPDATE fails
+        the CAS → None → the caller skips (idempotent, never an error).
+        """
+        now = require_utc_aware(now, what="now")
+        rc = await cas_update(
+            self._session,
+            AutomationJobExecution,
+            row_id=execution_id,
+            where_extra=[
+                AutomationJobExecution.status.in_(_ACTIVE_CLAIM),
+                AutomationJobExecution.claim_expires_at <= now,
+            ],
+            values={
+                "status": status,
+                "claimed_by": None,
+                "claim_token": None,
+                "claimed_at": None,
+                "claim_expires_at": None,
+                "completed_at": now,
+                "next_attempt_at": require_utc_aware(next_attempt_at) if next_attempt_at else None,
+                "error_message": error_message,
+                "error_type": error_type,
+                "updated_at": utcnow(),
+            },
+        )
+        if rc == 0:
+            return None
+        row = await read_back(self._session, AutomationJobExecution, execution_id)
+        return self._to_record(row) if row is not None else None
+
+    async def db_now(self) -> datetime:
+        """Database clock (T5): ``SELECT now()`` — lease/eligibility anchor."""
+        return await self._db_now()
+
+    async def count_claimable_due(self, *, now: datetime) -> int:
+        """Observability: claimable due executions (plan §17.2 gauge)."""
+        now = require_utc_aware(now, what="now")
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(AutomationJobExecution)
+            .where(
+                AutomationJobExecution.status.in_(_CLAIMABLE),
+                AutomationJobExecution.next_attempt_at <= now,
+                or_(
+                    AutomationJobExecution.claimed_by.is_(None),
+                    AutomationJobExecution.claim_expires_at < now,
+                ),
+            )
+        )
+        return int(result.scalar_one())
+
+    async def count_expired_claims(self, *, now: datetime) -> int:
+        """Observability: expired CLAIMED/RUNNING leases (plan §17.2 gauge)."""
+        now = require_utc_aware(now, what="now")
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(AutomationJobExecution)
+            .where(
+                AutomationJobExecution.status.in_(_ACTIVE_CLAIM),
+                AutomationJobExecution.claimed_by.is_not(None),
+                AutomationJobExecution.claim_expires_at < now,
+            )
+        )
+        return int(result.scalar_one())
+
+    async def oldest_claimable_due_at(self, *, now: datetime) -> datetime | None:
+        """Observability: min(next_attempt_at) over the claimable due set."""
+        now = require_utc_aware(now, what="now")
+        result = await self._session.execute(
+            select(func.min(AutomationJobExecution.next_attempt_at))
+            .where(
+                AutomationJobExecution.status.in_(_CLAIMABLE),
+                AutomationJobExecution.next_attempt_at <= now,
+                or_(
+                    AutomationJobExecution.claimed_by.is_(None),
+                    AutomationJobExecution.claim_expires_at < now,
+                ),
+            )
+        )
+        raw = result.scalar_one()
+        return ensure_utc(raw) if raw is not None else None

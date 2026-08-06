@@ -28,6 +28,11 @@ from backend.infrastructure.automation.adapters import (
     SQLAlchemyAutomationTaskEventEmitter,
     SQLAlchemyDealGateway,
     SQLAlchemyTransaction,
+    StructlogAuditWriter,
+)
+from backend.infrastructure.automation.composition import (
+    AutomationComposition,
+    build_automation_composition,
 )
 
 __all__ = [
@@ -41,4 +46,7 @@ __all__ = [
     "SQLAlchemyAutomationExecutionEventEmitter",
     "SQLAlchemyDealGateway",
     "SQLAlchemyTransaction",
+    "StructlogAuditWriter",
+    "AutomationComposition",
+    "build_automation_composition",
 ]

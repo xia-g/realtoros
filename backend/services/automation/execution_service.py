@@ -76,8 +76,10 @@ from backend.services.automation.contracts import (
     EVENT_EXECUTION_RETRY_SCHEDULED,
     EVENT_EXECUTION_STARTED,
     EVENT_EXECUTION_SUCCEEDED,
+    DeadLetterCreatedEvent,
     EscalationService,
     ExecutionPermanentlyFailedEvent,
+    ExecutionRecoveredEvent,
     ExecutionRetryScheduledEvent,
     ExecutionStartedEvent,
     ExecutionSucceededEvent,
@@ -127,6 +129,7 @@ from backend.services.automation.handlers import (
     EscalationExecutionHandler,
     ReminderExecutionHandler,
 )
+from backend.services.automation.observability import AutomationMetrics
 from backend.services.automation.ports import (
     AuditEntry,
     AuditWriter,
@@ -240,6 +243,14 @@ class ExecutionEventEmitter(Protocol):
         self, event: ExecutionPermanentlyFailedEvent, *, causation_id: str | None = None, event_id: UUID | None = None
     ) -> None: ...
 
+    async def emit_recovered(
+        self, event: ExecutionRecoveredEvent, *, causation_id: str | None = None, event_id: UUID | None = None
+    ) -> None: ...
+
+    async def emit_dead_letter_created(
+        self, event: DeadLetterCreatedEvent, *, causation_id: str | None = None, event_id: UUID | None = None
+    ) -> None: ...
+
 
 @runtime_checkable
 class DeadLetterWriter(Protocol):
@@ -260,6 +271,10 @@ class DeadLetterWriter(Protocol):
         last_error_type: str | None,
         max_attempts: int = 3,
         organization_id: UUID | None = None,
+        execution_id: UUID | None = None,
+        execution_key: str | None = None,
+        work_id: str | None = None,
+        attempt: int | None = None,
     ) -> UUID: ...
 
 
@@ -340,6 +355,7 @@ class AutomationExecutionService:
         handler_instances: dict[WorkType, ExecutionHandler] | None = None,
         dead_letter_writer: DeadLetterWriter | None = None,
         feature_flags: ExecutionFeatureFlags | None = None,
+        metrics: AutomationMetrics | None = None,
     ) -> None:
         self._executions = execution_repository
         self._tx = transaction
@@ -355,6 +371,7 @@ class AutomationExecutionService:
         self._handler_instances = handler_instances or {}
         self._dead_letter_writer = dead_letter_writer
         self._flags = feature_flags or ExecutionFeatureFlags()
+        self._metrics = metrics
 
     # ------------------------------------------------------------------ #
     # Feature flags (plan §15)                                            #
@@ -394,9 +411,12 @@ class AutomationExecutionService:
         """
         if not self._flags.claiming_enabled:
             return []
-        return await self._executions.claim_due_work(
+        claims = await self._executions.claim_due_work(
             batch_size, self._worker_id, lease_seconds=lease_seconds, now=now
         )
+        if self._metrics is not None and claims:
+            self._metrics.increment("claimed_total", len(claims))
+        return claims
 
     # ------------------------------------------------------------------ #
     # Attempt creation (idempotent)                                       #
@@ -459,7 +479,12 @@ class AutomationExecutionService:
         # ---- Tx A: CLAIMED → RUNNING (CAS claim_token + claimed_by) ----
         running = await self._mark_running(claim, started_at)
         if running is None:
-            return await self._resolve_mark_running_conflict(claim)
+            result = await self._resolve_mark_running_conflict(claim)
+            if result.status == ExecutionRunStatus.NO_OP_IDEMPOTENT_SUCCESS:
+                # Idempotent success re-ack — record ack metrics exactly like a
+                # committed success (counter + durations), plan §17.2.
+                self._record_ack_metrics(result, claim, started_at, self._clock.now())
+            return result
 
         # ---- ID3 SUCCESS-check: a prior attempt already succeeded → no-op ----
         try:
@@ -493,6 +518,8 @@ class AutomationExecutionService:
                 started_at=started_at,
             )
             if running is not None:
+                if self._metrics is not None:
+                    self._metrics.increment("started_total")
                 await self._emitter.emit_started(
                     ExecutionStartedEvent(
                         event_type=EVENT_EXECUTION_STARTED,
@@ -570,9 +597,16 @@ class AutomationExecutionService:
             ):
                 return ExecutionRunResult(status=ExecutionRunStatus.PERMANENTLY_FAILED, **base)
             # CLAIMED/RUNNING with the same token → another executor is on it.
+            self._count_conflict()
             return ExecutionRunResult(status=ExecutionRunStatus.CONFLICT, **base)
         # Foreign/stale claim token — this claim receipt is no longer valid.
+        self._count_conflict()
         return ExecutionRunResult(status=ExecutionRunStatus.CONFLICT, **base)
+
+    def _count_conflict(self) -> None:
+        """claim_conflict_total — lost mark-running CAS resolved as CONFLICT."""
+        if self._metrics is not None:
+            self._metrics.increment("claim_conflict_total")
 
     def _build_work(self, claim: ClaimDescriptor) -> ExecutionWork:
         """Reconstruct the immutable work descriptor from a claim receipt.
@@ -685,15 +719,47 @@ class AutomationExecutionService:
     ) -> ExecutionRunResult:
         now = self._clock.now()
         if outcome.status in TERMINAL_SUCCESS_OUTCOMES:
-            return await self._ack_success(claim, work, outcome, now)
-        policy = resolve_retry_policy(work.retry_policy_key if work is not None else None)
-        if outcome.status == ExecutionOutcomeStatus.RETRYABLE_FAILURE:
-            if policy.should_retry(claim.attempt, outcome.failure_classification):
-                return await self._ack_retryable(claim, work, outcome, now, policy)
-            # Exhausted (max attempts) or classification not on the allowlist → poison.
-            return await self._ack_permanent(claim, work, outcome, now, policy)
-        # PERMANENT_FAILURE
-        return await self._ack_permanent(claim, work, outcome, now, policy)
+            result = await self._ack_success(claim, work, outcome, now)
+        else:
+            policy = resolve_retry_policy(work.retry_policy_key if work is not None else None)
+            if outcome.status == ExecutionOutcomeStatus.RETRYABLE_FAILURE:
+                if policy.should_retry(claim.attempt, outcome.failure_classification):
+                    result = await self._ack_retryable(claim, work, outcome, now, policy)
+                else:
+                    # Exhausted (max attempts) or classification not on the allowlist → poison.
+                    result = await self._ack_permanent(claim, work, outcome, now, policy)
+            else:
+                # PERMANENT_FAILURE
+                result = await self._ack_permanent(claim, work, outcome, now, policy)
+        # Only reached when the ack transaction COMMITTED (a failure raises and
+        # rolls back) — terminal counters + durations count committed outcomes.
+        self._record_ack_metrics(result, claim, started_at, now)
+        return result
+
+    def _record_ack_metrics(
+        self, result: ExecutionRunResult, claim: ClaimDescriptor, started_at: datetime, now: datetime
+    ) -> None:
+        """Ack-path metrics (plan §17.2): terminal counters + durations.
+
+        ``claim_latency`` = claim → ack turn-around (anchor ``claim.claimed_at``;
+        absent on descriptors built without it — skipped). ``execution_duration``
+        = ``started_at`` (Tx A anchor) → ack. Counters map the committed result:
+        succeeded (incl. ID3 no-op / obsolete), retryable_failed, permanently_failed.
+        """
+        if self._metrics is None:
+            return
+        counter = {
+            ExecutionRunStatus.SUCCEEDED: "succeeded_total",
+            ExecutionRunStatus.NO_OP_IDEMPOTENT_SUCCESS: "succeeded_total",
+            ExecutionRunStatus.OBSOLETE_OR_SKIPPED: "succeeded_total",
+            ExecutionRunStatus.RETRYABLE_FAILED: "retryable_failed_total",
+            ExecutionRunStatus.PERMANENTLY_FAILED: "permanently_failed_total",
+        }.get(result.status)
+        if counter is not None:
+            self._metrics.increment(counter)
+        self._metrics.record_duration("execution_duration", (now - started_at).total_seconds())
+        if claim.claimed_at is not None:
+            self._metrics.record_duration("claim_latency", (now - claim.claimed_at).total_seconds())
 
     @staticmethod
     def _job_key(claim: ClaimDescriptor, work: ExecutionWork | None) -> str:
@@ -763,11 +829,16 @@ class AutomationExecutionService:
         self,
         claim: ClaimDescriptor,
         work: ExecutionWork,
-        now: datetime,
+        started_at: datetime,
         *,
         reason: str,
     ) -> ExecutionRunResult:
-        """ID3: prior attempt already SUCCEEDED → finalize no-op, no handler."""
+        """ID3: prior attempt already SUCCEEDED → finalize no-op, no handler.
+
+        The no-op still records ack metrics (plan §17.2): it is a committed
+        outcome of THIS ack and counts as succeeded exactly once.
+        """
+        now = self._clock.now()
         try:
             await self._executions.finalize(
                 claim.execution_id,
@@ -811,12 +882,14 @@ class AutomationExecutionService:
         except Exception:
             await self._tx.rollback()
             raise
-        return ExecutionRunResult(
+        result = ExecutionRunResult(
             status=ExecutionRunStatus.NO_OP_IDEMPOTENT_SUCCESS,
             execution_id=claim.execution_id,
             execution_key=claim.execution_key,
             attempt=claim.attempt,
         )
+        self._record_ack_metrics(result, claim, started_at, now)
+        return result
 
     async def _ack_retryable(
         self,
@@ -993,6 +1066,10 @@ class AutomationExecutionService:
                     last_error_type=classification,
                     max_attempts=policy.max_attempts,
                     organization_id=claim.organization_id,
+                    execution_id=claim.execution_id,
+                    execution_key=claim.execution_key,
+                    work_id=claim.work_id,
+                    attempt=claim.attempt,
                 )
             await self._tx.commit()
         except Exception:
