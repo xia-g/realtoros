@@ -628,6 +628,24 @@ class AutomationJobExecutionRepository(Protocol):
         not an error)."""
         ...
 
+    async def mark_running(
+        self,
+        execution_id: UUID,
+        *,
+        claim_token: str,
+        worker_id: str,
+        started_at: datetime,
+    ) -> JobExecutionRecord | None:
+        """CLAIMED → RUNNING (S6 part 2, plan §7.2 step 3 start).
+
+        CAS on ``status='CLAIMED' AND claim_token = :token`` — the token
+        proves THIS worker holds the lease. Returns None when the CAS fails
+        (stale/foreign claim token, or the row already left CLAIMED); the
+        caller distinguishes idempotent re-acks from conflicts by reading the
+        row back. ``started_at`` anchors ``execution.started`` (I18 UTC).
+        """
+        ...
+
     async def finalize(
         self,
         execution_id: UUID,

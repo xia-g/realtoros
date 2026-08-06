@@ -427,6 +427,43 @@ class SQLAlchemyAutomationJobExecutionRepository:
         row = await read_back(self._session, AutomationJobExecution, execution_id)
         return self._to_record(row) if row is not None else None
 
+    async def mark_running(
+        self,
+        execution_id: UUID,
+        *,
+        claim_token: str,
+        worker_id: str,
+        started_at: datetime,
+    ) -> JobExecutionRecord | None:
+        """CLAIMED → RUNNING (CAS on status + claim_token, S6 part 2).
+
+        The claim token is the lease proof: ``WHERE status='CLAIMED' AND
+        claim_token = :token AND claimed_by = :worker``. None = the CAS lost
+        (foreign/stale token, or the row already moved past CLAIMED) — the
+        AutomationExecutionService reads the row back to distinguish an
+        idempotent re-ack (same token, terminal) from a conflict.
+        """
+        started_at = require_utc_aware(started_at, what="started_at")
+        rc = await cas_update(
+            self._session,
+            AutomationJobExecution,
+            row_id=execution_id,
+            where_extra=[
+                AutomationJobExecution.status == ExecutionAttemptStatus.CLAIMED.value,
+                AutomationJobExecution.claim_token == claim_token,
+                AutomationJobExecution.claimed_by == worker_id,
+            ],
+            values={
+                "status": ExecutionAttemptStatus.RUNNING.value,
+                "started_at": started_at,
+                "updated_at": utcnow(),
+            },
+        )
+        if rc == 0:
+            return None
+        row = await read_back(self._session, AutomationJobExecution, execution_id)
+        return self._to_record(row) if row is not None else None
+
     async def finalize(
         self,
         execution_id: UUID,

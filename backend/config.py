@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     AUTOMATION_NOTIFICATION_DISPATCH_ENABLED: bool = False  # automation.notify — notification-request writer active (P8/N1). Removal: G6/G7 delivery verified.
     AUTOMATION_ASSIGNMENT_STRATEGY: str = "deal_scoped"  # automation.assignment-strategy — deal_scoped|membership (P3/G6). Membership default after ADR-054 in prod.
     AUTOMATION_DLQ_REPLAY_ENABLED: bool = False   # automation.dlq-replay — DLQ resolve RETRY API (P7/P9). Removal: G7 passed.
+    AUTOMATION_EXECUTION_ENABLED: bool = False    # automation.execution — AutomationExecutionService executes claimed attempts (S6/P7). Removal: G4 passed, execution loop operational.
+    AUTOMATION_CLAIMING_ENABLED: bool = False     # automation.claiming — durable claiming (claim_due_work) active (S6/P7). Removal: G4 passed (claiming crash-tests).
+    AUTOMATION_RECOVERY_ENABLED: bool = False     # automation.recovery — expired-claim recovery + DLQ writer (S8/P7). Removal: G7 passed.
 
 
 settings = Settings()

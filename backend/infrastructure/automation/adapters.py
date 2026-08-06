@@ -32,12 +32,23 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.services.automation.contracts import (
+    EVENT_EXECUTION_PERMANENTLY_FAILED,
+    EVENT_EXECUTION_RETRY_SCHEDULED,
+    EVENT_EXECUTION_STARTED,
+    EVENT_EXECUTION_SUCCEEDED,
     EVENT_TASK_ASSIGNED,
+    ExecutionPermanentlyFailedEvent,
+    ExecutionRetryScheduledEvent,
+    ExecutionStartedEvent,
+    ExecutionSucceededEvent,
     TaskAssignedEvent,
     TaskCancelledEvent,
     TaskCompletedEvent,
     TaskCreatedEvent,
     TaskExpiredEvent,
+)
+from backend.services.automation.execution_service import (
+    ExecutionEventEmitter,
 )
 from backend.services.automation.ports import DealRef
 from backend.services.automation.task_orchestrator import (
@@ -170,6 +181,107 @@ class SQLAlchemyAutomationTaskEventEmitter:
                 "event_type": event_type,
                 "aggregate_type": AGGREGATE_TYPE,
                 "aggregate_id": str(event.task_id),
+                "payload": json.dumps(envelope, sort_keys=True, default=str),
+                "metadata": json.dumps(metadata, sort_keys=True, default=str),
+            },
+        )
+
+
+class SQLAlchemyAutomationExecutionEventEmitter:
+    """Writes ``execution.*`` lifecycle events into ``event_outbox`` (I10, S6 part 2).
+
+    Flush-only, never commits — the AutomationExecutionService owns the
+    transaction boundary (the finalize + event + audit commit atomically).
+    Idempotent per event_id (``ON CONFLICT (id) DO UPDATE``) — a retried
+    emission cannot duplicate a row (replay-safe, event_id preservation).
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def emit_started(
+        self,
+        event: ExecutionStartedEvent,
+        *,
+        causation_id: str | None = None,
+        event_id: UUID | None = None,
+    ) -> None:
+        await self._emit(EVENT_EXECUTION_STARTED, event, causation_id=causation_id, event_id=event_id)
+
+    async def emit_succeeded(
+        self,
+        event: ExecutionSucceededEvent,
+        *,
+        causation_id: str | None = None,
+        event_id: UUID | None = None,
+    ) -> None:
+        await self._emit(EVENT_EXECUTION_SUCCEEDED, event, causation_id=causation_id, event_id=event_id)
+
+    async def emit_retry_scheduled(
+        self,
+        event: ExecutionRetryScheduledEvent,
+        *,
+        causation_id: str | None = None,
+        event_id: UUID | None = None,
+    ) -> None:
+        await self._emit(EVENT_EXECUTION_RETRY_SCHEDULED, event, causation_id=causation_id, event_id=event_id)
+
+    async def emit_permanently_failed(
+        self,
+        event: ExecutionPermanentlyFailedEvent,
+        *,
+        causation_id: str | None = None,
+        event_id: UUID | None = None,
+    ) -> None:
+        await self._emit(EVENT_EXECUTION_PERMANENTLY_FAILED, event, causation_id=causation_id, event_id=event_id)
+
+    # ------------------------------------------------------------------ #
+    # internals                                                          #
+    # ------------------------------------------------------------------ #
+
+    async def _emit(
+        self,
+        event_type: str,
+        event: (
+            ExecutionStartedEvent
+            | ExecutionSucceededEvent
+            | ExecutionRetryScheduledEvent
+            | ExecutionPermanentlyFailedEvent
+        ),
+        *,
+        causation_id: str | None,
+        event_id: UUID | None,
+    ) -> None:
+        eid = event_id or uuid4()
+        envelope = asdict(event)
+        metadata = {
+            "event_version": EVENT_VERSION,
+            "producer": PRODUCER,
+            "aggregate_type": "AutomationJobExecution",
+            "correlation_id": event.correlation_id,
+            "causation_id": causation_id,
+        }
+        await self._session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    payload = EXCLUDED.payload,
+                    metadata = EXCLUDED.metadata
+                """
+            ),
+            {
+                "id": str(eid),
+                "event_type": event_type,
+                "aggregate_type": "AutomationJobExecution",
+                "aggregate_id": str(event.execution_id),
                 "payload": json.dumps(envelope, sort_keys=True, default=str),
                 "metadata": json.dumps(metadata, sort_keys=True, default=str),
             },
