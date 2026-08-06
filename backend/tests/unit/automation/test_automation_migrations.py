@@ -48,11 +48,24 @@ def test_linear_chain_048_to_052_single_head():
 
 
 def test_no_other_migration_references_b5_revisions():
-    """Nothing OUTSIDE 049–052 may branch from or continue the B5 chain."""
+    """Nothing OUTSIDE 049–052 may branch from or continue the B5 chain.
+
+    Documented exception (freeze §12 / proposal §13, resolved at merge
+    2026-08-05): B5 landed first (049–052 merged into feature/org-membership),
+    so the OM membership migration continues the chain linearly at
+    ``054_organization_members`` (renumbered from 053) with
+    down_revision = 052 — symbolic order, membership before B5 G6.
+    """
     b5_revisions = {rev for _, rev, _ in B5_MIGRATIONS}
     b5_filenames = {f for f, _, _ in B5_MIGRATIONS}
+    # The single sanctioned continuation of the B5 chain (freeze §12/proposal §13).
+    om_continuation = {"054_organization_members.py"}
     for path in MIGRATIONS_DIR.glob("*.py"):
-        if path.name.startswith("__") or path.name in b5_filenames:
+        if (
+            path.name.startswith("__")
+            or path.name in b5_filenames
+            or path.name in om_continuation
+        ):
             continue
         module = _load(path.name)
         downs = module.down_revision
