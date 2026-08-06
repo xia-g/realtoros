@@ -211,3 +211,198 @@ class UnsupportedAssignmentStrategy(AutomationError):
             code=self.code,
             details=details,
         )
+
+
+class CandidateUnavailable(AutomationError):
+    """No assignment candidate can be produced (plan §2 fallback exhausted).
+
+    Raised when the deterministic fallback chain cannot produce an assignee at
+    all (e.g. the system-fallback recipient is not configured). Expected
+    no-candidate outcomes (empty role pool, ineligible deal creator) return a
+    ``CandidateSelection`` with ``user_id=None`` + deterministic reason — this
+    error is reserved for the hard, unrecoverable cases.
+    """
+
+    code = "CANDIDATE_UNAVAILABLE"
+
+    def __init__(
+        self,
+        organization_id: UUID | None = None,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        self.organization_id = organization_id
+        message = "No assignment candidate available"
+        if organization_id is not None:
+            message += f": organization_id={organization_id}"
+        super().__init__(message, code=self.code, details=details)
+
+
+class InactiveMember(AutomationError):
+    """The user is an org member but NOT active (assignment eligibility, I24).
+
+    Raised by the strict explicit-candidate validation; the fallback chain
+    records ``inactive_member`` as a deterministic rejection reason instead.
+    """
+
+    code = "INACTIVE_MEMBER"
+
+    def __init__(
+        self,
+        organization_id: UUID,
+        user_id: UUID,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        self.organization_id = organization_id
+        self.user_id = user_id
+        super().__init__(
+            f"Member {user_id} of org {organization_id} is not active (I24)",
+            code=self.code,
+            details=details,
+        )
+
+
+class MissingRole(AutomationError):
+    """A required role_key is absent where assignment resolution needs one.
+
+    Raised when a role-pool resolution is requested without a role (the pool
+    cannot be queried without a role key — no inference from global roles, I25).
+    """
+
+    code = "MISSING_ROLE"
+
+    def __init__(
+        self,
+        organization_id: UUID | None = None,
+        *,
+        role_key: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        self.organization_id = organization_id
+        self.role_key = role_key
+        message = "Missing role for assignment resolution"
+        if role_key is not None:
+            message += f": role_key={role_key!r}"
+        if organization_id is not None:
+            message += f" (organization_id={organization_id})"
+        super().__init__(message, code=self.code, details=details)
+
+
+class NoEligibleCandidate(AutomationError):
+    """No eligible candidate for (org, user) — not a member / role mismatch.
+
+    Raised by the strict explicit-candidate validation. ``reasons`` mirrors the
+    frozen ``ValidationResult.reasons`` tuple (``not_a_member`` / ``not_active``
+    / ``role_mismatch``) for deterministic logging.
+    """
+
+    code = "NO_ELIGIBLE_CANDIDATE"
+
+    def __init__(
+        self,
+        organization_id: UUID,
+        user_id: UUID | None = None,
+        *,
+        reasons: tuple[str, ...] = (),
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        self.organization_id = organization_id
+        self.user_id = user_id
+        self.reasons = reasons
+        message = f"No eligible candidate in org {organization_id}"
+        if user_id is not None:
+            message += f" for user {user_id}"
+        if reasons:
+            message += f" (reasons: {', '.join(reasons)})"
+        super().__init__(message, code=self.code, details=details)
+
+
+class SystemUserNotAssignable(AutomationError):
+    """SYSTEM_USER_ID is never an assignment target (I28 / ADR-054 §2.9).
+
+    The system user is the fallback *recipient* for notifications — it never
+    receives a membership row and is never a person assignee. Requesting it as
+    an explicit assignee is a caller bug → deterministic hard failure.
+    """
+
+    code = "SYSTEM_USER_NOT_ASSIGNABLE"
+
+    def __init__(
+        self,
+        user_id: str | None = None,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        self.user_id = user_id
+        message = "SYSTEM_USER_ID is not assignable (I28, ADR-054 §2.9)"
+        if user_id is not None:
+            message += f": user_id={user_id}"
+        super().__init__(message, code=self.code, details=details)
+
+
+class SourceOrganizationMissing(AutomationError):
+    """The source org for an automation object is missing.
+
+    Raised when an org-scoped automation object is requested without a source
+    organization (org-less trigger) or the referenced deal carries
+    ``organization_id IS NULL`` (nullable deals.org, migration 044) — org is
+    NEVER inferred through nullable joins without validation (I17).
+    """
+
+    code = "SOURCE_ORGANIZATION_MISSING"
+
+    def __init__(
+        self,
+        deal_id: UUID | None = None,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        self.deal_id = deal_id
+        message = "Source organization missing for automation object"
+        if deal_id is not None:
+            message += f": deal_id={deal_id}"
+        super().__init__(message, code=self.code, details=details)
+
+
+class SourceOrganizationMismatch(AutomationError):
+    """Command org does not match the source deal's org snapshot (I17).
+
+    The deal referenced by the assignment context belongs to a different org
+    than the context org — the org snapshot is validated, never inferred.
+    """
+
+    code = "SOURCE_ORGANIZATION_MISMATCH"
+
+    def __init__(
+        self,
+        expected: UUID,
+        actual: UUID,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            f"Source organization mismatch: expected {expected}, deal has {actual}",
+            code=self.code,
+            details=details,
+        )
+
+
+class InvalidActorIdentity(AutomationError):
+    """The SourceIdentity is not a valid actor for an automation action.
+
+    ADR-054 §2.9: USER actors MUST carry users.id; SYSTEM_USER_ID is never an
+    actor identity (no fake membership/actor rows).
+    """
+
+    code = "INVALID_ACTOR_IDENTITY"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message, code=self.code, details=details)

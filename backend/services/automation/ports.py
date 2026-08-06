@@ -73,6 +73,38 @@ from backend.services.organization.ports import (
 
 
 @dataclass(frozen=True, slots=True)
+class DealRef:
+    """Read-only deal snapshot for assignment resolution (plan §2 variant C).
+
+    ``organization_id`` mirrors ``deals.organization_id`` — NULL for org-less
+    deals (nullable column, migration 044). ``created_by`` mirrors
+    ``deals.created_by`` (NOT NULL, E9). The provider VALIDATES the org
+    snapshot against the context org — org is never inferred through nullable
+    joins without validation (I17).
+    """
+
+    deal_id: UUID
+    organization_id: UUID | None
+    created_by: UUID | None
+
+
+@runtime_checkable
+class DealGateway(Protocol):
+    """Read-only deal access for assignment (I24 — sanctioned read path).
+
+    Returns the deal's org snapshot + creator. ``None`` = unknown deal id
+    (no existence hint beyond the caller's own id — I28 semantics). The caller
+    (AssignmentCandidateProvider) compares the snapshot org with the context
+    org; a mismatch raises ``SourceOrganizationMismatch``, an org-less deal
+    raises ``SourceOrganizationMissing`` — never silent inference.
+    """
+
+    async def get_deal(self, deal_id: UUID) -> DealRef | None:
+        """Return the deal snapshot, or None for an unknown deal id."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
 class TaskAssignmentContext:
     """Input for assignment resolution (plan §2)."""
 

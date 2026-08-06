@@ -11,12 +11,20 @@ from uuid import uuid4
 from backend.services.automation.errors import (
     AutomationError,
     AutomationNotFound,
+    CandidateUnavailable,
     ConcurrencyConflict,
     DuplicateCommand,
+    InactiveMember,
+    InvalidActorIdentity,
     InvalidLifecycleTransition,
     MembershipCapabilityUnavailable,
     MissingOrganization,
+    MissingRole,
+    NoEligibleCandidate,
     OrganizationMismatch,
+    SourceOrganizationMismatch,
+    SourceOrganizationMissing,
+    SystemUserNotAssignable,
     UnsupportedAssignmentStrategy,
 )
 
@@ -29,6 +37,14 @@ EXPECTED_CODES = {
     ConcurrencyConflict: "CONCURRENCY_CONFLICT",
     UnsupportedAssignmentStrategy: "UNSUPPORTED_ASSIGNMENT_STRATEGY",
     AutomationNotFound: "NOT_FOUND",
+    CandidateUnavailable: "CANDIDATE_UNAVAILABLE",
+    InactiveMember: "INACTIVE_MEMBER",
+    MissingRole: "MISSING_ROLE",
+    NoEligibleCandidate: "NO_ELIGIBLE_CANDIDATE",
+    SystemUserNotAssignable: "SYSTEM_USER_NOT_ASSIGNABLE",
+    SourceOrganizationMissing: "SOURCE_ORGANIZATION_MISSING",
+    SourceOrganizationMismatch: "SOURCE_ORGANIZATION_MISMATCH",
+    InvalidActorIdentity: "INVALID_ACTOR_IDENTITY",
 }
 
 
@@ -45,6 +61,14 @@ class TestErrorCodesStable:
             ConcurrencyConflict: ConcurrencyConflict("automation_tasks", uuid4()),
             UnsupportedAssignmentStrategy: UnsupportedAssignmentStrategy("membership"),
             AutomationNotFound: AutomationNotFound("automation_task", uuid4()),
+            CandidateUnavailable: CandidateUnavailable(uuid4()),
+            InactiveMember: InactiveMember(uuid4(), uuid4()),
+            MissingRole: MissingRole(uuid4()),
+            NoEligibleCandidate: NoEligibleCandidate(uuid4(), uuid4()),
+            SystemUserNotAssignable: SystemUserNotAssignable(),
+            SourceOrganizationMissing: SourceOrganizationMissing(),
+            SourceOrganizationMismatch: SourceOrganizationMismatch(expected=uuid4(), actual=uuid4()),
+            InvalidActorIdentity: InvalidActorIdentity("bad actor"),
         }
         for exc_cls, code in EXPECTED_CODES.items():
             assert exc_cls.code == code
@@ -104,3 +128,52 @@ class TestErrorSerialization:
         err = UnsupportedAssignmentStrategy("membership")
         assert err.strategy == "membership"
         assert "G0-B" in str(err)
+
+
+class TestAssignmentSliceErrors:
+    """B5 assignment slice — new stable error contract (part 1)."""
+
+    def test_candidate_unavailable_carries_org(self) -> None:
+        org_id = uuid4()
+        err = CandidateUnavailable(org_id)
+        assert err.organization_id == org_id
+        assert str(org_id) in str(err)
+
+    def test_inactive_member_carries_identity(self) -> None:
+        org_id, user_id = uuid4(), uuid4()
+        err = InactiveMember(org_id, user_id)
+        assert err.organization_id == org_id
+        assert err.user_id == user_id
+        assert "not active" in str(err)
+
+    def test_missing_role_carries_role_key(self) -> None:
+        err = MissingRole(uuid4(), role_key="agent")
+        assert err.role_key == "agent"
+
+    def test_no_eligible_candidate_carries_reasons(self) -> None:
+        err = NoEligibleCandidate(uuid4(), uuid4(), reasons=("not_a_member",))
+        assert err.reasons == ("not_a_member",)
+        assert "not_a_member" in str(err)
+
+    def test_system_user_not_assignable_pins_i28(self) -> None:
+        err = SystemUserNotAssignable("5055acf6-e7f2-4b9a-82f7-f19eba6caff6")
+        assert "SYSTEM_USER_ID" in str(err)
+        assert "I28" in str(err)
+
+    def test_source_org_missing_carries_deal(self) -> None:
+        deal_id = uuid4()
+        err = SourceOrganizationMissing(deal_id)
+        assert err.deal_id == deal_id
+        assert str(deal_id) in str(err)
+
+    def test_source_org_mismatch_carries_both(self) -> None:
+        expected, actual = uuid4(), uuid4()
+        err = SourceOrganizationMismatch(expected=expected, actual=actual)
+        assert err.expected == expected
+        assert err.actual == actual
+        assert str(expected) in str(err)
+
+    def test_invalid_actor_identity_code(self) -> None:
+        err = InvalidActorIdentity("USER actor requires actor_id")
+        assert err.code == "INVALID_ACTOR_IDENTITY"
+        assert err.to_dict()["error"] == "INVALID_ACTOR_IDENTITY"

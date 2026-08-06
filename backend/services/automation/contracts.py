@@ -388,7 +388,7 @@ class TaskCreatedEvent(AutomationEvent):
     created_at: datetime
 
     def __post_init__(self) -> None:
-        super().__post_init__()
+        AutomationEvent.__post_init__(self)
         if self.created_at is not None:
             object.__setattr__(self, "created_at", require_utc_aware(self.created_at, what="created_at"))
 
@@ -413,7 +413,7 @@ class TaskCompletedEvent(AutomationEvent):
     notes: str | None
 
     def __post_init__(self) -> None:
-        super().__post_init__()
+        AutomationEvent.__post_init__(self)
         object.__setattr__(self, "completed_at", require_utc_aware(self.completed_at, what="completed_at"))
 
 
@@ -444,7 +444,7 @@ class TaskExpiredEvent(AutomationEvent):
     due_date: datetime
 
     def __post_init__(self) -> None:
-        super().__post_init__()
+        AutomationEvent.__post_init__(self)
         object.__setattr__(self, "due_date", require_utc_aware(self.due_date, what="due_date"))
 
 
@@ -459,7 +459,7 @@ class ReminderSentEvent(AutomationEvent):
     sent_at: datetime
 
     def __post_init__(self) -> None:
-        super().__post_init__()
+        AutomationEvent.__post_init__(self)
         object.__setattr__(self, "sent_at", require_utc_aware(self.sent_at, what="sent_at"))
 
 
@@ -472,7 +472,7 @@ class ReminderAcknowledgedEvent(AutomationEvent):
     at: datetime
 
     def __post_init__(self) -> None:
-        super().__post_init__()
+        AutomationEvent.__post_init__(self)
         object.__setattr__(self, "at", require_utc_aware(self.at, what="at"))
 
 

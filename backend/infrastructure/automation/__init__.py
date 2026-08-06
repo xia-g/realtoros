@@ -23,6 +23,11 @@ from backend.infrastructure.automation.repositories.dead_letter_repository impor
 from backend.infrastructure.automation.repositories.schedule_repository import (
     SQLAlchemyAutomationScheduleRepository,
 )
+from backend.infrastructure.automation.adapters import (
+    SQLAlchemyAutomationTaskEventEmitter,
+    SQLAlchemyDealGateway,
+    SQLAlchemyTransaction,
+)
 
 __all__ = [
     "SQLAlchemyAutomationTaskRepository",
@@ -31,4 +36,7 @@ __all__ = [
     "SQLAlchemyAutomationJobExecutionRepository",
     "SQLAlchemyAutomationDeadLetterRepository",
     "SQLAlchemyAutomationScheduleRepository",
+    "SQLAlchemyAutomationTaskEventEmitter",
+    "SQLAlchemyDealGateway",
+    "SQLAlchemyTransaction",
 ]
