@@ -183,14 +183,55 @@ class NotificationRequest:
 
     Automation creates the row in the SAME transaction as its action; delivery
     channels (email/push/webhook) are a contract OUTSIDE Automation (B5.6+).
+
+    Stable boundary DTO (plan §14, N1–N4) — the S3 ReminderService builds it
+    with full provenance:
+
+    - ``organization_id`` — org is ALWAYS present for automation-originated
+      requests (I5/I17); no org-less automation notification.
+    - ``user_id`` — the RESOLVED recipient at creation time (N3: resolution
+      happens in S2/at scheduling, never at delivery; role-pool is only an
+      intermediate step and is never stored as the final recipient). There is
+      NO hardcoded recipient here — the caller passes the resolved user or
+      None when no recipient exists (no system-user inference in S3).
+    - ``source_aggregate_type`` / ``source_aggregate_id`` — the automation
+      aggregate that produced the request (e.g. ``reminder`` + reminder id).
+    - ``deal_id`` / ``task_id`` / ``workflow_id`` — source references;
+      ``workflow_id`` is reserved (freeze W1: automation has no workflow
+      linkage in v1 — always None).
+    - ``template_key`` — delivery-template selection hint.
+    - ``dedup_key`` — stable dedup key (N4): ``reminder:send:{reminder_id}``
+      etc.; a repeated command does NOT create a duplicate request.
+    - ``causation_id`` / ``correlation_id`` — I4 traceability (correlation
+      spans the trigger→action→effect chain).
+    - ``requested_at`` — timezone-aware UTC (I18).
+
+    Additive evolution only (B5 S3): existing fields unchanged; new fields are
+    optional and keyword-constructed.
     """
 
-    user_id: UUID
     notification_type: str
-    title: str
+    organization_id: UUID | None = None
+    user_id: UUID | None = None
+    title: str | None = None
     body: str | None = None
     payload: dict | None = None
-    organization_id: UUID | None = None
+    source_aggregate_type: str | None = None
+    source_aggregate_id: UUID | None = None
+    deal_id: UUID | None = None
+    task_id: UUID | None = None
+    workflow_id: UUID | None = None
+    template_key: str | None = None
+    dedup_key: str | None = None
+    causation_id: str | None = None
+    correlation_id: str | None = None
+    requested_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if self.requested_at is not None:
+            object.__setattr__(
+                self, "requested_at", require_utc_aware(self.requested_at, what="requested_at")
+            )
 
 
 @runtime_checkable
