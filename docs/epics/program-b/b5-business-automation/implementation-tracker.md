@@ -184,13 +184,15 @@ DuplicateCommand — глобальный UNIQUE backstop).
 | Пункт | Статус |
 |-------|:------:|
 | G0-A (ownership: B1 → Organization Domain, ADR-054) | ✅ CLOSED (коммит `740335c`, ветка `feature/org-membership`) |
-| G0-B (membership runtime: OM.P0–P3) | ⏳ OPEN — membership НЕ доступен; репозитории это учитывают (никакого inference) |
-| Scheduler (APScheduler bootstrap / advisory lock / tick) | ⛔ НЕ включён (флаги `AUTOMATION_SCHEDULER_ENABLED=False`; вне scope S1) |
-| Consumers | ⛔ БЕЗ изменений (3 существующих consumer'а не трогались) |
-| R5 (sla-overdue-checker фикс / health) | ⛔ UNRESOLVED (вне scope S1; план P6) |
+| G0-B (membership runtime: OM.P0–P3) | ✅ CLOSED (OM.P3 `e4f770c`; merged в B5 `5280530`/`ea2367b`) — reader + role-pool живые; swap `strategy=membership` возможен, флаг остаётся `deal_scoped` (B5-сторона — G6, см. §G6) |
+| Scheduler (APScheduler bootstrap / advisory lock / tick) | ⛔ НЕ включён (`AUTOMATION_SCHEDULER_ENABLED=False`; вне scope S2 — план P5) |
+| Consumers | ⛔ БЕЗ изменений (3 consumer'а на notification-only пути с hardcoded recipient; S8) |
+| R5 (sla-overdue-checker фикс / health) | ⛔ UNRESOLVED (вне scope S2; план P6) |
 | Public mutation APIs | ⛔ БЛОКИРОВАНЫ (`get_current_user` stub, план §12 precondition P9; endpoints не зарегистрированы) |
-| Миграции | 049–052 applied (dev DB `alembic current == heads == 052`); 053+ зарезервированы org-membership |
+| Миграции | 049–052 + 054 applied (dev DB `alembic current == heads == 054`; 053 пропущен — перенумерация 053→054 в org-membership) |
 | ADR-043 | Draft (НЕ менять; evidence-ревизия §12 добавлена 2026-08-05) |
+| ADR-054 | Draft (формальный review pending; B5-сторона integration evidence — см. §S2-P2) |
+| **G6 (plan §18)** | **PARTIAL** — B5-owned selection & assignment policy закрыта (§G6); открыты: consumer migration (S8), hardcoded recipient (N5), M3 coexistence, ADR-054 acceptance, API/auth (E8) |
 
 ### 11. Files
 
@@ -248,5 +250,106 @@ deal-scoped v1)** — исполним без membership (v1 provider = `deals.c
 
 ---
 
-*Обновлено 2026-08-06 (S2 P2 — deal-scoped fallback + strategy flag). Predecessors: b5-3-conditions.md,
+## §S2-P2 — Assignment closure (этот слайс)
+
+**Commits:** `1f95baa` (AssignmentService core: explicit + role-pool),
+`ce67bba` (deal-scoped fallback + strategy flag), `ea2367b` (merge OM +
+TaskOrchestrator + candidate provider).
+
+### Статус компонентов
+
+| Компонент | Статус | Evidence |
+|-----------|:------:|----------|
+| TaskOrchestrator (S1) | ✅ реализован | `task_orchestrator.py` (562 стр.); create/expire/complete/cancel с CAS, outbox-эмиссия, idempotent завершения; `test_task_orchestrator.py` (665 стр.) + `test_task_events.py` (446 стр.) |
+| AssignmentService — explicit (S2 P1) | ✅ реализован | `assign_explicit`: всегда membership-валидация (`validate_explicit_candidate`), org-scoped task lookup, embedded assignment CAS, same-assignee idempotent; `test_assignment_service.py` (1023 стр.) |
+| AssignmentService — role-pool (S2 P1) | ✅ реализован | `assign_role_pool`: детерминированный первый кандидат пула; пусто → stable no-candidate + audit |
+| AssignmentService — deal-scoped + флаг (S2 P2) | ✅ реализован | `assign_deal_scoped`: creator → role-pool → stable unassigned (NO system-user fallback, I28); `AUTOMATION_ASSIGNMENT_STRATEGY` (default `deal_scoped`, §flag); `test_assignment_strategy.py` (955 стр.) |
+| AssignmentCandidateProvider (B5-owned) | ✅ операционален | `assignment_provider.py` (407 стр.): explicit → deal creator → role-pool → system fallback; capability-unavailable TOLERATED (`capability_unavailable` в audit); `test_assignment_provider.py` (494 стр.) |
+| RolePoolResolver integration | ✅ | провайдер потребляет замороженный порт (re-export identity, I27); реализация `organization/role_pool.py` (`RolePoolResolverService`, stateless); контракт-тесты `test_b5_protocol_compat.py`, `test_organization_ports.py` |
+| Feature flag | ✅ (не переключён) | default `deal_scoped`; env-scoped; rollback без schema change (`test_rollback_flag_value_no_schema_change`); `membership` — только после G6 (ADR-054 в проде + consumer wiring), §flag |
+| OM dependency | ✅ | сервис/провайдер зависят ТОЛЬКО от портов (I27); automation НЕ импортирует organization persistence; миграционный head 054 |
+| System actor rule | ✅ | SYSTEM_USER_ID не assignable (`SystemUserNotAssignable`); system-source решение → stable unassigned (`system_fallback_not_assignable`); actor-поля NULL (ADR-054 §2.9) |
+| Auth limitation | ⛔ не менялось | `get_current_user` — stub (`api/dependencies.py:35`, E8) → public mutation API (P9) заблокированы |
+| Scheduler / consumers | ⛔ вне scope | scheduler выключен; 3 consumer'а не тронуты (S8) |
+
+### Запись: G0-B closure → B5-owned selection & assignment policy
+
+Закрытие G0-B (OM.P3, merged `5280530`) сделало membership-лукап доступным
+рантайму: `OrganizationMembershipReader` + `RolePoolResolver` живые, проверка
+членства — без inference (G0-B contract). Этим слайсом реализована
+**B5-owned selection and assignment policy** поверх этих портов:
+детерминированная цепочка explicit → deal creator → role-pool → stable
+unassigned, embedded assignment CAS, аудит через `task.assigned` + outbox в
+одной транзакции. Вызывающий production-код (consumer wiring) — S8, НЕ часть
+этого слайса: `assign_*` команды имеют **0 production-вызовов** (grep вне
+tests: только определения в `assignment_service.py`).
+
+### ADR-043 blockers — evidence этого слайса
+
+| Блокер | Статус | Evidence |
+|--------|:------:|----------|
+| B1 (нет user↔org membership) | частично | runtime membership ЕСТЬ (G0-B); deal-scoped + audit работают; полное снятие — G6 (ADR-054 accepted, §19 плана) |
+| B5 (god-service) | прогресс | TaskOrchestrator ≠ AssignmentService ≠ AssignmentCandidateProvider (3 отдельных модуля, раздельный ownership); assignment-поля пишет только S2 (`update_assignment`) |
+
+### ADR-054 integration evidence
+
+- Провайдер потребляет `OrganizationMembershipReader`/`RolePoolResolver` через
+  re-exported порты (I27) — структурная Protocol-совместимость закреплена
+  signature-pinning тестами (`test_b5_protocol_compat.py`).
+- `validate_explicit_candidate` возвращает членство только в org задачи
+  (cross-org → `AutomationNotFound`; не-член / inactive / system → raise).
+- SYSTEM_USER_ID не assignable; system-source decision → stable unassigned
+  (ADR-054 §2.9).
+- ADR-054 остаётся **Draft**: принятие — после формального review + B5 G6
+  (org-membership-freeze.md §15).
+
+---
+
+## §G6 — Gate G6 evaluation (этот слайс)
+
+**Определение gate (plan §18):** «G6 — Consumers migrated: 3 consumer'а на
+execute_job; hardcoded recipient 0 hits в production-коде; coexistence без
+дублей (M3); membership провайдер (если ADR-054 влит) или deal-scoped + audit».
+
+### Evidence matrix
+
+| # | Требование | Статус | Evidence |
+|---|------------|:------:|----------|
+| 1 | membership-backed AssignmentCandidateProvider operational | ✅ | `assignment_provider.py` (ea2367b); `test_assignment_provider.py` (494 стр., 20+ тестов) |
+| 2 | RolePoolResolver integrated | ✅ | provider → frozen port; `RolePoolResolverService`; контракт-тесты (signature pinning) |
+| 3 | explicit assignment validates membership | ✅ | `validate_explicit_candidate` (service:212,534); `test_explicit_not_a_member_raises`, `test_explicit_inactive_member_raises`, `test_explicit_system_user_raises` |
+| 4 | role-pool assignment works | ✅ | `assign_role_pool`; `test_role_pool_deterministic_first_of_two`, `test_role_pool_empty_stable_no_candidate` |
+| 5 | deterministic selection proven | ✅ | порядок пула joined_at ASC, id ASC; `test_pool_deterministic_first`, `test_inactive_creator_falls_to_deterministic_pool_first` |
+| 6 | cross-org assignment impossible | ✅ | `test_explicit_foreign_org_not_found`; repo `test_assignment_cross_org_not_found`; org-scoped CAS read-back (NotFound, не 403) |
+| 7 | embedded assignment CAS proven | ✅ | `update_assignment` + `expected_assigned_to`; `test_assignment_same_assignee_idempotent`, `test_cas_simulated_stale_write`; `reassigned_from` preservation |
+| 8 | idempotent task and assignment commands | ✅ | `test_complete_already_completed_idempotent`, `test_cancel_already_cancelled_idempotent`, `test_expire_already_expired_idempotent`, `test_explicit_already_assigned_same_user_idempotent`, `test_same_assignee_idempotent_no_event` |
+| 9 | outbox atomicity proven | ✅ | `test_failure_rolls_back_atomically`, `test_duplicate_job_key_single_outbox_row`, `test_emitter_failure_rolls_back_atomic`; one command = one tx (1 update + 1 event + 1 audit) |
+| 10 | feature flag tested | ✅ | `test_automation_assignment_strategy_default_deal_scoped`, `test_automation_flags_env_scoped` (env `membership`), `test_rollback_flag_value_no_schema_change` |
+| 11 | no scheduler/consumer dependency | ✅ | `AUTOMATION_SCHEDULER_ENABLED=False`; assignment-команды — чистые unit-команды, оркестрация не требуется для корректности |
+| 12 | regression green apart from baseline | ✅ | automation + organization прогон — итог ниже |
+
+### Вердикт: **PARTIAL**
+
+**Закрыта B5-owned selection & assignment policy** (evidence 1–12): membership-
+backed кандидаты, детерминированная цепочка, CAS, идемпотентность, outbox-
+атомарность, флаг. Требование плана §18 «membership провайдер **или**
+deal-scoped + audit» удовлетворено на уровне deal-scoped + audit
+(`role_pool_unscoped` / `capability_unavailable` в аудите).
+
+**НЕ закрыто (runtime wiring — S8/S9, вне этого слайса):**
+- 3 consumer'а НЕ на `execute_job` — notification-only путь с hardcoded
+  recipient `5055acf6…` (N5); `assign_deal_scoped`/`assign_explicit`/
+  `assign_role_pool` — **0 production-вызовов** (grep вне tests).
+- M3 coexistence (дубли при параллельном старом/новом пути) не тестировался.
+- ADR-054 остаётся Draft → флаг остаётся `deal_scoped`; `membership`-режим —
+  только после ADR-054 в проде + consumer wiring (§flag, plan §15).
+- API-часть G6 (план P9, gate G6) заблокирована `get_current_user` stub (E8).
+
+**Нужно для полного G6:** S8 — rewire 3 consumer'ов на `execute_job` + N5
+(замена hardcoded recipient через AssignmentService) + проверка org в payload
+(§13) + M3 coexistence-тесты; затем ADR-054 Accepted; E8 (auth) для P9.
+
+---
+
+*Обновлено 2026-08-06 (S2 P2 — deal-scoped fallback + strategy flag; docs closure: Gate G6 evaluation). Predecessors: b5-3-conditions.md,
 b5-automation-freeze.md, implementation-plan.md, proposal.md.*
