@@ -32,6 +32,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.services.automation.contracts import (
+    EVENT_TASK_ASSIGNED,
+    TaskAssignedEvent,
     TaskCancelledEvent,
     TaskCompletedEvent,
     TaskCreatedEvent,
@@ -101,6 +103,22 @@ class SQLAlchemyAutomationTaskEventEmitter:
     ) -> None:
         await self._emit(TASK_EXPIRED, event, causation_id=causation_id, event_id=event_id)
 
+    async def emit_assigned(
+        self,
+        event: TaskAssignedEvent,
+        *,
+        causation_id: str | None = None,
+        event_id: UUID | None = None,
+    ) -> None:
+        """Write ``task.assigned`` (S2 AssignmentService) into the same outbox.
+
+        Idempotent per event_id (``ON CONFLICT (id) DO UPDATE``) — a retried
+        emission cannot duplicate a row (replay-safe).
+        """
+        await self._emit(
+            EVENT_TASK_ASSIGNED, event, causation_id=causation_id, event_id=event_id
+        )
+
     # ------------------------------------------------------------------ #
     # internals                                                          #
     # ------------------------------------------------------------------ #
@@ -108,7 +126,13 @@ class SQLAlchemyAutomationTaskEventEmitter:
     async def _emit(
         self,
         event_type: str,
-        event: TaskCreatedEvent | TaskCompletedEvent | TaskCancelledEvent | TaskExpiredEvent,
+        event: (
+            TaskCreatedEvent
+            | TaskCompletedEvent
+            | TaskCancelledEvent
+            | TaskExpiredEvent
+            | TaskAssignedEvent
+        ),
         *,
         causation_id: str | None,
         event_id: UUID | None,

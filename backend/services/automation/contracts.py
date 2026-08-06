@@ -395,12 +395,21 @@ class TaskCreatedEvent(AutomationEvent):
 
 @dataclass(frozen=True, slots=True)
 class TaskAssignedEvent(AutomationEvent):
-    """task.assigned — producer automation-task-orchestrator (S2)."""
+    """task.assigned — producer automation-task-orchestrator (S2).
+
+    ``reassigned_from`` carries the previous assignee for reassignments
+    (plan §5.2 previous-metadata preservation; None on first assign).
+    ``source`` mirrors ``AssignmentSource`` (EXPLICIT / ROLE_POOL / …) and
+    ``actor`` the acting user id — additive provenance fields (event_version
+    stays 1: additive only, ADR-006 heritage).
+    """
 
     task_id: UUID
     assignee_id: UUID
     role: str | None
     reassigned_from: UUID | None
+    source: str | None = None
+    actor: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
