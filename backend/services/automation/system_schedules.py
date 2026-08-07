@@ -17,7 +17,12 @@ pieces, one module (all stdlib + automation ports only):
    ``schedule:{schedule_key}:{scheduled_for}`` with the timestamp in compact
    UTC form — same inputs → same key in every process, so duplicate callbacks
    for the same occurrence collapse onto one durable execution (ID2 backstop)
-   and a restart re-firing the same anchor is a no-op.
+   and a restart re-firing the same anchor is a no-op. After the occurrence
+   is durable, the dispatcher ALSO advances the persisted anchor (M8
+   recompute, plan §9 — ``advance_schedule_anchor``): the next fire is a NEW
+   occurrence key instead of collapsing onto this window, and missed ticks
+   are never replayed (``max(persisted, now) + interval``) — the scan reads
+   canonical state, so nothing overdue is ever missed.
 
 2. **Dependency matrix (plan §15)** — ``SlaScanRuntimeFlags`` +
    ``evaluate_sla_scan_dependencies``. The scan is NOT a standalone feature:
@@ -37,8 +42,9 @@ pieces, one module (all stdlib + automation ports only):
    satisfied; otherwise it is created/deactivated INACTIVE, which the S5b
    reconciler never schedules. ``next_run_at`` is written ONLY on row
    creation (``= now`` → the first reconcile fires an immediate backlog
-   catch-up scan, plan §9 scan-based recompute semantics); existing rows are
-   never touched (the S5 tick owns the anchor, S5d scope).
+   catch-up scan, plan §9 scan-based recompute semantics); after that the
+   anchor is owned by the fire-time tick — the dispatcher advances it per
+   interval window (M8, ``advance_schedule_anchor``), never the bootstrap.
 
 Cadence: INTERVAL 900 s (15 min) — the legacy ``sla-overdue-checker`` cron
 intent (``main.py`` B5 Phase 1 registration), NOT an invented aggressive
@@ -47,13 +53,6 @@ bounded (batch 500, max 10 batches per execution, plan §7.3) and the backlog
 stays for the next scan execution (per-SLA status CAS makes re-scans
 idempotent). Full operational parameters are documented in
 ``docs/epics/program-b/b5-business-automation/p6b-sla-scan-schedule.md``.
-
-Known limitation (S5d scope, documented in dispatch.py): the canonical
-``next_run_at`` is advanced by the schedule tick (M8 recompute). Until that
-lands, consecutive fires of a schedule whose persisted anchor never changes
-collapse onto one occurrence key and are deduped by ``create_attempt`` —
-safe by construction (no double execution), and the scan-based recompute
-semantics (T6) mean the scan never misses due SLAs while it runs.
 
 Logging rule (S6 regression guard): every log call uses ONLY ``%s`` message
 args — never arbitrary keyword arguments.
@@ -66,7 +65,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from backend.services.automation.dispatch import occurrence_job_key
+from backend.services.automation.dispatch import advance_schedule_anchor, occurrence_job_key
 from backend.services.automation.domain.execution import ExecutionWork, WorkType
 from backend.services.automation.domain.primitives import IdempotencyKey
 from backend.services.automation.errors import ConcurrencyConflict
@@ -195,7 +194,9 @@ class SlaOverdueScanDispatcher:
     or execute inline, no business logic in the callback. The ONLY difference
     is the persisted work type: ``sla_overdue_scan`` instead of ``schedule_fire``,
     so the S6 dispatch loop runs the ``SLAOverdueScanHandler`` (P6a) — NOT the
-    scheduler-heartbeat handler.
+    scheduler-heartbeat handler. After the occurrence is durable, the persisted
+    anchor is advanced (M8 recompute — ``advance_schedule_anchor``) so the next
+    fire is a NEW occurrence key instead of collapsing onto this window.
     """
 
     def __init__(
@@ -204,17 +205,21 @@ class SlaOverdueScanDispatcher:
         execution_service: AutomationExecutionService,
         clock: Clock | None = None,
         metrics: AutomationMetrics | None = None,
+        schedule_repository: AutomationScheduleRepository | None = None,
     ) -> None:
         self._execution = execution_service
         self._clock = clock or UTCClock()
         self._metrics = metrics
+        self._schedule_repository = schedule_repository
 
     async def dispatch(self, request: ScheduleFireRequest) -> None:
         """Persist ONE durable ``sla_overdue_scan`` occurrence for the fire.
 
         Idempotent: a duplicate callback (same schedule + same anchor) resolves
         to the existing attempt row — never a second insert (ID2). System-wide
-        (O6): ``organization_id`` is None.
+        (O6): ``organization_id`` is None. After the occurrence is durable the
+        persisted anchor is advanced (M8 recompute, plan §9) so the next fire
+        is a NEW occurrence — see ``advance_schedule_anchor``.
         """
         occurrence = (
             request.next_run_at if request.next_run_at is not None else self._clock.now()
@@ -228,6 +233,16 @@ class SlaOverdueScanDispatcher:
             idempotency_key=job_key,
         )
         await self._execution.create_attempt(work)
+        # M8 anchor advance (plan §9): once the occurrence is durably persisted,
+        # move the persisted anchor to the next interval window — the next fire
+        # becomes a NEW occurrence instead of collapsing onto this one.
+        # Best-effort and idempotent (CAS + conflict-swallow).
+        if self._schedule_repository is not None:
+            await advance_schedule_anchor(
+                self._schedule_repository,
+                schedule_key=request.schedule_key,
+                now=self._clock.now(),
+            )
         if self._metrics is not None:
             self._metrics.increment("sla_scan_occurrences_persisted_total")
         logger.info(

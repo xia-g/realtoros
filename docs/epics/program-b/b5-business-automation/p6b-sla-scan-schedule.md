@@ -15,7 +15,7 @@
 | Cadence | **900 s (15 min)** | `SLA_SCAN_INTERVAL_SECONDS` — the legacy `sla-overdue-checker` cron intent (main.py B5 Phase 1), NOT an invented aggressive cadence. Max detection delay ≈ cadence + dispatch interval |
 | `handler` | `sla_overdue_scan` | Allowlisted `SCHEDULE_HANDLER_REGISTRY` name (`SLA_SCAN_SCHEDULE_HANDLER`) |
 | Scope | system-wide (O6) | `automation_schedules` has NO `organization_id` column — system-wide by construction; work carries `organization_id=None` |
-| `next_run_at` | written ONLY on row creation (`= now`) | First reconcile anchors the local job immediately → backlog catch-up scan (plan §9 recompute semantics); existing rows are never touched (S5 tick owns the anchor, S5d) |
+| `next_run_at` | written ONLY on row creation (`= now`) | First reconcile anchors the local job immediately → backlog catch-up scan (plan §9 recompute semantics); bootstrap never rewrites existing rows — after creation the anchor is owned by the S5 tick + fire-time dispatcher advance (M8, §7) |
 
 ## 2. Registry callback — `SlaOverdueScanDispatcher`
 
@@ -65,13 +65,15 @@ Scan bounding: batch **500** (`SLA_SCAN_BATCH_SIZE`), **max 10 batches per execu
 
 ## 6. Tests
 
-`backend/tests/unit/automation/test_sla_scan_schedule.py` — **15 tests**: bootstrap creates a single canonical row + idempotent re-pass (count=1); flag-off → INACTIVE row, no dual scan, reconciler never fires it; dependency-matrix gating (each hard dep missing → `blocked`, `missing` names, INACTIVE); dispatcher persists exactly one durable occurrence per fire + duplicate callback → one row (ID2); registry wiring; full S6 chain (claim → real `SLAOverdueScanHandler` → breach emitted with `sla:breach:` occurrence key); restart coalesces onto one occurrence; rolling leader handoff; crash → lease expiry → S8 recovery re-executes exactly once; stuck-claim hygiene.
+`backend/tests/unit/automation/test_sla_scan_schedule.py` — **30 tests (15 P6b + 15 P6d, §7)**: bootstrap creates a single canonical row + idempotent re-pass (count=1); flag-off → INACTIVE row, no dual scan, reconciler never fires it; dependency-matrix gating (each hard dep missing → `blocked`, `missing` names, INACTIVE); dispatcher persists exactly one durable occurrence per fire + duplicate callback → one row (ID2); registry wiring; full S6 chain (claim → real `SLAOverdueScanHandler` → breach emitted with `sla:breach:` occurrence key); restart coalesces onto one occurrence; rolling leader handoff; crash → lease expiry → S8 recovery re-executes exactly once; stuck-claim hygiene. P6d adds: misfire coalesce (1/N missed ticks → one scan), M8 anchor advance, restart after hours/days detects canonical state, duplicate restart callback, bounded backlog batches, crash after occurrence-creation / mid-batch, permanent failure → DLQ, invalid rows isolated, legacy checker not an active periodic path, `test_r5_closure_full_chain_walk`, repeated scan no duplicate breach, rollback flag safe.
 
-**Run:** `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` → **889 passed, 0 failed**. `PYTHONPATH=.:backend backend/.venv/bin/python -c "import main"` → OK.
+**Run (P6b):** `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` → **889 passed, 0 failed**. `PYTHONPATH=.:backend backend/.venv/bin/python -c "import main"` → OK. **Run (P6d):** → **917 passed, 0 failed** (902 baseline + 15 new; §7).
 
 ## 7. Remaining (P6c–P6d)
 
 | Slice | Scope | Status |
 |---|---|---|
 | **P6c** | Legacy `sla-overdue-checker` retirement (main.py) behind flag / removal after G5 | ✅ **DONE** — see `p6-sla-audit.md` §11 (dual-scan guard + `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` default False; no dual scanning at any flag combination; 902 automation+consumers tests green) |
-| **P6d** | Restart/misfire tests + docs + Gate G5 evaluation (heartbeat < 120 s + backup scan e2e — R5 closed) | ⏳ |
+| **P6d** | Restart/misfire tests + docs + Gate G5 evaluation (heartbeat < 120 s + backup scan e2e — R5 closed) | ✅ **DONE** — 15 новых тестов → 30 всего (§6); **M8 anchor advance** (ниже); 917 automation+consumers green; R5 verdict: implementation CLOSED / enablement PENDING (флаги default False, §3) |
+
+**M8 anchor advance (P6d):** после durable-персиста occurrence fire-колбэк сам двигает persisted `next_run_at` — `advance_schedule_anchor` (`max(persisted, now) + interval`, CAS на `expected_next_run_at`, `ConcurrencyConflict` → swallow, dispatch.py): следующий fire = НОВЫЙ occurrence key (не collapse на это окно); missed ticks не replay'ятся (`max` — no backfill; scan читает canonical state). Idempotent под duplicate callbacks (ID2 + один CAS-победитель). Coalesce: restart после N пропущенных тиков → ОДИН catch-up occurrence (не N).

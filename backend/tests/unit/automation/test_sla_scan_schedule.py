@@ -78,6 +78,10 @@ from backend.services.automation.domain.execution import (  # noqa: E402
     ExecutionWork,
     WorkType,
 )
+from backend.services.automation.domain.failure import (  # noqa: E402
+    FailureClassification,
+    HandlerFailure,
+)
 from backend.services.automation.domain.primitives import IdempotencyKey  # noqa: E402
 from backend.services.automation.domain.retry_policy import RetryPolicy  # noqa: E402
 from backend.services.automation.execution_service import (  # noqa: E402
@@ -108,6 +112,7 @@ from backend.services.automation.scheduler import (  # noqa: E402
     SchedulerFeatureFlags,
 )
 from backend.services.automation.sla.scan import (  # noqa: E402
+    SLAOverdueCandidateReader,
     SLAScanCandidate,
     SLAScanCursor,
     SLAScanPage,
@@ -284,11 +289,70 @@ class FakeDealGateway:
         return DealRef(deal_id=deal_id, organization_id=self._orgs[deal_id], created_by=uuid4())
 
 
+class CasEmitter(FakeEmitter):
+    """Models the canonical status CAS (SLAService.emit_breach): a successful
+    emit marks the reader row ``breached``, so a repeated scan never re-emits
+    — the idempotency anchor (I19, at most one breach per SLA lifetime)."""
+
+    def __init__(self, reader: FakeReader) -> None:
+        super().__init__()
+        self._reader = reader
+
+    async def emit_breach(self, candidate: SLAScanCandidate, *, occurrence_key: IdempotencyKey) -> bool:
+        self._reader.mark_breached(candidate.sla_id)
+        return await super().emit_breach(candidate, occurrence_key=occurrence_key)
+
+
+class FailAfterEmitter(FakeEmitter):
+    """Emits ``fail_after`` breaches (each committed via the CAS-marking
+    reader), then raises a TRANSIENT failure ONCE — models a crash / DB
+    failure mid-batch AFTER some per-SLA breaches were already committed.
+    The retry execution runs clean: the already-emitted rows drop out of the
+    reader (status CAS), the rest are picked up.
+    """
+
+    def __init__(self, reader: FakeReader, *, fail_after: int = 1) -> None:
+        super().__init__()
+        self._reader = reader
+        self._fail_after = fail_after
+        self._calls = 0
+        self._failed = False
+
+    async def emit_breach(self, candidate: SLAScanCandidate, *, occurrence_key: IdempotencyKey) -> bool:
+        self._calls += 1
+        if not self._failed and self._calls > self._fail_after:
+            self._failed = True  # crash once — the retry run proceeds cleanly
+            raise TimeoutError("simulated transient failure mid-scan")
+        self._reader.mark_breached(candidate.sla_id)
+        return await super().emit_breach(candidate, occurrence_key=occurrence_key)
+
+
+class PoisonReader:
+    """Candidate reader that fails with a PERMANENT dependency rejection —
+    models scan infrastructure that can never succeed on retry (R2 poison)."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def find_overdue_candidates(
+        self, *, before: date, limit: int, cursor: SLAScanCursor | None = None
+    ) -> SLAScanPage:
+        self.calls += 1
+        raise HandlerFailure(
+            classification=FailureClassification.PERMANENT_DEPENDENCY_REJECTION,
+            error_code="SLA_SCAN_INFRA_FAILURE",
+            summary="scan infrastructure permanently unavailable",
+        )
+
+
 def make_scan_handler(
-    reader: FakeReader,
+    reader: SLAOverdueCandidateReader,
     emitter: FakeEmitter,
     deals: FakeDealGateway,
     audit: _RecordingAudit,
+    *,
+    batch_size: int = 500,
+    max_batches: int = 10,
 ) -> SLAOverdueScanHandler:
     return SLAOverdueScanHandler(
         candidate_reader=reader,
@@ -296,8 +360,8 @@ def make_scan_handler(
         deal_gateway=deals,
         audit_writer=audit,
         clock=FixedClock(),
-        batch_size=500,
-        max_batches=10,
+        batch_size=batch_size,
+        max_batches=max_batches,
     )
 
 
@@ -418,6 +482,20 @@ async def stuck_claims(eng) -> list[dict]:
         await s.close()
 
 
+async def all_dead_letters(eng) -> list[dict]:
+    s = await new_session(eng)
+    try:
+        result = await s.execute(
+            text(
+                "SELECT id, job_key, job_type, status, last_error_type, organization_id "
+                "FROM automation.automation_dead_letters ORDER BY job_key"
+            )
+        )
+        return [dict(r._mapping) for r in result.all()]
+    finally:
+        await s.close()
+
+
 @dataclass
 class Worker:
     label: str
@@ -430,7 +508,7 @@ class Worker:
     scheduler: AsyncIOScheduler
     runtime: AutomationSchedulerRuntime
     audit: _RecordingAudit
-    reader: FakeReader
+    reader: FakeReader | PoisonReader
     emitter: FakeEmitter
 
     async def close(self) -> None:
@@ -448,10 +526,14 @@ def make_worker(
     *,
     label: str,
     lock: object,
-    reader: FakeReader | None = None,
+    reader: FakeReader | PoisonReader | None = None,
+    scan_emitter_override: FakeEmitter | None = None,
+    deals: FakeDealGateway | None = None,
     audit: _RecordingAudit | None = None,
     flags: SchedulerFeatureFlags | None = None,
     scan_anchor: datetime | None = None,
+    scan_batch_size: int = 500,
+    scan_max_batches: int = 10,
 ) -> Worker:
     session = AsyncSession(bind=engine, expire_on_commit=False)
     tx = SQLAlchemyTransaction(session)
@@ -478,8 +560,15 @@ def make_worker(
     )
 
     reader = reader or FakeReader([])
-    scan_emitter = FakeEmitter()
-    scan_handler = make_scan_handler(reader, scan_emitter, FakeDealGateway({DEAL_A: ORG_A}), audit)
+    scan_emitter = scan_emitter_override or FakeEmitter()
+    scan_handler = make_scan_handler(
+        reader,
+        scan_emitter,
+        deals or FakeDealGateway({DEAL_A: ORG_A}),
+        audit,
+        batch_size=scan_batch_size,
+        max_batches=scan_max_batches,
+    )
 
     execution = AutomationExecutionService(
         execution_repository=exec_repo,
@@ -500,7 +589,12 @@ def make_worker(
         lock, lock_key=lock.lock_key, worker_id=_worker_id(label), clock=clock, audit=audit
     )
 
-    dispatcher = SlaOverdueScanDispatcher(execution_service=execution, clock=clock, metrics=metrics)
+    dispatcher = SlaOverdueScanDispatcher(
+        execution_service=execution,
+        clock=clock,
+        metrics=metrics,
+        schedule_repository=schedule_repo,  # M8 live: advance the anchor per fire
+    )
     scheduler = AsyncIOScheduler()
     reconciler = ScheduleReconciler(
         repository=schedule_repo,
@@ -856,6 +950,18 @@ class TestRestartAndRecovery:
         b = make_worker(scan_engine, label="B", lock=make_lock("B", state))
         try:
             await make_leader(b)
+            # M8 live: A's fire auto-advanced the persisted anchor to the next
+            # interval window (plan §9). Re-anchor BACK to the original window
+            # so B's restore mirrors the SAME anchor → the duplicate fire is
+            # deduped (ID2) — the coalesce contract under test.
+            row = await schedule_row(scan_engine)
+            assert row is not None and row.next_run_at is not None
+            await b.schedule_repo.update_next_run_at(
+                SLA_SCAN_SCHEDULE_KEY,
+                expected_next_run_at=row.next_run_at,
+                next_run_at=FIXED_NOW,
+            )
+            await b.session.commit()
             result = await b.runtime.reconcile_now()
             assert result is not None and result.added == 1  # restored from canonical
             await fire_scheduled_job(b)  # same anchor → idempotent create_attempt
@@ -986,3 +1092,578 @@ def test_system_schedule_module_logging_never_uses_keyword_args() -> None:
                 if any(kw.arg is not None for kw in node.keywords):
                     offenders.append(f"line {node.lineno}: logger.{node.func.attr}(**kwargs)")
     assert offenders == [], offenders
+
+
+# ---------------------------------------------------------------------------
+# 7. M8 misfire / restart (P6d) — scan-based coalesce from canonical state
+# ---------------------------------------------------------------------------
+
+
+class TestMisfireAndRestart:
+    """M8 misfire policy (freeze §6.1, plan §9): the SLA scan is scan-based
+    (T6 recompute from ``deal_slas.due_date`` at scan time, NEVER from
+    ``next_run_at``/tick history), so ALL missed ticks coalesce onto ONE
+    catch-up scan after restart. Correctness is a function of the canonical
+    read model at scan time — not of how many ticks were missed."""
+
+    async def test_one_missed_tick_one_coalesced_scan_after_restart(self, scan_engine) -> None:
+        # Scheduler "down" for ~30 s (a misfire — any downtime ≥ 1 tick).
+        # The restart produces ONE coalesced scan that covers the missed tick
+        # and re-discovers overdue SLAs from the canonical state.
+        reader = FakeReader([make_candidate(due_date=_yesterday())])
+        await seed_bootstrap(scan_engine, anchor=_past(30))
+        state = _FakeLockState()
+
+        b = make_worker(scan_engine, label="B", lock=make_lock("B", state), reader=reader)
+        try:
+            await make_leader(b)
+            result = await b.runtime.reconcile_now()
+            assert result is not None and result.added == 1  # restored from canonical
+            await fire_scheduled_job(b)  # ONE coalesced catch-up fire
+            await b.session.commit()
+
+            rows = await all_executions(scan_engine)
+            assert len(rows) == 1  # one scan, not one per missed tick
+            assert rows[0]["status"] == ExecutionAttemptStatus.PENDING.value
+
+            dispatch = await b.runtime.dispatch_now()
+            assert dispatch is not None and dispatch.claimed == 1 and dispatch.succeeded == 1
+            assert b.reader.calls != []  # the coalesced scan actually ran
+            assert len(b.emitter.emitted) == 1  # and detected the overdue SLA
+        finally:
+            await b.close()
+
+    async def test_many_missed_ticks_coalesce_into_one_scan(self, scan_engine) -> None:
+        # Hours of downtime (dozens of missed 15-min ticks) → the restart
+        # yields EXACTLY ONE durable occurrence (ID2 on the persisted
+        # anchor), never one execution per missed tick.
+        await seed_bootstrap(scan_engine, anchor=_past(60 * 60 * 5))
+        state = _FakeLockState()
+
+        b = make_worker(scan_engine, label="B", lock=make_lock("B", state))
+        try:
+            await make_leader(b)
+            assert await b.runtime.reconcile_now() is not None
+            await fire_scheduled_job(b)
+            await b.session.commit()
+            rows = await all_executions(scan_engine)
+            assert len(rows) == 1
+        finally:
+            await b.close()
+
+    async def test_restart_after_hours_detects_canonical_state(self, scan_engine) -> None:
+        # Hours of downtime → restart → the catch-up scan detects EVERY
+        # overdue SLA present in the canonical read model (reader), regardless
+        # of how many ticks were missed.
+        second_sla = uuid4()
+        reader = FakeReader(
+            [
+                make_candidate(due_date=_yesterday(), sla_id=SLA_A),
+                make_candidate(due_date=_yesterday(), sla_id=second_sla),
+            ]
+        )
+        await seed_bootstrap(scan_engine, anchor=_past(60 * 60 * 5))
+        state = _FakeLockState()
+        w = make_worker(scan_engine, label="W", lock=make_lock("W", state), reader=reader)
+        try:
+            await make_leader(w)
+            await w.runtime.reconcile_now()
+            await fire_scheduled_job(w)
+            await w.session.commit()
+            dispatch = await w.runtime.dispatch_now()
+            assert dispatch is not None and dispatch.claimed == 1 and dispatch.succeeded == 1
+            assert len(w.emitter.emitted) == 2
+        finally:
+            await w.close()
+
+    async def test_restart_after_days_detects_canonical_state(self, scan_engine) -> None:
+        # Days of downtime → restart → still detected: the scan recomputes
+        # from canonical state, it never "runs out" of catch-up window (M8:
+        # no window for scan-based recompute).
+        reader = FakeReader([make_candidate(due_date=_yesterday())])
+        await seed_bootstrap(scan_engine, anchor=_past(60 * 60 * 24 * 3))
+        state = _FakeLockState()
+        w = make_worker(scan_engine, label="W", lock=make_lock("W", state), reader=reader)
+        try:
+            await make_leader(w)
+            await w.runtime.reconcile_now()
+            await fire_scheduled_job(w)
+            await w.session.commit()
+            dispatch = await w.runtime.dispatch_now()
+            assert dispatch is not None and dispatch.succeeded == 1
+            assert len(w.emitter.emitted) == 1
+        finally:
+            await w.close()
+
+    async def test_correctness_from_canonical_state_not_tick_history(self, scan_engine) -> None:
+        # T6: breach recompute comes from deal_slas at scan time, NEVER from
+        # next_run_at. A STALE persisted anchor (stuck tick) still detects —
+        # the occurrence key may be stale, the DETECTION is not.
+        reader = FakeReader([make_candidate(due_date=_yesterday())])
+        await seed_bootstrap(scan_engine, anchor=FIXED_NOW)
+        stale = FIXED_NOW - timedelta(days=2)
+        s = await new_session(scan_engine)
+        try:
+            await SQLAlchemyAutomationScheduleRepository(s).update_next_run_at(
+                SLA_SCAN_SCHEDULE_KEY, expected_next_run_at=FIXED_NOW, next_run_at=stale
+            )
+            await s.commit()
+        finally:
+            await s.close()
+
+        state = _FakeLockState()
+        w = make_worker(scan_engine, label="W", lock=make_lock("W", state), reader=reader)
+        try:
+            await make_leader(w)
+            await w.runtime.reconcile_now()
+            await fire_scheduled_job(w)
+            await w.session.commit()
+            rows = await all_executions(scan_engine)
+            assert len(rows) == 1
+            # The occurrence WAS anchored at the stale next_run_at…
+            assert stale.strftime("%Y%m%dT%H%M%SZ") in rows[0]["job_key"]
+            # …yet the scan still detects the overdue SLA (canonical state).
+            dispatch = await w.runtime.dispatch_now()
+            assert dispatch is not None and dispatch.succeeded == 1
+            assert len(w.emitter.emitted) == 1
+        finally:
+            await w.close()
+
+    async def test_duplicate_restart_callback_still_one_occurrence(self, scan_engine) -> None:
+        # A restart that re-delivers the same fire twice (APScheduler
+        # coalesce + duplicate callback) → exactly ONE durable occurrence
+        # (ID2 UNIQUE(job_key, attempt)).
+        await seed_bootstrap(scan_engine, anchor=FIXED_NOW)
+        state = _FakeLockState()
+        w = make_worker(scan_engine, label="W", lock=make_lock("W", state))
+        try:
+            await make_leader(w)
+            await w.runtime.reconcile_now()
+            await fire_scheduled_job(w)
+            await fire_scheduled_job(w)  # duplicate delivery after restart
+            await w.session.commit()
+            assert len(await all_executions(scan_engine)) == 1
+        finally:
+            await w.close()
+
+    async def test_large_backlog_bounded_batches_across_executions(self, scan_engine) -> None:
+        # A huge overdue backlog is processed in BOUNDED batches per
+        # execution (plan §7.3: batch × max_batches caps one run); the rest
+        # stays for the NEXT scan execution (S5 tick advances the canonical
+        # anchor — M8 recompute — so the next fire is a NEW occurrence).
+        # No unbounded run, no duplicates across executions.
+        candidates = [make_candidate(due_date=_yesterday(), sla_id=uuid4()) for _ in range(8)]
+        reader = FakeReader(candidates)
+        emitter = CasEmitter(reader)
+        anchor1 = _past()
+        await seed_bootstrap(scan_engine, anchor=anchor1)
+        state = _FakeLockState()
+        w = make_worker(
+            scan_engine,
+            label="W",
+            lock=make_lock("W", state),
+            reader=reader,
+            scan_emitter_override=emitter,
+            scan_batch_size=2,
+            scan_max_batches=3,
+        )
+        try:
+            await make_leader(w)
+            await w.runtime.reconcile_now()
+            await fire_scheduled_job(w)
+            await w.session.commit()
+            first = await w.runtime.dispatch_now()
+            assert first is not None and first.succeeded == 1
+            assert len(emitter.emitted) == 6  # bounded: 3 batches × 2 in run 1
+
+            # M8 live: the dispatcher auto-advanced the persisted anchor to
+            # the next interval window after the first fire (plan §9). Assert
+            # the advance, then re-anchor into the PAST so the next fire is a
+            # NEW, immediately-claimable occurrence (a future anchor would be
+            # persisted but not claimable — claimed=0).
+            row = await schedule_row(scan_engine)
+            assert row is not None and row.next_run_at is not None
+            assert row.next_run_at >= anchor1 + timedelta(
+                seconds=SLA_SCAN_INTERVAL_SECONDS
+            )  # auto-advanced per interval
+            await w.schedule_repo.update_next_run_at(
+                SLA_SCAN_SCHEDULE_KEY,
+                expected_next_run_at=row.next_run_at,
+                next_run_at=_past(30),  # distinct past instant → new occurrence key
+            )
+            await w.session.commit()
+            assert await w.runtime.reconcile_now() is not None  # re-anchor local job
+            await fire_scheduled_job(w)
+            await w.session.commit()
+            second = await w.runtime.dispatch_now()
+            assert second is not None and second.succeeded == 1
+
+            assert len(emitter.emitted) == 8  # drained, no duplicates
+            rows = await all_executions(scan_engine)
+            assert len(rows) == 2  # two distinct occurrences
+        finally:
+            await w.close()
+
+
+# ---------------------------------------------------------------------------
+# 8. Recovery (S6) — crash points + per-item isolation + DLQ (P6d)
+# ---------------------------------------------------------------------------
+
+
+class TestRecoveryAndIsolation:
+    async def test_crash_after_occurrence_creation_next_leader_dispatch_claims(
+        self, scan_engine
+    ) -> None:
+        # A persists the durable occurrence then dies BEFORE claiming. The
+        # next leader restores the schedule (I21a), claims and executes the
+        # PENDING occurrence — exactly one success, no stuck claims.
+        await seed_bootstrap(scan_engine, anchor=_past())
+        state = _FakeLockState()
+
+        a = make_worker(scan_engine, label="A", lock=make_lock("A", state))
+        try:
+            await make_leader(a)
+            await a.runtime.reconcile_now()
+            await fire_scheduled_job(a)
+            await a.session.commit()
+            state.holder = None  # crash before claim — the advisory lock dies
+        finally:
+            await a.close()
+
+        # The occurrence was persisted but never claimed.
+        rows = await all_executions(scan_engine)
+        assert len(rows) == 1
+        assert rows[0]["status"] == ExecutionAttemptStatus.PENDING.value
+
+        b = make_worker(scan_engine, label="B", lock=make_lock("B", state))
+        try:
+            await make_leader(b)
+            await b.runtime.reconcile_now()
+            dispatch = await b.runtime.dispatch_now()
+            assert dispatch is not None and dispatch.claimed == 1 and dispatch.succeeded == 1
+            rows = await all_executions(scan_engine)
+            assert len(rows) == 1
+            assert rows[0]["status"] == ExecutionAttemptStatus.SUCCEEDED.value
+            assert await stuck_claims(scan_engine) == []
+        finally:
+            await b.close()
+
+    async def test_crash_mid_batch_idempotent_next_scan_picks_up_rest(self, scan_engine) -> None:
+        # The scan commits per-SLA breaches (CAS-marking reader) and then
+        # CRASHES mid-batch (transient failure on the 2nd emit). The S6
+        # boundary classifies it retryable → attempt+1 → the next execution
+        # re-scans: already-created breaches are idempotent (status CAS),
+        # unprocessed SLA rows are picked up. 3 distinct breaches total.
+        candidates = [
+            make_candidate(due_date=_yesterday(), sla_id=uuid4()),
+            make_candidate(due_date=_yesterday(), sla_id=uuid4()),
+            make_candidate(due_date=_yesterday(), sla_id=uuid4()),
+        ]
+        reader = FakeReader(candidates)
+        emitter = FailAfterEmitter(reader, fail_after=1)
+        await seed_bootstrap(scan_engine, anchor=_past())
+        state = _FakeLockState()
+        w = make_worker(
+            scan_engine, label="W", lock=make_lock("W", state), reader=reader, scan_emitter_override=emitter
+        )
+        try:
+            await make_leader(w)
+            await w.runtime.reconcile_now()
+            await fire_scheduled_job(w)
+            await w.session.commit()
+
+            first = await w.runtime.dispatch_now()
+            assert first is not None and first.retryable_failed == 1  # crash mid-batch
+            assert len(emitter.emitted) == 1  # first breach committed before the crash
+            rows = await all_executions(scan_engine)
+            assert rows[0]["status"] == ExecutionAttemptStatus.RETRYABLE_FAILED.value
+            assert len(rows) == 2  # history row + attempt+1 (same tx)
+
+            # Harness fix: the attempt+1 row carries the DEFAULT R1 backoff
+            # (60 s — the execution service resolves the policy from the
+            # work's retry_policy_key, which the scan work never sets).
+            # Re-date the retry row into the past (ZERO_DELAY equivalent)
+            # so the follow-up dispatch claims it immediately.
+            s = await new_session(scan_engine)
+            await s.execute(
+                text(
+                    "UPDATE automation.automation_job_executions SET next_attempt_at = :due "
+                    "WHERE status = :pending"
+                ),
+                {"due": _past(30), "pending": ExecutionAttemptStatus.PENDING.value},
+            )
+            await s.commit()
+            await s.close()
+
+            await asyncio.sleep(1.1)  # SQLite second-precision claim boundary
+
+            second = await w.runtime.dispatch_now()
+            assert second is not None and second.succeeded == 1
+            # Idempotent re-scan: c1 skipped (already breached), c2+c3 new.
+            assert len(emitter.emitted) == 3
+            assert len({c.sla_id for c, _ in emitter.emitted}) == 3  # distinct breaches
+            rows = await all_executions(scan_engine)
+            successes = [r for r in rows if r["status"] == ExecutionAttemptStatus.SUCCEEDED.value]
+            assert len(successes) == 1
+            assert await stuck_claims(scan_engine) == []
+        finally:
+            await w.close()
+
+    async def test_permanent_scan_infrastructure_failure_goes_to_dlq(self, scan_engine) -> None:
+        # A scan infrastructure failure that can NEVER succeed on retry
+        # (PERMANENT_DEPENDENCY_REJECTION) → PERMANENTLY_FAILED + one DLQ row
+        # (ID7 UNIQUE(job_key)) — no retry loop, visible poison (R2).
+        reader = PoisonReader()
+        await seed_bootstrap(scan_engine, anchor=_past())
+        state = _FakeLockState()
+        w = make_worker(scan_engine, label="W", lock=make_lock("W", state), reader=reader)
+        try:
+            await make_leader(w)
+            await w.runtime.reconcile_now()
+            await fire_scheduled_job(w)
+            await w.session.commit()
+            dispatch = await w.runtime.dispatch_now()
+            assert dispatch is not None and dispatch.permanently_failed == 1
+
+            rows = await all_executions(scan_engine)
+            assert rows[0]["status"] == ExecutionAttemptStatus.PERMANENTLY_FAILED.value
+            dlq = await all_dead_letters(scan_engine)
+            assert len(dlq) == 1
+            assert dlq[0]["job_key"] == rows[0]["job_key"]
+            assert dlq[0]["job_type"] == WorkType.SLA_OVERDUE_SCAN.value
+            assert dlq[0]["last_error_type"] == FailureClassification.PERMANENT_DEPENDENCY_REJECTION.value
+            assert dlq[0]["organization_id"] is None  # O6: system-wide occurrence
+            assert await stuck_claims(scan_engine) == []
+        finally:
+            await w.close()
+
+    async def test_invalid_sla_and_deal_records_do_not_fail_batch(self, scan_engine) -> None:
+        # Per-item isolation: one invalid/unsatisfiable SLA row never fails
+        # the whole scan. Mixed batch: valid overdue → emitted; org-less deal
+        # (DealRef(org=None) → scan.py O2 branch) → skip + audit; missing
+        # deal → skip + audit; completed SLA → skip; future-due (I19 defense)
+        # → skip. The scan SUCCEEDS.
+        valid_id = SLA_A
+        orgless_deal_id = uuid4()  # EXISTS in the gateway with org=None (O2)
+        orgless_id = uuid4()
+        missing_deal_id = uuid4()
+        completed_id = uuid4()
+        future_id = uuid4()
+        today = datetime.now(timezone.utc).date()
+        candidates = [
+            make_candidate(due_date=_yesterday(), sla_id=valid_id, deal_id=DEAL_A),
+            SLAScanCandidate(
+                sla_id=orgless_id, deal_id=orgless_deal_id, stage_key="stage", sla_type="stage",
+                due_date=_yesterday(), status="pending",
+            ),
+            SLAScanCandidate(
+                sla_id=missing_deal_id, deal_id=uuid4(), stage_key="stage", sla_type="stage",
+                due_date=_yesterday(), status="pending",
+            ),
+            SLAScanCandidate(
+                sla_id=completed_id, deal_id=DEAL_A, stage_key="stage", sla_type="stage",
+                due_date=_yesterday(), status="completed",
+            ),
+            SLAScanCandidate(
+                sla_id=future_id, deal_id=DEAL_A, stage_key="stage", sla_type="stage",
+                due_date=today, status="pending",  # not breached (I19: due_date < today)
+            ),
+        ]
+        reader = FakeReader(candidates, filter_by_date=False)  # let the handler-level I19 defense do its job
+        await seed_bootstrap(scan_engine, anchor=_past())
+        state = _FakeLockState()
+        w = make_worker(
+            scan_engine, label="W", lock=make_lock("W", state), reader=reader,
+            deals=FakeDealGateway({DEAL_A: ORG_A, orgless_deal_id: None}),
+        )
+        try:
+            await make_leader(w)
+            await w.runtime.reconcile_now()
+            await fire_scheduled_job(w)
+            await w.session.commit()
+            dispatch = await w.runtime.dispatch_now()
+            assert dispatch is not None and dispatch.claimed == 1 and dispatch.succeeded == 1
+
+            assert len(w.emitter.emitted) == 1
+            assert w.emitter.emitted[0][0].sla_id == valid_id
+            events = {e.event_name for e in w.audit.entries}
+            assert "automation_skip_no_org" in events  # org-less deal audited
+            assert "sla_scan_skip_no_deal" in events  # missing deal audited
+            assert "sla_scan_completed" in events
+        finally:
+            await w.close()
+
+
+# ---------------------------------------------------------------------------
+# 9. R5 closure (P6d) — Gate G5 evidence walk + idempotency + rollback
+# ---------------------------------------------------------------------------
+
+
+class TestR5Closure:
+    async def test_legacy_checker_is_not_an_active_periodic_path(self) -> None:
+        # R5 root cause recap: the legacy checker was REGISTERED but never
+        # scheduled. P6c retired the registration behind the guard; the guard
+        # truth table proves the legacy path can never compete with the scan.
+        import importlib
+        import sys
+        from pathlib import Path
+
+        repo_root = Path(__file__).resolve().parents[4]
+        for p in (str(repo_root), str(repo_root / "backend")):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        main = importlib.import_module("main")
+        guard = main.legacy_sla_checker_registration_enabled
+        # Default (both flags OFF): nothing registered — R5 stays open until
+        # the scan is turned on (no silent behavior change).
+        assert guard(legacy_checker_enabled=False, sla_scan_enabled=False) is False
+        # Rollback path (pre-retirement): legacy ON, scan OFF.
+        assert guard(legacy_checker_enabled=True, sla_scan_enabled=False) is True
+        # New path authoritative: legacy NEVER registers while the scan is ON.
+        assert guard(legacy_checker_enabled=True, sla_scan_enabled=True) is False
+        assert guard(legacy_checker_enabled=False, sla_scan_enabled=True) is False
+
+    async def test_r5_closure_full_chain_walk(self, scan_engine) -> None:
+        # Gate G5 shape (plan §18): persisted canonical schedule → S5 leader
+        # reconciliation → leader fire → durable occurrence → S6 execution →
+        # overdue SLA detected → breach work created → RESTART still detects
+        # → no duplicate on repeated scan.
+        reader = FakeReader([make_candidate(due_date=_yesterday())])
+        emitter = CasEmitter(reader)
+        anchor1 = _past()
+        await seed_bootstrap(scan_engine, anchor=anchor1)
+        state = _FakeLockState()
+
+        a = make_worker(scan_engine, label="A", lock=make_lock("A", state), reader=reader, scan_emitter_override=emitter)
+        try:
+            await make_leader(a)
+            row = await schedule_row(scan_engine)
+            assert row is not None and row.is_active is True  # canonical persisted schedule
+            result = await a.runtime.reconcile_now()
+            assert result is not None and result.added == 1  # reconciles into APScheduler
+            assert a.scheduler.get_job(local_job_id(SLA_SCAN_SCHEDULE_KEY)) is not None
+            await fire_scheduled_job(a)  # leader fires occurrence
+            await a.session.commit()
+            rows = await all_executions(scan_engine)
+            assert len(rows) == 1 and rows[0]["status"] == ExecutionAttemptStatus.PENDING.value
+            dispatch = await a.runtime.dispatch_now()  # S6 execution path runs
+            assert dispatch is not None and dispatch.claimed == 1 and dispatch.succeeded == 1
+            assert len(emitter.emitted) == 1  # overdue SLA detected
+            rows = await all_executions(scan_engine)
+            assert rows[0]["status"] == ExecutionAttemptStatus.SUCCEEDED.value  # breach work created
+            assert rows[0]["work_id"] == SLA_SCAN_SCHEDULE_KEY
+            state.holder = None  # restart
+        finally:
+            await a.close()
+
+        # RESTART: a NEW overdue SLA goes rotten during downtime → the
+        # restarted leader's catch-up scan still detects it (canonical state).
+        second = uuid4()
+        reader._store.append(
+            SLAScanCandidate(
+                sla_id=second, deal_id=DEAL_A, stage_key="stage", sla_type="stage",
+                due_date=_yesterday(), status="pending",
+            )
+        )
+        b = make_worker(scan_engine, label="B", lock=make_lock("B", state), reader=reader, scan_emitter_override=emitter)
+        try:
+            await make_leader(b)
+            # M8 live: A's fire auto-advanced the persisted anchor to the next
+            # interval window (plan §9) — assert the advance, then re-anchor
+            # into the PAST so the restarted leader's catch-up fire is a NEW,
+            # immediately-claimable occurrence.
+            row = await schedule_row(scan_engine)
+            assert row is not None and row.next_run_at is not None
+            assert row.next_run_at >= anchor1 + timedelta(
+                seconds=SLA_SCAN_INTERVAL_SECONDS
+            )  # auto-advanced per interval
+            await b.schedule_repo.update_next_run_at(
+                SLA_SCAN_SCHEDULE_KEY,
+                expected_next_run_at=row.next_run_at,
+                next_run_at=_past(30),  # distinct past instant → new occurrence key
+            )
+            await b.session.commit()
+            assert await b.runtime.reconcile_now() is not None  # restored from canonical
+            await fire_scheduled_job(b)
+            await b.session.commit()
+            dispatch = await b.runtime.dispatch_now()
+            assert dispatch is not None and dispatch.succeeded == 1
+            # Exactly ONE new breach — the previously-emitted one is not
+            # re-emitted (status CAS, idempotent repeated scan).
+            assert len(emitter.emitted) == 2
+            assert {c.sla_id for c, _ in emitter.emitted} == {SLA_A, second}
+        finally:
+            await b.close()
+
+    async def test_repeated_scan_no_duplicate_breach(self, scan_engine) -> None:
+        # Two full scan executions over the same overdue SLA → exactly ONE
+        # breach (per-SLA status CAS: at most once per SLA lifetime).
+        reader = FakeReader([make_candidate(due_date=_yesterday())])
+        emitter = CasEmitter(reader)
+        anchor1 = _past()
+        await seed_bootstrap(scan_engine, anchor=anchor1)
+        state = _FakeLockState()
+        w = make_worker(scan_engine, label="W", lock=make_lock("W", state), reader=reader, scan_emitter_override=emitter)
+        try:
+            await make_leader(w)
+            await w.runtime.reconcile_now()
+            await fire_scheduled_job(w)
+            await w.session.commit()
+            first = await w.runtime.dispatch_now()
+            assert first is not None and first.succeeded == 1
+            assert len(emitter.emitted) == 1
+
+            # M8 live: the dispatcher auto-advanced the persisted anchor to
+            # the next interval window after the first fire (plan §9). Assert
+            # the advance, then re-anchor into the PAST so the second scan is
+            # a NEW, immediately-claimable occurrence.
+            row = await schedule_row(scan_engine)
+            assert row is not None and row.next_run_at is not None
+            assert row.next_run_at >= anchor1 + timedelta(
+                seconds=SLA_SCAN_INTERVAL_SECONDS
+            )  # auto-advanced per interval
+            await w.schedule_repo.update_next_run_at(
+                SLA_SCAN_SCHEDULE_KEY,
+                expected_next_run_at=row.next_run_at,
+                next_run_at=_past(30),  # distinct past instant → new occurrence key
+            )
+            await w.session.commit()
+            await w.runtime.reconcile_now()
+            await fire_scheduled_job(w)
+            await w.session.commit()
+            second = await w.runtime.dispatch_now()
+            assert second is not None and second.succeeded == 1
+            assert len(emitter.emitted) == 1  # NO duplicate on repeated scan
+        finally:
+            await w.close()
+
+    async def test_rollback_flag_disables_new_scan_safely(self, scan_engine) -> None:
+        # Rollback: turn the scan flag OFF → the canonical row deactivates →
+        # the reconciler schedules NOTHING and the dispatch loop claims
+        # NOTHING (no silent scanning). Re-enabling reactivates (CAS) — the
+        # same safe flow as the forward enablement.
+        await seed_bootstrap(
+            scan_engine, flags=_runtime_flags(sla_scan_enabled=False), anchor=_past()
+        )
+        row = await schedule_row(scan_engine)
+        assert row is not None and row.is_active is False
+
+        state = _FakeLockState()
+        w = make_worker(scan_engine, label="W", lock=make_lock("W", state), reader=FakeReader([make_candidate(due_date=_yesterday())]))
+        try:
+            await make_leader(w)
+            result = await w.runtime.reconcile_now()
+            assert result is not None and result.added == 0
+            assert w.scheduler.get_job(local_job_id(SLA_SCAN_SCHEDULE_KEY)) is None
+            assert await w.runtime.dispatch_now() is not None
+            assert await all_executions(scan_engine) == []  # nothing fired
+
+            # Re-enable (operator turns the flag back on) → reactivates.
+            activated = await seed_bootstrap(
+                scan_engine, flags=_runtime_flags(), anchor=_past()
+            )
+            assert activated.activated is True and activated.is_active is True
+            await w.runtime.reconcile_now()
+            assert w.scheduler.get_job(local_job_id(SLA_SCAN_SCHEDULE_KEY)) is not None
+        finally:
+            await w.close()

@@ -27,6 +27,7 @@ G0–G8, backlog S1–S10).
 | S8b | **compliance_check consumer → B5 runtime** (flag-gated single-active-path, M3): `ComplianceCheckB5Adapter` (ports-only + lazy builder, COMPLIANCE_REVIEW task по frozen policy — CREATE_TASK only), consumer routing (`b5_enabled`), main.py wiring, 24 новых теста | этот слайс (см. §S8b) | 24 новых → 795 всего | ✅ CLOSED (этот документ) |
 | S8c | **checkpoint_reminder consumer → B5 runtime** (flag-gated single-active-path, M3): `CheckpointReminderB5Adapter` (ports-only + lazy builder, STAGE_ENTRY reminder по frozen policy — ADVANCE_READY_HINT only, recipient resolver N3), consumer routing (`b5_enabled`), main.py wiring, 28 новых тестов | этот слайс (см. §S8c) | 28 новых → 823 всего | ✅ CLOSED (этот документ) |
 | S8d | **M3 coexistence fleet + docs + Gate G6**: `test_consumers_coexistence.py` (18 — flag-матрица на 3 consumers, AST-pinned registration, no-recursive-loops, bounded dispatch, S6 durable claiming, S7 dedup на реальном gateway, org-port identity), docs (tracker §S8d + audit §12), **G6 evaluation SPLIT**: G6-runtime **PARTIAL** (caveat: assign_* 0 production callers), G6-architecture **OPEN** (ADR-054 Draft) | этот слайс (см. §S8d) | 18 новых → 841 всего | ✅ CLOSED (этот документ) |
+| P6 | **SLA/R5 remediation (P6a–P6d)**: P6a audit + I19 boundary + backup scan adapter/handler (20 тестов, `9a31b3d`); P6b system schedule `sla_overdue_scan` + S5/S6 runtime wiring (15, `d9efcf6`); P6c legacy `sla-overdue-checker` retirement + rollout flags (13, `897648f`); P6d restart/misfire tests + M8 anchor advance + R5 gate (15, **этот слайс**) → **R5: implementation CLOSED / enablement PENDING** | `9a31b3d` + `d9efcf6` + `897648f` + этот слайс | 15 новых → 917 всего | ✅ CLOSED (этот документ) |
 
 ---
 
@@ -1176,4 +1177,52 @@ ADR-054 остаётся **Draft** (формальный review pending, §19 п
 
 ---
 
+## §P6 — SLA/R5 remediation (P6a–P6d) + R5 gate (этот слайс)
+
+**Commits:** `9a31b3d` (P6a — SLA audit, I19 boundary, backup scan adapter/handler), `d9efcf6` (P6b — system schedule `sla_overdue_scan` + S5/S6 runtime wiring), `897648f` (P6c — legacy `sla-overdue-checker` retirement + rollout flags), `feat(b5): P6d SLA restart/misfire tests, M8 anchor advance, docs, R5 gate` (этот слайс).
+**Slice docs:** `p6-sla-audit.md` (P6a–P6c + §12 R5 gate), `p6b-sla-scan-schedule.md` (schedule + M8 anchor advance).
+
+### R5 before/after
+
+- **Before (root cause, p6-sla-audit.md §2):** legacy `sla-overdue-checker` зарегистрирован (main.py `register_task`), но никогда `schedule_job()`'d → периодическое обнаружение breach не работало; только reactive path (`SLAService.check_overdue`). R5 ⛔ UNRESOLVED (S2→S8d).
+- **After (P6c+P6d):** legacy-регистрация **retired** за `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` (default False, dual-scan guard — ни одна комбинация флагов не даёт два сканера). Новый путь: `automation_schedules` row `sla_overdue_scan` (INTERVAL 900 s) → S5b reconcile → fire callback → **durable occurrence** (`create_attempt`, ID2) → S6 dispatch → `SLAOverdueScanHandler` → `SLAService.emit_breach` (`sla.breached` outbox) → **S8 `sla_breach` B5 consumer** (S8a) → ESCALATION task → NotificationRequest (S7 N1). Scan сам не создаёт task/notification (decision A, event path).
+- **R5 вердикт: implementation CLOSED / enablement PENDING** — полный путь реализован и протестирован (30/30 scan tests, 917 automation+consumers), но все runtime-флаги default **False** — оператор включает матрицу (7 hard deps + `full_b5_loop`) при rollout (p6b doc §3, p6-sla-audit.md §11.2).
+
+### I19 — ONE implementation of the boundary
+
+`SlaDeadline` (`backend/services/automation/sla/deadline.py`): `next_day_start_utc(d) = datetime.combine(d+1, time.min, utc)`; breach = `now_utc >= next_day_start_utc(due_date)` AND status NOT IN (`breached`,`completed`); naive → `UtcValidationError` (I18). Scan reader (`due_date < :before`) и handler оба derive из `SlaDeadline` — дублирующей date-математики в сервисах нет.
+
+### Idempotency `sla:breach:`
+
+`IdempotencyKey.sla_breach_occurrence(deal_id, sla_type, deadline)` → `sla:breach:{deal_id}:{sla_type}:{deadline}` — deadline-inclusive: изменённый deadline = НОВОЕ семантическое occurrence (никогда не дедуп против старого). Канонический якорь — status CAS в `SLAService.emit_breach` (≤ 1 emit за lifetime SLA); layered: status CAS + consumer event_id dedup + `UNIQUE(job_key, attempt)` (ID2) + S6 NO_OP (ID3).
+
+### Misfire M8 — coalesce + anchor advance (P6d)
+
+- **Coalesce:** restart после N пропущенных тиков → ОДИН catch-up occurrence (не N): `test_one_missed_tick_one_coalesced_scan_after_restart`, `test_many_missed_ticks_coalesce_into_one_scan`; корректность из canonical state, не из tick-истории — `test_correctness_from_canonical_state_not_tick_history`; restart после часов/дней находит overdue SLAs — `test_restart_after_hours/days_detects_canonical_state`.
+- **Anchor advance:** после durable-персиста occurrence dispatcher сам двигает persisted `next_run_at` (`advance_schedule_anchor`: `max(persisted, now) + interval`, CAS на `expected_next_run_at`, `ConcurrencyConflict` → swallow) — следующий fire = НОВЫЙ occurrence key; missed ticks не replay'ятся (scan читает canonical state). Idempotent под duplicate callbacks (ID2 + один CAS-победитель).
+- Остальные P6d: duplicate restart callback → 1 occurrence; large backlog → bounded batches; crash после occurrence-creation / mid-batch → idempotent; permanent инфраструктурный fail → DLQ; invalid SLA/deal rows не валят batch; legacy checker не активный периодический путь; `test_r5_closure_full_chain_walk`; repeated scan → no duplicate breach; rollback flag → безопасный off.
+
+### Org-less
+
+Scan work — system-wide (O6, `organization_id=None`; org-scoped → `ORGANIZATION_MISMATCH`). Per-candidate org резолвится EXPLICITLY (`DealGateway.get_deal`, I17); org-less deal → skip + audit (`automation_skip_no_org`, reason `org_less_deal`); missing deal → skip + audit (`sla_scan_skip_no_deal`).
+
+### Flags и head
+
+`AUTOMATION_SLA_SCAN_ENABLED` + 7 hard deps (scheduler, leader election, reconciliation [True], claiming, execution, recovery) + `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` (False) + `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` (`full_b5_loop`) — все default False (§11.2 p6-sla-audit). Миграций нет: **alembic head 056** (`056_notification_request_fields`, единственный).
+
+### Records (P6d)
+
+| Record | Статус |
+|---|---|
+| Provider delivery (notification) | **DEFERRED** (D3, B5.6+): B5 путь пишет durable NotificationRequest (`notifications`, 056); delivery worker/provider-статусный контур вне Automation |
+| Public mutation APIs | **БЛОКИРОВАНЫ** (`get_current_user` stub E8, P9; endpoints не зарегистрированы) |
+| ADR-054 | **Draft** (формальный review pending; принятие — G6: membership wiring + assign_* production callers) |
+| ADR-043 | **Draft** (R10: B1–B6 все закрыты + B5.5 verified на G8 → Accepted) |
+
+### Прогон
+
+30/30 `test_sla_scan_schedule.py`; automation + consumers **917 passed** (902 baseline + 15, 0 новых failures); `import main` OK.
+
 *Обновлено 2026-08-07 (S8d — M3 coexistence fleet tests, docs, Gate G6): `test_consumers_coexistence.py` (18: flag-матрица 3 consumers, AST registration uniqueness, no-recursive-loops, bounded dispatch, S6 durable claiming, S7 dedup на реальном gateway, org-port identity, import main); automation + consumers **841 passed** (823 baseline + 18, 0 новых failures); `import main` OK; alembic head 056; G6 SPLIT: G6-runtime PARTIAL (caveat — assign_* 0 production callers, membership wiring P6), G6-architecture OPEN (ADR-054 Draft). Predecessor: S8c `da33085` (automation + consumers 823).*
+
+*Обновлено 2026-08-07 (P6d — restart/misfire tests, M8 anchor advance, docs, R5 gate): 15 новых тестов в `test_sla_scan_schedule.py` (30 всего: misfire coalesce, anchor advance `advance_schedule_anchor`, crash/recovery idempotency, DLQ, `test_r5_closure_full_chain_walk`, rollback flag); dispatcher advance persisted `next_run_at` (CAS, ConcurrencyConflict-swallow); automation + consumers **917 passed** (902 baseline + 15, 0 новых failures); `import main` OK; alembic head 056 (миграций нет); **R5: implementation CLOSED / enablement PENDING** (runtime-флаги default False). Predecessor: P6c `897648f` (902).*

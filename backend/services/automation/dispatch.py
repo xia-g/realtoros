@@ -15,12 +15,13 @@ Three components, one module (all stdlib + automation ports only):
    the timestamp in compact UTC form (``%Y%m%dT%H%M%SZ`` — charset-safe for
    ``IdempotencyKey``). The anchor is the persisted ``next_run_at`` when the
    canonical row carries one (deterministic, idempotent across duplicate
-   callbacks — the S5c contract), else the fire time from the injected clock.
-   Known limitation (documented, S5d scope): the canonical ``next_run_at`` is
-   advanced by the schedule tick (M8 recompute) — until then, consecutive
-   fires of a schedule whose persisted anchor never changes collapse onto one
-   occurrence key and are deduped by ``create_attempt``. Safe by construction:
-   the durable-execution + claiming layers never double-execute.
+   callback — the S5c contract), else the fire time from the injected clock.
+   After the occurrence is durably persisted, the dispatcher ALSO advances the
+   persisted anchor (M8 recompute, plan §9): ``next_run_at = max(persisted
+   next_run_at, now) + interval`` — so the NEXT fire is a NEW occurrence key
+   instead of collapsing onto this window. Duplicate callbacks for the same
+   window still dedup (ID2) and the anchor advance is a CAS that only one of
+   them wins (the loser sees ``ConcurrencyConflict`` and moves on).
 
 2. **``ExecutionDispatchLoop``** — ONE bounded dispatch cycle (the frozen S1/S2
    layers: leadership ≠ claiming ≠ idempotency). ``run_once(is_leader=...)``:
@@ -54,7 +55,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 
 from backend.services.automation.domain.execution import (
@@ -63,6 +64,7 @@ from backend.services.automation.domain.execution import (
     WorkType,
 )
 from backend.services.automation.domain.primitives import IdempotencyKey
+from backend.services.automation.errors import ConcurrencyConflict
 from backend.services.automation.execution_service import (
     AutomationExecutionService,
     ExecutionRunStatus,
@@ -73,6 +75,7 @@ from backend.services.automation.reconciliation import (
     SCHEDULE_HANDLER_REGISTRY,
     ScheduleFireRequest,
 )
+from backend.services.automation.repositories import AutomationScheduleRepository
 from backend.services.automation.recovery_service import (
     AutomationRecoveryService,
     RecoveryResult,
@@ -96,6 +99,63 @@ def occurrence_job_key(schedule_key: str, occurrence: datetime) -> str:
     return f"{OCCURRENCE_KEY_PREFIX}:{schedule_key}:{ts}"
 
 
+async def advance_schedule_anchor(
+    repository: AutomationScheduleRepository | None,
+    *,
+    schedule_key: str,
+    now: datetime,
+) -> datetime | None:
+    """M8 anchor advance (plan §9): move the persisted ``next_run_at`` to the
+    next interval window AFTER the occurrence for the current window was
+    durably persisted.
+
+    ``next_run_at = max(persisted next_run_at, now) + interval`` — the
+    ``max`` is the "no replay of missed ticks" guarantee: a schedule that is
+    behind (downtime, missed windows) advances to ONE window ahead of now,
+    never backfilling skipped intervals (the scan-based recompute reads
+    canonical state, so nothing overdue is ever missed).
+
+    Idempotent under duplicate callbacks: the CAS
+    (``update_next_run_at`` on ``expected_next_run_at=persisted``) is won by
+    exactly one callback; the loser's ``ConcurrencyConflict`` is swallowed —
+    the occurrence dedup (ID2) and the advance both converge to one result.
+
+    Returns the new anchor, or ``None`` when there is nothing to advance (no
+    repository wired, schedule missing/inactive/not INTERVAL, no persisted
+    anchor, or a concurrent callback already advanced). Never raises into the
+    fire callback: the occurrence is already durable, and a stuck anchor is
+    visible in the canonical row and re-read by the next reconcile.
+    """
+    if repository is None:
+        return None
+    record = await repository.get_by_key(schedule_key)
+    if (
+        record is None
+        or not record.is_active
+        or record.schedule_type != "INTERVAL"
+        or record.interval_seconds is None
+        or record.next_run_at is None
+    ):
+        return None
+    next_run_at = max(record.next_run_at, now) + timedelta(seconds=record.interval_seconds)
+    try:
+        await repository.update_next_run_at(
+            schedule_key,
+            expected_next_run_at=record.next_run_at,
+            next_run_at=next_run_at,
+        )
+    except ConcurrencyConflict:
+        # A duplicate callback already advanced the anchor — the occurrence
+        # dedup (ID2) and the advance are both idempotent, nothing to do.
+        return None
+    logger.info(
+        "schedule_anchor_advanced schedule_key=%s next_run_at=%s",
+        schedule_key,
+        next_run_at.isoformat(),
+    )
+    return next_run_at
+
+
 # ---------------------------------------------------------------------------
 # 1. Registry wiring — the generic dispatch callback
 # ---------------------------------------------------------------------------
@@ -116,16 +176,21 @@ class ScheduleFireDispatcher:
         execution_service: AutomationExecutionService,
         clock: Clock | None = None,
         metrics: AutomationMetrics | None = None,
+        schedule_repository: AutomationScheduleRepository | None = None,
     ) -> None:
         self._execution = execution_service
         self._clock = clock or UTCClock()
         self._metrics = metrics
+        self._schedule_repository = schedule_repository
 
     async def dispatch(self, request: ScheduleFireRequest) -> None:
         """Persist ONE durable occurrence for the fired schedule.
 
         Idempotent: a duplicate callback (same request) resolves to the
-        existing attempt row — never a second insert (ID2).
+        existing attempt row — never a second insert (ID2). After the
+        occurrence is durable, the persisted anchor is advanced (M8
+        recompute) so the next fire is a NEW occurrence — see
+        ``advance_schedule_anchor``.
         """
         occurrence = (
             request.next_run_at if request.next_run_at is not None else self._clock.now()
@@ -139,6 +204,16 @@ class ScheduleFireDispatcher:
             idempotency_key=job_key,
         )
         await self._execution.create_attempt(work)
+        # M8 anchor advance (plan §9): once the occurrence is durably
+        # persisted, move the persisted anchor to the next interval window —
+        # the next fire becomes a NEW occurrence instead of collapsing onto
+        # this one. Best-effort and idempotent (CAS + conflict-swallow).
+        if self._schedule_repository is not None:
+            await advance_schedule_anchor(
+                self._schedule_repository,
+                schedule_key=request.schedule_key,
+                now=self._clock.now(),
+            )
         if self._metrics is not None:
             self._metrics.increment("schedule_occurrences_persisted_total")
         logger.info(

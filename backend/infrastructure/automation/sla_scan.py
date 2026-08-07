@@ -260,7 +260,10 @@ def build_sla_scan_schedule_stack(
     repository = SQLAlchemyAutomationScheduleRepository(session)
     handler = build_sla_overdue_scan_handler(session)
     dispatcher = SlaOverdueScanDispatcher(
-        execution_service=execution_service, clock=clock, metrics=metrics
+        execution_service=execution_service,
+        clock=clock,
+        metrics=metrics,
+        schedule_repository=repository,
     )
 
     async def _bootstrap() -> SlaScanBootstrapResult:

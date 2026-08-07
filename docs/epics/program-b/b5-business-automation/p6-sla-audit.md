@@ -125,7 +125,7 @@ Plus additions to `test_deadline.py` (plan §10.2 set), `test_primitives.py` (`s
 |---|---|---|
 | **P6b** | System schedule + S5/S6 runtime integration: `build_sla_overdue_scan_handler` injected via `handler_instances`, real trigger in `automation_schedules` (replaces the manual SystemJob mitigation), R5 CLOSED at Gate G5 (heartbeat < 120 s + backup scan e2e) | ✅ **DONE** — see `p6b-sla-scan-schedule.md` (canonical row `sla_overdue_scan`, 900 s legacy intent, batch 500/10, 7-hard-dep matrix + `full_b5_loop` requirement, no dual scan; 889 automation+consumers tests green) |
 | **P6c** | Legacy `sla-overdue-checker` retirement (main.py) behind flag / removal after G5 | ✅ **DONE** — see §11 (dual-scan guard + `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` default False; no dual scanning at any flag combination; 902 automation+consumers tests green) |
-| **P6d** | Restart/misfire tests + docs + Gate G5 evaluation | ⏳ |
+| **P6d** | Restart/misfire tests + docs + Gate G5 evaluation | ✅ **DONE** — см. §12 (M8 anchor advance; R5 verdict: implementation CLOSED / enablement PENDING) |
 
 ---
 
@@ -178,3 +178,22 @@ Plus additions to `test_deadline.py` (plan §10.2 set), `test_primitives.py` (`s
 `backend/tests/unit/automation/test_legacy_sla_checker_retirement.py` — **13 tests**: full 2×2 guard matrix (default inert / rollback registers / new-path-only / dual-scan blocked + exhaustive matrix), config defaults (both flags False; flag declared in config source with P6c doc comment), scheduler registry empty of `sla-overdue-checker` after a plain `import main`, app import safe, AST guard (the single `register_task("sla-overdue-checker", …)` call sits inside an `if` referencing the P6c guard), lifespan references both settings flags, guard helper is pure (no registry side effects).
 
 **Run:** `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` → **902 passed, 0 failed** (889 baseline + 13 new). `PYTHONPATH=.:backend backend/.venv/bin/python -c "import main"` → OK.
+
+## 12. P6d — R5 gate evidence (implementation CLOSED / enablement PENDING)
+
+> Slice: **P6d** (4/4) — restart/misfire tests (M8), M8 anchor advance, docs, Gate G5/R5 evaluation.
+> Branch: `feature/b5-business-automation` · P6c (HEAD `897648f` → 902 tests) → this slice.
+
+### R5 gate verdict: **implementation CLOSED / enablement PENDING**
+
+| Dimension | Статус | Evidence |
+|---|---|---|
+| Root cause устранён | ✅ | legacy `sla-overdue-checker` retired (P6c, flag-guarded, dual-scan guard); новый путь полностью wired: schedule → occurrence → S6 → handler → `sla.breached` → S8 B5 consumer (§2 before/after) |
+| Code path полный | ✅ | 30/30 `test_sla_scan_schedule.py` (15 P6b + 15 P6d: misfire coalesce, anchor advance, crash/recovery idempotency, DLQ, rollback flag, `test_r5_closure_full_chain_walk`); automation + consumers **917 passed** (902 + 15, 0 новых failures); `import main` OK |
+| Heartbeat < 120 s (Gate G5) | ✅ | S5b reconcile якорит local job; leader election + bounded dispatch cycle (S5); `test_leader_callback_creates_one_durable_scan_occurrence`, rolling leader handoff |
+| Backup scan e2e (Gate G5) | ✅ | `test_full_chain_scan_emits_breach`, `test_r5_closure_full_chain_walk` — scan → `sla.breached` → S8 consumer path, breach emit ≤ 1 (status CAS) |
+| Enablement | ⏳ **PENDING** | все runtime-флаги default **False** (`AUTOMATION_SLA_SCAN_ENABLED` + 7 hard deps + `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` `full_b5_loop`, §11.2) — оператор включает матрицу при rollout; до этого R5 остаётся PENDING (не silent behavior change) |
+
+**M8 anchor advance (P6d):** после durable-персиста occurrence fire-колбэк двигает persisted `next_run_at` (`advance_schedule_anchor` — `max(persisted, now) + interval`, CAS на `expected_next_run_at`, `ConcurrencyConflict` → swallow): следующий fire = НОВЫЙ occurrence key; missed ticks не replay'ятся (scan читает canonical state); idempotent под duplicate callbacks. Coalesce: restart после N пропущенных тиков → ОДИН catch-up occurrence (не N).
+
+**Run (P6d):** `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` → **917 passed, 0 failed** (902 baseline + 15 new). `PYTHONPATH=.:backend backend/.venv/bin/python -c "import main"` → OK. Alembic head: `056_notification_request_fields` (single head; миграций нет).
