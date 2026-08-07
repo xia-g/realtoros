@@ -24,11 +24,11 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, text, update
+from sqlalchemy import event, insert, text, update
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 # ---------------------------------------------------------------------------
 # SQLite dialect override for PG UUID columns (test harness only).
@@ -48,7 +48,11 @@ from backend.models.automation_job_execution import AutomationJobExecution  # no
 from backend.models.automation_reminder import AutomationReminder  # noqa: E402
 from backend.models.automation_schedule import AutomationSchedule  # noqa: E402
 from backend.models.automation_task import AutomationTask  # noqa: E402
+from backend.models.notification import Notification  # noqa: E402
 
+from backend.infrastructure.automation import (  # noqa: E402
+    SQLAlchemyNotificationRequestReader,
+)
 from backend.infrastructure.automation.adapters import (  # noqa: E402
     SQLAlchemyAutomationExecutionEventEmitter,
     SQLAlchemyTransaction,
@@ -72,9 +76,16 @@ from backend.services.automation.execution_service import (  # noqa: E402
     ExecutionRunStatus,
 )
 from backend.services.automation.observability import (  # noqa: E402
+    NOTIFICATION_REQUEST_AGE,
+    NOTIFICATION_REQUEST_FAILURES_TOTAL,
+    NOTIFICATION_REQUESTS_CREATED_TOTAL,
+    NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL,
+    NOTIFICATION_REQUESTS_PENDING,
     AutomationHealthBuilder,
     AutomationHealthSnapshot,
     AutomationMetrics,
+    NotificationHealthBuilder,
+    NotificationHealthSnapshot,
 )
 from backend.services.automation.ports import AuditEntry  # noqa: E402
 from backend.services.automation.recovery_service import (  # noqa: E402
@@ -112,7 +123,9 @@ CREATE TABLE event_outbox (
 """
 
 #: The bounded metric-name inventory (plan §17.2) — the ONLY names the
-#: aggregator may hold (no org/work dimensions, plan §11.2).
+#: aggregator may hold (no org/work dimensions, plan §11.2). S7c adds the
+#: notification-request names (recorded by the production gateway + health
+#: builder).
 COUNTER_NAMES = {
     "claimed_total",
     "started_total",
@@ -122,6 +135,9 @@ COUNTER_NAMES = {
     "recovered_total",
     "dead_lettered_total",
     "claim_conflict_total",
+    NOTIFICATION_REQUESTS_CREATED_TOTAL,
+    NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL,
+    NOTIFICATION_REQUEST_FAILURES_TOTAL,
 }
 DURATION_NAMES = {"claim_latency", "execution_duration", "retry_delay"}
 GAUGE_NAMES = {
@@ -129,6 +145,8 @@ GAUGE_NAMES = {
     "stale_claim_count",
     "dead_letter_backlog",
     "backlog_age",
+    NOTIFICATION_REQUESTS_PENDING,
+    NOTIFICATION_REQUEST_AGE,
 }
 
 
@@ -565,3 +583,128 @@ class TestAutomationHealthBuilder:
             assert not hasattr(snap, "work_id")
         finally:
             await session.close()
+
+
+# ===========================================================================
+# Notification-request health (S7c) — pending gauge + snapshot (org-less, I28)
+# ===========================================================================
+
+
+@pytest_asyncio.fixture
+async def notif_engine():
+    eng = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+    async with eng.begin() as conn:
+        await conn.run_sync(
+            lambda c: Base.metadata.create_all(c, tables=[Notification.__table__])
+        )
+    yield eng
+    await eng.dispose()
+
+
+@pytest_asyncio.fixture
+async def notif_session(notif_engine):
+    async with notif_engine.connect() as conn:
+        tx = await conn.begin()
+        s = AsyncSession(bind=conn, expire_on_commit=False)
+        yield s
+        await tx.rollback()
+        await s.close()
+
+
+async def _seed_notification(
+    session,
+    *,
+    org: UUID,
+    dedup_key: str,
+    requested_at: datetime,
+    status: str = "pending",
+) -> None:
+    await session.execute(
+        insert(Notification).values(
+            id=uuid4(),
+            notification_type="reminder.sla_warning",
+            organization_id=org,
+            user_id=uuid4(),
+            title="t",
+            body=None,
+            payload=None,
+            status=status,
+            dedup_key=dedup_key,
+            requested_at=requested_at,
+        )
+    )
+
+
+def build_notification_health(
+    session,
+    *,
+    metrics: AutomationMetrics,
+    requests_enabled: bool = False,
+    now: datetime = NOW,
+):
+    return NotificationHealthBuilder(
+        notification_reader=SQLAlchemyNotificationRequestReader(session),
+        requests_enabled=requests_enabled,
+        clock=FrozenClock(now),
+        metrics=metrics,
+    )
+
+
+class TestNotificationHealthBuilder:
+    @pytest.mark.asyncio
+    async def test_pending_gauge_reflects_state(self, notif_session):
+        """Two pending requests → gauge 2; delivered rows do not count
+        (status is the discriminator — the delivery backlog)."""
+        metrics = AutomationMetrics()
+        await _seed_notification(
+            notif_session, org=uuid4(), dedup_key=f"a:{uuid4()}",
+            requested_at=NOW - timedelta(hours=2),
+        )
+        await _seed_notification(
+            notif_session, org=uuid4(), dedup_key=f"b:{uuid4()}",
+            requested_at=NOW - timedelta(hours=1),
+        )
+        await _seed_notification(
+            notif_session, org=uuid4(), dedup_key=f"c:{uuid4()}",
+            requested_at=NOW - timedelta(hours=3), status="delivered",
+        )
+        builder = build_notification_health(notif_session, metrics=metrics, requests_enabled=True)
+        snap = await builder.build()
+        assert snap.pending_count == 2
+        assert metrics.gauge(NOTIFICATION_REQUESTS_PENDING) == 2.0
+
+    @pytest.mark.asyncio
+    async def test_health_snapshot_flag_pending_age(self, notif_session):
+        """Snapshot = S7 flag + pending count + oldest request age; the age
+        gauge mirrors the oldest pending row (freeze R6 alert source)."""
+        metrics = AutomationMetrics()
+        await _seed_notification(
+            notif_session, org=uuid4(), dedup_key=f"old:{uuid4()}",
+            requested_at=NOW - timedelta(minutes=30),
+        )
+        await _seed_notification(
+            notif_session, org=uuid4(), dedup_key=f"new:{uuid4()}",
+            requested_at=NOW - timedelta(minutes=5),
+        )
+        builder = build_notification_health(notif_session, metrics=metrics, requests_enabled=False)
+        snap = await builder.build()
+        assert isinstance(snap, NotificationHealthSnapshot)
+        assert snap.requests_enabled is False  # the S7 feature flag, reported as-is
+        assert snap.pending_count == 2
+        assert snap.oldest_request_age_seconds == 30 * 60
+        assert metrics.gauge(NOTIFICATION_REQUESTS_PENDING) == 2.0
+        assert metrics.gauge(NOTIFICATION_REQUEST_AGE) == 30 * 60
+        # Org-less by construction (I28).
+        assert not hasattr(snap, "organization_id")
+
+    @pytest.mark.asyncio
+    async def test_empty_queue_age_none(self, notif_session):
+        """Empty pending queue → count 0, age None, gauge 0 (age never set)."""
+        metrics = AutomationMetrics()
+        builder = build_notification_health(notif_session, metrics=metrics, requests_enabled=True)
+        snap = await builder.build()
+        assert snap.requests_enabled is True
+        assert snap.pending_count == 0
+        assert snap.oldest_request_age_seconds is None
+        assert metrics.gauge(NOTIFICATION_REQUESTS_PENDING) == 0.0
+        assert metrics.gauge(NOTIFICATION_REQUEST_AGE) == 0.0

@@ -17,6 +17,8 @@ stack over a session:
   double anywhere in this composition.
 - ``AutomationMetrics`` + ``AutomationHealthBuilder`` — observability
   (plan §17.2/§17.3, org-less aggregates, I28).
+- ``NotificationHealthBuilder`` (S7c) — notification-request health: pending
+  count + oldest request age + the S7 flag, mirrored into the same metrics.
 - ``StructlogAuditWriter`` — the production audit sink (structlog pipeline).
 
 Feature flags default OFF (plan §15, env ``AUTOMATION_*`` in config.py):
@@ -52,6 +54,7 @@ from backend.infrastructure.automation.adapters import (
 )
 from backend.infrastructure.automation.notification_gateway import (
     SQLAlchemyNotificationGateway,
+    SQLAlchemyNotificationRequestReader,
 )
 from backend.infrastructure.automation.repositories.dead_letter_repository import (
     SQLAlchemyAutomationDeadLetterRepository,
@@ -76,6 +79,7 @@ from backend.services.automation.execution_service import (
 from backend.services.automation.observability import (
     AutomationHealthBuilder,
     AutomationMetrics,
+    NotificationHealthBuilder,
 )
 from backend.services.automation.recovery_service import (
     AutomationRecoveryService,
@@ -101,6 +105,7 @@ class AutomationComposition:
     notification_gateway: SQLAlchemyNotificationGateway
     metrics: AutomationMetrics
     health_builder: AutomationHealthBuilder
+    notification_health_builder: NotificationHealthBuilder
     execution_repository: SQLAlchemyAutomationJobExecutionRepository
     dead_letter_repository: SQLAlchemyAutomationDeadLetterRepository
     schedule_repository: SQLAlchemyAutomationScheduleRepository
@@ -157,10 +162,13 @@ def build_automation_composition(
     audit_writer = StructlogAuditWriter(metrics=metrics)
 
     # S7 N1 — production notification-request writer (flush-only, same tx).
+    # S7c: wired with the shared metrics instance so created/deduplicated/
+    # failures counters fire (org-less names, plan §11.2).
     notification_gateway = SQLAlchemyNotificationGateway(
         session,
         system_user_id=system_user_id,
         enabled=notification_requests_enabled,
+        metrics=metrics,
     )
 
     # S3/S4 — owner services with the production gateway + outbox emitters
@@ -226,6 +234,14 @@ def build_automation_composition(
         metrics=metrics,
     )
 
+    # S7c — notification-request health (org-less aggregates, I28): pending
+    # count + oldest request age + the S7 feature flag; mirrors the gauges.
+    notification_health_builder = NotificationHealthBuilder(
+        notification_reader=SQLAlchemyNotificationRequestReader(session),
+        requests_enabled=notification_requests_enabled,
+        metrics=metrics,
+    )
+
     return AutomationComposition(
         execution_service=execution_service,
         recovery_service=recovery_service,
@@ -234,6 +250,7 @@ def build_automation_composition(
         notification_gateway=notification_gateway,
         metrics=metrics,
         health_builder=health_builder,
+        notification_health_builder=notification_health_builder,
         execution_repository=execution_repository,
         dead_letter_repository=dead_letter_repository,
         schedule_repository=schedule_repository,

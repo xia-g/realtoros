@@ -92,6 +92,12 @@ from backend.services.automation.errors import (  # noqa: E402
     SourceOrganizationMissing,
 )
 from backend.services.automation.escalation_service import EscalationService  # noqa: E402
+from backend.services.automation.observability import (  # noqa: E402
+    NOTIFICATION_REQUEST_FAILURES_TOTAL,
+    NOTIFICATION_REQUESTS_CREATED_TOTAL,
+    NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL,
+    AutomationMetrics,
+)
 from backend.services.automation.ports import AuditEntry, NotificationRequest  # noqa: E402
 from backend.services.automation.reminder_service import ReminderService  # noqa: E402
 from backend.services.organization.domain.models import SYSTEM_USER_ID  # noqa: E402
@@ -953,3 +959,98 @@ class TestEscalationIntegration:
         rows = await _notification_rows(stack.session)
         assert len(rows) == 2
         assert {r["organization_id"] for r in rows} == {ORG_A, ORG_B}
+
+
+# ---------------------------------------------------------------------------
+# S7c — observability hooks: created / deduplicated / failures counters fire
+# on the REAL gateway outcomes (org-less metric names, plan §11.2).
+# ---------------------------------------------------------------------------
+
+
+class TestObservabilityHooks:
+    async def test_created_counter_increments_on_create(self, session) -> None:
+        metrics = AutomationMetrics()
+        gw = SQLAlchemyNotificationGateway(session, metrics=metrics)
+        await gw.create_request(_request(dedup_key="m1"))
+        await gw.create_request(_request(dedup_key="m2"))
+        assert metrics.counter(NOTIFICATION_REQUESTS_CREATED_TOTAL) == 2
+        assert metrics.counter(NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL) == 0
+        assert metrics.counter(NOTIFICATION_REQUEST_FAILURES_TOTAL) == 0
+
+    async def test_deduplicated_counter_increments_on_idempotent_retry(
+        self, session
+    ) -> None:
+        """N4 dedup hit (lookup-first) → deduplicated, NOT created."""
+        metrics = AutomationMetrics()
+        gw = SQLAlchemyNotificationGateway(session, metrics=metrics)
+        req = _request(dedup_key="m-dup")
+        rid1 = await gw.create_request(req)
+        rid2 = await gw.create_request(req)
+        assert rid1 == rid2
+        assert metrics.counter(NOTIFICATION_REQUESTS_CREATED_TOTAL) == 1
+        assert metrics.counter(NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL) == 1
+
+    async def test_failures_counter_increments_on_rejected_request(
+        self, session
+    ) -> None:
+        """Validation rejection (org-less request, I5/I17) → failures."""
+        metrics = AutomationMetrics()
+        gw = SQLAlchemyNotificationGateway(session, metrics=metrics)
+        with pytest.raises(SourceOrganizationMissing):
+            await gw.create_request(_request(org=None))
+        assert metrics.counter(NOTIFICATION_REQUEST_FAILURES_TOTAL) == 1
+        assert metrics.counter(NOTIFICATION_REQUESTS_CREATED_TOTAL) == 0
+
+    async def test_failures_counter_increments_on_disabled_flag(self, session) -> None:
+        """Explicit OFF (no silent drop) → failure, nothing created."""
+        metrics = AutomationMetrics()
+        gw = SQLAlchemyNotificationGateway(session, enabled=False, metrics=metrics)
+        with pytest.raises(NotificationRequestsDisabled):
+            await gw.create_request(_request())
+        assert metrics.counter(NOTIFICATION_REQUEST_FAILURES_TOTAL) == 1
+        assert metrics.counter(NOTIFICATION_REQUESTS_CREATED_TOTAL) == 0
+
+    async def test_failures_counter_increments_on_org_mismatch(self, session) -> None:
+        """Foreign-org recipient (membership backstop) → org mismatch failure."""
+        metrics = AutomationMetrics()
+        reader = FakeMembershipReader(members=set())  # nobody is a member
+        gw = SQLAlchemyNotificationGateway(
+            session, membership_reader=reader, metrics=metrics
+        )
+        with pytest.raises(NoEligibleCandidate):
+            await gw.create_request(_request())
+        assert metrics.counter(NOTIFICATION_REQUEST_FAILURES_TOTAL) == 1
+        assert metrics.counter(NOTIFICATION_REQUESTS_CREATED_TOTAL) == 0
+
+    async def test_conflicting_duplicate_counts_as_failure(self, session) -> None:
+        """Conflicting duplicate (same key, different content) → failure."""
+        metrics = AutomationMetrics()
+        gw = SQLAlchemyNotificationGateway(session, metrics=metrics)
+        sid, deal = uuid4(), uuid4()
+        await gw.create_request(_request(dedup_key="c", title="a", sid=sid, deal=deal))
+        with pytest.raises(DuplicateCommand):
+            await gw.create_request(_request(dedup_key="c", title="b", sid=sid, deal=deal))
+        assert metrics.counter(NOTIFICATION_REQUEST_FAILURES_TOTAL) == 1
+        assert metrics.counter(NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL) == 0
+
+    async def test_metric_names_never_embed_org_ids(self, session) -> None:
+        """High-cardinality rule (plan §11.2): the metric NAMES are stable
+        constants with no org/work dimension — a full run keeps the bounded
+        inventory (asserted again in test_observability.py)."""
+        metrics = AutomationMetrics()
+        gw = SQLAlchemyNotificationGateway(session, metrics=metrics)
+        org = uuid4()
+        sid, deal = uuid4(), uuid4()  # pinned provenance: retry must be idempotent
+        await gw.create_request(_request(org=org, dedup_key="labels", sid=sid, deal=deal))
+        await gw.create_request(_request(org=org, dedup_key="labels", sid=sid, deal=deal))  # dedup
+        with pytest.raises(SourceOrganizationMissing):
+            await gw.create_request(_request(org=None))
+        snap = metrics.snapshot()
+        names = set(snap["counters"])
+        assert names <= {
+            NOTIFICATION_REQUESTS_CREATED_TOTAL,
+            NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL,
+            NOTIFICATION_REQUEST_FAILURES_TOTAL,
+        }
+        joined = "|".join(sorted(names))
+        assert str(org) not in joined

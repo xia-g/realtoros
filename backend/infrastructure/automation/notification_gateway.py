@@ -37,16 +37,27 @@ Feature flag (plan §15, S7 §5): ``enabled=False`` (the
 ``AUTOMATION_NOTIFICATION_REQUESTS_ENABLED`` default) makes the gateway raise
 ``NotificationRequestsDisabled`` — the disabled mode is EXPLICIT (no silent
 notification drop); rollback = flip the flag back.
+
+Observability (S7c, plan §17.1/§17.2): every outcome is recorded — created /
+deduplicated / failures counters (metrics, org-less names — plan §11.2) and
+structured stdlib-log events (``notification_request_created`` /
+``_deduplicated`` / ``_rejected`` / ``_org_mismatch``; %s positional args
+only, pinned by the AST regression guard). The companion
+``SQLAlchemyNotificationRequestReader`` (same module) implements the
+org-less ``NotificationRequestReader`` port for the health snapshot — read
+only, never org-scoped (I28), never delivery.
 """
 
 from __future__ import annotations
 
+import logging
 from uuid import UUID, uuid4
 
-from sqlalchemy import insert, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.infrastructure.automation.repositories._base import ensure_utc
 from backend.models.notification import Notification
 from backend.services.automation.errors import (
     DuplicateCommand,
@@ -56,8 +67,16 @@ from backend.services.automation.errors import (
     NotificationRequestsDisabled,
     SourceOrganizationMissing,
 )
+from backend.services.automation.observability import (
+    NOTIFICATION_REQUESTS_CREATED_TOTAL,
+    NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL,
+    NOTIFICATION_REQUEST_FAILURES_TOTAL,
+    AutomationMetrics,
+)
 from backend.services.automation.ports import NotificationRequest
 from backend.services.organization.ports import OrganizationMembershipReader
+
+logger = logging.getLogger("automation.notification_gateway")
 
 #: Column ceiling for the stored (org-namespaced) dedup_key — mirrors the 056
 #: VARCHAR(255) column; the org prefix (36 + ':') is included in the budget.
@@ -65,6 +84,12 @@ DEDUP_KEY_MAX_LENGTH = 255
 
 #: Source-aggregate type column ceiling (056 VARCHAR(50)).
 SOURCE_AGGREGATE_TYPE_MAX_LENGTH = 50
+
+#: Physical canonical value of the request state awaiting delivery. The
+#: delivery contract (S7c §delivery) NAMES this state "requested"
+#: (``notification.requested.v1``); the column value stays ``pending`` for
+#: legacy E11 compatibility (``GET /pending``) — same row, same semantics.
+REQUEST_STATUS_PENDING = "pending"
 
 #: Fields that identify the REQUEST (stable content fingerprint). ``payload``
 #: (data drift) and ``requested_at`` (timestamp drift) deliberately excluded.
@@ -93,11 +118,13 @@ class SQLAlchemyNotificationGateway:
         membership_reader: OrganizationMembershipReader | None = None,
         system_user_id: UUID | None = None,
         enabled: bool = True,
+        metrics: AutomationMetrics | None = None,
     ) -> None:
         self._session = session
         self._membership_reader = membership_reader
         self._system_user_id = system_user_id
         self._enabled = enabled
+        self._metrics = metrics
 
     # ------------------------------------------------------------------ #
     # frozen port                                                       #
@@ -109,7 +136,20 @@ class SQLAlchemyNotificationGateway:
         Returns the NEW row id, or the EXISTING row id for an idempotent
         duplicate (stable result, N4). Conflicting duplicates raise
         ``DuplicateCommand`` (stable conflict, S7 §9).
+
+        Observability (S7c): every outcome is recorded — created /
+        deduplicated / failures (metrics, plan §17.2) and a structured log
+        event (``notification_request_created`` /
+        ``notification_request_deduplicated`` / ``notification_request_rejected``
+        / ``notification_request_org_mismatch``).
         """
+        try:
+            return await self._create_request(request)
+        except Exception as exc:
+            self._record_rejection(exc, request)
+            raise
+
+    async def _create_request(self, request: NotificationRequest) -> UUID:
         if not self._enabled:
             raise NotificationRequestsDisabled()
 
@@ -128,6 +168,7 @@ class SQLAlchemyNotificationGateway:
             existing = await self._find_by_dedup(scoped_dedup)
             if existing is not None:
                 self._assert_not_conflicting(request, existing)
+                self._record_deduplicated(existing["id"], request, scoped_dedup)
                 return existing["id"]
 
         rid = uuid4()
@@ -148,7 +189,10 @@ class SQLAlchemyNotificationGateway:
             if existing is None:
                 raise
             self._assert_not_conflicting(request, existing)
+            self._record_deduplicated(existing["id"], request, scoped_dedup)
             return existing["id"]
+
+        self._record_created(rid, request, scoped_dedup)
         return rid
 
     # ------------------------------------------------------------------ #
@@ -293,7 +337,7 @@ class SQLAlchemyNotificationGateway:
             "title": request.title or "",
             "body": request.body,
             "payload": request.payload,
-            "status": "pending",
+            "status": REQUEST_STATUS_PENDING,
             "dedup_key": self._scoped_dedup_key(request),
             "source_aggregate_type": request.source_aggregate_type,
             "source_aggregate_id": request.source_aggregate_id,
@@ -305,3 +349,108 @@ class SQLAlchemyNotificationGateway:
             "correlation_id": request.correlation_id,
             "requested_at": request.requested_at,
         }
+
+    # ------------------------------------------------------------------ #
+    # observability (S7c) — metrics + structured logs (plan §17.1/§17.2)  #
+    #                                                                     #
+    # Metric names carry NO org/work dimensions (plan §11.2); org ids only #
+    # appear in the LOG message (bounded, per-event — not a label).        #
+    # ------------------------------------------------------------------ #
+
+    def _record_created(
+        self,
+        rid: UUID,
+        request: NotificationRequest,
+        scoped_dedup: str | None,
+    ) -> None:
+        if self._metrics is not None:
+            self._metrics.increment(NOTIFICATION_REQUESTS_CREATED_TOTAL)
+        logger.info(
+            "notification_request_created notification_id=%s org=%s type=%s "
+            "dedup=%s source=%s",
+            rid,
+            request.organization_id,
+            request.notification_type,
+            scoped_dedup or "-",
+            request.source_aggregate_type or "-",
+        )
+
+    def _record_deduplicated(
+        self,
+        existing_id: UUID,
+        request: NotificationRequest,
+        scoped_dedup: str | None,
+    ) -> None:
+        if self._metrics is not None:
+            self._metrics.increment(NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL)
+        logger.info(
+            "notification_request_deduplicated notification_id=%s org=%s "
+            "type=%s dedup=%s",
+            existing_id,
+            request.organization_id,
+            request.notification_type,
+            scoped_dedup or "-",
+        )
+
+    def _record_rejection(self, exc: Exception, request: NotificationRequest) -> None:
+        if self._metrics is not None:
+            self._metrics.increment(NOTIFICATION_REQUEST_FAILURES_TOTAL)
+        org = request.organization_id
+        org_part = f"org={org}" if org is not None else "org=<missing>"
+        reason = getattr(exc, "details", {}).get("reason", type(exc).__name__)
+        code = getattr(exc, "code", "AUTOMATION_ERROR")
+        if isinstance(exc, (SourceOrganizationMissing, NoEligibleCandidate)):
+            # Org-scope violations: request without org (I5/I17) or a
+            # recipient outside the request's org (foreign-org recipient).
+            logger.warning(
+                "notification_request_org_mismatch reason=%s code=%s %s type=%s",
+                reason,
+                code,
+                org_part,
+                request.notification_type,
+            )
+        else:
+            logger.warning(
+                "notification_request_rejected reason=%s code=%s %s type=%s",
+                reason,
+                code,
+                org_part,
+                request.notification_type,
+            )
+
+
+class SQLAlchemyNotificationRequestReader:
+    """Production ``NotificationRequestReader`` (S7c) — org-less aggregates.
+
+    Read-only, never writes, never org-scoped: counts and the oldest pending
+    ``requested_at`` ONLY (I28 — no tenant rows leave the repository). Used by
+    ``NotificationHealthBuilder`` for the health snapshot + gauges.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def count_pending(self) -> int:
+        """Org-less count of requests awaiting delivery (status ``pending``)."""
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(Notification)
+            .where(Notification.status == REQUEST_STATUS_PENDING)
+        )
+        return int(result.scalar_one())
+
+    async def oldest_pending_requested_at(self):
+        """Org-less oldest pending request ``requested_at`` (None when empty).
+
+        Automation-originated rows carry ``requested_at`` (I18, 056); legacy
+        rows have NULL and are invisible to the age gauge (``min`` skips NULL).
+        """
+        result = await self._session.execute(
+            select(func.min(Notification.requested_at)).where(
+                Notification.status == REQUEST_STATUS_PENDING
+            )
+        )
+        raw = result.scalar_one()
+        # I18: normalize to aware UTC (SQLite round-trips naive — same
+        # convention as the repository adapters, repositories/_base.py).
+        return ensure_utc(raw) if raw is not None else None

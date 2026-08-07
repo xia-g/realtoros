@@ -410,3 +410,111 @@ acceptance (ADR-043/054 остаются Draft; G0-B реализация verifi
 | Plan §14 | `docs/epics/program-b/b5-business-automation/implementation-plan.md:522-535` |
 | Ошибки | `backend/services/automation/errors.py` |
 | Event-контракты | `backend/services/automation/contracts.py:462-474` (`ReminderSentEvent`) |
+
+---
+
+## 12. Delivery contract (S7c — зафиксировано)
+
+### 12.1 Delivery-status feedback (status vocabulary v1)
+
+Доставка остаётся DEFERRED (D3, B5.6+), но **контракт стабилен уже в S7c**: физический статус
+`notifications.status = 'pending'` именуется в контракте `requested` (`notification.requested.v1`).
+Имя физического значения — single source: константа `REQUEST_STATUS_PENDING`
+(`backend/infrastructure/automation/notification_gateway.py`) — legacy E11 (`GET /pending`)
+совместим, семантика та же строка. Полный словарь статусов delivery-контракта:
+
+| Event | Значение | Эмиттер |
+|-------|----------|---------|
+| `notification.requested.v1` | request durable-accepted, ожидает доставки (физически `status='pending'`) | Automation gateway — persist (S7b/S7c) |
+| `notification.sent.v1` | доставка инициирована провайдеру | delivery worker (B5.6+, deferred) |
+| `notification.delivered.v1` | подтверждена доставка получателю | delivery worker (B5.6+, deferred) |
+| `notification.retryable_failed.v1` | временный provider failure → retry (attempts / next_attempt_at) | delivery worker (B5.6+, deferred) |
+| `notification.permanently_failed.v1` | terminal rejection → terminal state/event Notification domain | delivery worker (B5.6+, deferred) |
+
+Обязательные поля события: `producer`, `consumer`, `org` (`organization_id`), `notification_id`
+(строка request'а), `source` (`source_aggregate_type`/`source_aggregate_id`), `status`,
+`occurred_at` (I18 aware-UTC), failure classification (`code`/`reason` — error model §9, только
+для failure-статусов), `causation_id`, `correlation_id` (traceability 056 — сохраняются при
+`create_request`, test `test_causation_correlation_preserved`).
+
+Инварианты S7:
+
+- **Automation НЕ реагирует в S7**: ни один automation-компонент не подписан на
+  `sent.v1`/`delivered.v1`/`retryable_failed.v1`/`permanently_failed.v1` — delivery-контур
+  целиком собственность Notification domain (B5.6+); Automation пишет только `requested` (persist).
+- **НЕТ reminder-completion coupling**: `delivered.v1` НЕ завершает и НЕ отменяет reminder;
+  lifecycle reminder'а (S3: SENT + ack trigger-ответственности) полностью развязан с доставкой;
+  delivery-failure НЕ перезапускает reminder trigger (S6 retry — execution, не delivery, §6);
+  provider retry НЕ создаёт второй request (N4 dedup + UNIQUE backstop 056).
+
+### 12.2 Delivery-scan контракт (durable handoff)
+
+Будущий delivery worker (B5.6+) читает automation-request'ы ТОЛЬКО через орг-scoped, read-only
+скан — без изменений схемы/контракта:
+
+```sql
+SELECT ... FROM notifications
+WHERE organization_id = :org AND status = 'pending'
+ORDER BY requested_at
+```
+
+- **org-изоляция (I28)**: скан org A не видит строки org B (test `test_delivery_scan_org_scope_isolated`).
+- **Automation не трогает delivery-состояние**: после `create_request` `sent_at`/`read_at` остаются
+  NULL, статус `pending` — доставка не вызывалась и не фейкается (D3-гард,
+  `test_delivery_never_invoked_by_automation`).
+- **N4 dedup держит скан однорядным** на request: retry возвращает ту же строку → нет риска
+  дубль-доставки от execution-retries (`test_dedup_keeps_scan_single_row_per_request`).
+- **Gateway command-only**: `create_request` — единственный публичный write-метод, никакого
+  delivery-кода в automation-пути (`test_no_fake_delivery_worker_in_automation_path`).
+- Доказательство контракта: `backend/tests/unit/automation/test_delivery_contract.py` (5 тестов).
+
+---
+
+## 13. Observability (S7c)
+
+### 13.1 Metrics (plan §17.2; org-less — §11.2)
+
+5 констант в `backend/services/automation/observability.py` — single source для gateway и
+health-билдера (имена не могут разойтись):
+
+| Метрика | Тип | Смысл |
+|---------|-----|-------|
+| `notification_requests_created_total` | counter | durable request-строки созданы |
+| `notification_requests_deduplicated_total` | counter | idempotent dedup-хиты (N4: существующая строка, второй row не создан) |
+| `notification_request_failures_total` | counter | rejected: disabled flag, validation, org-scope violations, conflicting duplicates, persistence |
+| `notification_requests_pending` | gauge | pending (awaiting delivery) — delivery backlog |
+| `notification_request_age` | gauge | возраст старейшего pending request (сек) |
+
+High-cardinality rule (plan §11.2): **в именах/лейблах метрик НЕТ org/work id** — агрегатор
+хранит plain counter names; org встречается ТОЛЬКО в bounded per-event log-сообщении, никогда
+в метрике (тест `test_metric_names_never_embed_org_ids` + `test_no_org_or_work_labels`). Запись
+идёт через `AutomationMetrics.increment/set_gauge` — замена на Prometheus-экспортер не трогает
+сервисы.
+
+### 13.2 Health snapshot (plan §17.3 extension)
+
+- `NotificationHealthSnapshot` — org-less агрегат (I28-safe): `requests_enabled`, `pending_count`,
+  `oldest_request_age_seconds` (None при пустой очереди; legacy rows без `requested_at` невидимы
+  для age-gauge — `min` пропускает NULL).
+- `NotificationHealthBuilder` — read-only observer: читает ТОЛЬКО org-less агрегаты через порт
+  `NotificationRequestReader` (`count_pending`, `oldest_pending_requested_at` — никогда rows,
+  никогда org-scoped); зеркалит snapshot в gauge-метрики (как `AutomationHealthBuilder`) — стабильный
+  in-memory источник для алертов (freeze R6).
+- `SQLAlchemyNotificationRequestReader` (production, тот же модуль gateway) — реализация порта;
+  `ensure_utc` нормализует `requested_at` (I18, SQLite round-trip).
+- **Флаг**: `requests_enabled` = `automation.notification-requests` — пока OFF, production gateway
+  бросает `NotificationRequestsDisabled` (явный disabled-mode, **без silent drop**); health view
+  сообщает флаг как есть — disabled pipeline не спутать с idle-but-enabled.
+- Composition: `build_automation_composition(..., notification_requests_enabled=...)` wire'ит
+  gateway с общим `AutomationMetrics` и `NotificationHealthBuilder`
+  (`backend/infrastructure/automation/composition.py`).
+
+### 13.3 Structured logging (%s only)
+
+Gateway логирует каждое решение (stdlib `logging`, logger `automation.notification_gateway`):
+`notification_request_created` / `notification_request_deduplicated` /
+`notification_request_rejected` / `notification_request_org_mismatch` — поля
+notification_id/org/type/dedup/source/reason/code. Правило: **ТОЛЬКО %s позиционные аргументы**
+(никаких kwargs/f-string) — пинится AST-гардом `test_logging_calls_never_use_keyword_args`
+(test_dispatch.py), покрытие расширено на `notification_gateway.py` (S7c). Org-id допустим в
+сообщении (bounded, per-event), запрещён в metric labels (§13.1).

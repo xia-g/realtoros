@@ -28,6 +28,22 @@ Gauges (set by ``AutomationHealthBuilder``):
 - ``dead_letter_backlog`` — PENDING_REVIEW DLQ rows
 - ``backlog_age``         — oldest claimable due work age in seconds
 
+Notification-request metrics (S7c, recorded by the production
+``SQLAlchemyNotificationGateway`` and mirrored by
+``NotificationHealthBuilder``):
+
+Counters:
+- ``notification_requests_created_total``      — durable request rows created
+- ``notification_requests_deduplicated_total`` — idempotent dedup hits (N4:
+  existing row returned, no second row)
+- ``notification_request_failures_total``      — rejected requests (disabled
+  flag, validation, org-scope violations, conflicting duplicates, persistence)
+
+Gauges (set by ``NotificationHealthBuilder``):
+- ``notification_requests_pending`` — pending (requested) requests awaiting
+  delivery — the delivery backlog
+- ``notification_request_age``      — oldest pending request age in seconds
+
 High-cardinality rule (plan §11.2): NO org / work ids as metric labels —
 labels are limited to stable bounded dimensions (status/job_type). The
 aggregator itself stores plain counter names only; the health snapshot is an
@@ -41,7 +57,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from backend.services.automation.ports import Clock, UTCClock
+from backend.services.automation.ports import Clock, NotificationRequestReader, UTCClock
 from backend.services.automation.repositories import (
     AutomationDeadLetterRepository,
     AutomationJobExecutionRepository,
@@ -117,6 +133,17 @@ class AutomationMetrics:
                 },
             }
 
+
+# ---------------------------------------------------------------------------
+# Notification-request metric names (S7c) — single source for the gateway
+# (infrastructure) and the health builder, so the names can never drift.
+# ---------------------------------------------------------------------------
+
+NOTIFICATION_REQUESTS_CREATED_TOTAL = "notification_requests_created_total"
+NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL = "notification_requests_deduplicated_total"
+NOTIFICATION_REQUEST_FAILURES_TOTAL = "notification_request_failures_total"
+NOTIFICATION_REQUESTS_PENDING = "notification_requests_pending"
+NOTIFICATION_REQUEST_AGE = "notification_request_age"
 
 # ---------------------------------------------------------------------------
 # Health snapshot model (plan §17.3 — the /health contract, org-less aggregate)
@@ -198,6 +225,78 @@ class AutomationHealthBuilder:
             stale_claim_count=stale,
             dead_letter_backlog=backlog,
             oldest_due_work_age_seconds=oldest_age,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Notification-request health (S7c, plan §17.3 extension) — org-less aggregate
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class NotificationHealthSnapshot:
+    """Notification-request health — org-less aggregate (I28-safe).
+
+    - ``requests_enabled`` — the S7 feature flag (``automation.notification-
+      requests``): while OFF the production gateway raises
+      ``NotificationRequestsDisabled`` (explicit disabled mode, no silent
+      drop) — the health view reports the flag as-is so a disabled pipeline
+      is never mistaken for an idle-but-enabled one.
+    - ``pending_count`` — requests awaiting delivery (the ``pending`` /
+      contract-``requested`` state). Backlog pressure gauge.
+    - ``oldest_request_age_seconds`` — age of the oldest pending request
+      (None when the pending queue is empty, or no automation row carries a
+      ``requested_at`` — legacy rows have NULL).
+    """
+
+    requests_enabled: bool
+    pending_count: int
+    oldest_request_age_seconds: float | None = None
+
+
+class NotificationHealthBuilder:
+    """Read-only observer computing notification-request health (S7c).
+
+    Reads org-less aggregates ONLY (counts + oldest timestamp — never rows,
+    never org-scoped, I28) through the ``NotificationRequestReader`` port;
+    mirrors the snapshot into the ``AutomationMetrics`` gauges
+    (``notification_requests_pending`` / ``notification_request_age``) so
+    alerts (freeze R6) have a stable in-memory source, exactly like
+    ``AutomationHealthBuilder``. Never writes.
+    """
+
+    def __init__(
+        self,
+        *,
+        notification_reader: NotificationRequestReader,
+        requests_enabled: bool = False,
+        clock: Clock | None = None,
+        metrics: AutomationMetrics | None = None,
+    ) -> None:
+        self._reader = notification_reader
+        self._requests_enabled = requests_enabled
+        self._clock = clock or UTCClock()
+        self._metrics = metrics
+
+    async def build(self) -> NotificationHealthSnapshot:
+        """Compute + (optionally) gauge-mirror the notification health."""
+        now = self._clock.now()
+        pending = await self._reader.count_pending()
+        oldest = await self._reader.oldest_pending_requested_at()
+
+        oldest_age: float | None = None
+        if oldest is not None:
+            oldest_age = max(0.0, (now - oldest).total_seconds())
+
+        if self._metrics is not None:
+            self._metrics.set_gauge(NOTIFICATION_REQUESTS_PENDING, float(pending))
+            if oldest_age is not None:
+                self._metrics.set_gauge(NOTIFICATION_REQUEST_AGE, oldest_age)
+
+        return NotificationHealthSnapshot(
+            requests_enabled=self._requests_enabled,
+            pending_count=pending,
+            oldest_request_age_seconds=oldest_age,
         )
 
 

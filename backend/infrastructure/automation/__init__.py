@@ -38,6 +38,7 @@ from backend.infrastructure.automation.composition import (
 )
 from backend.infrastructure.automation.notification_gateway import (
     SQLAlchemyNotificationGateway,
+    SQLAlchemyNotificationRequestReader,
 )
 
 __all__ = [
@@ -52,6 +53,7 @@ __all__ = [
     "SQLAlchemyAutomationReminderEventEmitter",
     "SQLAlchemyAutomationEscalationEventEmitter",
     "SQLAlchemyNotificationGateway",
+    "SQLAlchemyNotificationRequestReader",
     "SQLAlchemyDealGateway",
     "SQLAlchemyTransaction",
     "StructlogAuditWriter",

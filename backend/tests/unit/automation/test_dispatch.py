@@ -553,6 +553,9 @@ _AUTOMATION_MODULES = (
     "backend/services/automation/execution_service.py",
     "backend/services/automation/recovery_service.py",
     "backend/services/automation/leadership.py",
+    # S7c: the production NotificationGateway logs too (created/deduplicated/
+    # rejected/org_mismatch) — same %s positional-only rule.
+    "backend/infrastructure/automation/notification_gateway.py",
 )
 
 

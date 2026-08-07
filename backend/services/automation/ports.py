@@ -248,6 +248,32 @@ class NotificationGateway(Protocol):
         ...
 
 
+@runtime_checkable
+class NotificationRequestReader(Protocol):
+    """Read-only notification-request observability reads (S7c, org-less, I28).
+
+    The write path stays on ``NotificationGateway`` (command-only,
+    ``create_request``). This reader exists for the health snapshot ONLY
+    (plan §17.3 extension): org-less aggregates — counts and the oldest
+    pending timestamp, NEVER rows and NEVER org-scoped reads, so no tenant
+    data leaves the repository (I28). The future delivery worker's scan
+    (org-scoped, status-filtered) is the delivery contract (B5.6+, D3) and
+    is deliberately NOT part of this port — Automation does not own delivery.
+    """
+
+    async def count_pending(self) -> int:
+        """Org-less count of requests awaiting delivery (status ``pending``)."""
+        ...
+
+    async def oldest_pending_requested_at(self) -> datetime | None:
+        """Org-less oldest pending request ``requested_at`` (None when empty).
+
+        Automation-originated rows carry ``requested_at`` (I18, migration
+        056); legacy rows have NULL and are invisible to the age gauge.
+        """
+        ...
+
+
 # ---------------------------------------------------------------------------
 # SLA deadline read (I24/I19)
 # ---------------------------------------------------------------------------
