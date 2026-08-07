@@ -197,3 +197,67 @@ The B5 path depends only on the event payload + the B5 runtime (DB). If the runt
 ## 11. Tests (S8c)
 
 `backend/tests/unit/automation/test_checkpoint_reminder_adapter.py` (17, adapter) + `backend/tests/unit/consumers/test_checkpoint_reminder_consumer_b5.py` (11, routing/flag): checkpoint.completed → STAGE_ENTRY reminder (org snapshot I17, resolved recipient N3, v1 send_at anchor now+24h, frozen trigger identity, correlation chain I4); frozen key `checkpoint:{checkpoint_id}:1:v1` (ID1); duplicate event → same reminder id (ID5); replay → stable; out-of-order checkpoint events → both scheduled, no clobbering; completed checkpoint → obsolete reminder suppressed (S3 CAS cancel + InvalidLifecycleTransition on send → never fires, no NotificationRequest); duplicate after cancel → same row (ID5); NotificationRequest path (S3 send → S7 N1, once, dedup N4; re-send rejected); NO workflow writes (I24 — schedule is INSERT + audit only, plan §5.3); cross-org mismatch → skip+audit; missing org → skip+audit; missing deal → skip+audit; unresolvable recipient → skip+audit (N3); correlation propagated + uuid5 fallback deterministic; audit writer optional + UTC-aware; flag OFF → legacy; flag ON → B5; flag ON without builder → retryable RuntimeError; flag default OFF; one event → one outcome; duplicate event → dedup (neither path runs); replay stable; rollback to legacy; Automation dependency unavailable → retryable failure + rollback + not marked; mixed-deployment contract (payload org/deal/checkpoint_key carried unchanged); B5 outcome surfaces org + frozen key; config default False.
+
+## 12. M3 coexistence fleet evidence + G6 evaluation (S8d)
+
+> Slice: **S8d** (4/4) — fleet coexistence tests, docs, Gate G6 evaluation.
+> Branch: `feature/b5-business-automation` · HEAD `da33085` → S8d commit (automation + consumers 841, DB head 056).
+
+### 12.1 M3 coexistence contract — fleet-level proof
+
+`backend/tests/unit/consumers/test_consumers_coexistence.py` (18 tests) proves the M3 single-active-path contract **as a fleet** of all three migrated consumers (per-consumer routing is already covered in the S8a–S8c B5 files):
+
+| # | Test group | Contract proven |
+|---|------------|-----------------|
+| 1–4 | Flag matrix (all OFF / one ON ×3 / two ON / three ON) | exactly ONE path per consumer per event: OFF → legacy (`Notification` row, B5 builder never called); ON → B5 (adapter.process, no legacy `session.add`); flagged consumers only |
+| 5 | Duplicate event → dedup | BaseConsumer dedup: neither path runs |
+| 6 | Registration uniqueness (AST) | each B5 consumer registered exactly once per event type (main.py pinned by AST); no unexpected registrations |
+| 7 | No recursive loops | B5 outbox event types (`contracts.py` `EVENT_*`) NOT in publisher `EVENT_TYPES`; consumer modules never publish/emit |
+| 8–9 | Scheduler dispatch bounded | one `run_once` = one bounded batch (2/2/1/0), no endless loop; claiming-disabled → `CLAIMING_DISABLED` skip |
+| 10 | S6 durable claiming | duplicate event → same attempt (ID2/ID5); repeat execute → stable `NO_OP_IDEMPOTENT_SUCCESS` (ID3) |
+| 11–12 | S7 dedup (real gateway, SQLite) | same dedup_key → same row id, 1 row (N4); different key → 2 rows |
+| 13–14 | Org membership integration (I27) | automation ports re-export canonical org ports (same object identity); runtime `RolePoolResolverService` structurally satisfies frozen `RolePoolResolver` Protocol |
+| 15–18 | Per-flag split + app import | `import main` OK |
+
+Run: `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` → **841 passed** (823 + 18; 0 failures). `PYTHONPATH=.:backend python -c "import main"` → OK. `alembic heads` → **056_notification_request_fields** (single head).
+
+### 12.2 Per-consumer migration table (3 flags, all OFF)
+
+| Consumer | Flag (env) | B5 path creates | Legacy path (OFF) |
+|----------|------------|-----------------|-------------------|
+| sla_breach | `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` | ESCALATION task (S1, HIGH) + durable S6 attempt → escalation chain (S4) → NotificationRequest (S7 N1) | `notifications` row, hardcoded `5055acf6-…` |
+| compliance_check | `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED` | COMPLIANCE_REVIEW task (S1, HIGH) — CREATE_TASK only, no notification | `notifications` row, hardcoded `5055acf6-…` |
+| checkpoint_reminder | `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` | STAGE_ENTRY reminder (S3) → later NotificationRequest (S7 N1, dedup `reminder:send:{id}`) | `notifications` row, hardcoded `5055acf6-…` |
+
+### 12.3 Idempotency matrix
+
+| Consumer | Consumer-level | job_key (ID1) | DB backstop (ID5) | Execution (S6) | Notification (N4) |
+|----------|----------------|---------------|-------------------|----------------|-------------------|
+| sla_breach | BaseConsumer dedup | `escalation:{deal}:{stage}:1:{event_id}` / task `task:ESCALATION:{deal}:{stage}:{event_id}` | UNIQUE(job_key); `create_attempt` idempotent (ID2); `find_success` (ID3) | UNIQUE(job_key, attempt); repeat → NO_OP | trigger job_key = dedup_key |
+| compliance_check | BaseConsumer dedup | task `task:COMPLIANCE_REVIEW:{deal}:{target}:{event_id}` | UNIQUE(job_key); `create_task` → existing id | N/A (CREATE_TASK only) | N/A (no notification on path) |
+| checkpoint_reminder | BaseConsumer dedup | `checkpoint:{checkpoint_id}:1:v1` | UNIQUE(job_key); `schedule_reminder` → existing id | S6 → `ReminderExecutionHandler` (obsolete suppression) | `reminder:send:{reminder_id}` |
+
+### 12.4 Org payload status
+
+All producers (`sla.breached` sla_service.py:243, `compliance.check_failed/passed` compliance_service.py:360, `checkpoint.completed` checkpoint_service.py:278) carry `organization_id` (nullable) in the payload — additive, backward-compatible, **no producer change / event version bump needed** (audit §5). B5 adapters resolve org EXPLICITLY from payload (I17), never through `deals.organization_id` (E2/B2); org-less → skip+audit; cross-org mismatch → skip+audit before any write.
+
+### 12.5 Hardcoded recipient status (N5)
+
+**0 hardcoded recipients in production B5 paths** — the three adapters never write SYSTEM_USER_ID (I28/ADR-054 §2.9; gateway rejects it; checkpoint path resolves N3 recipient per deal). **Legacy disabled paths still contain `5055acf6-…`** (sla_breach_consumer.py:161, compliance_check_consumer.py:164, checkpoint_reminder_consumer.py:169) + config.py:77 + organization/domain/models.py:24 — **global removal NOT claimed** (legacy kept until flag rollout, G6/G7 scope guard).
+
+### 12.6 Notification delivery limitation
+
+Provider delivery **DEFERRED** (D3, B5.6+): no delivery worker / provider integration / `sent/delivered/failed` status loop. B5 path persists durable NotificationRequest rows (N1, `notifications`, 056) — delivery is a contract OUTSIDE Automation. `AUTOMATION_NOTIFICATION_REQUESTS_ENABLED` / `AUTOMATION_NOTIFICATION_DISPATCH_ENABLED` — False.
+
+### 12.7 R5 status
+
+**OPEN (P6)** — NOT closed by S8d: `sla-overdue-checker` registered but not `schedule_job()`'d; `AUTOMATION_SLA_SCANNING_ENABLED=False`. Recommended next slice: P6 SLA/R5 remediation.
+
+### 12.8 Gate G6 evaluation (SPLIT)
+
+| Gate | Verdict | Basis |
+|------|:-------:|-------|
+| **G6-runtime** | **PARTIAL (caveat)** | (1) membership provider **operational** ✅ (`build_membership_read_ports` → MembershipQueryService + RolePoolResolverService, verified G0-B; BUT test-only callers, not wired into production runtime); (2) RolePoolResolver **integrated** ✅ structurally (I27 re-export identity + Protocol conformance test); (3) **assign_* has REAL production caller path ❌** — automation `AssignmentService.assign_explicit/assign_role_pool/assign_deal_scoped/reassign_task` have **0 production callers**: sla_breach/compliance_check adapters build `TaskOrchestratorService` WITHOUT `assignment_service` (default None → `create_task` with no `assignment_decision`); the only production `AssignmentService()` (sprint8.py:34) is the LEGACY `backend.services.autonomous_services` class; `AUTOMATION_ASSIGNMENT_STRATEGY=deal_scoped`. → runtime mechanics closed; assignment integration (membership wiring + callers) → P6 |
+| **G6-architecture** | **OPEN** | ADR-054 remains **Draft** (formal review pending, plan §19); ADR-043 Draft (B1–B6, R10); B5.5 verified delivery on gate G8 not performed. Acceptance of ADR-054 — after formal review + B5 G6 |
+
+**NOT collapsed**: G6-runtime and G6-architecture are separate verdicts (runtime mechanics close; architecture review and assign_* callers do not).

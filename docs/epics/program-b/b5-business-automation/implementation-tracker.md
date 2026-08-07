@@ -26,6 +26,7 @@ G0–G8, backlog S1–S10).
 | S8a | **sla_breach consumer → B5 runtime** (flag-gated single-active-path, M3): аудит 3 consumer'ов + org presence (`s8-consumer-audit.md`), `SLABreachB5Adapter` (ports-only + lazy builder), consumer routing (`b5_enabled`), main.py wiring, 22 новых теста | этот слайс (см. §S8a) | 22 новых → 771 всего | ✅ CLOSED (этот документ) |
 | S8b | **compliance_check consumer → B5 runtime** (flag-gated single-active-path, M3): `ComplianceCheckB5Adapter` (ports-only + lazy builder, COMPLIANCE_REVIEW task по frozen policy — CREATE_TASK only), consumer routing (`b5_enabled`), main.py wiring, 24 новых теста | этот слайс (см. §S8b) | 24 новых → 795 всего | ✅ CLOSED (этот документ) |
 | S8c | **checkpoint_reminder consumer → B5 runtime** (flag-gated single-active-path, M3): `CheckpointReminderB5Adapter` (ports-only + lazy builder, STAGE_ENTRY reminder по frozen policy — ADVANCE_READY_HINT only, recipient resolver N3), consumer routing (`b5_enabled`), main.py wiring, 28 новых тестов | этот слайс (см. §S8c) | 28 новых → 823 всего | ✅ CLOSED (этот документ) |
+| S8d | **M3 coexistence fleet + docs + Gate G6**: `test_consumers_coexistence.py` (18 — flag-матрица на 3 consumers, AST-pinned registration, no-recursive-loops, bounded dispatch, S6 durable claiming, S7 dedup на реальном gateway, org-port identity), docs (tracker §S8d + audit §12), **G6 evaluation SPLIT**: G6-runtime **PARTIAL** (caveat: assign_* 0 production callers), G6-architecture **OPEN** (ADR-054 Draft) | этот слайс (см. §S8d) | 18 новых → 841 всего | ✅ CLOSED (этот документ) |
 
 ---
 
@@ -1059,4 +1060,120 @@ Coexistence = **flag-gated single-active-path**, НЕ dual-write: у каждо�
 
 ---
 
-*Обновлено 2026-08-07 (S8c — checkpoint_reminder consumer migration: `CheckpointReminderB5Adapter` + `build_checkpoint_reminder_b5_adapter` (ports-only, lazy; STAGE_ENTRY reminder по frozen policy ADVANCE_READY_HINT only; recipient resolver N3 — deal creator; frozen key `checkpoint:{checkpoint_id}:1:v1`), consumer routing `b5_enabled`/`b5_runtime_builder`, main.py wiring, 28 новых тестов; automation + consumers 823 passed (795 baseline + 28, 0 новых failures); `import main` OK; S8d (coexistence/доки/G6) — следующая). Predecessor: S8b `f44acd1` (automation + consumers 795).*
+## S8d — M3 coexistence fleet tests + docs + Gate G6 evaluation (этот слайс)
+
+**Commit:** `feat(b5): S8d consumer coexistence tests, docs, Gate G6` (hash — см. §10).
+**Slice docs:** `s8-consumer-audit.md` §12 (M3 coexistence evidence, idempotency matrix, G6 split) + этот раздел.
+**Scope guards:** S8a–S8c закрыты; **G6-architecture НЕ закрыт** (ADR-054 остаётся Draft, формальный review pending); R5 (P6) НЕ закрыт; миграции нет (head 056), legacy-путь не удалён (hardcoded recipient `5055acf6-…` остаётся в disabled legacy-путях — global removal НЕ заявляется), глобального all-consumers флага нет.
+
+### 1. M3 coexistence evidence (fleet, не per-consumer)
+
+`backend/tests/unit/consumers/test_consumers_coexistence.py` (18 тестов) доказывает M3-контракт на уровне **флота** из трёх мигрированных consumers (S8a–S8c), в дополнение к per-consumer routing-тестам:
+
+| # | Тест | Что доказывает |
+|---|------|----------------|
+| 1–4 | **Flag-матрица** (all OFF / one ON × 3 / two ON / all three ON) | ровно один путь активен на consumer на событие: флаг OFF → legacy (`Notification` row, builder не зван); флаг ON → B5 (adapter.process, БЕЗ legacy `session.add`); две/три ON → именно флагнутые consumers на B5, остальные legacy |
+| 5 | duplicate event → dedup | BaseConsumer dedup: ни один путь не запущен (ни legacy row, ни B5 build) |
+| 6 | registration uniqueness (AST) | каждый B5 consumer зарегистрирован ровно один раз на event type (main.py wiring pinned by AST; нет неожиданных event types) |
+| 7 | no-recursive-loops | B5 outbox event types (contracts.py `EVENT_*`) НЕ входят в publisher `EVENT_TYPES` → B5 work не может re-enter consumer pipeline; consumer modules никогда не publish/emit |
+| 8–9 | scheduler dispatch bounded | один `ExecutionDispatchLoop.run_once` = один bounded batch (2/2/1/0), без endless loop; claiming-disabled → `DispatchSkipReason.CLAIMING_DISABLED` |
+| 10 | S6 durable claiming | duplicate event → SAME attempt (ID2/ID5); повторный execute → стабильный `NO_OP_IDEMPOTENT_SUCCESS` (ID3), side effect ровно один раз |
+| 11–12 | S7 dedup (реальный gateway, SQLite harness) | same dedup_key → same row id + 1 row (N4); different dedup_key → 2 rows |
+| 13–14 | org membership integration (I27) | automation ports re-export канонические org ports (same object identity); runtime `RolePoolResolverService` структурно удовлетворяет frozen `RolePoolResolver` Protocol |
+| 15–18 | flag one-ON parametrized ×3 + app import | per-consumer B5/legacy split для каждого флага; `import main` OK |
+
+Прогон: `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` → **841 passed** (823 baseline + 18; 0 новых failures). App import: `PYTHONPATH=.:backend python -c "import main"` → OK.
+
+### 2. Per-consumer migration table (3 flags, все False)
+
+| Consumer | Флаг (env) | Default | B5 path создаёт | Legacy path (OFF) |
+|----------|------------|:-------:|-----------------|-------------------|
+| sla_breach | `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` | **False** | ESCALATION task (S1, HIGH) + durable S6 attempt + escalation chain (S4) → NotificationRequest (S7 N1) | `notifications` row, hardcoded `5055acf6-…` |
+| compliance_check | `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED` | **False** | COMPLIANCE_REVIEW task (S1, HIGH) — CREATE_TASK only, NO notification | `notifications` row, hardcoded `5055acf6-…` |
+| checkpoint_reminder | `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` | **False** | STAGE_ENTRY reminder (S3, PENDING) → позже NotificationRequest (S7 N1, dedup `reminder:send:{id}`) | `notifications` row, hardcoded `5055acf6-…` |
+
+Rollback = disable флага → legacy возобновляется; schema rollback не нужен (все B5-таблицы от 049–052/056).
+
+### 3. Idempotency matrix (layered, per consumer)
+
+| Consumer | Consumer-level | job_key (ID1, deterministic) | DB backstop (ID5) | Execution (S6) | Notification (N4) |
+|----------|----------------|------------------------------|-------------------|----------------|-------------------|
+| sla_breach | BaseConsumer dedup (`consumer_processed_events`) | `escalation:{deal}:{stage}:1:{event_id}` + task `task:ESCALATION:{deal}:{stage}:{event_id}` | `UNIQUE(job_key)` на task/escalation; `create_attempt` idempotent (ID2); `find_success` (ID3) | `UNIQUE(job_key, attempt)`; повторный execute → NO_OP | trigger job_key = request dedup_key |
+| compliance_check | BaseConsumer dedup | task `task:COMPLIANCE_REVIEW:{deal}:{target_status}:{event_id}` | `UNIQUE(job_key)`; `create_task` → existing id | N/A (CREATE_TASK only, deferred work нет) | N/A (notification на пути не пишется) |
+| checkpoint_reminder | BaseConsumer dedup | `checkpoint:{checkpoint_id}:1:v1` | `UNIQUE(job_key)`; `schedule_reminder` → existing id | S6 dispatch → `ReminderExecutionHandler` (obsolete-reminder suppression) | `reminder:send:{reminder_id}` |
+
+Replay-stable: event_id immutable across redeliveries; out-of-order события → каждый со своим frozen key, без clobbering.
+
+### 4. Org payload status (все producers несут org)
+
+Аудит (`s8-consumer-audit.md` §5): `sla.breached`, `compliance.check_failed/passed`, `checkpoint.completed` — у ВСЕХ producer'ов `organization_id` уже nullable в payload (additive, backward-compatible) → **producer change не нужен, event version bump нет**. B5-adapters резолвят org EXPLICITLY из payload (I17), никогда через `deals.organization_id` (E2/B2); org-less → skip + audit; cross-org mismatch → skip + audit ДО создания.
+
+### 5. Legacy/B5 routing
+
+- Каждый consumer: `_process` → `_process_b5` \| `_process_legacy` (ровно один путь, M3); flag ON без builder → `RuntimeError` (явная misconfiguration, retry до фикса).
+- main.py wiring: `b5_enabled=settings.AUTOMATION_CONSUMER_*_ENABLED` + lazy closure `lambda session: build_*_b5_adapter(session, system_user_id=UUID(settings.SYSTEM_USER_ID))`.
+- AST-тест: каждый B5 consumer зарегистрирован ровно один раз на event type; B5 events не в publisher `EVENT_TYPES`.
+
+### 6. Hardcoded recipient status (N5)
+
+- **0 hardcoded recipient в production B5 paths** (все три адаптера: sla_breach/compliance_check — recipient не пишется вовсе или через resolved NotificationRequest; checkpoint_reminder — recipient resolver N3, deal creator; SYSTEM_USER_ID rejected gateway'ем, I28/ADR-054 §2.9).
+- **Legacy disabled paths содержат `5055acf6-…`** (sla_breach_consumer.py:161, compliance_check_consumer.py:164, checkpoint_reminder_consumer.py:169) + config.py:77 `SYSTEM_USER_ID` + organization/domain/models.py:24. **Global removal НЕ заявляется** — legacy-путь не удалён (S8 scope guard), removal — после rollout флагов (G6/G7).
+
+### 7. Notification delivery limitation
+
+Provider delivery **DEFERRED** (D3, B5.6+): нет delivery worker'а/provider-интеграции/статусного контура `sent/delivered/failed`. B5 path пишет durable NotificationRequest row (N1, `notifications`, 056) — доставка вне Automation (contract). `AUTOMATION_NOTIFICATION_REQUESTS_ENABLED` и `AUTOMATION_NOTIFICATION_DISPATCH_ENABLED` — False.
+
+### 8. R5 status (P6)
+
+**OPEN (P6)** — НЕ закрыт S8d: `sla-overdue-checker` зарегистрирован (main.py), но не `schedule_job()`'d; `AUTOMATION_SLA_SCANNING_ENABLED=False`. Рекомендуемый следующий слайс: P6 SLA/R5 remediation.
+
+### 9. Migration head
+
+`alembic heads` == **`056_notification_request_fields`** (единственный head; 054 membership, 055 execution lifecycle, 056 notification fields — линейная цепочка). Миграции в S8d не создавались (scope guard).
+
+### 10. ADR-043 blocker map (evidence-only update)
+
+Статус ADR-043 **не меняется — остаётся Draft** (решение R10: Accepted только после закрытия ВСЕХ B1–B6 + верификации B5.5 на gate G8). Ниже — evidence-only diff по состоянию S8d:
+
+| # | Блокер | Было (S1 evidence) | Стало (S8d evidence) | Условие закрыто? |
+|---|--------|--------------------|----------------------|:----------------:|
+| B1 | user↔org membership | runtime (OM.P0–P3) отсутствовал; v1 = deal-scoped | **OM.P0–P3 реализованы и verified** (G0-B CLOSED): `build_membership_read_ports(session)` → (MembershipQueryService, RolePoolResolverService), automation ports re-export org ports (I27, identity pinned тестом); НО **0 production callers** — B5 adapters не wire'ят assignment/membership, `AUTOMATION_ASSIGNMENT_STRATEGY=deal_scoped` | ⚠️ ЧАСТИЧНО — capability реализована; production wiring + G6 swap (`membership`) — G6/P6 |
+| B2 | org-less deals | DDL 049 + repository-уровень закрыты; consumer-level skip — S9/S10 | **consumer-level skip+audit закрыт** всеми тремя B5 adapters (`*_b5_skip_no_org`), org resolved explicitly (I17), cross-org guard до создания | ✅ ЗАКРЫТО (S8a–S8d) |
+| B3 | SLA DATE granularity | `SlaDeadline` value object; runtime-адаптер — S6 | runtime-адаптер — N/A на consumer-путях (breach arrives as event, не пересчитывается; policy: deadline НЕ recomputed consumer'ом — SLAService owner, audit §6) | ⚠️ ЧАСТИЧНО — value object готов; deadline read wiring — P6/R5 |
+| B4 | DDL job_key UNIQUE + VARCHAR+CHECK | DDL 049–051 + repositories | job_key UNIQUE подтверждён в проде-пути: `create_task`/`schedule_reminder`/`create_attempt` идемпотентны (ID5/ID2), UNIQUE(job_key, attempt) (ID2), UNIQUE(job_key) DLQ (ID7); grep-инвариант I22 (side-effects через `execute_job`) — S6 dispatch доказан (bounded, NO_OP на repeat) | ⚠️ ЧАСТИЧНО — DDL + repositories + dispatch proven; I22-инвариант полностью — P6 (все side-effects через execution service) |
+| B5 | god-service | 8 service-контрактов (Protocols) | реализации S1–S8 написаны (TaskOrchestrator, AssignmentService, Reminder/Escalation, Execution, Recovery, Schedule heartbeat); consumers делегируют через composition (NO test doubles в production wiring) | ⚠️ ЧАСТИЧНО — сервисы написаны и wired; AssignmentService без production callers (см. G6) |
+| B6 | API-контракт → B4 | mutation API заблокированы до стабилизации identity (P9) | новых evidence нет; P9 не в scope S8d | ⛔ НЕТ (P9) |
+
+### 11. ADR-054 integration evidence (Draft)
+
+ADR-054 остаётся **Draft** (формальный review pending, §19 плана; принятие — после закрытия условий proposal §15 + B5 G6). Новое integration evidence S8d:
+
+- **G0-B CLOSED** (OM.P0–P3, evidence §7 ADR-054): миграция 054 applied, `OrganizationMembershipService` sole writer, `MembershipQueryService` read adapter, `RolePoolResolverService` role pool, composition root `build_membership_read_ports(session)`.
+- **I27 identity**: `backend/services/automation/ports.py` re-export'ит `OrganizationMembershipReader`/`RolePoolResolver` из organization ports — **same object identity** (test `test_automation_ports_reexport_canonical_org_ports`); `RolePoolResolverService` структурно удовлетворяет frozen Protocol (`test_runtime_role_pool_satisfies_frozen_port`).
+- **SYSTEM_USER_ID** (I28, §2.9): никогда tenant-recipient; gateway rejects (`test_system_user_id_rejected_as_recipient`); B5 adapters не пишут hardcoded recipient.
+- **Membership backstop wiring — НЕ выполнено**: gateway wired WITHOUT membership reader (S7 D5, G0-B); `build_membership_read_ports` вызывается только из тестов. Wiring lands с G6 swap `automation.assignment-strategy=membership` (P6).
+
+### 12. Gate G6 evaluation (SPLIT — НЕ collapse)
+
+| Gate | Вердикт | Обоснование |
+|------|:-------:|-------------|
+| **G6-runtime** | **PARTIAL (caveat)** | Prerequisites: (1) membership provider **operational** ✅ — `build_membership_read_ports` реализован, verified, protocol-compatible (но вызывается только из тестов, в production runtime не wired); (2) RolePoolResolver **интегрирован** ✅ структурно — automation ports re-export org ports (I27), runtime service удовлетворяет Protocol (тест); (3) **assign_\* имеет РЕАЛЬНЫЙ production caller path ❌** — `AssignmentService.assign_explicit/assign_role_pool/assign_deal_scoped/reassign_task` имеют **0 production callers**: sla_breach и compliance_check адаптеры конструируют `TaskOrchestratorService` БЕЗ `assignment_service` (default None → `create_task` без `assignment_decision`); единственный production `AssignmentService()` (sprint8.py:34) — LEGACY `backend.services.autonomous_services` (другой класс); `AUTOMATION_ASSIGNMENT_STRATEGY=deal_scoped`. → G6-runtime **PARTIAL с caveat**: coexistence-механика и runtime-стек закрыты, но assignment-интеграция (membership wiring + assign_* callers) — P6 |
+| **G6-architecture** | **OPEN** | ADR-054 остаётся **Draft** (формальный review pending, §19 плана); ADR-043 — Draft (B1–B6, R10); B5.5 verified delivery на gate G8 не проводился. Принятие ADR-054 — после формального review + B5 G6 |
+
+**НЕ collapse**: G6-runtime и G6-architecture — РАЗНЫЕ вердикты (runtime-механика близка, architecture-review и assignment-callers — нет).
+
+### 13. Файлы
+
+- `backend/tests/unit/consumers/test_consumers_coexistence.py` (новый, 18 тестов)
+- docs: `s8-consumer-audit.md` (§12), этот документ
+
+### 14. Осталось (после S8d)
+
+- **P6 SLA/R5 remediation** (рекомендованный следующий слайс): `sla-overdue-checker` schedule_job + `AUTOMATION_SLA_SCANNING_ENABLED` → R5 CLOSED; SlaDeadline runtime-адаптер (B3); I22-инвариант.
+- **G6 closure**: формальный review ADR-054 (G6-architecture) + membership wiring в composition + swap `assignment-strategy=membership` + assign_* production caller (G6-runtime) → ADR-054 Accepted.
+- **P9 API** (B6): mutation API после стабилизации identity; `get_current_user` stub (E8).
+- **Rollout consumers**: флаги ON в проде → legacy-пути с hardcoded recipient `5055acf6-…` удаляются (N5 global removal) — после G6/G7.
+
+---
+
+*Обновлено 2026-08-07 (S8d — M3 coexistence fleet tests, docs, Gate G6): `test_consumers_coexistence.py` (18: flag-матрица 3 consumers, AST registration uniqueness, no-recursive-loops, bounded dispatch, S6 durable claiming, S7 dedup на реальном gateway, org-port identity, import main); automation + consumers **841 passed** (823 baseline + 18, 0 новых failures); `import main` OK; alembic head 056; G6 SPLIT: G6-runtime PARTIAL (caveat — assign_* 0 production callers, membership wiring P6), G6-architecture OPEN (ADR-054 Draft). Predecessor: S8c `da33085` (automation + consumers 823).*
