@@ -155,3 +155,45 @@ The B5 path depends only on the event payload + the B5 runtime (DB). If the runt
 ## 9. Tests (S8b)
 
 `backend/tests/unit/automation/test_compliance_check_adapter.py` (12, adapter) + `backend/tests/unit/consumers/test_compliance_check_consumer_b5.py` (12, routing/flag): flag OFF → legacy; flag ON → B5; check_passed → NO_ACTION (pass/no-action case); check_failed → COMPLIANCE_REVIEW task (failed-check action case); one event → one outcome; duplicate event → same task id; replay → stable; foreign-org mismatch → skip+audit; missing org → skip+audit; no notification/NotificationRequest written on the B5 path (N4 N/A — nothing to dedup); rollback to legacy; legacy/new contract equivalence (payload org/target carried unchanged); Compliance dependency unavailable → retryable failure + rollback + not marked; config default False.
+
+## 10. checkpoint_reminder migration (S8c)
+
+**Key semantic:** the checkpoint_reminder consumer is an event-driven **checkpoint-completion signal** (`checkpoint.completed` from `CheckpointService._emit_checkpoint_event`, checkpoint_service.py:278). Automation does NOT own checkpoint evaluation — the completion facts (checkpoint_key, stage, label, is_required, completed_by, evidence) arrive in the event payload and are consumed read-only. No writes into workflow/checkpoint tables (I24); the frozen policy (`policy.py` `POLICY_REGISTRY[\"checkpoint.completed\"]`) is ADVANCE_READY_HINT only — read-only W2 hint, **NO CREATE_TASK**.
+
+**What the B5 path creates:** a **STAGE_ENTRY reminder (S3, PENDING)** — the frozen policy outcome is a reminder/notification, NOT a task. The reminder is scheduled to the deal's **resolved recipient** (N3 — never hardcoded; the legacy `5055acf6-…` constant is NOT used on the B5 path) with the v1 send_at anchor `now + CHECKPOINT_REMINDER_SEND_DELAY` (24 h — deterministic; the v1 WorkflowGateway exposes no checkpoint deadline read, documented choice; a real deadline anchor lands with the WorkflowGateway deadline read). The notification itself is produced LATER by the S3/S7 runtime: `send_reminder` (CAS PENDING → SENT) writes the durable NotificationRequest (S7 N1) + `reminder.sent` outbox event + audit in ONE transaction (dedup key = `reminder:send:{reminder_id}`, N4). Nothing is expanded at migration time.
+
+**Obsolete-reminder suppression** (completed checkpoint ⇒ stage progress): a PENDING stage reminder whose deal already advanced must never fire — covered by the S6 `ReminderExecutionHandler` (`send_reminder` on a CANCELLED reminder raises `InvalidLifecycleTransition` → `obsolete()`, terminal; CANCELLED == suppressed, freeze §4.2). Cancel is CAS + idempotent (M8). The adapter does NOT duplicate that logic — it only schedules.
+
+**Recipient (N3, I28/ADR-054 §2.9):** the adapter resolves the recipient through the `RecipientResolver` port. Production: a DealGateway-shaped session read (`deals.created_by` — the deal creator; NOT NULL), wired in `build_checkpoint_reminder_b5_adapter`. Unresolvable recipient → skip + audit (`checkpoint_reminder_b5_skip_no_recipient`).
+
+### Stage A — compatibility adapter
+`backend/infrastructure/consumers/checkpoint_reminder_adapter.py` — `CheckpointReminderB5Adapter`, ports-injected (ReminderService S3, RecipientResolver, AuditWriter, Clock, ReminderOrgResolver). Preserves the inbound event contract (same payload fields); validates/resolves org explicitly; translates to the frozen B5 command descriptor:
+- STAGE_ENTRY reminder key (ID1): `checkpoint:{checkpoint_id}:{reminder_occurrence}:{handler_version}` = `checkpoint:{checkpoint_uuid}:1:v1` — checkpoint_id = the event aggregate (EventAdapter maps entity_id → aggregate_id; the checkpoint UUID). Replay-stable (aggregate/event ids immutable across redeliveries).
+
+### Stage B — dual-path testability
+Legacy path behind `b5_enabled=False` (default), B5 path behind `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED`. Exactly ONE path active per production event. Tests exercise both on isolated fixtures.
+
+### Stage C — B5 runtime path
+`checkpoint.completed` → consumer adapter → deal/org gates → frozen key → cross-org guard → recipient resolution → idempotent STAGE_ENTRY reminder (S3, one tx; `schedule_reminder` returns the EXISTING reminder id for a duplicate job_key, ID5). Later: S6 dispatch → `ReminderExecutionHandler` → `send_reminder` (S3 CAS + durable NotificationRequest via S7 gateway + `reminder.sent` outbox event + audit, ONE tx). Notification dedup (N4): the send job_key (`reminder:send:{reminder_id}`) IS the request dedup_key.
+
+### Stage D — rollback
+Disable `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` → legacy path resumes; no schema rollback; B5 rows simply stop being created.
+
+### Idempotency key
+`checkpoint:{checkpoint_id}:1:v1` (frozen format — ID1) for the reminder. Layered with BaseConsumer dedup (event_id) + repository UNIQUE(job_key) backstop (ID5). Org namespace: the reminder carries the org snapshot (I17); a pre-existing reminder for the same job_key under a different org → skip + audit (`checkpoint_reminder_b5_skip_org_mismatch`) BEFORE any write (global UNIQUE(job_key) would reject a second insert).
+
+### Org
+Explicit from `payload.organization_id` before ANY work creation; org-less → skip + audit (`checkpoint_reminder_b5_skip_no_org`); cross-org mismatch on an existing reminder → skip + audit (`checkpoint_reminder_b5_skip_org_mismatch`).
+
+### Reminder type
+`STAGE_ENTRY` — the ONLY addition-compatible value: `automation_reminders.reminder_type` CHECK = `('SLA_WARNING','STAGE_ENTRY')` (migration 049); **migration 057 is FORBIDDEN** (frozen schema, S8 scope guard). Semantically correct for a stage-progress nudge.
+
+### Hardcoded recipient
+Removed from the new B5 path by construction (recipient resolved per deal via `RecipientResolver`; SYSTEM_USER_ID never written — I28/ADR-054 §2.9, gateway rejects it). Legacy code untouched until rollout.
+
+### Stable when Automation dependency unavailable
+The B5 path depends only on the event payload + the B5 runtime (DB). If the runtime raises (DB down, repository error), the consumer returns a retryable failure, rolls the session back and does NOT mark the event processed — the publisher loop never crashes with a poison event and replay is safe.
+
+## 11. Tests (S8c)
+
+`backend/tests/unit/automation/test_checkpoint_reminder_adapter.py` (17, adapter) + `backend/tests/unit/consumers/test_checkpoint_reminder_consumer_b5.py` (11, routing/flag): checkpoint.completed → STAGE_ENTRY reminder (org snapshot I17, resolved recipient N3, v1 send_at anchor now+24h, frozen trigger identity, correlation chain I4); frozen key `checkpoint:{checkpoint_id}:1:v1` (ID1); duplicate event → same reminder id (ID5); replay → stable; out-of-order checkpoint events → both scheduled, no clobbering; completed checkpoint → obsolete reminder suppressed (S3 CAS cancel + InvalidLifecycleTransition on send → never fires, no NotificationRequest); duplicate after cancel → same row (ID5); NotificationRequest path (S3 send → S7 N1, once, dedup N4; re-send rejected); NO workflow writes (I24 — schedule is INSERT + audit only, plan §5.3); cross-org mismatch → skip+audit; missing org → skip+audit; missing deal → skip+audit; unresolvable recipient → skip+audit (N3); correlation propagated + uuid5 fallback deterministic; audit writer optional + UTC-aware; flag OFF → legacy; flag ON → B5; flag ON without builder → retryable RuntimeError; flag default OFF; one event → one outcome; duplicate event → dedup (neither path runs); replay stable; rollback to legacy; Automation dependency unavailable → retryable failure + rollback + not marked; mixed-deployment contract (payload org/deal/checkpoint_key carried unchanged); B5 outcome surfaces org + frozen key; config default False.

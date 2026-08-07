@@ -25,6 +25,7 @@ G0–G8, backlog S1–S10).
 | S9/S10 | consumer wiring, notification-request writer (N1), API (P9) | N1 writer **REAL** в S7 (`d6886ba`→`81b3798`→`fc911ac`): production NotificationGateway → `notifications` (056) + delivery contract; consumer wiring (S8) и API (P9) — ⏳ backlog | см. §S7 | ⏳ N1-writer часть CLOSED (S7), consumer wiring/API backlog |
 | S8a | **sla_breach consumer → B5 runtime** (flag-gated single-active-path, M3): аудит 3 consumer'ов + org presence (`s8-consumer-audit.md`), `SLABreachB5Adapter` (ports-only + lazy builder), consumer routing (`b5_enabled`), main.py wiring, 22 новых теста | этот слайс (см. §S8a) | 22 новых → 771 всего | ✅ CLOSED (этот документ) |
 | S8b | **compliance_check consumer → B5 runtime** (flag-gated single-active-path, M3): `ComplianceCheckB5Adapter` (ports-only + lazy builder, COMPLIANCE_REVIEW task по frozen policy — CREATE_TASK only), consumer routing (`b5_enabled`), main.py wiring, 24 новых теста | этот слайс (см. §S8b) | 24 новых → 795 всего | ✅ CLOSED (этот документ) |
+| S8c | **checkpoint_reminder consumer → B5 runtime** (flag-gated single-active-path, M3): `CheckpointReminderB5Adapter` (ports-only + lazy builder, STAGE_ENTRY reminder по frozen policy — ADVANCE_READY_HINT only, recipient resolver N3), consumer routing (`b5_enabled`), main.py wiring, 28 новых тестов | этот слайс (см. §S8c) | 28 новых → 823 всего | ✅ CLOSED (этот документ) |
 
 ---
 
@@ -1004,10 +1005,58 @@ Coexistence = **flag-gated single-active-path**, НЕ dual-write: у каждо�
 
 ### 5. Осталось (S8c–S8d)
 
-- **S8c** — checkpoint_reminder_consumer → B5 (свой флаг, отдельный коммит).
+- **S8c** — checkpoint_reminder_consumer → B5 (свой флаг, отдельный коммит). ✅ CLOSED (см. §S8c).
 - **S8d** — M3 coexistence-тесты (переключение флагов), доки (ownership-matrix/current-state), G6 gate evaluation (consumer migration закрыт → N5 hardcoded recipient → ADR-054 Accepted).
 - **R5 (P6)** НЕ закрыт: sla-overdue-checker зарегистрирован, но не `schedule_job()`'d.
 
 ---
 
-*Обновлено 2026-08-07 (S8a — sla_breach consumer migration: аудит 3 consumer'ов + M3 refinement (`s8-consumer-audit.md`), `SLABreachB5Adapter` + `build_sla_breach_b5_adapter` (ports-only, lazy), consumer routing `b5_enabled`/`b5_runtime_builder`, main.py wiring, 22 новых теста; automation + consumers 771 passed (749 baseline + 22, 0 новых failures); `import main` OK; S8b/S8c (compliance_check/checkpoint_reminder) + S8d (coexistence/доки/G6) — следующие). Predecessor: S7 `d6886ba`→`81b3798`→`fc911ac` (automation 721; alembic current == heads == 056).*
+## S8c — checkpoint_reminder consumer migration (этот слайс)
+
+**Commit:** `feat(b5): S8c migrate checkpoint_reminder consumer to B5 runtime` (hash — см. §10).
+**Slice docs:** `s8-consumer-audit.md` §4/§5/§10 (checkpoint_reminder audit, org presence, migration) + этот раздел.
+**Scope guards:** S8a/S8b закрыты; S8d (coexistence/доки/G6) НЕ здесь; R5 (P6) НЕ закрыт; миграции нет (057 не создавалась), legacy-путь не удалён, producer payload не менялся (org уже nullable в payload).
+
+### 1. Что создаёт B5 path
+
+`checkpoint.completed` → **STAGE_ENTRY reminder (S3, PENDING)** — frozen policy (`POLICY_REGISTRY[\"checkpoint.completed\"]`) = ADVANCE_READY_HINT only (read-only W2, **NO CREATE_TASK**) → B5 outcome = reminder/notification, НЕ task. Recipient резолвится по deal (N3 — никогда hardcoded; legacy `5055acf6-…` на B5 пути не используется). send_at anchor v1 = детерминированный `now + 24h` (deadline read в v1 gateway нет — документированный выбор; SlaDeadline не для checkpoint). Notification появляется ПОЗЖЕ через S3/S7 runtime: `send_reminder` (CAS PENDING→SENT) пишет durable NotificationRequest (S7 N1) + `reminder.sent` outbox + audit в одной tx (dedup key = `reminder:send:{reminder_id}`, N4). Suppression obsolete-reminder'а (checkpoint completed ⇒ stage progress) — через S6 `ReminderExecutionHandler` (`InvalidLifecycleTransition` → `obsolete()`; CANCELLED == suppressed, freeze §4.2); cancel CAS + idempotent (M8). Legacy path (flag OFF) НЕ тронут: продолжает писать `notifications` с hardcoded recipient.
+
+### 2. Что сделано
+
+- **Config:** `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED: bool = False` (`automation.consumer.checkpoint-reminder`).
+- **`CheckpointReminderB5Adapter`** (ports-only: ReminderService S3, RecipientResolver, AuditWriter, Clock, ReminderOrgResolver; stdlib-only на module level, production builder `build_checkpoint_reminder_b5_adapter` — единственный infra-импорт, lazy, session-bound):
+  - org резолвится EXPLICITLY из payload (I17) — org-less event → skip + audit (`checkpoint_reminder_b5_skip_no_org`); никогда через `deals.organization_id` (E2/B2);
+  - cross-org guard ДО schedule: pre-existing reminder с тем же job_key под ДРУГИМ org → skip + audit (`checkpoint_reminder_b5_skip_org_mismatch`) — глобальный UNIQUE(job_key) (ID5);
+  - recipient resolver (N3): production = DealGateway-shaped session read (`deals.created_by` — deal creator, NOT NULL); unresolvable → skip + audit (`checkpoint_reminder_b5_skip_no_recipient`);
+  - frozen key (ID1): `checkpoint:{checkpoint_id}:{occurrence}:{handler_version}` = `checkpoint:{checkpoint_uuid}:1:v1` (checkpoint_id = event aggregate — checkpoint UUID);
+  - reminder_type = `STAGE_ENTRY` (единственный addition-compatible вариант: CHECK `('SLA_WARNING','STAGE_ENTRY')` из миграции 049; **057 запрещена**);
+  - `schedule_reminder` idempotent (ID5, возвращает существующий reminder_id); replay-stable; out-of-order события → каждый со своим frozen key, без clobbering;
+  - correlation chain (I4): inbound `correlation_id` propagated, не-UUID → детерминированный uuid5 fallback;
+  - **никакого hardcoded recipient на B5 пути** (I28/ADR-054 §2.9); никаких workflow writes (I24 — schedule = INSERT + audit only, plan §5.3).
+- **`CheckpointReminderConsumer` routing:** kwargs `b5_enabled` + `b5_runtime_builder`; `_process` → `_process_b5` | `_process_legacy` (ровно один путь, M3); flag ON без builder → `RuntimeError` (явная misconfiguration, retry до фикса).
+- **main.py wiring:** `b5_enabled=settings.AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` + lazy closure `lambda session: build_checkpoint_reminder_b5_adapter(session, system_user_id=UUID(settings.SYSTEM_USER_ID))` (builder внутри wire'ит composition S3 + recipient resolver + org resolver).
+
+### 3. Тесты (28 новых)
+
+- `backend/tests/unit/automation/test_checkpoint_reminder_adapter.py` (17): checkpoint.completed → ENQUEUED (STAGE_ENTRY, org snapshot, resolved recipient, v1 send_at anchor now+24h, frozen trigger identity, correlation chain); frozen key format (`checkpoint:{checkpoint_id}:1:v1`); duplicate event → same reminder_id (ID5); replay stable; out-of-order события → оба scheduled, без clobbering; **completed checkpoint → obsolete reminder suppressed** (S3 CAS cancel + `InvalidLifecycleTransition` на send → никогда не fire'ит, нет NotificationRequest); duplicate после cancel → та же строка (ID5); **NotificationRequest path** (S3 send → S7 N1, ровно один, dedup N4; re-send rejected); **NO workflow writes** (I24 — только INSERT + audit при schedule); org-less → skip+audit; cross-org mismatch → skip+audit ДО schedule; missing deal → skip+audit; unresolvable recipient → skip+audit (N3); correlation propagated; uuid5 fallback детерминирован; audit writer optional; audit UTC-aware.
+- `backend/tests/unit/consumers/test_checkpoint_reminder_consumer_b5.py` (11): flag OFF → legacy (Notification, builder не зван); flag ON → B5 (builder per session, adapter.process, commit, session.add НЕ вызван — при schedule нет Notification/NotificationRequest, N4 N/A); flag ON без builder → retryable failure; flag default OFF; one event → один outcome (один commit); duplicate event → dedup (ни один путь не запущен); replay stable; rollback to legacy (disable флага → legacy resume, builder не зван); **dependency unavailable** (adapter raises) → retryable failure, session rollback, НЕ marked processed (стабильно, без poison); mixed-deployment contract (payload org/deal/checkpoint_key переносится в B5 runtime без изменений); B5 outcome surfaces org + frozen key.
+- Прогон: `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` → **823 passed** (795 baseline + 28; 0 новых failures).
+- App import: `PYTHONPATH=.:backend python3 -c "import main"` → OK (и `import backend.main` OK).
+
+### 4. Файлы
+
+- `backend/config.py` (+флаг)
+- `backend/infrastructure/consumers/checkpoint_reminder_adapter.py` (новый)
+- `backend/infrastructure/consumers/checkpoint_reminder_consumer.py` (routing, legacy untouched)
+- `backend/main.py` (wiring)
+- `backend/tests/unit/automation/test_checkpoint_reminder_adapter.py`, `backend/tests/unit/consumers/test_checkpoint_reminder_consumer_b5.py` (новые)
+- docs: `s8-consumer-audit.md` (§10/§11), этот документ
+
+### 5. Осталось (S8d)
+
+- **S8d** — M3 coexistence-тесты (переключение флагов), доки (ownership-matrix/current-state), G6 gate evaluation (consumer migration закрыт → N5 hardcoded recipient `5055acf6-…` grep → 0 в production-коде → ADR-054 Accepted).
+- **R5 (P6)** НЕ закрыт: sla-overdue-checker зарегистрирован, но не `schedule_job()`'d.
+
+---
+
+*Обновлено 2026-08-07 (S8c — checkpoint_reminder consumer migration: `CheckpointReminderB5Adapter` + `build_checkpoint_reminder_b5_adapter` (ports-only, lazy; STAGE_ENTRY reminder по frozen policy ADVANCE_READY_HINT only; recipient resolver N3 — deal creator; frozen key `checkpoint:{checkpoint_id}:1:v1`), consumer routing `b5_enabled`/`b5_runtime_builder`, main.py wiring, 28 новых тестов; automation + consumers 823 passed (795 baseline + 28, 0 новых failures); `import main` OK; S8d (coexistence/доки/G6) — следующая). Predecessor: S8b `f44acd1` (automation + consumers 795).*

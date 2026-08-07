@@ -129,6 +129,9 @@ async def lifespan(app: FastAPI):
         from backend.infrastructure.consumers.checkpoint_reminder_consumer import (
             CheckpointReminderConsumer,
         )
+        from backend.infrastructure.consumers.checkpoint_reminder_adapter import (
+            build_checkpoint_reminder_b5_adapter,
+        )
 
         # S8a: sla_breach is flag-gated (single-active-path, M3) — flag ON →
         # B5 runtime path (idempotent ESCALATION task + durable S6 attempt via
@@ -158,9 +161,19 @@ async def lifespan(app: FastAPI):
             ),
         )
 
+        # S8c: checkpoint_reminder is flag-gated (single-active-path, M3) — flag
+        # ON → B5 runtime path (idempotent STAGE_ENTRY reminder via the lazy
+        # builder + per-deal recipient resolver); OFF (default) → the legacy
+        # notification path (unchanged). Rollback = disable the flag, no schema
+        # rollback.
         checkpoint_reminder = CheckpointReminderConsumer(
             dsn=settings.DATABASE_SYNC_URL,
             session_factory=async_session_factory,
+            b5_enabled=settings.AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED,
+            b5_runtime_builder=lambda session: build_checkpoint_reminder_b5_adapter(
+                session,
+                system_user_id=UUID(settings.SYSTEM_USER_ID),
+            ),
         )
 
         # Register EntityResolved consumer (Program C / ADR-052 — entity.resolved → SAME_AS edge)
