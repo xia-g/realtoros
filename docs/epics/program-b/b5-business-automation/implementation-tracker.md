@@ -568,7 +568,221 @@ R5 (P6), notifications (S9).
 
 ---
 
-*Обновлено 2026-08-06 (S6 part 3 — recovery + DLQ + observability: 23 новых теста,
-automation 535 passed; Gate G4/G7 execution/claiming core CLOSED — service/runtime-core
-portion). Predecessors: b5-3-conditions.md, b5-automation-freeze.md,
-implementation-plan.md, proposal.md.*
+## §S5 — Scheduler runtime: leader election + reconciliation + dispatch bootstrap + restart safety (этот слайс)
+
+**Commits:** `d14ec5e` (S5a — advisory-lock leader election), `3124fcc` (S5b —
+schedule reconciliation), `1005f6a` (S5c — dispatch/recovery callbacks +
+bootstrap), `feat(b5): S5 scheduler — restart safety, docs, gate` (этот слайс).
+
+### Статус компонентов
+
+| Компонент | Статус | Evidence |
+|-----------|:------:|----------|
+| APScheduler runtime | ✅ инфраструктура, **DISABLED по умолчанию** | `AsyncIOScheduler` (in-process, asyncio); единственный `AsyncIOExecutor`, worker=1 (event loop); UTC (I18); `misfire_grace_time=300` (план §9), `coalesce=True`, `max_instances=1` — `SchedulerPolicy` (reconciliation.py) + `test_scheduler_runtime.py` (22) | 
+| Leader election | ✅ | dedicated session-level advisory lock; ключ `advisory_lock_key(database_name)` = FNV-1a 64-bit от `realtoros:automation:scheduler:v1:{database_name}` (leadership.py); non-blocking `try_acquire`, connection-loss → leadership False немедленно (S5a), reconnect → re-acquire — `test_leadership.py` (34), `backend/tests/integration/test_scheduler_leadership.py` (12) | 
+| Reconciliation | ✅ | canonical `automation_schedules` → local job set: paged full scan, per-row plan (allowlist-режект / unrunnable-skip), sync только своего namespace (`automation:schedule:{key}`), idempotent (added/updated/removed) — `test_reconciliation.py` (29) | 
+| Dispatch/recovery callbacks | ✅ | internal APScheduler jobs `automation:internal:*` (`execution_dispatch`, `expired_claim_recovery`), bounded cadence; callback failure → logged+counted, никогда не роняет loop — `test_scheduler_runtime.py`, `test_dispatch.py` (28) | 
+| Restart safety | ✅ | 14 crash/rolling/split-brain/connection-loss тестов на real S6 primitives + real APScheduler (fresh per worker), file-backed multi-connection SQLite — `test_scheduler_restart.py` (14/14) | 
+| Migration head | ✅ 055 | `055_execution_lifecycle_states` (down_revision `054_organization_members`) — голова не менялась в S5 (persistence пришёл из S1) | 
+| Consumers | ⛔ без изменений | 3 consumer'а на notification-only путях (S8/S9) | 
+| R5 | ⛔ UNRESOLVED | sla-overdue-checker фикс / health (план P6) | 
+| Notifications | ⛔ не закрыто | N1-писатель (notification-request writer) — S9 | 
+| Public APIs | ⛔ заблокированы | `automation.api` off; health_snapshot — без публичного endpoint'а | 
+
+### APScheduler architecture (документированная политика)
+
+- **Класс** — `AsyncIOScheduler` (in-process, asyncio): рантайм async end-to-end
+  (async repository / election / dispatch); threaded `BackgroundScheduler` не
+  нужен. Тот же family, что legacy `core/scheduler.py`.
+- **Executor** — один default `AsyncIOExecutor`; worker count 1 (сам event
+  loop); concurrency governed loop'ом, `max_instances=1` запрещает
+  self-overlap.
+- **Timezone** — UTC (I18): каждое datetime на границе — aware UTC;
+  naive → reject (`require_utc_aware`).
+- **misfire_grace_time=300 s** (план §9; сохранено для SystemJob
+  compatibility); scan-based tick correctness от него не зависит.
+- **coalesce=True**: у recurring-расписания максимум ОДИН catch-up run после
+  downtime; пропущенные интервалы не backfill'ятся (M8).
+- **Startup** — jobs регистрируются (reconcile) с явным `next_run_time` из
+  canonical-строки (I21a restore); `start()` начинает с этих якорей.
+- **Shutdown** — `release()`: стоп reconcile loop → `shutdown(wait=False)`
+  (in-flight fires abandoned; следующий boot восстанавливает из canonical —
+  идемпотентно) → election освобождает advisory lock.
+
+### Leader election
+
+- Dedicated **session-level advisory lock** (PostgreSQL `pg_advisory_lock`
+  семантика; production adapter — `backend/infrastructure/automation/postgres_lock.py`).
+  Один lock key на весь кластер: `advisory_lock_key(database_name)`.
+- `LeaderElection`: `tick()` → `try_acquire` (non-blocking) → `is_leader`;
+  lease отсутствует — безопасность multi-worker даёт claiming layer (I20),
+  lock только выбирает, кто гоняет reconcile/dispatch/recovery циклы (S2).
+- **Connection loss** → `check_health` False → leadership False в ТОМ ЖЕ
+  tick'е (никогда не диспатчить по stale in-memory флагу); reconnect →
+  re-acquire (S5a state machine) — `test_connection_loss_stops_dispatch_and_reaquires`.
+- Follower-idle: внутренние jobs fire и no-op (каждый цикл re-verify
+  `is_leader`); `dispatch_now()`/`reconcile_now()`/`recover_now()` на
+  фолловере → None.
+
+### Reconciliation algorithm
+
+1. Полный paged scan активных system-расписаний через repository PORT.
+2. Per-row `_plan`: allowlist handler (иначе reject + problem), trigger
+   buildable (иначе reject), unrunnable one-shot (ONCE без run_time / вне
+   misfire grace) → skip.
+3. Sync local job set (только namespace `automation:schedule:*`): add missing,
+   remove-then-add при drift (APScheduler откладывает `replace_existing` для
+   pending jobs — explicit remove корректен и в stopped, и в running
+   состоянии), remove stale (paused/inactive/missing).
+4. `next_run_at` НИКОГДА не пишется reconciler'ом — читается из persisted
+   строки и mirror'ится на job; recomputation — за tick'ом (M8 coalesce).
+5. Идемпотентность by construction: повторный reconcile — no-op.
+6. System-only (O6): `automation_schedules` без `organization_id`; tenant —
+   отдельный repo path + отдельный job-id namespace (strict-scope, freeze §4.6).
+
+### Scheduler vs claiming vs idempotency (I20–I23)
+
+- Canonical `automation_schedules` = SOURCE OF TRUTH (I21/I21a); APScheduler
+  in-memory jobstore = EXECUTION ONLY, никогда truth.
+- Duplicate-work prevention ACROSS workers — **claiming layer** (I20, S6
+  SKIP LOCKED + per-row CAS), НЕ `max_instances` (тот — только self-overlap).
+- ID2: `UNIQUE(job_key, attempt)` — duplicate callback (same occurrence) →
+  одна durable строка.
+- ID3: SUCCESS-check до handler → повторное исполнение no-op.
+- N4: business dedup — повторный send для того же job_key → no-op (side
+  effect защищён на уровне агрегата).
+- Restart-семантика целиком выводится из persistence + idempotency, а НЕ из
+  APScheduler in-memory состояния (доказано 14 тестами).
+
+### Misfire semantics (M8)
+
+- `misfire_grace_time=300`: опоздавший fire в пределах grace → выполняется
+  (catch-up); за пределами → пропущен, НЕ backfill.
+- `coalesce=True`: серия пропущенных интервалов → один catch-up run.
+- One-shot (ONCE): за пределами misfire grace → exhausted → local job
+  удаляется reconcile'ом, никогда не fire'ится поздно.
+- Scan-based tick correctness от misfire не зависит — tick сам решает, что
+  due (дополнительная страховка поверх APScheduler).
+
+### Restart behavior (S5d — доказано 14 тестами)
+
+- Leader умер до callback → новый leader reconcile'ит из canonical (I21a
+  restore) — `test_new_leader_reconciles_from_canonical_after_leader_death`.
+- Duplicate callback (умер mid-persist, re-fired после restart) → ОДНА
+  durable occurrence (ID2) — `test_duplicate_callback_after_restart_single_durable_occurrence`,
+  `test_duplicate_callback_before_restart_single_occurrence`.
+- Occurrence persisted, но не заклеймлена → следующий dispatch cycle
+  забирает и исполняет — `test_restart_does_not_lose_due_occurrence`.
+- Leader умер после claim → S6 recovery re-queue (attempt+1), следующий
+  dispatch исполняет ровно один раз — `test_leader_dies_after_claim_recovery_reattempts_once`.
+- Leader умер после handler success до ack → recovery re-executes,
+  business-idempotent handler НЕ даёт второго side effect —
+  `test_leader_dies_after_handler_success_before_ack_no_duplicate`.
+- Duplicate dispatch ticks → без дублирования исполнения —
+  `test_duplicate_dispatch_ticks_no_duplicate_execution`.
+- Reconcile-сходимость идемпотентна — `test_reconcile_after_restart_is_idempotent_deterministic_job_ids`.
+
+### Rolling deployment
+
+- **Graceful**: A (old) leader, B (new) follower → A `release()` (reconcile
+  loop stop → APScheduler down → advisory lock released) → B acquire →
+  reconcile → dispatch durable work ОДИН раз; нет ни duplicate, ни stuck
+  claims — `test_graceful_takeover_work_intact_no_duplicate_no_stuck`.
+- **Crash**: A умирает без release (connection death освобождает session
+  lock) → B acquire → restore из persistence —
+  `test_crash_takeover_new_version_reconciles_and_dispatches`.
+- **Split-brain overlap** (оба воркера верят, что leader) → durable claiming
+  layer (S6 CAS) — финальная защита: каждая строка исполняется ровно один
+  раз — `test_split_brain_both_leaders_durable_claim_is_final_protection`.
+
+### Feature flags matrix (scheduler ↔ S6)
+
+| Флаг (config.py) | Default | Роль | Зависимости |
+|------------------|:-------:|------|-------------|
+| `automation.scheduler` (`AUTOMATION_SCHEDULER_ENABLED`) | **False** | главный рубильник S5; off = scheduler down (rollback) | — |
+| `automation.scheduler-leader` | **False** | election; off → никогда leader | scheduler |
+| `automation.scheduler-reconcile` | True | reconcile loop + I21a restore (S5b shipped) | scheduler + leader |
+| `automation.scheduler-dispatch` | **False** | bounded dispatch cycle | scheduler + leader + S6 `automation.claiming` + `automation.execution` |
+| `automation.scheduler-recovery` | **False** | expired-claim recovery cycle | scheduler + leader + S6 `automation.recovery` |
+| `automation.claiming` / `automation.execution` / `automation.recovery` (S6) | **False** | claiming/execution/recovery core | — |
+
+S6 dependency matrix проверяется ВНУТРИ циклов (`ExecutionDispatchLoop.enabled`,
+`ExpiredClaimRecoveryLoop.enabled`) — флаги нельзя «собрать» в невалидную
+комбинацию; disabled → explicit no-op cycle, ноль мутаций.
+
+### Observability (план §17.2, org-less)
+
+- Gauges: `scheduler_leader`, `registered_jobs`, `last_success_timestamp`,
+  `db_connection_state`.
+- Counters: `leadership_acquired_total`, `leadership_lost_total`,
+  `election_failures_total`, `reconciliation_total`,
+  `reconciliation_failures_total`, `dispatch_cycles_total`,
+  `dispatch_failures_total`, `recovery_cycles_total`, `recovery_failures_total`.
+- `health_snapshot()` — org-less `SchedulerHealthSnapshot` (I28), БЕЗ
+  публичного endpoint'а (`automation.api` off).
+- Gauge `scheduler_leader` синкается только `_sync_leader_metrics()` внутри
+  runtime-циклов (acquire/dispatch/recover/lose/release) — не в ручном
+  election tick'е (зафиксировано в `test_new_leader_health_snapshot_reflects_restart`).
+
+### Запись: APScheduler — infrastructure, DISABLED по умолчанию
+
+- S5 реализован как **инфраструктура**: runtime constructible без start'а,
+  все флаги off по умолчанию; production-кода, использующего scheduler,
+  НЕТ (grep: `AutomationSchedulerRuntime`/`LeaderElection`/`ScheduleReconciler`
+  — только services/automation + тесты; `import main` — OK).
+- Consumers **не менялись**; R5 **не закрыт**; notification delivery **отсутствует**;
+  публичные API **заблокированы**. Rollback = флаг off (план §15).
+
+### ADR-043 blockers — evidence этого слайса (только новые)
+
+| Блокер | Статус | Evidence (новое в S5) |
+|--------|:------:|----------|
+| B1 (нет user↔org membership) | без изменений | S5 — system-wide (O6), org-измерения нет и не требуется; runtime membership по-прежнему из G0-B |
+| B5 (god-service) | прогресс | `AutomationSchedulerRuntime` / `LeaderElection` / `ScheduleReconciler` / `ExecutionDispatchLoop` / `ExpiredClaimRecoveryLoop` — отдельные модули с раздельным ownership; runtime владеет lifecycle, циклы — bounded команды; ни один сервис не тянет чужой lifecycle |
+| B6 (API-контракт устарел) | без изменений | публичные API по-прежнему off; `health_snapshot` без endpoint'а — новых контрактов не добавлено |
+
+### ADR-054
+
+Остаётся **Draft** (формальный review pending, §19 плана). Integration evidence
+S5: `SourceIdentity.system()` (actor-поля NULL, никогда SYSTEM_USER_ID row),
+system-actor конвенция §2.9; принятие — после формального review + B5 G6.
+
+### Тесты
+
+`PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/
+--asyncio-mode=auto -q` → **665 passed, 0 failed** (651 baseline + 14 новых
+restart-safety). Restart suite: **14/14**.
+`backend/tests/integration/test_scheduler_leadership.py` → **12 passed**.
+`PYTHONPATH=.:backend python -c "import main"` → OK.
+
+### Gate — scheduler / leader-election (plan §18)
+
+**Evidence matrix (14 bullets — restart-safety suite):**
+
+1. `test_new_leader_reconciles_from_canonical_after_leader_death` — лидер умер до callback; новый лидер восстанавливает local job set из canonical (I21a), якорь = persisted `next_run_at`.
+2. `test_reconcile_after_restart_is_idempotent_deterministic_job_ids` — повторный reconcile после restart — no-op; детерминированный job id.
+3. `test_duplicate_callback_after_restart_single_durable_occurrence` — duplicate callback (тот же occurrence) → одна durable строка (ID2).
+4. `test_restart_does_not_lose_due_occurrence` — persisted occurrence переживает restart; новый лидер исполняет.
+5. `test_leader_dies_after_claim_recovery_reattempts_once` — claim → смерть → recovery re-queue (attempt+1) → ровно одно исполнение, 0 stuck.
+6. `test_leader_dies_after_handler_success_before_ack_no_duplicate` — документированное failure window (plan §7.2): lost ack → re-execute → N4: один side effect.
+7. `test_duplicate_dispatch_ticks_no_duplicate_execution` — duplicate tick'и не дублируют исполнение.
+8. `test_duplicate_callback_before_restart_single_occurrence` — duplicate tick в старом процессе → одна occurrence для нового лидера.
+9. `test_graceful_takeover_work_intact_no_duplicate_no_stuck` — rolling: graceful shutdown → lock released → B acquire → reconcile → dispatch once.
+10. `test_crash_takeover_new_version_reconciles_and_dispatches` — crash takeover: connection death освобождает session lock; B восстанавливает из persistence.
+11. `test_split_brain_both_leaders_durable_claim_is_final_protection` — overlap worst-case: S6 CAS — каждая строка исполняется ровно один раз.
+12. `test_connection_loss_stops_dispatch_and_reaquires` — DB loss → leadership False немедленно, dispatch stops; reconnect → re-acquire → работает.
+13. `test_connection_loss_after_claim_no_stuck_claim_after_takeover` — claim + DB death → recovery возвращает expired claim в очередь; 0 stuck после takeover.
+14. `test_new_leader_health_snapshot_reflects_restart` — org-less health snapshot (I28) после takeover; `scheduler_leader` gauge синкается runtime-циклами.
+
+**Вердикт: scheduler / leader-election portion — CLOSED.** Доказано:
+restart-safety (14), reconciliation idempotency (29), election state machine
+(34), runtime cycles (22), integration leadership на реальном lock (12);
+приложение импортируется; S5 — инфраструктура, off по умолчанию.
+
+**PARTIAL (остальное):** consumers (S8), R5 (P6), notifications (S9), public
+APIs (S9), ADR-054 acceptance (G6), ADR-043 acceptance (G8) — НЕ закрываются
+этим слайсом.
+
+---
+
+*Обновлено 2026-08-07 (S5 — scheduler runtime: leader election + reconciliation + dispatch/bootstrap + restart safety; automation unit 665 passed (651 + 14 restart), integration leadership 12 passed; Gate scheduler/leader-election portion CLOSED, остальное PARTIAL). Predecessors: b5-3-conditions.md, b5-automation-freeze.md, implementation-plan.md, proposal.md.*
