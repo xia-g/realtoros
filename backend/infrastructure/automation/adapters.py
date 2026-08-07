@@ -33,18 +33,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.services.automation.contracts import (
     EVENT_DEAD_LETTER_CREATED,
+    EVENT_ESCALATION_RESOLVED,
+    EVENT_ESCALATION_TRIGGERED,
     EVENT_EXECUTION_PERMANENTLY_FAILED,
     EVENT_EXECUTION_RECOVERED,
     EVENT_EXECUTION_RETRY_SCHEDULED,
     EVENT_EXECUTION_STARTED,
     EVENT_EXECUTION_SUCCEEDED,
+    EVENT_REMINDER_ACKNOWLEDGED,
+    EVENT_REMINDER_SENT,
     EVENT_TASK_ASSIGNED,
     DeadLetterCreatedEvent,
+    EscalationResolvedEvent,
+    EscalationTriggeredEvent,
     ExecutionPermanentlyFailedEvent,
     ExecutionRecoveredEvent,
     ExecutionRetryScheduledEvent,
     ExecutionStartedEvent,
     ExecutionSucceededEvent,
+    ReminderAcknowledgedEvent,
+    ReminderSentEvent,
     TaskAssignedEvent,
     TaskCancelledEvent,
     TaskCompletedEvent,
@@ -353,6 +361,167 @@ class SQLAlchemyAutomationExecutionEventEmitter:
                 "aggregate_type": "AutomationJobExecution",
                 "aggregate_id": str(aggregate_id or event.execution_id),
                 "payload": json.dumps(envelope, sort_keys=True, default=str),
+                "metadata": json.dumps(metadata, sort_keys=True, default=str),
+            },
+        )
+
+
+class SQLAlchemyAutomationReminderEventEmitter:
+    """Writes ``reminder.sent`` / ``reminder.acknowledged`` into ``event_outbox``
+    (I10, S3) in the CALLER's transaction — flush-only, never commits.
+
+    Implements the frozen ``ReminderEventEmitter`` seam (reminder_service.py):
+    the ReminderService owns the transaction boundary (send/acknowledge +
+    event + audit commit atomically). ``causation_id`` is the immediate cause
+    (send/acknowledge job key) preserved in outbox metadata (I4). Idempotency
+    for repeated commands lives at the SERVICE level (SENT/CANCELLED stable
+    no-op) — a transition emits its event exactly once.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def emit_sent(
+        self, event: ReminderSentEvent, *, causation_id: str | None = None
+    ) -> None:
+        await self._emit(
+            EVENT_REMINDER_SENT,
+            event,
+            causation_id=causation_id,
+            aggregate_id=event.reminder_id,
+        )
+
+    async def emit_acknowledged(
+        self, event: ReminderAcknowledgedEvent, *, causation_id: str | None = None
+    ) -> None:
+        await self._emit(
+            EVENT_REMINDER_ACKNOWLEDGED,
+            event,
+            causation_id=causation_id,
+            aggregate_id=event.reminder_id,
+        )
+
+    # ------------------------------------------------------------------ #
+    # internals                                                          #
+    # ------------------------------------------------------------------ #
+
+    async def _emit(
+        self,
+        event_type: str,
+        event: ReminderSentEvent | ReminderAcknowledgedEvent,
+        *,
+        causation_id: str | None,
+        aggregate_id: UUID,
+    ) -> None:
+        metadata = {
+            "event_version": EVENT_VERSION,
+            "producer": PRODUCER,
+            "aggregate_type": "AutomationReminder",
+            "correlation_id": event.correlation_id,
+            "causation_id": causation_id,
+        }
+        await self._session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    payload = EXCLUDED.payload,
+                    metadata = EXCLUDED.metadata
+                """
+            ),
+            {
+                "id": str(uuid4()),
+                "event_type": event_type,
+                "aggregate_type": "AutomationReminder",
+                "aggregate_id": str(aggregate_id),
+                "payload": json.dumps(asdict(event), sort_keys=True, default=str),
+                "metadata": json.dumps(metadata, sort_keys=True, default=str),
+            },
+        )
+
+
+class SQLAlchemyAutomationEscalationEventEmitter:
+    """Writes ``escalation.triggered`` / ``escalation.resolved`` into
+    ``event_outbox`` (I10, S4) in the CALLER's transaction — flush-only.
+
+    Implements the frozen ``EscalationEventEmitter`` seam
+    (escalation_service.py); the EscalationService owns the transaction
+    boundary. ``causation_id`` is the immediate cause (I4). Idempotency for
+    repeated commands lives at the SERVICE level (job_key duplicate / terminal
+    state stable no-op).
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def emit_triggered(
+        self, event: EscalationTriggeredEvent, *, causation_id: str | None = None
+    ) -> None:
+        await self._emit(
+            EVENT_ESCALATION_TRIGGERED,
+            event,
+            causation_id=causation_id,
+            aggregate_id=event.escalation_id,
+        )
+
+    async def emit_resolved(
+        self, event: EscalationResolvedEvent, *, causation_id: str | None = None
+    ) -> None:
+        await self._emit(
+            EVENT_ESCALATION_RESOLVED,
+            event,
+            causation_id=causation_id,
+            aggregate_id=event.escalation_id,
+        )
+
+    # ------------------------------------------------------------------ #
+    # internals                                                          #
+    # ------------------------------------------------------------------ #
+
+    async def _emit(
+        self,
+        event_type: str,
+        event: EscalationTriggeredEvent | EscalationResolvedEvent,
+        *,
+        causation_id: str | None,
+        aggregate_id: UUID,
+    ) -> None:
+        metadata = {
+            "event_version": EVENT_VERSION,
+            "producer": PRODUCER,
+            "aggregate_type": "AutomationEscalation",
+            "correlation_id": event.correlation_id,
+            "causation_id": causation_id,
+        }
+        await self._session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    payload = EXCLUDED.payload,
+                    metadata = EXCLUDED.metadata
+                """
+            ),
+            {
+                "id": str(uuid4()),
+                "event_type": event_type,
+                "aggregate_type": "AutomationEscalation",
+                "aggregate_id": str(aggregate_id),
+                "payload": json.dumps(asdict(event), sort_keys=True, default=str),
                 "metadata": json.dumps(metadata, sort_keys=True, default=str),
             },
         )

@@ -406,3 +406,23 @@ class InvalidActorIdentity(AutomationError):
         details: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message, code=self.code, details=details)
+
+
+class NotificationRequestsDisabled(AutomationError):
+    """Notification-request writing is disabled (S7 feature flag, plan §15).
+
+    Raised by the production ``NotificationGateway`` when
+    ``AUTOMATION_NOTIFICATION_REQUESTS_ENABLED`` is False — the disabled mode
+    is EXPLICIT (no silent notification drop): the caller's transaction rolls
+    back and the failure is visible to ops. Rollback = flip the flag back.
+    """
+
+    code = "NOTIFICATION_REQUESTS_DISABLED"
+
+    def __init__(self, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(
+            "Notification request writing is disabled "
+            "(AUTOMATION_NOTIFICATION_REQUESTS_ENABLED=False)",
+            code=self.code,
+            details=details,
+        )

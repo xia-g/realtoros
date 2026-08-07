@@ -24,7 +24,9 @@ from backend.infrastructure.automation.repositories.schedule_repository import (
     SQLAlchemyAutomationScheduleRepository,
 )
 from backend.infrastructure.automation.adapters import (
+    SQLAlchemyAutomationEscalationEventEmitter,
     SQLAlchemyAutomationExecutionEventEmitter,
+    SQLAlchemyAutomationReminderEventEmitter,
     SQLAlchemyAutomationTaskEventEmitter,
     SQLAlchemyDealGateway,
     SQLAlchemyTransaction,
@@ -33,6 +35,9 @@ from backend.infrastructure.automation.adapters import (
 from backend.infrastructure.automation.composition import (
     AutomationComposition,
     build_automation_composition,
+)
+from backend.infrastructure.automation.notification_gateway import (
+    SQLAlchemyNotificationGateway,
 )
 
 __all__ = [
@@ -44,6 +49,9 @@ __all__ = [
     "SQLAlchemyAutomationScheduleRepository",
     "SQLAlchemyAutomationTaskEventEmitter",
     "SQLAlchemyAutomationExecutionEventEmitter",
+    "SQLAlchemyAutomationReminderEventEmitter",
+    "SQLAlchemyAutomationEscalationEventEmitter",
+    "SQLAlchemyNotificationGateway",
     "SQLAlchemyDealGateway",
     "SQLAlchemyTransaction",
     "StructlogAuditWriter",

@@ -201,3 +201,100 @@ def test_b5_migrations_do_not_touch_workflow_tables():
                 if filename.startswith("052"):
                     continue
             assert forbidden not in src, f"{filename} must not touch {forbidden} (I24/I30/B5.4)"
+
+
+# ---------------------------------------------------------------------------
+# 056 — S7 notification-request fields (N1–N4)
+# (linear continuation of the chain: 055 → 056; single head).
+# ---------------------------------------------------------------------------
+
+S7_COLUMNS = (
+    "dedup_key",
+    "source_aggregate_type",
+    "source_aggregate_id",
+    "deal_id",
+    "task_id",
+    "workflow_id",
+    "template_key",
+    "causation_id",
+    "correlation_id",
+    "requested_at",
+)
+
+
+def test_056_continues_chain_from_055():
+    module = _load("056_notification_request_fields.py")
+    assert module.revision == "056_notification_request_fields"
+    assert module.down_revision == "055_execution_lifecycle_states"
+    assert callable(module.upgrade) and callable(module.downgrade)
+
+
+def test_056_adds_all_ten_request_columns_nullable():
+    """D2: the 10 additive NULLABLE notification-request columns (plan §14
+    N1–N4); source refs carry NO FKs; workflow_id reserved (W1)."""
+    src = _source("056_notification_request_fields.py")
+    for col in S7_COLUMNS:
+        assert f'"{col}"' in src, f"056 must add {col}"
+    assert 'sa.String(255)' in src  # dedup_key / causation_id / correlation_id
+    assert 'sa.String(50)' in src   # source_aggregate_type
+    assert 'sa.String(100)' in src  # template_key
+    assert 'sa.Uuid()' in src       # source refs + source_aggregate_id
+    assert 'sa.DateTime(timezone=True)' in src  # requested_at (I18, UTC)
+    # All additive columns are NULLABLE (the add_column loop passes
+    # nullable=True for every column) — legacy writers (3 consumers +
+    # NotificationService) only write pre-056 columns → unaffected.
+    assert "sa.Column(name, col_type, nullable=True)" in src
+    assert "nullable=False" in src  # downgrade reverts user_id NOT NULL
+
+
+def test_056_partial_unique_dedup_backstop():
+    """N4: partial UNIQUE ON notifications(dedup_key) WHERE dedup_key IS NOT
+    NULL — the final dedup backstop; legacy NULL rows are untouched."""
+    src = _source("056_notification_request_fields.py")
+    assert "uq_notifications_dedup_key" in src
+    assert "dedup_key IS NOT NULL" in src
+    assert "unique=True" in src
+    assert '["dedup_key"]' in src
+
+
+def test_056_composite_organization_status_index():
+    """Org-scoped delivery scan (org → status order)."""
+    src = _source("056_notification_request_fields.py")
+    assert "ix_notifications_organization_status" in src
+    assert '["organization_id", "status"]' in src
+
+
+def test_056_user_id_becomes_nullable():
+    """N3: escalation without a resolved recipient persists with user_id NULL;
+    legacy writers always pass a user_id → unaffected."""
+    src = _source("056_notification_request_fields.py")
+    assert 'existing_type=sa.Uuid()' in src
+    assert "nullable=True" in src
+    assert '"user_id"' in src
+
+
+def test_056_downgrade_reverts_user_id_guarded():
+    """Downgrade 056 → 055 reverts user_id NOT NULL GUARDED: refuses when NULL
+    rows exist (documented data-loss caveat, S7 §4.2)."""
+    src = _source("056_notification_request_fields.py")
+    downgrade = src.split("def downgrade()")[1]
+    assert "user_id IS NULL" in downgrade
+    assert "RuntimeError" in downgrade
+    assert "drop_column" in downgrade
+    # Index drops reference the named constants (declared at module level).
+    assert "PARTIAL_UNIQUE_INDEX" in downgrade
+    assert "COMPOSITE_INDEX" in downgrade
+
+
+def test_056_is_guarded_and_idempotent():
+    """Additive ALTER on an existing table must carry inspector guards
+    (remediation pattern 044/048/052 — re-runnable on partially-applied DBs)."""
+    src = _source("056_notification_request_fields.py")
+    assert "sa.inspect(bind).get_columns" in src
+    assert "sa.inspect(bind).get_indexes" in src
+
+
+def test_056_does_not_touch_workflow_tables():
+    src = _source("056_notification_request_fields.py")
+    for forbidden in ("deal_workflow", "deal_checkpoints", "playbook", "organization_members"):
+        assert forbidden not in src, f"056 must not touch {forbidden} (I24/I30/B5.4)"

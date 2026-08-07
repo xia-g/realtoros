@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     AUTOMATION_SCHEDULER_RECOVERY_ENABLED: bool = False        # automation.scheduler-recovery — expired-claim recovery cycle (S5c). ALSO requires S6 AUTOMATION_RECOVERY_ENABLED (dependency matrix).
     AUTOMATION_SLA_SCANNING_ENABLED: bool = False  # automation.sla-scan — backup breach scan + real sla-overdue-checker triggers (P6/R5). Removal: G5 passed, SLA loop operational.
     AUTOMATION_NOTIFICATION_DISPATCH_ENABLED: bool = False  # automation.notify — notification-request writer active (P8/N1). Removal: G6/G7 delivery verified.
+    AUTOMATION_NOTIFICATION_REQUESTS_ENABLED: bool = False  # automation.notification-requests — production NotificationGateway (S7 N1 writer into `notifications`). OFF = gateway raises NotificationRequestsDisabled (EXPLICIT disabled mode, no silent drop). Removal: G6/G7 delivery verified.
     AUTOMATION_ASSIGNMENT_STRATEGY: str = "deal_scoped"  # automation.assignment-strategy — deal_scoped|membership (P3/G6). Membership default after ADR-054 in prod.
     AUTOMATION_DLQ_REPLAY_ENABLED: bool = False   # automation.dlq-replay — DLQ resolve RETRY API (P7/P9). Removal: G7 passed.
     AUTOMATION_EXECUTION_ENABLED: bool = False    # automation.execution — AutomationExecutionService executes claimed attempts (S6/P7). Removal: G4 passed, execution loop operational.

@@ -1,4 +1,4 @@
-"""Automation composition root (S6 part 3) — session → S6/S8 stack wiring.
+"""Automation composition root (S6 part 3 + S7b) — session → runtime stack wiring.
 
 Pure factory (no global singleton, no circular imports — same convention as
 ``backend/infrastructure/organization/__init__.py`` ``build_membership_read_ports``).
@@ -10,17 +10,25 @@ stack over a session:
   and it implements the expired-claim recovery batch primitive (plan §7.3).
 - ``AutomationExecutionService`` — claim → run → ack lifecycle with the
   recovery service as its dead-letter writer and ``AutomationMetrics`` hooks.
+- ``ReminderService`` / ``EscalationService`` (S3/S4) — the OWNER services the
+  execution handlers delegate to, wired with the PRODUCTION
+  ``SQLAlchemyNotificationGateway`` (S7 N1 writer → ``notifications``, flush-only,
+  same session) and the production reminder/escalation outbox emitters. NO test
+  double anywhere in this composition.
 - ``AutomationMetrics`` + ``AutomationHealthBuilder`` — observability
   (plan §17.2/§17.3, org-less aggregates, I28).
 - ``StructlogAuditWriter`` — the production audit sink (structlog pipeline).
 
 Feature flags default OFF (plan §15, env ``AUTOMATION_*`` in config.py):
 ``execution_enabled`` (automation.execution), ``claiming_enabled``
-(automation.claiming), ``recovery_enabled`` (automation.recovery). The
-composition does NOT start the scheduler, register consumers, or touch the
-feature-flag environment — it only wires what the caller asks for.
+(automation.claiming), ``recovery_enabled`` (automation.recovery),
+``notification_requests_enabled`` (S7: automation.notification-requests — the
+production gateway raises ``NotificationRequestsDisabled`` while OFF: the
+disabled mode is EXPLICIT, no silent notification drop). The composition does
+NOT start the scheduler, register consumers, or touch the feature-flag
+environment — it only wires what the caller asks for.
 
-The wiring is session-bound: repositories/emitter/transaction share the
+The wiring is session-bound: repositories/emitter/gateway/transaction share the
 caller's ``AsyncSession``; the caller owns the transaction boundary (the
 FastAPI ``get_session`` convention commits). The services are stateless aside
 from injected dependencies, so one composition instance serves any number of
@@ -31,23 +39,36 @@ worker id so crash-trails are attributable.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.infrastructure.automation.adapters import (
+    SQLAlchemyAutomationEscalationEventEmitter,
     SQLAlchemyAutomationExecutionEventEmitter,
+    SQLAlchemyAutomationReminderEventEmitter,
     SQLAlchemyTransaction,
     StructlogAuditWriter,
+)
+from backend.infrastructure.automation.notification_gateway import (
+    SQLAlchemyNotificationGateway,
 )
 from backend.infrastructure.automation.repositories.dead_letter_repository import (
     SQLAlchemyAutomationDeadLetterRepository,
 )
+from backend.infrastructure.automation.repositories.escalation_repository import (
+    SQLAlchemyAutomationEscalationRepository,
+)
 from backend.infrastructure.automation.repositories.job_execution_repository import (
     SQLAlchemyAutomationJobExecutionRepository,
+)
+from backend.infrastructure.automation.repositories.reminder_repository import (
+    SQLAlchemyAutomationReminderRepository,
 )
 from backend.infrastructure.automation.repositories.schedule_repository import (
     SQLAlchemyAutomationScheduleRepository,
 )
+from backend.services.automation.escalation_service import EscalationService
 from backend.services.automation.execution_service import (
     AutomationExecutionService,
     ExecutionFeatureFlags,
@@ -60,13 +81,14 @@ from backend.services.automation.recovery_service import (
     AutomationRecoveryService,
     RecoveryFeatureFlags,
 )
+from backend.services.automation.reminder_service import ReminderService
 
 __all__ = ["AutomationComposition", "build_automation_composition"]
 
 
 @dataclass(frozen=True, slots=True)
 class AutomationComposition:
-    """One wired S6/S8 stack — services, observability, and their repositories.
+    """One wired S6/S8 + S3/S4 stack — services, observability, repositories.
 
     All members share the composition's ``AsyncSession``; services are
     stateless and safe to share across workers within one session lifetime.
@@ -74,11 +96,16 @@ class AutomationComposition:
 
     execution_service: AutomationExecutionService
     recovery_service: AutomationRecoveryService
+    reminder_service: ReminderService
+    escalation_service: EscalationService
+    notification_gateway: SQLAlchemyNotificationGateway
     metrics: AutomationMetrics
     health_builder: AutomationHealthBuilder
     execution_repository: SQLAlchemyAutomationJobExecutionRepository
     dead_letter_repository: SQLAlchemyAutomationDeadLetterRepository
     schedule_repository: SQLAlchemyAutomationScheduleRepository
+    reminder_repository: SQLAlchemyAutomationReminderRepository
+    escalation_repository: SQLAlchemyAutomationEscalationRepository
 
 
 def build_automation_composition(
@@ -87,28 +114,73 @@ def build_automation_composition(
     execution_enabled: bool = False,
     claiming_enabled: bool = False,
     recovery_enabled: bool = False,
+    notification_requests_enabled: bool = False,
     worker_id: str = "worker:automation",
+    system_user_id: UUID | None = None,
 ) -> AutomationComposition:
-    """Composition-root factory: ``session`` → the S6/S8 execution stack.
+    """Composition-root factory: ``session`` → the S6/S8 + S3/S4 runtime stack.
 
     Args:
-        session: the caller's ``AsyncSession`` (repositories/emitter/transaction
-            share it; the caller owns commit/rollback).
+        session: the caller's ``AsyncSession`` (repositories/emitter/gateway/
+            transaction share it; the caller owns commit/rollback).
         execution_enabled: ``automation.execution`` flag (plan §15).
         claiming_enabled: ``automation.claiming`` flag.
         recovery_enabled: ``automation.recovery`` flag — gates
             ``recover_expired_claims`` ONLY; the DLQ writer is gated upstream
             by ``automation.execution`` (a poison ack must never be swallowed).
+        notification_requests_enabled: S7 flag (plan §15) — the production
+            ``NotificationGateway`` refuses explicitly while OFF (no silent
+            notification drop). Reminder/escalation sends REQUIRE it: the
+            notification request is part of the send transaction.
         worker_id: the execution worker identity (claim receipts CAS on it).
+        system_user_id: ``settings.SYSTEM_USER_ID`` — the gateway rejects it as
+            a tenant recipient (I28 / ADR-054 §2.9); the S3/S4 services use it
+            as the actor-rejection constant.
+
+    The gateway is wired WITHOUT a membership reader (S7 D5, G0-B): recipient
+    validation is representation-level (org always present, resolved user_id,
+    SYSTEM_USER_ID rejection); membership backstop wiring lands with G6 (the
+    ``automation.assignment-strategy`` membership switch) via the gateway's
+    ``membership_reader`` parameter.
     """
     execution_repository = SQLAlchemyAutomationJobExecutionRepository(session)
     dead_letter_repository = SQLAlchemyAutomationDeadLetterRepository(session)
     schedule_repository = SQLAlchemyAutomationScheduleRepository(session)
+    reminder_repository = SQLAlchemyAutomationReminderRepository(session)
+    escalation_repository = SQLAlchemyAutomationEscalationRepository(session)
     transaction = SQLAlchemyTransaction(session)
     emitter = SQLAlchemyAutomationExecutionEventEmitter(session)
+    reminder_emitter = SQLAlchemyAutomationReminderEventEmitter(session)
+    escalation_emitter = SQLAlchemyAutomationEscalationEventEmitter(session)
 
     metrics = AutomationMetrics()
     audit_writer = StructlogAuditWriter(metrics=metrics)
+
+    # S7 N1 — production notification-request writer (flush-only, same tx).
+    notification_gateway = SQLAlchemyNotificationGateway(
+        session,
+        system_user_id=system_user_id,
+        enabled=notification_requests_enabled,
+    )
+
+    # S3/S4 — owner services with the production gateway + outbox emitters
+    # (the handlers delegate here; NO test double in this composition).
+    reminder_service = ReminderService(
+        reminder_repository=reminder_repository,
+        notification_gateway=notification_gateway,
+        event_emitter=reminder_emitter,
+        audit_writer=audit_writer,
+        transaction=transaction,
+        system_user_id=system_user_id,
+    )
+    escalation_service = EscalationService(
+        escalation_repository=escalation_repository,
+        notification_gateway=notification_gateway,
+        event_emitter=escalation_emitter,
+        audit_writer=audit_writer,
+        transaction=transaction,
+        system_user_id=system_user_id,
+    )
 
     # S8 — sole writer of automation_dead_letters; implements the
     # DeadLetterWriter seam consumed by the execution service (same tx).
@@ -133,6 +205,10 @@ def build_automation_composition(
         # land in automation_dead_letters in the caller's transaction.
         dead_letter_writer=recovery_service,
         schedule_repository=schedule_repository,
+        # S3/S4 owner services — the execution handlers delegate to them
+        # (ReminderExecutionHandler / EscalationExecutionHandler).
+        reminder_service=reminder_service,
+        escalation_service=escalation_service,
         feature_flags=ExecutionFeatureFlags(
             execution_enabled=execution_enabled,
             claiming_enabled=claiming_enabled,
@@ -153,9 +229,14 @@ def build_automation_composition(
     return AutomationComposition(
         execution_service=execution_service,
         recovery_service=recovery_service,
+        reminder_service=reminder_service,
+        escalation_service=escalation_service,
+        notification_gateway=notification_gateway,
         metrics=metrics,
         health_builder=health_builder,
         execution_repository=execution_repository,
         dead_letter_repository=dead_letter_repository,
         schedule_repository=schedule_repository,
+        reminder_repository=reminder_repository,
+        escalation_repository=escalation_repository,
     )
