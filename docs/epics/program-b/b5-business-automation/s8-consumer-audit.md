@@ -1,0 +1,122 @@
+# S8 — Consumer Pre-flight Audit + sla_breach migration (S8a)
+
+> Slice: **S8a** (1/4) — audit all 3 B5 consumers, migrate **sla_breach** only.
+> Branch: `feature/b5-business-automation` · HEAD `a8847d8` (S7 closed, DB head 056, 721 automation unit tests).
+> Scope guards: compliance_check/checkpoint_reminder migration = S8b/S8c (NOT here). R5 (sla-overdue-checker registered but NOT `schedule_job()`'d) is NOT closed by consumer migration (P6). No migration 057, no legacy deletion, no global all-consumers flag.
+
+---
+
+## 1. M3 coexistence semantics (freeze §15 ↔ S8 refinement)
+
+**Freeze §15 M3** (original wording): "coexistence: consumer'ы продолжают писать notifications И создают automation-объекты (аддитивные write paths)… job_key UNIQUE защищает от дублей; reconciliation не требуется (M3 — coexistence, дублей нет)" — i.e. the phase where legacy consumers and the new automation objects live side by side in the codebase.
+
+**S8 refinement (this slice, per B5.4/G6 plan §14.3):** coexistence is *flag-gated, single-active-path*, NOT dual-write:
+
+- each consumer gets its own feature flag (`automation.consumer.sla-breach`, env `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED`, default **False**);
+- legacy path stays the active production path while the flag is OFF (zero behavior change);
+- flag ON switches **only this consumer** to the B5 runtime path;
+- **exactly one path is active per production event** — never both (no dual side effects for one event);
+- test mode may exercise both paths on isolated fixtures (flag toggled per test);
+- rollback = disable the flag → the prior path resumes; **no schema rollback** (all B5 tables already exist from M1/M2, 049–052/056);
+- duplicate protection is layered: BaseConsumer dedup (`consumer_processed_events`, E12 non-atomic) + deterministic job_key (ID1/ID2: `UNIQUE(job_key, attempt)`) + S4/N4 notification dedup_key.
+
+M3 in the current code therefore means: **both code paths coexist in the tree; production runs exactly one; the B5 objects (automation_tasks, automation_job_executions, automation_escalations, notifications.organization_id) are additive and never double-written per event.**
+
+---
+
+## 2. Consumer audit — sla_breach
+
+| Aspect | Finding |
+|---|---|
+| Source module | `backend/infrastructure/consumers/sla_breach_consumer.py` — `SLABreachConsumer(BaseConsumer)` |
+| Registered event types | `sla.breached` (main.py:194) |
+| Producers | `SLAService._emit_sla_breached` → `_emit_sla_event` (sla_service.py:316, 243–261) |
+| Payload schema (v1) | `deal_id: str`, `sla_id: str`, `stage_key: str`, `due_date: str(ISO date)`, `status: "breached"`, `progress: float`, `organization_id: str\|null` |
+| Org availability | payload `organization_id` present (nullable, from `deal.organization_id`, sla_service.py:258) — **no producer change needed** |
+| Deal/doc/workflow identity | `deal_id` (aggregate `Deal`); no doc/workflow refs |
+| Retry/idempotency | BaseConsumer: check→process→mark on `consumer_processed_events` (non-atomic, E12); no job_key at consumer level |
+| Side effects | 1 × `notifications` row (`notification_type="sla_breach"`, `status="pending"`, payload carries org/escalation_level=1/source_event_id) |
+| Hardcoded recipient | **YES** — `user_id=UUID("5055acf6-…")` SYSTEM_USER_ID (config.py:77); E5/G2/G3 |
+| Direct table writes | YES — `session.add(Notification)` in `_process` (no service layer) |
+| Transaction ownership | consumer's own `async with self._session_factory()` + `commit()` |
+| Audit/event emission | none (structlog only: `sla_breach_escalation` / `sla_breach_notification_created`) |
+| Failure handling | BaseConsumer — exception → `ConsumerResult(retryable=True)`, NOT marked processed |
+| Production registration | `publisher.register_consumer("sla.breached", sla_breach.consume)` (main.py:194) |
+| `execute_job` / S6 | **bypasses** — writes Notification directly |
+| Classification | **production / legacy** |
+
+## 3. Consumer audit — compliance_check
+
+| Aspect | Finding |
+|---|---|
+| Source module | `backend/infrastructure/consumers/compliance_check_consumer.py` — `ComplianceCheckConsumer(BaseConsumer)` |
+| Registered event types | `compliance.check_failed` (main.py:198), `compliance.check_passed` (main.py:202 — logged, no side effect) |
+| Producers | `ComplianceService._emit_compliance_event` (compliance_service.py:360) |
+| Payload schema (v1) | `deal_id`, `organization_id: str\|null`, `current_status`, `target_status`, `lifecycle_stage\|null`, `timestamp`, `reasons: list\|null` (check_failed) |
+| Org availability | payload `organization_id` present (nullable, compliance_service.py:371) — no producer change needed |
+| Retry/idempotency | BaseConsumer dedup only |
+| Side effects | 1 × `notifications` row (`notification_type="compliance_check_failed"`, pending) |
+| Hardcoded recipient | **YES** — `5055acf6-…` |
+| Direct table writes / tx / audit | same legacy pattern as sla_breach (direct `Notification`, consumer-owned commit, structlog only) |
+| `execute_job` / S6 | bypasses |
+| Classification | **production / legacy** |
+
+## 4. Consumer audit — checkpoint_reminder
+
+| Aspect | Finding |
+|---|---|
+| Source module | `backend/infrastructure/consumers/checkpoint_reminder_consumer.py` — `CheckpointReminderConsumer(BaseConsumer)` |
+| Registered event types | `checkpoint.completed` (main.py:206) |
+| Producers | `CheckpointService._emit_checkpoint_event` (checkpoint_service.py:278) |
+| Payload schema (v1) | `deal_id`, `organization_id: str\|null`, `checkpoint_key`, `stage`, `label`, `description\|null`, `is_required: bool`, `completed_by\|null`, `evidence\|null` |
+| Org availability | payload `organization_id` present (nullable, checkpoint_service.py:293) — no producer change needed |
+| Retry/idempotency | BaseConsumer dedup only |
+| Side effects | 1 × `notifications` row (`notification_type="checkpoint_completed"`, pending) |
+| Hardcoded recipient | **YES** — `5055acf6-…` |
+| Direct table writes / tx / audit | same legacy pattern |
+| `execute_job` / S6 | bypasses |
+| Classification | **production / legacy** |
+
+## 5. Producer payload verification (part of audit)
+
+| Event | Producer | Org in payload | Version | Action needed |
+|---|---|---|---|---|
+| `sla.breached` / `sla.warning` | sla_service.py:243 | ✅ nullable | v1 | none — adapter resolves org explicitly; org-less → skip+audit |
+| `compliance.check_failed` / `check_passed` | compliance_service.py:360 | ✅ nullable | v1 | none (S8b) |
+| `checkpoint.completed` | checkpoint_service.py:278 | ✅ nullable | v1 | none (S8c) |
+| `deal.status_changed` | deal_lifecycle_service.py:214 | ✅ nullable | v1 | not consumed by these 3 consumers (DealTimelineConsumer, B1 1.5); policy-registered for future wiring |
+
+**Conclusion:** all producers already carry `organization_id` in the payload (backward-compatible additive field, landed earlier). **No producer change and no event version bump needed.** The consumer adapter uses the payload org explicitly and NEVER infers through `deals.organization_id` (nullable, E2/B2 — join-org-scope is unprovable). Org-less event → skip + audit (never org-less automation work, I17).
+
+## 6. sla_breach migration (this commit — S8a)
+
+**Key semantic:** the sla_breach consumer is an **event-driven SLA breach signal** (`sla.breached` from SLAService when the deadline passes). It is NOT the periodic scanner — the scanner is `sla-overdue-checker` (R5/P6, registered but not `schedule_job()`'d; NOT closed here). The consumer must NOT recompute canonical SLA deadlines (SLAService/deal_slas owner).
+
+Frozen policy (policy.py `POLICY_REGISTRY["sla.breached"]`): `ESCALATION` task (HIGH) + `TRIGGER_ESCALATION` (level 1) + `EXPIRE_SOURCE_TASK` (deferred — the payload carries no source-task identity; lands with later policy wiring).
+
+### Stage A — compatibility adapter
+`backend/infrastructure/consumers/sla_breach_adapter.py` — `SLABreachB5Adapter`, ports-injected (TaskOrchestrator S1, S6 attempt creator, AuditWriter, Clock). Preserves the inbound event contract (same payload fields); validates/resolves org explicitly; translates to the frozen B5 command/work descriptors:
+- ESCALATION task key (ID1): `task:ESCALATION:{deal_id}:{stage_key}:{trigger_event_id}`
+- escalation work key (ID1): `escalation:{deal_id}:{stage_key}:{level}:{trigger_event_id}` (frozen format; the S6 `EscalationExecutionHandler` parses it)
+
+### Stage B — dual-path testability
+Legacy path behind `b5_enabled=False` (default), B5 path behind the flag. Exactly ONE path active per production event. Tests exercise both on isolated fixtures.
+
+### Stage C — B5 runtime path
+`sla.breached` → consumer adapter → org resolve → idempotent ESCALATION task (S1, one tx) → durable execution attempt via S6 `create_attempt` (`UNIQUE(job_key, attempt)`, ID2) → S6 dispatch/`execute_claimed_work` → `EscalationExecutionHandler` → `EscalationService.trigger_escalation` (escalation + durable NotificationRequest via S7 gateway + `escalation.triggered` outbox event + audit, ONE tx). Notification dedup (N4): the trigger job_key IS the request dedup_key → repeated triggers never duplicate requests.
+
+### Stage D — rollback
+Disable `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` → legacy path resumes; no schema rollback; B5 rows simply stop being created.
+
+### Idempotency key
+`escalation:{deal_id}:{stage_key}:1:{event_id}` (frozen escalation format — ID1) for the durable work; `task:ESCALATION:{deal_id}:{stage_key}:{event_id}` for the task. Replay-stable (event_id is immutable across redeliveries). `sla:breach:{sla_id}` (primitives.py) remains the canonical consumer-level key for future registry use.
+
+### Org
+Explicit from `payload.organization_id` before ANY work creation; org-less → skip + audit (`sla_breach_b5_skip_no_org`); cross-org mismatch on an existing attempt → skip + audit (`sla_breach_b5_skip_org_mismatch`).
+
+### Hardcoded recipient
+Removed from the new B5 path by construction (S4 notification request carries the resolved recipient or NULL; SYSTEM_USER_ID never written — I28/ADR-054 §2.9, gateway rejects it). Legacy code untouched until rollout.
+
+## 7. Tests (S8a)
+
+`backend/tests/unit/automation/test_sla_breach_adapter.py` (adapter, ~10) + `backend/tests/unit/consumers/test_sla_breach_consumer_b5.py` (routing/flag, ~5): flag OFF → legacy; flag ON → B5; one event → one Automation outcome; duplicate event → no duplicate task/attempt; replay → stable; cross-org mismatch skip; org missing skip; canonical SLA identity (frozen keys); durable S6 attempt idempotency; notification dedup key chain (job_key = dedup_key source); rollback to legacy; mixed-deployment contract compatibility; config default False.

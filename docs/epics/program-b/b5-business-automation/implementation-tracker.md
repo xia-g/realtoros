@@ -23,6 +23,7 @@ G0–G8, backlog S1–S10).
 | S5/S6 | S6 execution core: durable claiming (`352a20f`), execution service + handlers (`3023679`), recovery + DLQ + observability (**этот слайс**); S5 ScheduleService — ⏳ backlog | `352a20f` + `3023679` + этот слайс | 23 новых → 535 всего | ✅ S6 CLOSED (S5 backlog) |
 | S7/S8 | AutomationRecoveryService (DLQ): ✅ закрыт в рамках S6-P3 (**этот слайс**); AutomationPolicyService — ⏳ backlog (policy v1 примитивы — `domain/retry_policy.py`) | этот слайс (recovery-часть) | см. S6 | ⏳ S7 backlog / S8 ✅ (S6-P3) |
 | S9/S10 | consumer wiring, notification-request writer (N1), API (P9) | N1 writer **REAL** в S7 (`d6886ba`→`81b3798`→`fc911ac`): production NotificationGateway → `notifications` (056) + delivery contract; consumer wiring (S8) и API (P9) — ⏳ backlog | см. §S7 | ⏳ N1-writer часть CLOSED (S7), consumer wiring/API backlog |
+| S8a | **sla_breach consumer → B5 runtime** (flag-gated single-active-path, M3): аудит 3 consumer'ов + org presence (`s8-consumer-audit.md`), `SLABreachB5Adapter` (ports-only + lazy builder), consumer routing (`b5_enabled`), main.py wiring, 22 новых теста | этот слайс (см. §S8a) | 22 новых → 771 всего | ✅ CLOSED (этот документ) |
 
 ---
 
@@ -904,13 +905,61 @@ tenant-recipient (ADR-054 §2.9); принятие — после формаль
 - **ADR-043/054** остаются Draft; G6/G8 не закрыты.
 - Scheduler реализован, но default-controlled (off); флаг `automation.notification-requests` off до delivery-контракта.
 
-### Рекомендованный следующий слайс (S8 — consumer migration, по одному за коммит/flag)
+### Рекомендованный следующий слайс (S8b — compliance_check migration)
 
-1. **sla_breach_consumer** — rewire на `execute_job` + notification request; флаг `automation.consumers.sla_breach`, отдельный rollback.
-2. **compliance_check_consumer** — то же, отдельный флаг/коммит.
-3. **checkpoint_reminder_consumer** — то же.
-4. Сопутствующе: org presence в payload'ах входящих событий (§13 plan), M3 coexistence-тесты (дубли при параллельном старом/новом пути), удаление hardcoded recipient (`5055acf6-…` grep → 0 в production-коде, N5), затем ADR-054 Accepted → G6.
+1. **compliance_check_consumer** — rewire на B5 runtime (свой флаг `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED`, отдельный коммит).
+2. **checkpoint_reminder_consumer** — то же (S8c, отдельный флаг/коммит).
+3. **S8d** — M3 coexistence-тесты (дубли при переключении флагов), доки (ownership-matrix/current-state), G6 gate evaluation; затем удаление hardcoded recipient (`5055acf6-…` grep → 0 в production-коде, N5) → ADR-054 Accepted → G6.
 
 ---
 
-*Обновлено 2026-08-07 (S7 — notification slice: S7a `d6886ba` audit/ownership, S7b `81b3798` migration 056 + durable NotificationGateway, S7c `fc911ac` observability + delivery contract, S7d этот документ; automation unit 721 passed (665 + 56); alembic current == heads == 056; G4 notification-request writer (N1) integration portion CLOSED, delivery runtime gate OPEN (D3, B5.6+); потребители → S8). Predecessors: b5-3-conditions.md, b5-automation-freeze.md, implementation-plan.md, proposal.md, s7-notification.md.*
+## S8a — sla_breach consumer migration (этот слайс)
+
+**Commit:** `feat(b5): S8a migrate sla_breach consumer to B5 runtime` (hash — см. §10).
+**Slice docs:** `s8-consumer-audit.md` (аудит 3 consumer'ов, M3 refinement, org presence — все несут org).
+**Scope guards:** S8b (compliance_check) / S8c (checkpoint_reminder) НЕ здесь; R5 (sla-overdue-checker, P6) НЕ закрыт; миграции нет (057 не создавалась), legacy-путь не удалён, глобального all-consumers флага нет.
+
+### 1. M3 refinement (freeze §15 ↔ plan §14.3)
+
+Coexistence = **flag-gated single-active-path**, НЕ dual-write: у каждого consumer'а свой флаг (`automation.consumer.sla-breach`, env `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED`, default **False**); legacy-путь активен пока OFF (zero behavior change); ON переключает ТОЛЬКО этот consumer; **ровно один путь активен на событие** (никаких двойных side effects); rollback = disable флага → предыдущий путь возобновляется, **schema rollback не нужен**. Дубль-защита layered: BaseConsumer dedup + deterministic job_key (ID1/ID2 `UNIQUE(job_key, attempt)`) + S4/N4 notification dedup_key.
+
+### 2. Что сделано
+
+- **Аудит** (`s8-consumer-audit.md`): все 3 B5 consumer'а (sla_breach/compliance_check/checkpoint_reminder) — payload-схемы, org availability (✅ payload `organization_id` nullable присутствует у всех, producer change не нужен), hardcoded recipient `5055acf6-…`, tx-ownership, классификация production/legacy.
+- **Config:** `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED: bool = False`.
+- **`SLABreachB5Adapter`** (ports-only: TaskOrchestrator S1, S6 attempt creator, AuditWriter, Clock; stdlib-only на module level, production builder `build_sla_breach_b5_adapter` — единственный infra-импорт, lazy, session-bound):
+  - org резолвится EXPLICITLY из payload (I17) — никогда через nullable `deals.organization_id` (E2/B2);
+  - org-less event → skip + audit (`sla_breach_b5_skip_no_org`); cross-org mismatch на существующем attempt → skip + audit (`sla_breach_b5_skip_org_mismatch`), проверка ДО создания task (никакой работы под чужим org);
+  - frozen keys (ID1): task `task:ESCALATION:{deal}:{stage}:{event_id}`, escalation `escalation:{deal}:{stage}:1:{event_id}`;
+  - durable S6 attempt через `create_attempt` (ID2); `create_task` idempotent (ID5, возвращает существующий task_id); replay-stable (event_id immutable);
+  - correlation chain (I4): inbound `correlation_id` propagated, не-UUID → детерминированный uuid5 fallback;
+  - **никакого hardcoded recipient на B5 пути** (I28/ADR-054 §2.9 — SYSTEM_USER_ID rejected gateway'ем, никогда не пишется).
+- **`SLABreachConsumer` routing:** kwargs `b5_enabled` + `b5_runtime_builder`; `_process` → `_process_b5` | `_process_legacy` (ровно один путь, M3); flag ON без builder → `RuntimeError` (явная misconfiguration, не тихий legacy — retry до фикса).
+- **main.py wiring:** `b5_enabled=settings.AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` + lazy closure `lambda session: build_sla_breach_b5_adapter(session, system_user_id=UUID(settings.SYSTEM_USER_ID))`.
+
+### 3. Тесты (22 новых)
+
+- `backend/tests/unit/automation/test_sla_breach_adapter.py` (12): org resolved explicit (+org snapshot на task/attempt, priority HIGH, trigger identity); org-less → skip+audit; cross-org mismatch → skip+audit (до создания task); missing deal → skip+audit; canonical frozen keys (escalation/task форматы); custom escalation level; duplicate event → 1 attempt / 1 task (ID2/ID5); replay stable (same task_id, один attempt); durable S6 work descriptor (work_type/work_id/org/causation/correlation/UTC scheduled_for/payload_ref); uuid5 correlation fallback детерминирован; audit writer optional; audit UTC-aware.
+- `backend/tests/unit/consumers/test_sla_breach_consumer_b5.py` (10): flag OFF → legacy (Notification, builder не зван); flag ON → B5 (builder per session, adapter.process, commit, без legacy add); flag ON без builder → retryable failure; flag default OFF; one event → один outcome (один commit); duplicate event → dedup (ни один путь не запущен); replay stable; rollback to legacy (disable флага → legacy resume, builder не зван); mixed-deployment contract (payload org переносится в B5 runtime без изменений); B5 outcome surfaces org.
+- Прогон: `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` → **771 passed** (749 baseline + 22; 0 новых failures).
+- App import: `PYTHONPATH=.:backend python -c "import main"` → OK (и `import backend.main` OK).
+
+### 4. Файлы
+
+- `backend/config.py` (+флаг)
+- `backend/infrastructure/consumers/sla_breach_adapter.py` (новый)
+- `backend/infrastructure/consumers/sla_breach_consumer.py` (routing, legacy untouched)
+- `backend/main.py` (wiring)
+- `backend/tests/unit/automation/test_sla_breach_adapter.py`, `backend/tests/unit/consumers/test_sla_breach_consumer_b5.py` (новые)
+- docs: `s8-consumer-audit.md` (новый), этот документ
+
+### 5. Осталось (S8b–S8d)
+
+- **S8b** — compliance_check_consumer → B5 (свой флаг, отдельный коммит).
+- **S8c** — checkpoint_reminder_consumer → B5 (свой флаг, отдельный коммит).
+- **S8d** — M3 coexistence-тесты (переключение флагов), доки (ownership-matrix/current-state), G6 gate evaluation (consumer migration закрыт → N5 hardcoded recipient → ADR-054 Accepted).
+- **R5 (P6)** НЕ закрыт: sla-overdue-checker зарегистрирован, но не `schedule_job()`'d.
+
+---
+
+*Обновлено 2026-08-07 (S8a — sla_breach consumer migration: аудит 3 consumer'ов + M3 refinement (`s8-consumer-audit.md`), `SLABreachB5Adapter` + `build_sla_breach_b5_adapter` (ports-only, lazy), consumer routing `b5_enabled`/`b5_runtime_builder`, main.py wiring, 22 новых теста; automation + consumers 771 passed (749 baseline + 22, 0 новых failures); `import main` OK; S8b/S8c (compliance_check/checkpoint_reminder) + S8d (coexistence/доки/G6) — следующие). Predecessor: S7 `d6886ba`→`81b3798`→`fc911ac` (automation 721; alembic current == heads == 056).*

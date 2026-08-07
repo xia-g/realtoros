@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -116,6 +117,9 @@ async def lifespan(app: FastAPI):
         from backend.infrastructure.consumers.sla_breach_consumer import (
             SLABreachConsumer,
         )
+        from backend.infrastructure.consumers.sla_breach_adapter import (
+            build_sla_breach_b5_adapter,
+        )
         from backend.infrastructure.consumers.compliance_check_consumer import (
             ComplianceCheckConsumer,
         )
@@ -123,9 +127,18 @@ async def lifespan(app: FastAPI):
             CheckpointReminderConsumer,
         )
 
+        # S8a: sla_breach is flag-gated (single-active-path, M3) — flag ON →
+        # B5 runtime path (idempotent ESCALATION task + durable S6 attempt via
+        # the lazy builder); OFF (default) → the legacy notification path
+        # (unchanged). Rollback = disable the flag, no schema rollback.
         sla_breach = SLABreachConsumer(
             dsn=settings.DATABASE_SYNC_URL,
             session_factory=async_session_factory,
+            b5_enabled=settings.AUTOMATION_CONSUMER_SLA_BREACH_ENABLED,
+            b5_runtime_builder=lambda session: build_sla_breach_b5_adapter(
+                session,
+                system_user_id=UUID(settings.SYSTEM_USER_ID),
+            ),
         )
 
         compliance_check = ComplianceCheckConsumer(
