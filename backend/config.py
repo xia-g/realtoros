@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     # Mapping: <plan flag name (implementation-plan §15)> ↔ env var below.
     AUTOMATION_PERSISTENCE_ENABLED: bool = False   # automation.persistence — migrations 049–052 applied; models active (P1–P2). Removal: G1 passed, DDL in prod.
     AUTOMATION_SCHEDULER_ENABLED: bool = False     # automation.scheduler — ScheduleService tick + advisory lock + restore (P5). Removal: G4 passed (claiming crash-tests).
+    AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED: bool = False  # automation.scheduler-leader — session-level advisory-lock leader election (S5a). Removal: G4 passed (multi-worker claiming crash-tests).
     AUTOMATION_SLA_SCANNING_ENABLED: bool = False  # automation.sla-scan — backup breach scan + real sla-overdue-checker triggers (P6/R5). Removal: G5 passed, SLA loop operational.
     AUTOMATION_NOTIFICATION_DISPATCH_ENABLED: bool = False  # automation.notify — notification-request writer active (P8/N1). Removal: G6/G7 delivery verified.
     AUTOMATION_ASSIGNMENT_STRATEGY: str = "deal_scoped"  # automation.assignment-strategy — deal_scoped|membership (P3/G6). Membership default after ADR-054 in prod.
