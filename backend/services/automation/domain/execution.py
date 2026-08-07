@@ -63,6 +63,12 @@ class WorkType(StrEnum):
     #: persists the durable occurrence; business consumers wire their own work
     #: types in later slices.
     SCHEDULE_FIRE = "schedule_fire"
+    #: Backup SLA overdue scan (handler: SLAOverdueScanHandler, P6a) — a
+    #: system-wide (O6) periodic scan over deal_slas that identifies newly
+    #: overdue SLAs per I19 and emits the SLA-owned ``sla.breached`` event
+    #: through the canonical SLAService path. Allowlisted system-wide work:
+    #: ``organization_id`` MUST be None (the scan is not org-scoped).
+    SLA_OVERDUE_SCAN = "sla_overdue_scan"
 
 
 # ---------------------------------------------------------------------------
@@ -226,6 +232,8 @@ WORK_TYPE_REGISTRY: dict[WorkType, ExecutionHandlerCls | None] = {
     WorkType.REMINDER_TRIGGER: None,
     WorkType.ESCALATION_TRIGGER: None,
     WorkType.SCHEDULE_FIRE: None,
+    # Wired in handlers.py (P6a) — SLAOverdueScanHandler.
+    WorkType.SLA_OVERDUE_SCAN: None,
 }
 
 

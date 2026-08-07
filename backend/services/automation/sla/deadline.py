@@ -18,6 +18,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Protocol
 
 from backend.services.automation.domain.primitives import require_utc_aware
+from backend.services.automation.ports import Clock, UTCClock
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,3 +69,23 @@ class SlaDeadlineAdapter(Protocol):
     def now(self) -> datetime:
         """Current UTC time — timezone-aware (I18)."""
         ...
+
+
+class RuntimeSlaDeadlineAdapter:
+    """Production ``SlaDeadlineAdapter`` — clock-injectable, UTC-only (T4/T5).
+
+    The ONE runtime implementation of the I19 boundary consumed by the SLA
+    overdue scan and tests: wraps a DATE deadline into ``SlaDeadline`` and
+    sources ``now`` from an injected ``Clock`` (default ``UTCClock``). No
+    org-local timezone in v1 — org-local "end of business day" is the future
+    org-local path (plan §10.3) and would be computed HERE, never in services.
+    """
+
+    def __init__(self, clock: Clock | None = None) -> None:
+        self._clock = clock or UTCClock()
+
+    def deadline(self, due_date: date) -> SlaDeadline:
+        return SlaDeadline(due_date)
+
+    def now(self) -> datetime:
+        return self._clock.now()

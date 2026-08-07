@@ -323,7 +323,7 @@ class TestRegistryWiring:
         registry: dict = {}
         wire_work_type_registry(registry)
         wire_work_type_registry(registry)
-        assert len(registry) == 3
+        assert len(registry) == 4
         assert registry[WorkType.REMINDER_TRIGGER] is ReminderExecutionHandler
         assert registry[WorkType.ESCALATION_TRIGGER] is EscalationExecutionHandler
         assert registry[WorkType.SCHEDULE_FIRE] is ScheduleFireExecutionHandler

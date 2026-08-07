@@ -35,6 +35,17 @@ job), NEVER mutating workflow/assignment aggregates (I24/I25).
   ``obsolete_or_skipped`` (terminal, never retried); an unwired repository is
   a permanent dependency rejection (poison → DLQ, visible to ops). Business
   consumers register their own work types in later slices.
+- ``SLAOverdueScanHandler`` — ``sla_overdue_scan`` (P6a): the backup SLA
+  breach scan. System-wide work (O6, organization_id MUST be None); reads
+  open ``deal_slas`` candidates through the read gateway in bounded batches,
+  applies the I19 boundary (``SlaDeadline``), resolves per-deal org (I17,
+  org-less → skip + audit), and emits the SLA-owned ``sla.breached`` event
+  through the canonical SLAService path (status-guarded CAS — at most once per
+  SLA). Outcomes: succeeded after bounded batches; dependency-not-wired →
+  permanent rejection (visible poison); transient DB/emitter failures
+  propagate (S6 ``classify_failure`` → retryable). Production instance wiring
+  (session-bound reader/emitter/deal gateway) happens in P6b via
+  ``handler_instances``.
 
 Both handlers return classified ``ExecutionOutcome`` values; failures are
 attributed via ``HandlerFailure`` (failure.py) with sanitized summaries.
@@ -64,6 +75,7 @@ from backend.services.automation.domain.primitives import (
 )
 from backend.services.automation.errors import AutomationNotFound, InvalidLifecycleTransition
 from backend.services.automation.ports import UTCClock
+from backend.services.automation.sla.scan import SLAOverdueScanHandler
 
 #: Frozen escalation-key prefix (ID1): ``escalation:{deal_id}:{stage_key}:{level}:{trigger_event_id}``.
 ESCALATION_KEY_PREFIX = "escalation"
@@ -277,6 +289,8 @@ def wire_work_type_registry(
     registry[WorkType.REMINDER_TRIGGER] = ReminderExecutionHandler
     registry[WorkType.ESCALATION_TRIGGER] = EscalationExecutionHandler
     registry[WorkType.SCHEDULE_FIRE] = ScheduleFireExecutionHandler
+    # P6a — the backup SLA overdue scan (deps injected by P6b wiring or tests).
+    registry[WorkType.SLA_OVERDUE_SCAN] = SLAOverdueScanHandler
     return registry
 
 

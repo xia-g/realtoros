@@ -63,22 +63,26 @@ def make_work(**kw) -> ExecutionWork:
 
 class TestWorkTypeRegistry:
     def test_closed_registry_exact(self) -> None:
-        # S5c added SCHEDULE_FIRE (generic dispatch → ScheduleFireExecutionHandler).
+        # S5c added SCHEDULE_FIRE (generic dispatch → ScheduleFireExecutionHandler);
+        # P6a added SLA_OVERDUE_SCAN (backup SLA breach scan).
         assert {wt.value for wt in WORK_TYPE_REGISTRY} == {
             "reminder_trigger",
             "escalation_trigger",
             "schedule_fire",
+            "sla_overdue_scan",
         }
         assert {wt.value for wt in WorkType} == {
             "reminder_trigger",
             "escalation_trigger",
             "schedule_fire",
+            "sla_overdue_scan",
         }
 
     def test_resolve_registered_types(self) -> None:
         assert resolve_work_type("reminder_trigger") is WorkType.REMINDER_TRIGGER
         assert resolve_work_type("escalation_trigger") is WorkType.ESCALATION_TRIGGER
         assert resolve_work_type(WorkType.REMINDER_TRIGGER) is WorkType.REMINDER_TRIGGER
+        assert resolve_work_type("sla_overdue_scan") is WorkType.SLA_OVERDUE_SCAN
 
     def test_unknown_type_rejected(self) -> None:
         with pytest.raises(ValueError):

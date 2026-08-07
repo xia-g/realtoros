@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from enum import StrEnum
 from uuid import UUID
 
@@ -182,6 +182,30 @@ class IdempotencyKey:
     @classmethod
     def sla_breach(cls, sla_id: UUID) -> "IdempotencyKey":
         return cls(f"sla:breach:{str(sla_id)}")
+
+    @classmethod
+    def sla_breach_occurrence(
+        cls, deal_id: UUID, sla_type: str, deadline: date
+    ) -> "IdempotencyKey":
+        """Scan-originated SLA breach occurrence key (P6a, deadline-inclusive).
+
+        ``sla:breach:{deal_id}:{sla_type}:{deadline}`` — extends the frozen
+        ``sla:breach:`` prefix (``IdempotencyKey.sla_breach``) with the
+        occurrence identity. The deadline is part of the key so a CHANGED
+        deadline is a NEW semantic occurrence (never deduplicated against the
+        old one); ``sla_id`` alone cannot express that (task P6a §5). The
+        frozen ``sla:breach:{sla_id}`` key stays as the consumer-level key
+        (s8-consumer-audit.md §6).
+        """
+        if not _valid_segment(sla_type):
+            raise ValueError(f"Invalid sla_type segment: {sla_type!r}")
+        if not isinstance(deadline, date) or isinstance(deadline, datetime):
+            raise TypeError(
+                f"sla_breach_occurrence deadline must be a datetime.date, got {type(deadline).__name__}"
+            )
+        return cls(
+            f"sla:breach:{str(deal_id)}:{sla_type}:{deadline.isoformat()}"
+        )
 
     @classmethod
     def schedule(cls, schedule_id: UUID, scheduled_for: datetime) -> "IdempotencyKey":
