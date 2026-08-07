@@ -22,7 +22,7 @@ G0–G8, backlog S1–S10).
 | S3 | ReminderService + EscalationService: lifecycle (schedule/send/ack/cancel, trigger/resolve/dismiss), notification boundary (org/recipient/dedup/no-hardcoded, N1–N4), outbox-атомарность; claim semantics → execution-core (S6); scheduler off, consumers не тронуты, R5 unresolved, G6 остаётся PARTIAL | этот слайс (см. §S3, §G4) | 15 новых (интеграция) → 394 всего (automation) | ✅ CLOSED (этот документ) |
 | S5/S6 | S6 execution core: durable claiming (`352a20f`), execution service + handlers (`3023679`), recovery + DLQ + observability (**этот слайс**); S5 ScheduleService — ⏳ backlog | `352a20f` + `3023679` + этот слайс | 23 новых → 535 всего | ✅ S6 CLOSED (S5 backlog) |
 | S7/S8 | AutomationRecoveryService (DLQ): ✅ закрыт в рамках S6-P3 (**этот слайс**); AutomationPolicyService — ⏳ backlog (policy v1 примитивы — `domain/retry_policy.py`) | этот слайс (recovery-часть) | см. S6 | ⏳ S7 backlog / S8 ✅ (S6-P3) |
-| S9/S10 | consumer wiring, notification-request writer (N1), API (P9) | — | — | ⏳ backlog |
+| S9/S10 | consumer wiring, notification-request writer (N1), API (P9) | N1 writer **REAL** в S7 (`d6886ba`→`81b3798`→`fc911ac`): production NotificationGateway → `notifications` (056) + delivery contract; consumer wiring (S8) и API (P9) — ⏳ backlog | см. §S7 | ⏳ N1-writer часть CLOSED (S7), consumer wiring/API backlog |
 
 ---
 
@@ -785,4 +785,132 @@ APIs (S9), ADR-054 acceptance (G6), ADR-043 acceptance (G8) — НЕ закры�
 
 ---
 
-*Обновлено 2026-08-07 (S5 — scheduler runtime: leader election + reconciliation + dispatch/bootstrap + restart safety; automation unit 665 passed (651 + 14 restart), integration leadership 12 passed; Gate scheduler/leader-election portion CLOSED, остальное PARTIAL). Predecessors: b5-3-conditions.md, b5-automation-freeze.md, implementation-plan.md, proposal.md.*
+## §S7 — Notification slice: durable NotificationGateway + delivery contract + gate evaluation (этот слайс)
+
+**Commits:** `d6886ba` (S7a — аудит/ownership/model decision), `81b3798` (S7b —
+migration 056 + durable `SQLAlchemyNotificationGateway`), `fc911ac` (S7c —
+observability + delivery contract), `docs(b5): S7 notification — tracker, gate
+evaluation` (этот слайс). Документ: `s7-notification.md` (S7a–S7d).
+
+> Нумерация: «S7» здесь = notification slice родительской задачи (НЕ plan-овый
+> S7 = Retry/DLQ — тот закрыт в S6-P3). В терминах плана закрыт N1
+> notification-request writer (plan §14, tracker S9/S10), gate G4 (частично).
+
+### Статус компонентов
+
+| Компонент | Статус | Evidence |
+|-----------|:------:|----------|
+| Canonical ownership (D1) | ✅ reuse `notifications` | s7-notification.md §2/§3; freeze N1; plan §14; новая таблица НЕ создана, dual-write нет |
+| Request persistence (N1 writer) | ✅ **REAL** | production `SQLAlchemyNotificationGateway` → `notifications` (056), flush-only, tx caller'а: `test_create_request_persists_full_row`, `test_reminder_send_durable_request_one_tx`, `test_escalation_trigger_durable_request` |
+| Migration 056 | ✅ head | 10 additive NULLABLE колонок + partial UNIQUE `uq_notifications_dedup_key` + composite `(organization_id, status)` + `user_id` drop NOT NULL (guarded downgrade); `alembic current == heads == 056`; `test_automation_migrations.py` |
+| Org scope mandatory (I5/I17) | ✅ | org-less request → `SourceOrganizationMissing` (`test_org_required`); cross-org recipient → `NoEligibleCandidate` (`test_foreign_org_recipient_rejected`); `test_cross_org_reminder_cannot_create_request`, `test_escalation_cross_org_no_request` |
+| Dedup (N4) | ✅ | org-namespaced stored key `{org}:{dedup_key}` (org-local scope, `test_org_local_dedup_scope_no_collision`, `test_cross_org_request_lookup_impossible`) + partial UNIQUE backstop 056 + SAVEPOINT race-guard (`test_uniqueness_enforced_db_backstop`, `test_unique_violation_backstop_resolves_race`); conflicting duplicate → `DuplicateCommand` |
+| Reminder/Escalation atomic | ✅ | request + CAS-переход + outbox-событие + audit — одна tx; rollback убирает строку и событие (`test_rollback_removes_mutation_request_outbox`) |
+| Retry ownership split (D6) | ✅ | S6 владеет execution-retries (trigger), Notification domain — provider-retries (deferred); persist request = ack trigger-ответственности: повторный send/execute — стабильный no-op (`test_repeated_execution_no_duplicate`, `test_escalation_duplicate_job_key_no_second_request`, `test_dedup_keeps_scan_single_row_per_request`) |
+| Recipient semantics (N3) | ✅ | resolved-at-creation `user_id`; `None` — стабильный исход (056, escalation без получателя); SYSTEM_USER_ID никогда tenant-recipient (`test_system_user_id_rejected_as_recipient`); membership backstop defense-in-depth с capability-unavailable pass-through |
+| Delivery (D3) | ⛔ **DEFERRED** | B5.6+; S7c §12: контракт (status vocabulary `notification.requested.v1` = физический `pending`, delivery-scan predicate, org-изоляция) доказан БЕЗ delivery-кода (`test_delivery_never_invoked_by_automation`, `test_no_fake_delivery_worker_in_automation_path`) |
+| Hardcoded recipient (D4) | ✅ **0 в gateway path** | gateway никогда не подставляет/не инферит получателя; hardcoded `5055acf6-…` остаётся ТОЛЬКО в 3 legacy consumer'ах → S8 |
+| Feature flag | ✅ off | `AUTOMATION_NOTIFICATION_REQUESTS_ENABLED=False` (config.py:92; automation.notification-requests); disabled → explicit `NotificationRequestsDisabled`, без silent drop |
+| Observability (S7c) | ✅ | 5 metrics (org-less, plan §11.2) + structured logs (%s only, AST-гард) + `NotificationHealthBuilder` + `SQLAlchemyNotificationRequestReader` (org-less агрегаты, I28); `test_metric_names_never_embed_org_ids` |
+| Scheduler | ⛔ off | `AUTOMATION_SCHEDULER_ENABLED=False` — реализован, default-controlled (S5) |
+| Consumers | ⛔ unmigrated | 3 legacy consumer'а на notification-only путях с hardcoded recipient (S8) |
+| R5 | ⛔ UNRESOLVED | sla-overdue-checker фикс / health (plan P6) |
+| Public APIs | ⛔ blocked | `get_current_user` stub (api/dependencies.py:35, E8) → P9 не зарегистрированы |
+
+### Gate evaluation — G4 notification-request writer (N1) portion (plan §18/§16 P4)
+
+Plan §18 не содержит отдельного gate «notification integration»: evidence N1
+writer'а живёт под **G4 (частично)** (§16 P4: «notification-request writer (N1);
+tx-boundary тесты (reminder+notification+event — один commit)»), а removal
+condition флага `automation.notify` — «G6/G7: доставка проверена». Оценка
+разделена ровно по этому контуру.
+
+| # | Требование | Статус | Evidence |
+|---|------------|:------:|----------|
+| 1 | canonical durable request persistence operational | ✅ | production gateway → `notifications` (056), tx caller'а, flush-only; `test_create_request_persists_full_row`, `test_reminder_send_durable_request_one_tx` |
+| 2 | real production NotificationGateway wired | ✅ | composition: `SQLAlchemyNotificationGateway` + production emitters в Reminder/EscalationService, NO test double; флаг off → явный disabled-mode |
+| 3 | org scope mandatory | ✅ | `SourceOrganizationMissing` (org-less, I5/I17); cross-org recipient → `NoEligibleCandidate`; cross-org create невозможен (тесты выше) |
+| 4 | dedup enforced in DB (partial UNIQUE) | ✅ | `uq_notifications_dedup_key` partial UNIQUE (056) + lookup-first + SAVEPOINT race backstop; org-namespaced ключи |
+| 5 | Reminder/Escalation integration atomic | ✅ | `test_reminder_send_durable_request_one_tx`, `test_escalation_trigger_durable_request`, `test_rollback_removes_mutation_request_outbox` |
+| 6 | execution retries НЕ дублируют requests | ✅ | ID3 + N4: `test_repeated_execution_no_duplicate`, `test_escalation_duplicate_job_key_no_second_request`; scan single-row per request |
+| 7 | recipient semantics validated | ✅ | resolved-at-creation (N3), `None` стабилен, SYSTEM_USER_ID rejected, membership backstop (capability-unavailable pass-through) |
+| 8 | hardcoded recipient absent из нового B5 path | ✅ | gateway не инферит/не подставляет получателя (D4); 0 hardcoded в gateway path; legacy 3 consumer'а — S8 |
+| 9 | delivery ownership clear | ✅ | D3: delivery — Notification domain (B5.6+); Automation пишет только `requested`; контракт S7c §12 зафиксирован |
+| 10 | observability implemented | ✅ | 5 counters/gauges org-less + structured logs + health snapshot; `test_metric_names_never_embed_org_ids` |
+| 11 | regressions green | ✅ | automation unit **721 passed, 0 failed**; `import main` OK; `alembic current == heads == 056` |
+
+### Вердикт: **G4 notification-request writer (N1) integration portion — CLOSED; delivery runtime gate — OPEN**
+
+**CLOSED (integration, этот слайс):** durable request persistence REAL на
+производственной таблице `notifications` (056), production gateway wired без
+test doubles, org scope mandatory, dedup enforced в DB (partial UNIQUE +
+org-namespaced ключи), Reminder/Escalation атомарность, execution-retries не
+дублируют requests, recipient-семантика валидирована, hardcoded recipient = 0 в
+новом B5 path, delivery ownership явно зафиксирован (D3), observability
+реализована, регрессии зелёные. **НЕ overstate:** это закрытие
+INTEGRATION-части (N1 writer + contract), НЕ delivery.
+
+**OPEN (delivery runtime):** провайдерная доставка DEFERRED (D3, B5.6+) —
+delivery worker'а нет, `sent.v1`/`delivered.v1`/failure-статусов нет,
+`automation.notify` removal condition («G6/G7: доставка проверена») НЕ
+выполнена. До delivery-контракта флаг `automation.notification-requests`
+остаётся off (явный disabled-mode).
+
+### ADR-043 blockers — evidence этого слайса (только новые)
+
+| Блокер | Статус | Evidence (новое в S7) |
+|--------|:------:|----------|
+| B1 (нет user↔org membership) | частично | gateway org-scoped по построению (I5/I17): org ALWAYS required, foreign-org recipient rejected до записи; полное снятие — G6 (ADR-054 accepted, §19 плана) |
+| B5 (god-service) | прогресс | `SQLAlchemyNotificationGateway` — отдельный инфраструктурный модуль (command-only, единственный публичный write-метод `create_request`); Reminder/Escalation handler'ы делегируют в owner-сервисы через composition; NO test double в production wiring |
+| Hardcoded recipient (N5) | **новые данные** | 0 hardcoded в gateway path: SYSTEM_USER_ID rejected как tenant-recipient (`test_system_user_id_rejected_as_recipient`); gateway никогда не инферит получателя; 3 legacy consumer'а (sla_breach:89, compliance_check:90, checkpoint_reminder:95) — **S8** (plan §14 P8/M4) |
+
+### ADR-054
+
+Остаётся **Draft** (формальный review pending, §19 плана). Новое integration
+evidence S7: gateway использует `OrganizationMembershipReader` (frozen port,
+I27) как defense-in-depth backstop с `MembershipCapabilityUnavailable`
+pass-through (G0-B; S3/S4 уже резолвят в орг сделки); SYSTEM_USER_ID никогда
+tenant-recipient (ADR-054 §2.9); принятие — после формального review + B5 G6.
+
+### Тесты
+
+`PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/
+--asyncio-mode=auto -q` → **721 passed, 0 failed** (665 baseline + 56 новых:
+40 gateway + 5 delivery-contract + 11 observability-расширений, включая AST-гард).
+`PYTHONPATH=.:backend python -c "import main"` → OK.
+`alembic current` == `alembic heads` == `056_notification_request_fields` (dev DB, один head).
+
+### Files
+
+- `backend/migrations/versions/056_notification_request_fields.py` (новый)
+- `backend/infrastructure/automation/notification_gateway.py` (новый:
+  `SQLAlchemyNotificationGateway` + `SQLAlchemyNotificationRequestReader`)
+- `backend/infrastructure/automation/adapters.py` (+production Reminder/Escalation emitters)
+- `backend/infrastructure/automation/composition.py` (+gateway/health wiring, no test doubles)
+- `backend/models/notification.py` (+056 колонки)
+- `backend/services/automation/errors.py` (+`NotificationRequestsDisabled` и др.)
+- `backend/services/automation/observability.py` (+5 notification metrics, `NotificationHealthBuilder`)
+- `backend/services/automation/ports.py` (+`NotificationRequestReader`)
+- `backend/tests/unit/automation/test_notification_gateway.py` (40), `test_delivery_contract.py` (5), `test_automation_migrations.py`, `test_observability.py`, `test_dispatch.py` (AST-гард)
+- docs: `s7-notification.md` (S7a–S7d)
+
+### Remaining limitations
+
+- **Provider delivery DEFERRED** (D3, B5.6+): нет delivery worker'а/provider-интеграции/статусного контура `sent/delivered/failed`.
+- **Consumers unmigrated** (S8): 3 legacy consumer'а на notification-only путях с hardcoded recipient.
+- **R5 UNRESOLVED** (plan P6): sla-overdue-checker фикс / health.
+- **Public APIs blocked** (E8): `get_current_user` stub → P9 не зарегистрированы.
+- **M3 coexistence** (параллельный старый/новый путь) не тестировался.
+- **ADR-043/054** остаются Draft; G6/G8 не закрыты.
+- Scheduler реализован, но default-controlled (off); флаг `automation.notification-requests` off до delivery-контракта.
+
+### Рекомендованный следующий слайс (S8 — consumer migration, по одному за коммит/flag)
+
+1. **sla_breach_consumer** — rewire на `execute_job` + notification request; флаг `automation.consumers.sla_breach`, отдельный rollback.
+2. **compliance_check_consumer** — то же, отдельный флаг/коммит.
+3. **checkpoint_reminder_consumer** — то же.
+4. Сопутствующе: org presence в payload'ах входящих событий (§13 plan), M3 coexistence-тесты (дубли при параллельном старом/новом пути), удаление hardcoded recipient (`5055acf6-…` grep → 0 в production-коде, N5), затем ADR-054 Accepted → G6.
+
+---
+
+*Обновлено 2026-08-07 (S7 — notification slice: S7a `d6886ba` audit/ownership, S7b `81b3798` migration 056 + durable NotificationGateway, S7c `fc911ac` observability + delivery contract, S7d этот документ; automation unit 721 passed (665 + 56); alembic current == heads == 056; G4 notification-request writer (N1) integration portion CLOSED, delivery runtime gate OPEN (D3, B5.6+); потребители → S8). Predecessors: b5-3-conditions.md, b5-automation-freeze.md, implementation-plan.md, proposal.md, s7-notification.md.*

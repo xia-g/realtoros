@@ -1,6 +1,6 @@
 ---
 title: "B5 S7 — Notification Architecture: Audit, Ownership, Model Decision"
-status: Draft (решения приняты, имплементация — S7b)
+status: Draft (решения приняты; имплементация S7b–S7d завершена — durable writer REAL, delivery deferred B5.6+)
 date: 2026-08-07
 author: RealtorOS Architecture (B5 S7a)
 context: Program B — B5 Business Automation, feature/b5-business-automation
@@ -518,3 +518,35 @@ notification_id/org/type/dedup/source/reason/code. Правило: **ТОЛЬК�
 (никаких kwargs/f-string) — пинится AST-гардом `test_logging_calls_never_use_keyword_args`
 (test_dispatch.py), покрытие расширено на `notification_gateway.py` (S7c). Org-id допустим в
 сообщении (bounded, per-event), запрещён в metric labels (§13.1).
+
+---
+
+## 14. Gate evaluation (S7d — closure)
+
+**Commit:** `docs(b5): S7 notification — tracker, gate evaluation` (этот слайс).
+Полная evidence-матрица — `implementation-tracker.md` §S7.
+
+### 14.1 Gate name (plan §18)
+
+Отдельного gate «notification integration» в plan §18 НЕТ. Evidence N1
+notification-request writer'а живёт под **G4 (частично)** (§16 P4), removal
+condition флага `automation.notify` — «G6/G7: доставка проверена». Вердикт
+разделён ровно по этому контуру (integration vs delivery runtime).
+
+### 14.2 Вердикт
+
+| Gate | Статус | Обоснование |
+|------|:------:|-------------|
+| **G4 — notification-request writer (N1) integration portion** | ✅ **CLOSED** | durable request persistence REAL на `notifications` (056) в tx caller'а; production `SQLAlchemyNotificationGateway` wired (composition, NO test double); org scope mandatory (I5/I17); dedup в DB (partial UNIQUE + org-namespaced ключи, N4); Reminder/Escalation атомарность; execution-retries не дублируют requests (ID3+N4); recipient-семантика (N3) валидирована; hardcoded recipient = 0 в gateway path (D4); delivery ownership зафиксирован (D3); observability (S7c) реализована; automation unit **721 passed**, `import main` OK, `alembic current == heads == 056` |
+| **Delivery runtime gate (G6/G7, «доставка проверена»)** | ⛔ **OPEN** | provider delivery DEFERRED (D3, B5.6+): delivery worker/provider-интеграции/статусов `sent/delivered/failed` НЕТ; `automation.notify` removal condition не выполнена; флаг `automation.notification-requests` остаётся off (explicit disabled-mode) |
+
+**НЕ overstate:** закрыта INTEGRATION-часть (N1 writer + durable contract),
+НЕ delivery. Доставка — собственность Notification domain (B5.6+), контракт
+зафиксирован в §12 (status vocabulary, delivery-scan predicate, org-изоляция).
+
+### 14.3 Что остаётся (S7d → S8)
+
+- 3 legacy consumer'а (sla_breach:89, compliance_check:90, checkpoint_reminder:95)
+  с hardcoded recipient `5055acf6-…` → **S8** (rewire на `execute_job`, per-consumer
+  flag + отдельный rollback; org presence в payload; M3 coexistence; grep 0 hits).
+- R5 (plan P6), public APIs (E8), ADR-043/054 acceptance (G6/G8) — вне S7.
