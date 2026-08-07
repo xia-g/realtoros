@@ -219,6 +219,14 @@ class SQLAlchemyNotificationDeliveryRepository:
                     correlation_id=row.correlation_id,
                     notification_type=row.notification_type,
                     template_key=row.template_key,
+                    # ND3 content snapshot — the executor resolves the
+                    # recipient + builds the message from the claim WITHOUT
+                    # re-reading the row (recipient resolution and the
+                    # provider call happen after the claim tx committed).
+                    user_id=row.user_id,
+                    title=row.title,
+                    body=row.body,
+                    payload=row.payload,
                 )
             )
         await self._session.flush()

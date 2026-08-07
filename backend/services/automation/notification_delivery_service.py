@@ -53,6 +53,21 @@ from uuid import UUID
 
 from backend.services.automation.domain.retry_policy import RetryPolicy
 from backend.services.automation.domain.failure import sanitize_error_summary
+from backend.services.automation.notification_provider import (
+    DeliveryContext,
+    NotificationProvider,
+    NotificationProviderRegistry,
+    ProviderMessage,
+    ProviderResult,
+    provider_idempotency_key,
+)
+from backend.services.automation.recipient_resolution import (
+    RecipientResolution,
+    resolve_recipient_destination,
+)
+from backend.services.automation.template_registry import (
+    NotificationTemplateRegistry,
+)
 
 logger = logging.getLogger("automation.notification_delivery")
 
@@ -220,6 +235,13 @@ class DeliveryClaim:
     # Delivery hints for the provider worker (no content resolution here).
     notification_type: str | None = None
     template_key: str | None = None
+    # Content snapshot for the ND3 executor (recipient resolution + message
+    # building happen AFTER the claim transaction committed — the claim
+    # carries everything the worker needs WITHOUT re-reading the row).
+    user_id: UUID | None = None
+    title: str | None = None
+    body: str | None = None
+    payload: dict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +271,39 @@ class DeliveryRecoveryResult:
     @property
     def total(self) -> int:
         return self.recovered + self.permanently_failed + self.skipped
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryExecutionResult:
+    """Aggregate outcome of one ``execute_due_notifications`` pass.
+
+    One unit per claim:
+    - ``sent`` — provider accepted (ack success; parent sent/delivered);
+    - ``retryable_failed`` — retryable outcome (parent retryable_failed +
+      next_attempt_at by the retry policy);
+    - ``permanently_failed`` — permanent/policy terminal (parent terminal);
+    - ``skipped`` — no recipient at all (``user_id`` None → request stays
+      pending, ND1 §7.2);
+    - ``cas_lost`` — the ack CAS was lost (stale/foreign claim token or the
+      attempt moved past CLAIMED/SENDING): the attempt stays claimed and the
+      recovery worker re-queues it (never an error);
+    - ``not_wired`` — the executor is not wired (provider registry / contact
+      reader missing) or the ``delivery_enabled`` flag is OFF: nothing was
+      claimed or executed.
+    """
+
+    claimed: int = 0
+    sent: int = 0
+    retryable_failed: int = 0
+    permanently_failed: int = 0
+    skipped: int = 0
+    cas_lost: int = 0
+    not_wired: bool = False
+
+    @property
+    def executed(self) -> int:
+        """Claims that reached a terminal decision (sent/failed/skipped)."""
+        return self.sent + self.retryable_failed + self.permanently_failed + self.skipped
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,11 +350,24 @@ class NotificationDeliveryService:
         worker_id: str = "worker:notification-delivery",
         retry_policy: RetryPolicy | None = None,
         feature_flags: NotificationDeliveryFeatureFlags | None = None,
+        provider_registry: NotificationProviderRegistry | None = None,
+        contact_reader=None,
+        membership_reader=None,
+        template_registry: NotificationTemplateRegistry | None = None,
+        system_user_id=None,
     ) -> None:
         self._repository = repository
         self._worker_id = worker_id
         self._policy = retry_policy or NOTIFICATION_DELIVERY_RETRY_POLICY
         self._flags = feature_flags or NotificationDeliveryFeatureFlags()
+        # ND3 executor dependencies (all optional — a service without them
+        # can still claim/ack/recover; ``execute_due_notifications`` reports
+        # ``not_wired`` instead of executing).
+        self._provider_registry = provider_registry
+        self._contact_reader = contact_reader
+        self._membership_reader = membership_reader
+        self._template_registry = template_registry
+        self._system_user_id = system_user_id
 
     @property
     def delivery_enabled(self) -> bool:
@@ -616,6 +684,306 @@ class NotificationDeliveryService:
         return DeliveryRecoveryResult(permanently_failed=1)
 
     # ------------------------------------------------------------------ #
+    # Delivery execution (ND3) — claim → resolve → send → ack            #
+    # ------------------------------------------------------------------ #
+
+    async def execute_due_notifications(
+        self,
+        batch_size: int,
+        worker_id: str | None = None,
+        *,
+        lease_seconds: int = 300,
+        now: datetime | None = None,
+    ) -> DeliveryExecutionResult:
+        """Execute one bounded batch of due notifications (ND3 loop).
+
+        ``claim → resolve destination/template (outside any tx) → provider
+        send (outside any tx) → ack`` (Transaction B, CAS claim_token).
+        Resolution and the provider call happen AFTER the claim transaction
+        committed — never hold a lock during the provider call (ND1 §2/I23).
+
+        Gated by ``delivery_enabled`` (umbrella flag, ND1 §10) AND
+        ``claiming_enabled`` (claim_due's own gate). Not wired (no provider
+        registry / contact reader) → explicit ``not_wired`` result: nothing
+        claimed, nothing sent.
+
+        Provider-send idempotency: every attempt of the same notification
+        sends the SAME ``provider_idempotency_key``
+        (``notification:{notification_id}``) — retries reuse the key, so a
+        key-supporting provider dedupes the accepted-then-crash retry (no
+        duplicate send). Local duplicate suppression: the deterministic key
+        is the ONLY runtime-side mechanism; if the provider does NOT support
+        keys, a crash after provider accept and before ack can deliver twice
+        — documented uncertainty window (the runtime cannot observe the
+        first accept).
+
+        The ack CAS requires the claim token (stale/foreign token → CAS
+        lost); a lost CAS is counted ``cas_lost`` and left to the recovery
+        worker — never an error.
+        """
+        if not self._flags.delivery_enabled:
+            logger.info(
+                "notification_delivery_disabled worker_id=%s", self._worker_id
+            )
+            return DeliveryExecutionResult(not_wired=True)
+        if self._provider_registry is None or self._contact_reader is None:
+            logger.warning(
+                "notification_executor_not_wired worker_id=%s "
+                "(provider_registry=%s contact_reader=%s)",
+                self._worker_id,
+                self._provider_registry is not None,
+                self._contact_reader is not None,
+            )
+            return DeliveryExecutionResult(not_wired=True)
+
+        anchor = now or self._now(None)
+        claims = await self.claim_due(
+            batch_size,
+            worker_id,
+            lease_seconds=lease_seconds,
+            now=anchor,
+        )
+        result = DeliveryExecutionResult(claimed=len(claims))
+        for claim in claims:
+            result = _merge_execution(
+                result, await self._execute_one(claim, now=anchor)
+            )
+        return result
+
+    async def _execute_one(
+        self, claim: DeliveryClaim, *, now: datetime
+    ) -> DeliveryExecutionResult:
+        """Execute ONE claimed notification (recipient → content → send → ack)."""
+        nid = claim.notification_id
+
+        # 1. Recipient destination — contact boundary ONLY (ND1 §7.1):
+        #    no hardcoded addresses, no direct Automation access to
+        #    users.email/phone, SYSTEM_USER_ID never a tenant recipient.
+        resolution: RecipientResolution = await resolve_recipient_destination(
+            organization_id=claim.organization_id,
+            user_id=claim.user_id,
+            contact_reader=self._contact_reader,
+            membership_reader=self._membership_reader,
+            system_user_id=self._system_user_id,
+        )
+        if resolution.skipped:
+            # No recipient at all (user_id None) — the request STAYS pending
+            # until cancellation/policy (ND1 §7.2); audit invalid_recipient.
+            logger.info(
+                "notification_invalid_recipient notification_id=%s attempt=%s "
+                "worker_id=%s (no recipient — stays pending)",
+                nid,
+                claim.attempt_number,
+                self._worker_id,
+            )
+            return DeliveryExecutionResult(skipped=1)
+        if not resolution.resolved:
+            # Permanent/policy terminal (missing_contact / policy_specific /
+            # invalid_destination) — decided BEFORE any provider call.
+            return await self._ack_permanent_from_claim(
+                claim,
+                classification=resolution.failure_classification,
+                error_summary=resolution.reason,
+                now=now,
+            )
+
+        # 2. Content — template ownership is the Notification runtime
+        #    (ND1 §7.3): v1 has NO template system → rendering DEFERRED,
+        #    the plain request body passes through; a configured registry
+        #    enforces the allowlist (unknown key → permanent config failure).
+        content = await self._resolve_content(claim)
+        if content is None:
+            return await self._ack_permanent_from_claim(
+                claim,
+                classification=DeliveryFailureClassification.TEMPLATE_MISSING,
+                error_summary="template_key not in registry allowlist",
+                now=now,
+            )
+
+        # 3. Provider for the channel — registry check BEFORE the provider
+        #    call: a channel without a configured provider is a permanent
+        #    failure (never a silent drop, ND1 §8.3).
+        provider = self._provider_registry.provider_for(resolution.channel)
+        if provider is None:
+            return await self._ack_permanent_from_claim(
+                claim,
+                classification=DeliveryFailureClassification.UNSUPPORTED_CHANNEL,
+                error_summary=f"no provider configured for channel {resolution.channel}",
+                now=now,
+            )
+
+        # 4. Provider send — outside any transaction. The message carries
+        #    the resolved destination + content ONLY inside the message
+        #    (never in logs/metrics/events — privacy, plan §11.2).
+        message = ProviderMessage(
+            notification_id=nid,
+            channel=resolution.channel,
+            destination=resolution.destination,
+            subject=content[0],
+            body=content[1],
+            provider_idempotency_key=provider_idempotency_key(nid),
+            metadata={
+                "template_key": claim.template_key,
+                "notification_type": claim.notification_type,
+                "organization_id": (
+                    str(claim.organization_id) if claim.organization_id else None
+                ),
+                "attempt": claim.attempt_number,
+            },
+        )
+        context = DeliveryContext(
+            notification_id=nid,
+            organization_id=claim.organization_id,
+            attempt_number=claim.attempt_number,
+            correlation_id=claim.correlation_id,
+            causation_id=claim.causation_id,
+            template_key=claim.template_key,
+        )
+        try:
+            result = await provider.send(message, context)
+        except Exception as exc:  # noqa: BLE001
+            # The contract says adapters translate errors into
+            # ProviderResult; ANY exception escaping is an unknown-outcome
+            # event (the stub's accepted-then-crash simulation included) →
+            # retryable, with the deterministic idempotency key protecting
+            # against duplicate sends on the retry.
+            logger.warning(
+                "notification_provider_exception notification_id=%s attempt=%s "
+                "provider=%s error_type=%s",
+                nid,
+                claim.attempt_number,
+                provider.provider_type,
+                type(exc).__name__,
+            )
+            result = ProviderResult(
+                retryable_failure=True,
+                failure_classification=DeliveryFailureClassification.TRANSIENT_DEPENDENCY,
+                error_summary=sanitize_error_summary(
+                    f"provider send raised {type(exc).__name__}"
+                ),
+            )
+
+        # 5. Acknowledge — Transaction B (attempt CAS + parent CAS commit
+        #    together; the claim token is the lease proof).
+        return await self._ack_provider_result(
+            claim, provider=provider, result=result, now=now
+        )
+
+    async def _resolve_content(
+        self, claim: DeliveryClaim,
+    ) -> tuple[str | None, str] | None:
+        """Subject/body for the message (template ownership, ND1 §7.3).
+
+        v1: NO template system in the repository → rendering DEFERRED: the
+        plain request title/body pass through verbatim and ``template_key``
+        stays a hint. When a CONFIGURED registry is wired
+        (``configured=True``), the allowlist is enforced — an unknown key
+        returns None and the caller acks permanent ``template_missing``
+        BEFORE any provider call (permanent config failure, no retry loop).
+        """
+        if claim.template_key is None or self._template_registry is None:
+            return (claim.title, claim.body or "")
+        if not self._template_registry.configured:
+            # Empty v1 registry (EmptyTemplateRegistry) — hint mode.
+            return (claim.title, claim.body or "")
+        outcome = await self._template_registry.render(
+            claim.template_key, claim.payload
+        )
+        if not outcome.known or outcome.rendered is None:
+            return None
+        return (outcome.rendered.subject, outcome.rendered.body)
+
+    async def _ack_provider_result(
+        self,
+        claim: DeliveryClaim,
+        *,
+        provider: NotificationProvider,
+        result: ProviderResult,
+        now: datetime,
+    ) -> DeliveryExecutionResult:
+        """Map a ProviderResult to the matching ack (Transaction B)."""
+        nid, org, token, attempt = (
+            claim.notification_id,
+            claim.organization_id,
+            claim.claim_token,
+            claim.attempt_number,
+        )
+        if result.accepted:
+            # Stop at accepted (ND1 §12.2): sent, or delivered ONLY on a
+            # sync provider confirmation — never faked.
+            ack = await self.acknowledge_success(
+                nid,
+                organization_id=org,
+                claim_token=token,
+                attempt_number=attempt,
+                provider_type=provider.provider_type,
+                provider_message_id=result.provider_message_id,
+                delivered=result.delivered,
+                now=now,
+            )
+        elif result.retryable_failure:
+            ack = await self.acknowledge_retryable(
+                nid,
+                organization_id=org,
+                claim_token=token,
+                attempt_number=attempt,
+                failure_classification=(
+                    result.failure_classification
+                    or DeliveryFailureClassification.TRANSIENT_DEPENDENCY
+                ),
+                error_summary=result.error_summary,
+                now=now,
+            )
+        elif result.permanent_failure:
+            ack = await self.acknowledge_permanent(
+                nid,
+                organization_id=org,
+                claim_token=token,
+                attempt_number=attempt,
+                failure_classification=(
+                    result.failure_classification
+                    or DeliveryFailureClassification.PERMANENT_DEPENDENCY_REJECTION
+                ),
+                error_summary=result.error_summary,
+                now=now,
+            )
+        else:
+            # Empty ProviderResult — contract violation, terminal (R1 poison
+            # rule: never retry-loop on an unclassified outcome).
+            ack = await self.acknowledge_permanent(
+                nid,
+                organization_id=org,
+                claim_token=token,
+                attempt_number=attempt,
+                failure_classification=DeliveryFailureClassification.UNKNOWN,
+                error_summary="provider returned an empty ProviderResult",
+                now=now,
+            )
+        return _execution_from_ack(ack)
+
+    async def _ack_permanent_from_claim(
+        self,
+        claim: DeliveryClaim,
+        *,
+        classification: DeliveryFailureClassification | str | None,
+        error_summary: str | None,
+        now: datetime,
+    ) -> DeliveryExecutionResult:
+        """Permanent ack for a claim that never reached the provider."""
+        ack = await self.acknowledge_permanent(
+            notification_id=claim.notification_id,
+            organization_id=claim.organization_id,
+            claim_token=claim.claim_token,
+            attempt_number=claim.attempt_number,
+            failure_classification=(
+                classification or DeliveryFailureClassification.UNKNOWN
+            ),
+            error_summary=error_summary,
+            now=now,
+        )
+        return _execution_from_ack(ack)
+
+    # ------------------------------------------------------------------ #
     # internals                                                           #
     # ------------------------------------------------------------------ #
 
@@ -716,4 +1084,40 @@ def _merge(base: DeliveryRecoveryResult, part: DeliveryRecoveryResult) -> Delive
         recovered=base.recovered + part.recovered,
         permanently_failed=base.permanently_failed + part.permanently_failed,
         skipped=base.skipped + part.skipped,
+    )
+
+
+def _execution_from_ack(ack: DeliveryAckResult) -> DeliveryExecutionResult:
+    """Map one ack outcome to an execution unit.
+
+    ``attempt is None`` → the CAS was lost (stale/foreign claim token,
+    already-finalized attempt) → ``cas_lost`` (the recovery worker re-queues
+    it; never an error). Otherwise the ATTEMPT status decides the bucket —
+    this keeps the count honest when a retryable ack escalates to the
+    permanent path (R1 poison rule) or an exhaustion ack lands permanently.
+    """
+    if ack.attempt is None:
+        return DeliveryExecutionResult(cas_lost=1)
+    status = ack.attempt.status
+    if status in (ATTEMPT_STATUS_SENT, ATTEMPT_STATUS_DELIVERED):
+        return DeliveryExecutionResult(sent=1)
+    if status == ATTEMPT_STATUS_RETRYABLE_FAILED:
+        return DeliveryExecutionResult(retryable_failed=1)
+    if status == ATTEMPT_STATUS_PERMANENTLY_FAILED:
+        return DeliveryExecutionResult(permanently_failed=1)
+    # Unexpected status (defensive): treat as lost — nothing to count.
+    return DeliveryExecutionResult(cas_lost=1)
+
+
+def _merge_execution(
+    base: DeliveryExecutionResult, part: DeliveryExecutionResult
+) -> DeliveryExecutionResult:
+    return DeliveryExecutionResult(
+        claimed=base.claimed,
+        sent=base.sent + part.sent,
+        retryable_failed=base.retryable_failed + part.retryable_failed,
+        permanently_failed=base.permanently_failed + part.permanently_failed,
+        skipped=base.skipped + part.skipped,
+        cas_lost=base.cas_lost + part.cas_lost,
+        not_wired=base.not_wired or part.not_wired,
     )
