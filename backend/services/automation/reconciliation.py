@@ -184,12 +184,15 @@ class ReconcileResult:
 
 @runtime_checkable
 class JobScheduler(Protocol):
-    """Structural seam over APScheduler — the subset ``ScheduleReconciler`` uses.
+    """Structural seam over APScheduler — the subset the scheduler layers use.
 
     The real ``AsyncIOScheduler`` satisfies this by construction (unit tests
-    run against the real, unstarted scheduler). Only the read/add/remove
-    surface is used; the reconciler never starts or shuts the scheduler down
-    (that is the runtime's job, S5c).
+    run against the real, unstarted scheduler). The reconciler uses only the
+    read/add/remove surface and NEVER starts or shuts the scheduler down; the
+    runtime (S5c) owns the lifecycle — ``start()`` (on leadership
+    acquisition, after the first reconcile anchors the jobs) and
+    ``shutdown(wait=False)`` (graceful stop; in-flight fires abandoned, the
+    next boot restores from the canonical table).
     """
 
     def get_jobs(self) -> list[object]: ...
@@ -210,6 +213,8 @@ class JobScheduler(Protocol):
         **kwargs: object,
     ) -> object: ...
     def remove_job(self, job_id: str) -> None: ...
+    def start(self) -> None: ...
+    def shutdown(self, wait: bool = True) -> None: ...
 
 
 # ---------------------------------------------------------------------------

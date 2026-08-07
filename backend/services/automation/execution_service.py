@@ -138,6 +138,7 @@ from backend.services.automation.ports import (
 )
 from backend.services.automation.repositories import (
     AutomationJobExecutionRepository,
+    AutomationScheduleRepository,
     ClaimDescriptor,
     JobExecutionRecord,
 )
@@ -352,6 +353,7 @@ class AutomationExecutionService:
         work_registry: dict[WorkType, ExecutionHandlerCls | None] | None = None,
         reminder_service: ReminderService | None = None,
         escalation_service: EscalationService | None = None,
+        schedule_repository: AutomationScheduleRepository | None = None,
         handler_instances: dict[WorkType, ExecutionHandler] | None = None,
         dead_letter_writer: DeadLetterWriter | None = None,
         feature_flags: ExecutionFeatureFlags | None = None,
@@ -368,6 +370,7 @@ class AutomationExecutionService:
         self._work_registry = work_registry if work_registry is not None else WORK_TYPE_REGISTRY
         self._reminder_service = reminder_service
         self._escalation_service = escalation_service
+        self._schedule_repository = schedule_repository
         self._handler_instances = handler_instances or {}
         self._dead_letter_writer = dead_letter_writer
         self._flags = feature_flags or ExecutionFeatureFlags()
@@ -657,6 +660,7 @@ class AutomationExecutionService:
         return handler_cls(
             reminder_service=self._reminder_service,
             escalation_service=self._escalation_service,
+            schedule_repository=self._schedule_repository,
         )
 
     async def _run_handler(

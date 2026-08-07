@@ -58,6 +58,11 @@ class WorkType(StrEnum):
     REMINDER_TRIGGER = "reminder_trigger"
     #: Fire a due escalation (handler: EscalationService.trigger_escalation, part 2).
     ESCALATION_TRIGGER = "escalation_trigger"
+    #: A schedule occurrence fired (handler: ScheduleFireExecutionHandler, S5c —
+    #: scheduler-infrastructure heartbeat, NO business logic). Generic dispatch
+    #: persists the durable occurrence; business consumers wire their own work
+    #: types in later slices.
+    SCHEDULE_FIRE = "schedule_fire"
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +225,7 @@ ExecutionHandlerCls = type[ExecutionHandler]
 WORK_TYPE_REGISTRY: dict[WorkType, ExecutionHandlerCls | None] = {
     WorkType.REMINDER_TRIGGER: None,
     WorkType.ESCALATION_TRIGGER: None,
+    WorkType.SCHEDULE_FIRE: None,
 }
 
 

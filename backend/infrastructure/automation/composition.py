@@ -45,6 +45,9 @@ from backend.infrastructure.automation.repositories.dead_letter_repository impor
 from backend.infrastructure.automation.repositories.job_execution_repository import (
     SQLAlchemyAutomationJobExecutionRepository,
 )
+from backend.infrastructure.automation.repositories.schedule_repository import (
+    SQLAlchemyAutomationScheduleRepository,
+)
 from backend.services.automation.execution_service import (
     AutomationExecutionService,
     ExecutionFeatureFlags,
@@ -75,6 +78,7 @@ class AutomationComposition:
     health_builder: AutomationHealthBuilder
     execution_repository: SQLAlchemyAutomationJobExecutionRepository
     dead_letter_repository: SQLAlchemyAutomationDeadLetterRepository
+    schedule_repository: SQLAlchemyAutomationScheduleRepository
 
 
 def build_automation_composition(
@@ -99,6 +103,7 @@ def build_automation_composition(
     """
     execution_repository = SQLAlchemyAutomationJobExecutionRepository(session)
     dead_letter_repository = SQLAlchemyAutomationDeadLetterRepository(session)
+    schedule_repository = SQLAlchemyAutomationScheduleRepository(session)
     transaction = SQLAlchemyTransaction(session)
     emitter = SQLAlchemyAutomationExecutionEventEmitter(session)
 
@@ -127,6 +132,7 @@ def build_automation_composition(
         # S8 seam: the REAL writer — poison acks + recovery exhaustion both
         # land in automation_dead_letters in the caller's transaction.
         dead_letter_writer=recovery_service,
+        schedule_repository=schedule_repository,
         feature_flags=ExecutionFeatureFlags(
             execution_enabled=execution_enabled,
             claiming_enabled=claiming_enabled,
@@ -151,4 +157,5 @@ def build_automation_composition(
         health_builder=health_builder,
         execution_repository=execution_repository,
         dead_letter_repository=dead_letter_repository,
+        schedule_repository=schedule_repository,
     )

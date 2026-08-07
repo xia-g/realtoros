@@ -63,8 +63,17 @@ def make_work(**kw) -> ExecutionWork:
 
 class TestWorkTypeRegistry:
     def test_closed_registry_exact(self) -> None:
-        assert {wt.value for wt in WORK_TYPE_REGISTRY} == {"reminder_trigger", "escalation_trigger"}
-        assert {wt.value for wt in WorkType} == {"reminder_trigger", "escalation_trigger"}
+        # S5c added SCHEDULE_FIRE (generic dispatch → ScheduleFireExecutionHandler).
+        assert {wt.value for wt in WORK_TYPE_REGISTRY} == {
+            "reminder_trigger",
+            "escalation_trigger",
+            "schedule_fire",
+        }
+        assert {wt.value for wt in WorkType} == {
+            "reminder_trigger",
+            "escalation_trigger",
+            "schedule_fire",
+        }
 
     def test_resolve_registered_types(self) -> None:
         assert resolve_work_type("reminder_trigger") is WorkType.REMINDER_TRIGGER

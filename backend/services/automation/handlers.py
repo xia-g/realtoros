@@ -26,6 +26,15 @@ job), NEVER mutating workflow/assignment aggregates (I24/I25).
   the same job_key (duplicate → existing escalation, no second notification
   request); traceability (I4) is preserved from the context with a
   deterministic key-derived fallback (stable across retries).
+- ``ScheduleFireExecutionHandler`` — ``schedule_fire`` → schedule repository
+  ``touch_heartbeat`` (S5c). SCHEDULER INFRASTRUCTURE ONLY, deliberately NO
+  business logic: the generic dispatch callback persists the durable
+  occurrence (S5c) and this handler records the I21b heartbeat
+  (``last_run_at``) on the canonical ``automation_schedules`` row. A
+  missing/inactive schedule row means the fire is stale →
+  ``obsolete_or_skipped`` (terminal, never retried); an unwired repository is
+  a permanent dependency rejection (poison → DLQ, visible to ops). Business
+  consumers register their own work types in later slices.
 
 Both handlers return classified ``ExecutionOutcome`` values; failures are
 attributed via ``HandlerFailure`` (failure.py) with sanitized summaries.
@@ -34,6 +43,7 @@ attributed via ``HandlerFailure`` (failure.py) with sanitized summaries.
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from backend.services.automation.contracts import EscalationService, ReminderService
@@ -52,10 +62,17 @@ from backend.services.automation.domain.primitives import (
     CorrelationId,
     IdempotencyKey,
 )
-from backend.services.automation.errors import InvalidLifecycleTransition
+from backend.services.automation.errors import AutomationNotFound, InvalidLifecycleTransition
+from backend.services.automation.ports import UTCClock
 
 #: Frozen escalation-key prefix (ID1): ``escalation:{deal_id}:{stage_key}:{level}:{trigger_event_id}``.
 ESCALATION_KEY_PREFIX = "escalation"
+
+
+if TYPE_CHECKING:
+    # Annotation-only (``from __future__ import annotations``) — the handler
+    # never touches the repository port at import time.
+    from backend.services.automation.repositories import AutomationScheduleRepository
 
 
 def _parse_escalation_job_key(key: str) -> tuple[UUID, str, int, UUID]:
@@ -199,6 +216,50 @@ class EscalationExecutionHandler:
         return ExecutionOutcome.succeeded()
 
 
+class ScheduleFireExecutionHandler:
+    """``schedule_fire`` handler — I21b heartbeat on the canonical schedule row (S5c).
+
+    SCHEDULER INFRASTRUCTURE ONLY — deliberately no business logic (S5c rule:
+    business consumers wire their own work types in later slices; the generic
+    dispatch callback only persists the durable occurrence). ``work.work_id``
+    is the canonical ``schedule_key``; the handler touches ``last_run_at``
+    through the schedule repository PORT (never the ORM directly).
+
+    Outcomes:
+    - repository unwired → ``PERMANENT_DEPENDENCY_REJECTION`` (poison → DLQ,
+      visible to ops — the occurrence can never be processed);
+    - canonical row missing / inactive → ``obsolete_or_skipped`` (stale fire,
+      terminal, never retried — retrying cannot resurrect a deleted schedule);
+    - heartbeat committed → ``succeeded``.
+    """
+
+    def __init__(
+        self,
+        *,
+        schedule_repository: AutomationScheduleRepository | None = None,
+        **_: object,
+    ) -> None:
+        self._schedules = schedule_repository
+
+    async def execute(self, work: ExecutionWork, context: ExecutionContext) -> ExecutionOutcome:
+        if self._schedules is None:
+            raise HandlerFailure(
+                classification=FailureClassification.PERMANENT_DEPENDENCY_REJECTION,
+                error_code="SCHEDULE_REPOSITORY_NOT_WIRED",
+                summary="schedule repository is not wired into the schedule-fire handler",
+            )
+        try:
+            await self._schedules.touch_heartbeat(
+                work.work_id,
+                last_run_at=(context.clock or UTCClock()).now(),
+            )
+        except AutomationNotFound:
+            # Stale fire: the canonical schedule is gone/inactive — terminal
+            # skip, never retried (S5c misfire semantics).
+            return ExecutionOutcome.obsolete()
+        return ExecutionOutcome.succeeded()
+
+
 # ---------------------------------------------------------------------------
 # Registry wiring (S6 part 2 — replaces the part-1 None stubs)
 # ---------------------------------------------------------------------------
@@ -215,6 +276,7 @@ def wire_work_type_registry(
     """
     registry[WorkType.REMINDER_TRIGGER] = ReminderExecutionHandler
     registry[WorkType.ESCALATION_TRIGGER] = EscalationExecutionHandler
+    registry[WorkType.SCHEDULE_FIRE] = ScheduleFireExecutionHandler
     return registry
 
 

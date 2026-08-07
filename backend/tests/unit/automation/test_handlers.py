@@ -10,7 +10,10 @@ Covers:
   trigger_escalation called once with parsed params; unparseable key /
   work_id mismatch / org-less work rejected; deterministic traceability
   fallback (same key → same correlation, stable across retries).
-- registry wiring: WORK_TYPE_REGISTRY maps both work types to handler CLASSES.
+- registry wiring: WORK_TYPE_REGISTRY maps every work type to handler CLASSES.
+- schedule-fire handler (S5c): heartbeat on the canonical schedule row through
+  the repository PORT; unwired repo → permanent dependency rejection (poison →
+  DLQ); stale fire (missing/inactive row) → obsolete_or_skipped (terminal).
 """
 
 from __future__ import annotations
@@ -29,11 +32,12 @@ from backend.services.automation.domain.execution import (
 )
 from backend.services.automation.domain.failure import FailureClassification, HandlerFailure
 from backend.services.automation.domain.primitives import IdempotencyKey
-from backend.services.automation.errors import InvalidLifecycleTransition
+from backend.services.automation.errors import AutomationNotFound, InvalidLifecycleTransition
 from backend.services.automation.handlers import (
     ESCALATION_KEY_PREFIX,
     EscalationExecutionHandler,
     ReminderExecutionHandler,
+    ScheduleFireExecutionHandler,
     _parse_escalation_job_key,
     wire_work_type_registry,
 )
@@ -259,14 +263,67 @@ class TestEscalationExecutionHandler:
         assert ESCALATION_KEY_PREFIX == "escalation"
 
 
+class _FakeScheduleRepository:
+    """Duck-typed ``AutomationScheduleRepository`` port (touch_heartbeat only)."""
+
+    def __init__(self) -> None:
+        self.touches: list[tuple[str, datetime]] = []
+        self.raise_exc: Exception | None = None
+
+    async def touch_heartbeat(self, schedule_key: str, *, last_run_at: datetime) -> None:
+        if self.raise_exc is not None:
+            raise self.raise_exc
+        self.touches.append((schedule_key, last_run_at))
+
+
+def schedule_fire_work(*, schedule_key: str = "test.interval") -> ExecutionWork:
+    return ExecutionWork(
+        work_type=WorkType.SCHEDULE_FIRE,
+        work_id=schedule_key,
+        organization_id=None,  # O6: system-wide schedules carry no org
+        scheduled_for=NOW,
+        idempotency_key=IdempotencyKey(f"schedule:{schedule_key}:20260806T120000Z"),
+    )
+
+
+class TestScheduleFireExecutionHandler:
+    async def test_unwired_repository_is_permanent_rejection(self) -> None:
+        handler = ScheduleFireExecutionHandler()  # no repository wired
+        with pytest.raises(HandlerFailure) as excinfo:
+            await handler.execute(schedule_fire_work(), _context())
+        assert excinfo.value.classification is FailureClassification.PERMANENT_DEPENDENCY_REJECTION
+        assert excinfo.value.error_code == "SCHEDULE_REPOSITORY_NOT_WIRED"
+
+    async def test_stale_fire_missing_row_is_obsolete(self) -> None:
+        repo = _FakeScheduleRepository()
+        repo.raise_exc = AutomationNotFound("schedule", aggregate_id="gone.scan")
+        handler = ScheduleFireExecutionHandler(schedule_repository=repo)  # type: ignore[arg-type]
+        outcome = await handler.execute(schedule_fire_work(schedule_key="gone.scan"), _context())
+        assert outcome.status is ExecutionOutcomeStatus.OBSOLETE_OR_SKIPPED  # terminal, never retried
+        assert repo.touches == []
+
+    async def test_success_touches_heartbeat_with_aware_utc(self) -> None:
+        repo = _FakeScheduleRepository()
+        handler = ScheduleFireExecutionHandler(schedule_repository=repo)  # type: ignore[arg-type]
+        outcome = await handler.execute(schedule_fire_work(schedule_key="backup.daily"), _context())
+        assert outcome.status is ExecutionOutcomeStatus.SUCCEEDED
+        assert len(repo.touches) == 1
+        key, last_run_at = repo.touches[0]
+        assert key == "backup.daily"
+        assert last_run_at.tzinfo is timezone.utc  # I18 — heartbeat is aware UTC
+
+
 class TestRegistryWiring:
-    def test_registry_maps_both_work_types_to_handler_classes(self) -> None:
+    def test_registry_maps_all_work_types_to_handler_classes(self) -> None:
         assert WORK_TYPE_REGISTRY[WorkType.REMINDER_TRIGGER] is ReminderExecutionHandler
         assert WORK_TYPE_REGISTRY[WorkType.ESCALATION_TRIGGER] is EscalationExecutionHandler
+        assert WORK_TYPE_REGISTRY[WorkType.SCHEDULE_FIRE] is ScheduleFireExecutionHandler
 
     def test_wire_is_idempotent(self) -> None:
         registry: dict = {}
         wire_work_type_registry(registry)
         wire_work_type_registry(registry)
-        assert len(registry) == 2
+        assert len(registry) == 3
         assert registry[WorkType.REMINDER_TRIGGER] is ReminderExecutionHandler
+        assert registry[WorkType.ESCALATION_TRIGGER] is EscalationExecutionHandler
+        assert registry[WorkType.SCHEDULE_FIRE] is ScheduleFireExecutionHandler
