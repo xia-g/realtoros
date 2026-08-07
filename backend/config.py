@@ -96,6 +96,7 @@ class Settings(BaseSettings):
     AUTOMATION_CLAIMING_ENABLED: bool = False     # automation.claiming — durable claiming (claim_due_work) active (S6/P7). Removal: G4 passed (claiming crash-tests).
     AUTOMATION_RECOVERY_ENABLED: bool = False     # automation.recovery — expired-claim recovery + DLQ writer (S8/P7). Removal: G7 passed.
     AUTOMATION_CONSUMER_SLA_BREACH_ENABLED: bool = False  # automation.consumer.sla-breach — S8a: sla.breached consumer rewired to B5 runtime (flag ON = B5 path for THIS consumer only; OFF = legacy path). Rollback: disable flag, no schema rollback. Removal: G6 (consumers migrated) passed.
+    AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED: bool = False  # automation.consumer.compliance-check — S8b: compliance.check_failed consumer rewired to B5 runtime (flag ON = B5 path for THIS consumer only; OFF = legacy path). Rollback: disable flag, no schema rollback. Removal: G6 (consumers migrated) passed.
 
 
 settings = Settings()

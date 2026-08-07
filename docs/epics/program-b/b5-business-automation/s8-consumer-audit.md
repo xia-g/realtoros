@@ -120,3 +120,38 @@ Removed from the new B5 path by construction (S4 notification request carries th
 ## 7. Tests (S8a)
 
 `backend/tests/unit/automation/test_sla_breach_adapter.py` (adapter, ~10) + `backend/tests/unit/consumers/test_sla_breach_consumer_b5.py` (routing/flag, ~5): flag OFF → legacy; flag ON → B5; one event → one Automation outcome; duplicate event → no duplicate task/attempt; replay → stable; cross-org mismatch skip; org missing skip; canonical SLA identity (frozen keys); durable S6 attempt idempotency; notification dedup key chain (job_key = dedup_key source); rollback to legacy; mixed-deployment contract compatibility; config default False.
+
+## 8. compliance_check migration (S8b)
+
+**Key semantic:** the compliance_check consumer is an event-driven **gate-failure signal** (`compliance.check_failed` from `ComplianceService._emit_compliance_event`, compliance_service.py:360). Automation does NOT own compliance evaluation — the check result (failed/passed, current/target status, reasons) arrives in the event payload and is consumed read-only. No writes into `compliance.organization_profiles`, no compliance logic duplication.
+
+**What the B5 path creates:** a **COMPLIANCE_REVIEW task (HIGH)** — the frozen policy (`policy.py` `POLICY_REGISTRY["compliance.check_failed"]`) is CREATE_TASK only, and plan §10 defines the semantics as "execute once (создание COMPLIANCE_REVIEW задачи); повторная доставка события → dedup + job_key". NO notification request, NO escalation, NO reminder: the task IS the automation outcome, so there is no deferred S6 work (unlike sla_breach) and no NotificationRequest (N4 N/A on this path). `compliance.check_passed` has no policy entry → **NO_ACTION** (the legacy "logged, no side effect" contract is preserved). Behavior is NOT expanded at migration time.
+
+### Stage A — compatibility adapter
+`backend/infrastructure/consumers/compliance_check_adapter.py` — `ComplianceCheckB5Adapter`, ports-injected (TaskOrchestrator S1, AuditWriter, Clock, TaskOrgResolver). Preserves the inbound event contract (same payload fields); validates/resolves org explicitly; translates to the frozen B5 command descriptor:
+- COMPLIANCE_REVIEW task key (ID1): `task:COMPLIANCE_REVIEW:{deal_id}:{target_status}:{trigger_event_id}` (target_status = the blocked transition target — the workflow "stage" being reviewed; deterministic and immutable in the payload).
+
+### Stage B — dual-path testability
+Legacy path behind `b5_enabled=False` (default), B5 path behind `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED`. Exactly ONE path active per production event. Tests exercise both on isolated fixtures.
+
+### Stage C — B5 runtime path
+`compliance.check_failed` → consumer adapter → org resolve → idempotent COMPLIANCE_REVIEW task (S1, HIGH, one tx; `create_task` returns the EXISTING task id for a duplicate job_key, ID5). No notification is written on this path — the hardcoded recipient is removed by construction (I28/ADR-054 §2.9).
+
+### Stage D — rollback
+Disable `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED` → legacy path resumes; no schema rollback; B5 rows simply stop being created.
+
+### Idempotency key
+`task:COMPLIANCE_REVIEW:{deal_id}:{target_status}:{event_id}` (frozen task format — ID1) for the task. Replay-stable (event_id is immutable across redeliveries). Layered with BaseConsumer dedup (event_id) + repository UNIQUE(job_key) backstop (ID5). Org namespace: the task carries the org snapshot (I17); a pre-existing task for the same job_key under a different org → skip + audit (`compliance_check_b5_skip_org_mismatch`) BEFORE any write (global UNIQUE(job_key) would reject a second insert).
+
+### Org
+Explicit from `payload.organization_id` before ANY work creation; org-less → skip + audit (`compliance_check_b5_skip_no_org`); cross-org mismatch on an existing task → skip + audit (`compliance_check_b5_skip_org_mismatch`).
+
+### Hardcoded recipient
+Removed from the new B5 path by construction (no notification is written at all — CREATE_TASK only; SYSTEM_USER_ID never written). Legacy code untouched until rollout.
+
+### Stable when Compliance dependency unavailable
+The B5 path depends only on the event payload + the B5 runtime (DB). If the runtime raises (DB down, repository error), the consumer returns a retryable failure, rolls the session back and does NOT mark the event processed — the publisher loop never crashes with a poison event and replay is safe.
+
+## 9. Tests (S8b)
+
+`backend/tests/unit/automation/test_compliance_check_adapter.py` (12, adapter) + `backend/tests/unit/consumers/test_compliance_check_consumer_b5.py` (12, routing/flag): flag OFF → legacy; flag ON → B5; check_passed → NO_ACTION (pass/no-action case); check_failed → COMPLIANCE_REVIEW task (failed-check action case); one event → one outcome; duplicate event → same task id; replay → stable; foreign-org mismatch → skip+audit; missing org → skip+audit; no notification/NotificationRequest written on the B5 path (N4 N/A — nothing to dedup); rollback to legacy; legacy/new contract equivalence (payload org/target carried unchanged); Compliance dependency unavailable → retryable failure + rollback + not marked; config default False.

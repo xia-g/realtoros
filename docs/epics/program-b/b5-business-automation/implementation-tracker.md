@@ -24,6 +24,7 @@ G0–G8, backlog S1–S10).
 | S7/S8 | AutomationRecoveryService (DLQ): ✅ закрыт в рамках S6-P3 (**этот слайс**); AutomationPolicyService — ⏳ backlog (policy v1 примитивы — `domain/retry_policy.py`) | этот слайс (recovery-часть) | см. S6 | ⏳ S7 backlog / S8 ✅ (S6-P3) |
 | S9/S10 | consumer wiring, notification-request writer (N1), API (P9) | N1 writer **REAL** в S7 (`d6886ba`→`81b3798`→`fc911ac`): production NotificationGateway → `notifications` (056) + delivery contract; consumer wiring (S8) и API (P9) — ⏳ backlog | см. §S7 | ⏳ N1-writer часть CLOSED (S7), consumer wiring/API backlog |
 | S8a | **sla_breach consumer → B5 runtime** (flag-gated single-active-path, M3): аудит 3 consumer'ов + org presence (`s8-consumer-audit.md`), `SLABreachB5Adapter` (ports-only + lazy builder), consumer routing (`b5_enabled`), main.py wiring, 22 новых теста | этот слайс (см. §S8a) | 22 новых → 771 всего | ✅ CLOSED (этот документ) |
+| S8b | **compliance_check consumer → B5 runtime** (flag-gated single-active-path, M3): `ComplianceCheckB5Adapter` (ports-only + lazy builder, COMPLIANCE_REVIEW task по frozen policy — CREATE_TASK only), consumer routing (`b5_enabled`), main.py wiring, 24 новых теста | этот слайс (см. §S8b) | 24 новых → 795 всего | ✅ CLOSED (этот документ) |
 
 ---
 
@@ -955,7 +956,54 @@ Coexistence = **flag-gated single-active-path**, НЕ dual-write: у каждо�
 
 ### 5. Осталось (S8b–S8d)
 
-- **S8b** — compliance_check_consumer → B5 (свой флаг, отдельный коммит).
+- **S8b** — compliance_check_consumer → B5 ✅ CLOSED (см. §S8b).
+- **S8c** — checkpoint_reminder_consumer → B5 (свой флаг, отдельный коммит).
+- **S8d** — M3 coexistence-тесты (переключение флагов), доки (ownership-matrix/current-state), G6 gate evaluation (consumer migration закрыт → N5 hardcoded recipient → ADR-054 Accepted).
+- **R5 (P6)** НЕ закрыт: sla-overdue-checker зарегистрирован, но не `schedule_job()`'d.
+
+---
+
+## S8b — compliance_check consumer migration (этот слайс)
+
+**Commit:** `feat(b5): S8b migrate compliance_check consumer to B5 runtime` (hash — см. §10).
+**Slice docs:** `s8-consumer-audit.md` §3/§5 (compliance_check audit, org presence) + этот раздел.
+**Scope guards:** S8a (sla_breach) уже закрыт; S8c (checkpoint_reminder) НЕ здесь; R5 (P6) НЕ закрыт; миграции нет (057 не создавалась), legacy-путь не удалён, producer payload не менялся (org уже nullable в payload).
+
+### 1. Что создаёт B5 path
+
+`compliance.check_failed` → **COMPLIANCE_REVIEW task (HIGH)** — ровно CREATE_TASK по frozen policy (`POLICY_REGISTRY["compliance.check_failed"]`, plan §10: "execute once (создание COMPLIANCE_REVIEW задачи); повторная доставка события → dedup + job_key"). **Без** notification request, escalation и reminder: task = automation outcome, deferred work нет → S6 attempt не создаётся (в отличие от sla_breach). `compliance.check_passed` — NO_ACTION (policy entry нет; legacy-контракт "logged, no side effect" сохранён). Legacy path (flag OFF) НЕ тронут: продолжает писать `notifications` с hardcoded recipient.
+
+### 2. Что сделано
+
+- **Config:** `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED: bool = False` (`automation.consumer.compliance-check`).
+- **`ComplianceCheckB5Adapter`** (ports-only: TaskOrchestrator S1, AuditWriter, Clock, TaskOrgResolver; stdlib-only на module level, production builder `build_compliance_check_b5_adapter` — единственный infra-импорт, lazy, session-bound):
+  - org резолвится EXPLICITLY из payload (I17) — org-less event → skip + audit (`compliance_check_b5_skip_no_org`); никогда через `deals.organization_id` (E2/B2);
+  - cross-org guard ДО создания task: pre-existing task с тем же job_key под ДРУГИМ org → skip + audit (`compliance_check_b5_skip_org_mismatch`) — глобальный UNIQUE(job_key) (ID5) не даёт второму INSERT'у пройти;
+  - frozen key (ID1): `task:COMPLIANCE_REVIEW:{deal_id}:{target_status}:{trigger_event_id}` (target_status — заблокированный target перехода = "stage" ревью; детерминирован, immutable в payload);
+  - `create_task` idempotent (ID5, возвращает существующий task_id); replay-stable (event_id immutable);
+  - correlation chain (I4): inbound `correlation_id` propagated, не-UUID → детерминированный uuid5 fallback;
+  - **никакого hardcoded recipient на B5 пути** (I28/ADR-054 §2.9): notification на этом пути не пишется вообще (CREATE_TASK only) — recipient не нужен и не резолвится.
+- **`ComplianceCheckConsumer` routing:** kwargs `b5_enabled` + `b5_runtime_builder`; `_process` → `_process_b5` | `_process_legacy` (ровно один путь, M3); flag ON без builder → `RuntimeError` (явная misconfiguration, retry до фикса).
+- **main.py wiring:** `b5_enabled=settings.AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED` + lazy closure `lambda session: build_compliance_check_b5_adapter(session, system_user_id=UUID(settings.SYSTEM_USER_ID))`.
+
+### 3. Тесты (24 новых)
+
+- `backend/tests/unit/automation/test_compliance_check_adapter.py` (12): check_failed → ENQUEUED (COMPLIANCE_REVIEW, HIGH, org snapshot, trigger identity, title/desc с reasons); check_passed → NO_ACTION (ничего не создаётся, audited); org-less → skip+audit; cross-org mismatch (pre-existing task под другим org) → skip+audit ДО создания; missing deal → skip+audit; canonical frozen key (`task:COMPLIANCE_REVIEW:{deal}:{target}:{event_id}`); duplicate event → same task_id (ID5); replay stable; correlation propagated (I4); uuid5 fallback детерминирован; audit writer optional; audit UTC-aware.
+- `backend/tests/unit/consumers/test_compliance_check_consumer_b5.py` (12): flag OFF → legacy (Notification, builder не зван); flag ON → B5 (builder per session, adapter.process, commit, session.add НЕ вызван — notification/NotificationRequest на B5 пути не пишутся, N4 N/A); flag ON без builder → retryable failure; flag default OFF; one event → один outcome (один commit); check_passed → NO_ACTION на B5 (success, ничего не записано); duplicate event → dedup (ни один путь не запущен); replay stable; rollback to legacy (disable флага → legacy resume, builder не зван); **dependency unavailable** (adapter raises) → retryable failure, session rollback, НЕ marked processed (стабильно, без poison); mixed-deployment contract (payload org/deal/target_status переносится в B5 runtime без изменений); B5 outcome surfaces org + frozen key.
+- Прогон: `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` → **795 passed** (771 baseline + 24; 0 новых failures).
+- App import: `PYTHONPATH=.:backend python3 -c "import main"` → OK (и `import backend.main` OK).
+
+### 4. Файлы
+
+- `backend/config.py` (+флаг)
+- `backend/infrastructure/consumers/compliance_check_adapter.py` (новый)
+- `backend/infrastructure/consumers/compliance_check_consumer.py` (routing, legacy untouched)
+- `backend/main.py` (wiring)
+- `backend/tests/unit/automation/test_compliance_check_adapter.py`, `backend/tests/unit/consumers/test_compliance_check_consumer_b5.py` (новые)
+- docs: `s8-consumer-audit.md` (§8b), этот документ
+
+### 5. Осталось (S8c–S8d)
+
 - **S8c** — checkpoint_reminder_consumer → B5 (свой флаг, отдельный коммит).
 - **S8d** — M3 coexistence-тесты (переключение флагов), доки (ownership-matrix/current-state), G6 gate evaluation (consumer migration закрыт → N5 hardcoded recipient → ADR-054 Accepted).
 - **R5 (P6)** НЕ закрыт: sla-overdue-checker зарегистрирован, но не `schedule_job()`'d.

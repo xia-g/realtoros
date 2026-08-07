@@ -123,6 +123,9 @@ async def lifespan(app: FastAPI):
         from backend.infrastructure.consumers.compliance_check_consumer import (
             ComplianceCheckConsumer,
         )
+        from backend.infrastructure.consumers.compliance_check_adapter import (
+            build_compliance_check_b5_adapter,
+        )
         from backend.infrastructure.consumers.checkpoint_reminder_consumer import (
             CheckpointReminderConsumer,
         )
@@ -141,9 +144,18 @@ async def lifespan(app: FastAPI):
             ),
         )
 
+        # S8b: compliance_check is flag-gated (single-active-path, M3) — flag ON →
+        # B5 runtime path (idempotent COMPLIANCE_REVIEW task via the lazy
+        # builder); OFF (default) → the legacy notification path (unchanged).
+        # Rollback = disable the flag, no schema rollback.
         compliance_check = ComplianceCheckConsumer(
             dsn=settings.DATABASE_SYNC_URL,
             session_factory=async_session_factory,
+            b5_enabled=settings.AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED,
+            b5_runtime_builder=lambda session: build_compliance_check_b5_adapter(
+                session,
+                system_user_id=UUID(settings.SYSTEM_USER_ID),
+            ),
         )
 
         checkpoint_reminder = CheckpointReminderConsumer(
