@@ -45,9 +45,11 @@ __all__ = [
     "AutomationDeadLetter",
     "AutomationSchedule",
     "OrganizationMember",
+    "NotificationDeliveryAttempt",
 ]
 
 from backend.models.notification import Notification
+from backend.models.notification_delivery_attempt import NotificationDeliveryAttempt
 from backend.models.system_job import SystemJob
 
 from backend.models.automation_task import AutomationTask
