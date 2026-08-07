@@ -2,7 +2,7 @@
 
 > Slice: **P6a** (1/4) — SLA audit, I19 boundary, backup breach scan (adapter + handler), event-vs-direct-command decision, idempotency, org-less handling, migration decision.
 > Branch: `feature/b5-business-automation` · HEAD `738cce8` (S8d closed, DB head 056, 841 automation+consumers tests) → this slice.
-> Scope guards: P6b (system schedule + S5/S6 runtime integration) — DONE (this doc §10 updated), P6c (legacy `sla-overdue-checker` retirement), P6d (restart/misfire tests + docs + Gate G5) are NOT here. No migration 057. No legacy deletion. `AUTOMATION_SLA_SCAN_ENABLED=False` (config.py) — the scan is code-complete and scheduled via the canonical `automation_schedules` row (P6b) but INACTIVE by default until the operator turns the flag on (dependency-matrix gated).
+> Scope guards: P6b (system schedule + S5/S6 runtime integration) — DONE (this doc §10 updated), P6c (legacy `sla-overdue-checker` retirement) — DONE (this doc §11), P6d (restart/misfire tests + docs + Gate G5) NOT here. No migration 057. Legacy code NOT deleted — retired behind `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` (default False, §11). `AUTOMATION_SLA_SCAN_ENABLED=False` (config.py) — the scan is code-complete and scheduled via the canonical `automation_schedules` row (P6b) but INACTIVE by default until the operator turns the flag on (dependency-matrix gated).
 
 ---
 
@@ -124,5 +124,57 @@ Plus additions to `test_deadline.py` (plan §10.2 set), `test_primitives.py` (`s
 | Slice | Scope | Status |
 |---|---|---|
 | **P6b** | System schedule + S5/S6 runtime integration: `build_sla_overdue_scan_handler` injected via `handler_instances`, real trigger in `automation_schedules` (replaces the manual SystemJob mitigation), R5 CLOSED at Gate G5 (heartbeat < 120 s + backup scan e2e) | ✅ **DONE** — see `p6b-sla-scan-schedule.md` (canonical row `sla_overdue_scan`, 900 s legacy intent, batch 500/10, 7-hard-dep matrix + `full_b5_loop` requirement, no dual scan; 889 automation+consumers tests green) |
-| **P6c** | Legacy `sla-overdue-checker` retirement (main.py:266–308) behind flag / removal after G5 | ⏳ next |
+| **P6c** | Legacy `sla-overdue-checker` retirement (main.py) behind flag / removal after G5 | ✅ **DONE** — see §11 (dual-scan guard + `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` default False; no dual scanning at any flag combination; 902 automation+consumers tests green) |
 | **P6d** | Restart/misfire tests + docs + Gate G5 evaluation | ⏳ |
+
+---
+
+## 11. P6c — legacy `sla-overdue-checker` retirement + rollout flags (DONE)
+
+> Slice: **P6c** (3/4) — retire the legacy `main.py` `register_task("sla-overdue-checker", …)` registration behind an explicit rollback flag; document the rollout flag matrix; prove NO dual scanning at any flag combination.
+> Branch: `feature/b5-business-automation` · P6b (HEAD `d9efcf6` → 889 tests) → this slice.
+
+### 11.1 Legacy registration — status: DEPRECATED, flag-guarded (retired by default)
+
+| Aspect | Finding |
+|---|---|
+| Registration site | `main.py` lifespan, "Activate APScheduler (B5 Phase 1)" — `register_task("sla-overdue-checker", sla_overdue_checker)` (was main.py:266–308) |
+| R5 root cause (recap) | registered via `register_task` but NEVER `schedule_job()`'d (the only production `schedule_job()` is `api/routes/system_jobs.py:29`, the POST API) → no trigger → periodic breach detection never ran (§2) |
+| P6c decision | **retire, do NOT delete** (rollback needed until full rollout). The registration is now guarded by the pure helper `main.legacy_sla_checker_registration_enabled(legacy_checker_enabled=…, sla_scan_enabled=…)`; the checker body is unchanged (deprecated docstring added) |
+| New flag | `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` (config.py, **default False**) — the deprecated checker registers ONLY when this is ON **and** the new scan is OFF |
+| Default after retirement | legacy checker NOT registered; new scan also OFF → both paths inert (R5 stays OPEN until the scan flag is turned on — no silent behavior change) |
+| Rollback (pre-full-rollout) | `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED=1` + `AUTOMATION_SLA_SCAN_ENABLED=0` → exactly the pre-retirement registration behavior |
+| Operator SystemJob note | after retirement, a manual `POST /api/v1/system-jobs` with `task_type=sla-overdue-checker` → `execute_job` logs `no_handler_for_task` (task not registered). The rollback flag re-enables it |
+
+### 11.2 Rollout flags matrix (plan §15)
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `AUTOMATION_SLA_SCAN_ENABLED` | False | P6b system SLA scan — canonical `automation_schedules` row activates only with the full S5/S6 matrix (§10 / p6b doc §3) |
+| `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` | **False** | P6c deprecated `sla-overdue-checker` rollback registration |
+| `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` | False | S8a `sla.breached` consumer B5 path — `full_b5_loop` requirement (p6b doc §3) |
+| `AUTOMATION_SCHEDULER_ENABLED` | False | S5 scheduler tick (S5a) |
+| `AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED` | False | S5a session advisory-lock leader election |
+| `AUTOMATION_SCHEDULER_RECONCILIATION_ENABLED` | True | S5b reconcile loop + I21a restore |
+| `AUTOMATION_SCHEDULER_DISPATCH_ENABLED` | False | S5c bounded execution dispatch cycle |
+| `AUTOMATION_SCHEDULER_RECOVERY_ENABLED` | False | S5c expired-claim recovery cycle |
+| `AUTOMATION_CLAIMING_ENABLED` | False | S6 durable claiming |
+| `AUTOMATION_EXECUTION_ENABLED` | False | S6 execution |
+| `AUTOMATION_RECOVERY_ENABLED` | False | S8 recovery + DLQ |
+
+**Dependency matrix:** scan activation requires scheduler + leader election + reconciliation + claiming + execution + recovery + scan flag (7 hard deps, `evaluate_sla_scan_dependencies`); `full_b5_loop` additionally requires `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED`. **Rollback:** disable the new scan (`AUTOMATION_SLA_SCAN_ENABLED=0`) → legacy can be re-enabled by its flag.
+
+**No dual scanning at ANY flag combination** — guard truth table (tested):
+
+| Legacy flag | Scan flag | Legacy registered? | Effect |
+|---|---|---|---|
+| OFF | OFF | NO | both inert (default; R5 open until scan ON) |
+| ON | OFF | YES | rollback path (pre-retirement behavior) |
+| OFF | ON | NO | new scan only (single trigger) |
+| ON | ON | **NO** | guard blocks legacy — never both scanners |
+
+### 11.3 Tests (P6c)
+
+`backend/tests/unit/automation/test_legacy_sla_checker_retirement.py` — **13 tests**: full 2×2 guard matrix (default inert / rollback registers / new-path-only / dual-scan blocked + exhaustive matrix), config defaults (both flags False; flag declared in config source with P6c doc comment), scheduler registry empty of `sla-overdue-checker` after a plain `import main`, app import safe, AST guard (the single `register_task("sla-overdue-checker", …)` call sits inside an `if` referencing the P6c guard), lifespan references both settings flags, guard helper is pure (no registry side effects).
+
+**Run:** `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` → **902 passed, 0 failed** (889 baseline + 13 new). `PYTHONPATH=.:backend backend/.venv/bin/python -c "import main"` → OK.

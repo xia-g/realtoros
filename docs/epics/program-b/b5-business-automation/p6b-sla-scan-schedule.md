@@ -73,5 +73,5 @@ Scan bounding: batch **500** (`SLA_SCAN_BATCH_SIZE`), **max 10 batches per execu
 
 | Slice | Scope | Status |
 |---|---|---|
-| **P6c** | Legacy `sla-overdue-checker` retirement (main.py:266–308) behind flag / removal after G5 | ⏳ next |
+| **P6c** | Legacy `sla-overdue-checker` retirement (main.py) behind flag / removal after G5 | ✅ **DONE** — see `p6-sla-audit.md` §11 (dual-scan guard + `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` default False; no dual scanning at any flag combination; 902 automation+consumers tests green) |
 | **P6d** | Restart/misfire tests + docs + Gate G5 evaluation (heartbeat < 120 s + backup scan e2e — R5 closed) | ⏳ |
