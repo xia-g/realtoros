@@ -24,6 +24,7 @@ Implements the ``SLAOverdueCandidateReader`` / ``SLABreachEmitter`` ports
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 from typing import Callable
 from uuid import UUID
@@ -31,11 +32,21 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.services.automation.execution_service import AutomationExecutionService
+from backend.services.automation.observability import AutomationMetrics
+from backend.services.automation.ports import Clock
 from backend.services.automation.sla.scan import (
     SLAScanCandidate,
     SLAScanCursor,
     SLAScanPage,
     SLAOverdueScanHandler,
+)
+from backend.services.automation.system_schedules import (
+    BootstrapCallable,
+    SlaOverdueScanDispatcher,
+    SlaScanBootstrapResult,
+    SlaScanRuntimeFlags,
+    bootstrap_sla_scan_schedule,
 )
 
 #: Closed-deal statuses excluded from the scan (legacy checker parity).
@@ -204,4 +215,57 @@ def build_sla_overdue_scan_handler(
         audit_writer=writer,
         batch_size=batch_size,
         max_batches=max_batches,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SlaScanScheduleStack:
+    """P6b production wiring — ONE call wires the system SLA scan schedule stack.
+
+    - ``handler`` — fully-wired ``SLAOverdueScanHandler``: inject via
+      ``handler_instances`` (``build_automation_composition(..., sla_scan_handler=…)``)
+      so the S6 runtime dispatches ``sla_overdue_scan`` work to it.
+    - ``dispatcher`` — the ``SCHEDULE_HANDLER_REGISTRY`` callback (allowlisted
+      handler name ``sla_overdue_scan``): wire with ``wire_sla_scan_dispatch``
+      or pass as the reconciler's ``handler_registry`` entry.
+    - ``bootstrap`` — async callable reconciling the ONE canonical
+      ``automation_schedules`` row (idempotent, flag + dependency-matrix gated):
+      run at startup, before the scheduler runtime acquires leadership.
+    """
+
+    handler: SLAOverdueScanHandler
+    dispatcher: SlaOverdueScanDispatcher
+    bootstrap: BootstrapCallable
+
+
+def build_sla_scan_schedule_stack(
+    session: AsyncSession,
+    *,
+    execution_service: AutomationExecutionService,
+    flags: SlaScanRuntimeFlags,
+    clock: Clock | None = None,
+    metrics: AutomationMetrics | None = None,
+) -> SlaScanScheduleStack:
+    """Session + execution service → the full P6b SLA scan schedule stack.
+
+    Lazy infrastructure imports (house pattern, ``build_sla_breach_b5_adapter``
+    convention). The caller owns runtime wiring: handler → ``handler_instances``,
+    dispatcher → ``SCHEDULE_HANDLER_REGISTRY`` (or the reconciler's
+    ``handler_registry``), bootstrap → startup lifespan (idempotent).
+    """
+    from backend.infrastructure.automation.repositories.schedule_repository import (
+        SQLAlchemyAutomationScheduleRepository,
+    )
+
+    repository = SQLAlchemyAutomationScheduleRepository(session)
+    handler = build_sla_overdue_scan_handler(session)
+    dispatcher = SlaOverdueScanDispatcher(
+        execution_service=execution_service, clock=clock, metrics=metrics
+    )
+
+    async def _bootstrap() -> SlaScanBootstrapResult:
+        return await bootstrap_sla_scan_schedule(repository, flags=flags, clock=clock)
+
+    return SlaScanScheduleStack(
+        handler=handler, dispatcher=dispatcher, bootstrap=_bootstrap
     )

@@ -2,7 +2,7 @@
 
 > Slice: **P6a** (1/4) — SLA audit, I19 boundary, backup breach scan (adapter + handler), event-vs-direct-command decision, idempotency, org-less handling, migration decision.
 > Branch: `feature/b5-business-automation` · HEAD `738cce8` (S8d closed, DB head 056, 841 automation+consumers tests) → this slice.
-> Scope guards: P6b (system schedule + S5/S6 runtime integration), P6c (legacy `sla-overdue-checker` retirement), P6d (restart/misfire tests + docs + Gate G5) are NOT here. No migration 057. No legacy deletion. `AUTOMATION_SLA_SCANNING_ENABLED=False` (config.py:90) — the scan is code-complete but NOT yet scheduled (P6b).
+> Scope guards: P6b (system schedule + S5/S6 runtime integration) — DONE (this doc §10 updated), P6c (legacy `sla-overdue-checker` retirement), P6d (restart/misfire tests + docs + Gate G5) are NOT here. No migration 057. No legacy deletion. `AUTOMATION_SLA_SCAN_ENABLED=False` (config.py) — the scan is code-complete and scheduled via the canonical `automation_schedules` row (P6b) but INACTIVE by default until the operator turns the flag on (dependency-matrix gated).
 
 ---
 
@@ -123,6 +123,6 @@ Plus additions to `test_deadline.py` (plan §10.2 set), `test_primitives.py` (`s
 
 | Slice | Scope | Status |
 |---|---|---|
-| **P6b** | System schedule + S5/S6 runtime integration: `build_sla_overdue_scan_handler` injected via `handler_instances`, real trigger in `automation_schedules` (replaces the manual SystemJob mitigation), R5 CLOSED at Gate G5 (heartbeat < 120 s + backup scan e2e) | ⏳ next |
-| **P6c** | Legacy `sla-overdue-checker` retirement (main.py:266–308) behind flag / removal after G5 | ⏳ |
+| **P6b** | System schedule + S5/S6 runtime integration: `build_sla_overdue_scan_handler` injected via `handler_instances`, real trigger in `automation_schedules` (replaces the manual SystemJob mitigation), R5 CLOSED at Gate G5 (heartbeat < 120 s + backup scan e2e) | ✅ **DONE** — see `p6b-sla-scan-schedule.md` (canonical row `sla_overdue_scan`, 900 s legacy intent, batch 500/10, 7-hard-dep matrix + `full_b5_loop` requirement, no dual scan; 889 automation+consumers tests green) |
+| **P6c** | Legacy `sla-overdue-checker` retirement (main.py:266–308) behind flag / removal after G5 | ⏳ next |
 | **P6d** | Restart/misfire tests + docs + Gate G5 evaluation | ⏳ |

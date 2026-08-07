@@ -72,6 +72,7 @@ from backend.infrastructure.automation.repositories.schedule_repository import (
     SQLAlchemyAutomationScheduleRepository,
 )
 from backend.services.automation.escalation_service import EscalationService
+from backend.services.automation.domain.execution import ExecutionHandler, WorkType
 from backend.services.automation.execution_service import (
     AutomationExecutionService,
     ExecutionFeatureFlags,
@@ -122,6 +123,7 @@ def build_automation_composition(
     notification_requests_enabled: bool = False,
     worker_id: str = "worker:automation",
     system_user_id: UUID | None = None,
+    sla_scan_handler: ExecutionHandler | None = None,
 ) -> AutomationComposition:
     """Composition-root factory: ``session`` → the S6/S8 + S3/S4 runtime stack.
 
@@ -141,6 +143,12 @@ def build_automation_composition(
         system_user_id: ``settings.SYSTEM_USER_ID`` — the gateway rejects it as
             a tenant recipient (I28 / ADR-054 §2.9); the S3/S4 services use it
             as the actor-rejection constant.
+        sla_scan_handler: P6b — a fully-wired ``SLAOverdueScanHandler`` instance
+            (``build_sla_overdue_scan_handler`` / ``build_sla_scan_schedule_stack``).
+            When provided it is injected via ``handler_instances`` so the S6
+            runtime dispatches ``sla_overdue_scan`` work to it; None (default)
+            keeps the pre-P6b behavior (the work type resolves to the registry
+            class, which fails with a visible dependency rejection until wired).
 
     The gateway is wired WITHOUT a membership reader (S7 D5, G0-B): recipient
     validation is representation-level (org always present, resolved user_id,
@@ -209,7 +217,14 @@ def build_automation_composition(
         event_emitter=emitter,
         audit_writer=audit_writer,
         worker_id=worker_id,
-        # S8 seam: the REAL writer — poison acks + recovery exhaustion both
+        # P6b: the production SLA scan handler instance (session-bound reader /
+        # emitter / deal gateway) — S6 dispatches sla_overdue_scan work to it.
+        handler_instances=(
+            {WorkType.SLA_OVERDUE_SCAN: sla_scan_handler}
+            if sla_scan_handler is not None
+            else None
+        ),
+        # S8 seam: the REAL writer — poison acks and recovery exhaustion both
         # land in automation_dead_letters in the caller's transaction.
         dead_letter_writer=recovery_service,
         schedule_repository=schedule_repository,

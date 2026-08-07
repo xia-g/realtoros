@@ -352,7 +352,7 @@ def test_automation_feature_flags_default_off():
     s = Settings(_env_file=None, SECRET_KEY="test", AI_CHATGPT_API_KEY="test")
     assert s.AUTOMATION_PERSISTENCE_ENABLED is False
     assert s.AUTOMATION_SCHEDULER_ENABLED is False
-    assert s.AUTOMATION_SLA_SCANNING_ENABLED is False
+    assert s.AUTOMATION_SLA_SCAN_ENABLED is False
     assert s.AUTOMATION_NOTIFICATION_DISPATCH_ENABLED is False
     assert s.AUTOMATION_DLQ_REPLAY_ENABLED is False
 
