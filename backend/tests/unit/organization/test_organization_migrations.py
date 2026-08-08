@@ -4,7 +4,9 @@ Verifies the revision chain (052 → 054, single head — B5's 049–052 landed
 first via merge, so per freeze §12 / proposal §13 the OM migration continues
 linearly at 054+), deterministic naming, upgrade/downgrade presence, public
 schema (I29), no seed for SYSTEM_USER_ID (I28), no destructive cascade (I30),
-and that nothing OUTSIDE the OM migration references the new revision.
+and that nothing OUTSIDE the OM migration branches from it — only the single
+documented linear successor (055) may continue the chain (freeze §12: linear
+order without branching; DB head is 057).
 
 DB-level upgrade/downgrade battery (052 → 054, downgrade 054 → 052, constraint
 enforcement) runs against a throwaway PostgreSQL database in the OM.P1
@@ -58,8 +60,16 @@ def test_upgrade_and_downgrade_present():
 
 
 def test_no_other_migration_references_054():
-    """Nothing OUTSIDE 054 may branch from or continue the OM chain."""
+    """No migration may branch from the OM chain; the single linear successor (055) is allowed.
+
+    Written when 054 was the chain head. After the B5 merge, migration
+    055_execution_lifecycle_states legitimately continues the linear chain
+    (down_revision = 054; freeze §12: membership before G6, linear chain without
+    branching — DB head is 057). Exactly one linear successor is permitted;
+    any OTHER migration referencing 054 as down_revision is a branch violation.
+    """
     filename, revision, _ = OM_MIGRATION
+    allowed_linear_successors = {"055_execution_lifecycle_states"}
     for path in MIGRATIONS_DIR.glob("*.py"):
         if path.name.startswith("__") or path.name == filename:
             continue
@@ -69,7 +79,12 @@ def test_no_other_migration_references_054():
             continue  # base migration
         if isinstance(downs, str):
             downs = [downs]
-        assert revision not in downs, f"{path.name} references 054 as down_revision"
+        if revision in downs:
+            assert path.stem in allowed_linear_successors, (
+                f"{path.name} references 054 as down_revision; only the single "
+                f"linear successor {sorted(allowed_linear_successors)} may continue "
+                f"the OM chain (no branching, freeze §12)"
+            )
 
 
 def test_public_schema_not_automation():
