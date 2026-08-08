@@ -1,27 +1,32 @@
-# ADR-043 Review — Parts 1–2/4: Intent + Bounded Context + Core Services + SLA/Scheduler/Execution/Notification/Isolation/UTC (evidence)
+# ADR-043 Review — Parts 1–3/4: Intent + Bounded Context + Core Services + SLA/Scheduler/Execution/Notification/Isolation/UTC + Idempotency/Events/Consumers/Ops/Observability/Failure (evidence)
 
 ```yaml
 Epic:              Program B — B5 Business Automation
 ADR:               ADR-043 (Automation Bounded Context — Draft, revised B5.2/B5.3/B5.5/S1)
-Review part:       1–2/4 — part 1: intent, bounded-context boundary,
+Review part:       1–3/4 — part 1: intent, bounded-context boundary,
                    TaskOrchestrator (S1), AssignmentService (S2),
                    ReminderService (S3), EscalationService (S4);
                    part 2: SLA/R5 (P6a–P6c), scheduler (S5), durable
                    execution (S6), NotificationRequest (S7), provider
-                   runtime (ND2–ND4), org-isolation, UTC-семантика
+                   runtime (ND2–ND4), org-isolation, UTC-семантика;
+                   part 3: idempotency matrix, event contracts, consumer
+                   migration/coexistence (S8), manual operations,
+                   observability, failure & recovery model
 Branch:            feature/b5-business-automation
-HEAD:              27ae4c7 (docs(b5): ADR-043 review part 1 — intent, bounded
-                   context, core services evidence)
+HEAD:              bdffde8 (docs(b5): ADR-043 review part 2 — базовый HEAD,
+                   evidence part 3; итоговый commit part 3 — см. git log)
 Review date:       2026-08-08
-Reviewer:          Architecture (subagent, parts 1–2/4)
-Result:            ✅ PASS по всем 7 секциям part 2; 1 drift-находка ⚠️ (freeze
-                   §6 S1 wording «per-tick xact lock» vs session-level lock),
-                   3 ℹ️-наблюдения; R5: implementation CLOSED / production
-                   enablement PENDING (gate G5); F-BC2 (part 1) закрыт
-Scope:             Секции 7–13 (SLA/R5, scheduler, execution, notification,
-                   provider, isolation, UTC) + drift findings + test totals +
-                   вердикты (part 2). Части 3–4 (idempotency matrix, events,
-                   consumers, ops, observability, failure model, migration
+Reviewer:          Architecture (subagent, parts 1–3/4)
+Result:            ✅ PASS по всем 6 секциям part 3; 0 архитектурных drift'ов;
+                   2 ⚠️ (F-EV2 — handoff в часть 4: 3/6 v1-триггеров без
+                   consumer; F-OBS1 — scheduler/leader metric visibility,
+                   документированный deferral P9) + F-ES1 закрыт (durable-
+                   enqueue семантика, freeze-wording на G8) + 5 ℹ️;
+                   idempotency layered, duplicate ownership 0; B5 paths —
+                   0 hardcoded recipients; public API — класс B deferral
+Scope:             Секции 14–19 (idempotency matrix, events, consumers,
+                   ops, observability, failure model) + drift findings +
+                   test totals + вердикты (part 3). Часть 4 (migration
                    lineage, инварианты I16–I31, blockers B1–B6, production
                    readiness, ADR status) — вне этого документа
 ```
@@ -73,6 +78,30 @@ Grep-аудиты part 2: `pg_try_advisory_xact_lock` в automation-коде (0 
 cross-org bare-ID lookup в репозиториях (0 — все `get(org, id)` + `get_system`),
 unbounded tenant-сканы (0 — LIMIT + MAX_PAGE_SIZE), `smtp|send_email|smtplib`
 в automation-коде (0 — нет production-провайдеров).
+
+**Часть 3 (этот документ, секции 14–22):** дополнительно прочитаны полностью —
+`contracts.py` (outbound event payload-контракты + 17 EVENT_* констант),
+`policy.py` (POLICY_REGISTRY — 6 v1-триггеров + document.ready v1=False),
+consumer'ы (`sla_breach_consumer.py`, `compliance_check_consumer.py`,
+`checkpoint_reminder_consumer.py` — legacy + B5 paths, per-consumer флаги),
+B5-адаптеры (`sla_breach_adapter.py`, `compliance_check_adapter.py`,
+`checkpoint_reminder_adapter.py` — Stage A/C, org-resolution, cross-org guard,
+frozen job_key), `observability.py` (AutomationMetrics + 3 health builders,
+org-less агрегаты), `execution_service.py` (§classify_failure),
+`recovery_service.py` (S8 DLQ writer + recover_expired_claims),
+`domain/failure.py` (FailureClassification closed set + retryable allowlist),
+`primitives.py` (IdempotencyKey форматы ID1), `main.py` (consumer wiring +
+EVENT_TYPES), `config.py:79–104` (feature flags), `consumer_base.py` (E12
+неатомарный dedup), freeze §5/§9/§12/§13/§14, `event-contracts.md`,
+`s8-consumer-audit.md` (M3 refinement, S8a–S8d), `test_consumers_coexistence.py`
+(18 fleet-тестов).
+
+Grep-аудиты part 3: `5055acf6|SYSTEM_USER_ID` (legacy consumer'ы + config +
+organization/models; B5 paths — 0), automation routes в `backend/api/routes/`
+(0 файлов — API P9), `scheduler_last_tick|last_tick` метрика (0 — heartbeat
+только `last_run_at`), `publish|emit|register_consumer` в consumer-модулях
+(AST-pinned = 0), `EVENT_*` contracts vs `main.py EVENT_TYPES` (пересечение 0 —
+no recursion).
 
 ---
 
@@ -574,12 +603,202 @@ requests несут org с обязательной проверкой.
   (server-local), scan интерпретирует через UTC-границу; Known Issue freeze T4.
 
 **Вердикт: ✅ PASS.** UTC-only соблюдён: naive rejected на границах, 0 naive
-`datetime.now()` в automation-коде, org-local tz явно v2, SLA DATE через
+`datetime.now()` в automation-коде, org-local tz = v2, SLA DATE через
 единственную I19-границу, APScheduler UTC, misfire/coalesce задокументированы.
 
 ---
 
-## 14. Drift findings (part 2, классифицированы)
+## 14. Idempotency matrix (полная) verdict — ✅ PASS (layered; duplicate ownership 0)
+
+**Против freeze §9 ID1–ID7 / I22, contracts.py, адаптеров, S6/S8, S7/ND:**
+
+| # | Операция | Ключ (job_key / dedup) | Owner | Persistence (UNIQUE) | Tx boundary | Retry | Uncertainty window | Recovery |
+|---|----------|------------------------|-------|----------------------|-------------|-------|--------------------|----------|
+| 1 | Task creation (S1 `create_task`) | `task:{task_type}:{deal_id}:{stage}:{trigger_event_id}` (ID1) | S1 | `automation_tasks.job_key` UNIQUE (049, ID5) | create_task — своя tx (adapter-док: «TaskOrchestrator commits its own tx») | дубль job_key → возврат существующего id, без 2-го события/assignment/audit | нет (create идемпотентен по построению) | повторный create = тот же id (ID5) |
+| 2 | Assignment (S2 `assign`/`reassign`) | отдельного job_key нет; CAS `expected_assigned_to` (None first-assign / prev reassign) | S2 | assigned_* поля на tasks; CAS WHERE | assignment + `task.assigned` одна tx | stale → `ConcurrencyConflict` → caller retry | assign закоммичен + событие потеряно → повторный assign CAS fail → read-back | ручной reassign |
+| 3 | Reminder creation (S3 `schedule_reminder`) | `reminder:{type}:{deal_id}:{stage}:{event_id}`; checkpoint path `checkpoint:{checkpoint_id}:1:v1` | S3 | UNIQUE job_key (049, ID5) | S3 своя tx; аудит-only, без outbox-события на create (plan §5.3) | дубль → существующий id | нет | повторный schedule = тот же id |
+| 4 | Reminder trigger (S3 `send_reminder`) | CAS `status='PENDING' AND sent_at IS NULL` (rowcount=1 = claim); N4 dedup `reminder:send:{reminder_id}` | S3 (+ S6 execution claim) | PENDING→SENT CAS; request dedup | reminder + NotificationRequest + `reminder.sent` + audit одна tx | send-сбой → rollback (PENDING) → S6 retry 1/5/15 → DLQ | reminder SENT коммичен, ack потерян → повторный send CAS fail → idempotent no-op | S8 expired-claim recovery |
+| 5 | Escalation creation (S4 `trigger_escalation`) | `escalation:{deal_id}:{stage}:{level}:{event_id}` (ID1) = также N4 dedup_key | S4 | UNIQUE job_key (049, ID5) | escalation + NotificationRequest + `escalation.triggered` + audit одна tx (ESCALATION task — вне, см. F-ES1/§16) | дубль → существующий id; повторный trigger никогда не дублирует request (N4) | нет (request атомарен с escalation) | повторный trigger = тот же id |
+| 6 | Escalation trigger (S6 execution `ESCALATION_TRIGGER`) | escalation job_key (S6 attempt) | S6 (через `EscalationExecutionHandler` → S4) | UNIQUE(job_key, attempt) (050/055, ID2); UNIQUE claim_token | Tx A claim → handler вне tx → Tx B finalize | R1 backoff; max 3 | claim коммичен, handler не завершён → lease → recovery | S8 attempt+1 / ABANDONED+DLQ |
+| 7 | Execution claim (S6 `claim_due`) | per-row CAS PENDING→CLAIMED + claim_token uuid4 UNIQUE | S6 | lease + token; SKIP LOCKED | claim tx commit (lease, не tx) | worker crash → lease expiry → recovery | claim коммичен, crash до handler | S8 recover (attempt+1 R1) |
+| 8 | Execution ack (S6 finalize) | CAS status+token+claimed_by; ID3 SUCCESS-check | S6 | terminal/history rows | Tx B: finalize + событие + audit (commit) | lost ack → at-least-once повтор → ID3 no-op / owner-service idempotency | документирован (aggregate committed, ack lost) | ID3 + владелец-сервис |
+| 9 | Execution retry (S6) | attempt+1 PENDING row; история RETRYABLE_FAILED (`next_attempt_at=NULL` — never re-claimable) | S6 | UNIQUE(job_key, attempt) | retry row + история + `execution.retry_scheduled` + audit одна tx | R1: 1м→5м→15м, max 3, deterministic jitter (FNV-1a) | — | recovery exhausted → ABANDONED + DLQ |
+| 10 | SLA breach (scan/event) | событие: consumer job_key (event_id); scan: `sla_breach_occurrence(deal_id, sla_type, due_date)` (deadline-inclusive); `sla:breach:{sla_id}` (consumer-level) | SLAService (`emit_breach` CAS — anchor at-most-once) | `SLAService.emit_breach` CAS pending/active/warning→breached | outbox `sla.breached` в tx emit_breach | повторный scan/событие → CAS fail (уже breached) | — | skip (уже эмитировано) |
+| 11 | Notification request (S7 `create_request`) | хранимый dedup_key, **org-namespaced** `{org}:{dedup_key}` (N4) | S7 gateway | partial UNIQUE (056) | flush-only в tx caller'а (никогда сам не коммитит) | повторный request → существующий id (N4) | — | повтор = тот же id |
+| 12 | Notification delivery (ND2) | `provider_idempotency_key = notification:{id}` (стабилен на все попытки); UNIQUE(notification_id, attempt_number) | ND2 service | ON CONFLICT DO NOTHING; attempt rows (057) | claim (SKIP LOCKED, CAS token+org) → send → ack | ND policy: max 3, 60/300/900 | провайдер без idempotency keys + crash после accept → возможна повторная доставка (документировано, docstring 948–956) | ND recovery loop (re-claim) |
+| 13 | Dead-letter creation (S8 `move_to_dead_letter`) | UNIQUE(job_key) (051, ID7) | S8 | lookup-first + insert-ignore; `DuplicateCommand` → re-lookup | flush-only в tx poison-ack (PERMANENTLY_FAILED + DLQ атомарно) | повторный permanent ack → существующий id | — | resolve RETRY → `execute_job` attempt+1 (R4, manual) |
+| 14 | Recovery (S8 `recover_expired_claims`) | per-row CAS (status IN (CLAIMED,RUNNING) AND lease expired) | S8 | bounded batch FOR UPDATE SKIP LOCKED | recovery tx: finalize stale + attempt+1 / ABANDONED+DLQ одна tx | lost CAS → skip (counted) | — | след. цикл recovery |
+
+**Duplicate ownership — 0.** Слои владеют разными уровнями, не дублируя друг друга:
+- **Layered (не дублированный):** BaseConsumer dedup (E12, неатомарный) → deterministic job_key (ID5) → UNIQUE backstop (ID2/ID5/ID7) → S6 execution idempotency (ID3, SUCCESS-check) → owner-service CAS. Каждая операция имеет ровно одного владельца ключа.
+- **S3/S4 пишут NotificationRequest через единый gateway (single writer);** dedup-ключи различны (`reminder:send:{id}` vs trigger job_key) — пересечений нет.
+- **SLA breach — две точки входа (событие vs scan) с разными occurrence-ключами,** но единый anchor — CAS в `SLAService.emit_breach` (at most once per SLA lifetime); dual-path дублей невозможен.
+- **Retry ownership:** S6 (execution) ≠ ND (delivery) — разные таблицы/политики (A6, part 2 §10).
+- **Missing guarantees:** E12 неатомарный dedup-чек (check→process→mark) компенсирован job_key/UNIQUE слоями (документировано, freeze ID6); checkpoint reminder occurrence фиксирован «1» (ровно один reminder на checkpoint — v1-ограничение, версионный bump при изменении политики).
+
+---
+
+## 15. Event contracts verdict — ✅ PASS (payload org verified; контракты не модифицированы)
+
+**B5 event inventory (против freeze §5, contracts.py, event-contracts.md, policy.py):**
+
+| Event | Producer | Consumer (wired) | Version | org_id | Entity id | correlation/causation | Idempotency | Outbox |
+|-------|----------|------------------|:------:|--------|-----------|----------------------|-------------|:------:|
+| `sla.breached` | SLAService (sla_service.py:243) | SLABreachConsumer (legacy + B5) | v1 | payload nullable → адаптер explicit resolve; org-less → skip+audit | deal_id (aggregate_id) | metadata correlation_id (I4); causation → trigger_event_id | BaseConsumer + job_key `escalation:{...}:{event_id}` / task key | I10 |
+| `sla.warning` | SLAService | **нет automation consumer** (только graph_sync; опубликован в EVENT_TYPES) | v1 | payload nullable | deal_id | correlation | policy SCHEDULE_REMINDER — **не wired** (см. F-EV2) | I10 |
+| `compliance.check_failed` / `check_passed` | ComplianceService (360) | ComplianceCheckConsumer (check_passed → NO_ACTION) | v1 | payload nullable | deal_id | correlation | BaseConsumer + task job_key | I10 |
+| `checkpoint.completed` | CheckpointService (278, outbox + timeline) | CheckpointReminderConsumer (legacy + B5) | v1 | payload nullable | checkpoint_id (aggregate) | correlation | BaseConsumer + `checkpoint:{checkpoint_id}:1:v1` | I10 |
+| `deal.status_changed` | DealLifecycleService (214) | DealTimelineConsumer (B1; automation **не wired**) | v1 | payload nullable | deal_id | correlation | policy REVIEW task — **не wired** (F-EV2) | I10 |
+| `entity.review_needed` | EntityResolutionService (ADR-051) | **нет consumer** | v1 | payload | entity_id | correlation | policy REVIEW task — **не wired** (F-EV2) | I10 |
+| `document.ready` | DocumentLifecycle | DCR/KnowledgeRuntime consumers (не automation) | v1 (automation v1.5+) | payload | document_id | correlation | policy v1=False (deferred, freeze §5.1) | I10 |
+| `task.created/assigned/completed/failed/cancelled/expired` | S1/S2 | outbound (contracts.py dataclasses) | v1 | **NOT NULL (I5)** | task_id | correlation mandatory (I4); causation chain | создание идемпотентно по job_key | I10 |
+| `reminder.sent/acknowledged` | S3 | outbound | v1 | NOT NULL | reminder_id | correlation | send CAS + N4 | I10 |
+| `escalation.triggered/resolved` | S4 | outbound | v1 | NOT NULL | escalation_id | correlation | trigger job_key = dedup | I10 |
+| `execution.claimed/started/succeeded/retry_scheduled/permanently_failed/recovered` | S6 | outbound | v1 | **nullable (O6 — org-preserving)** | execution_id | correlation | execution lifecycle (ID3) | I10 |
+| `dead_letter.created` | S8 | outbound | v1 | nullable (O6) | dead_letter_id + job_key | correlation | UNIQUE(job_key) (ID7) | I10 |
+
+**Payload org context — verified:** все inbound producer'ы несут `organization_id` (nullable, additive — s8-consumer-audit §5: **producer change / version bump не требуется**); адаптеры резолвят org explicit из payload (I17, никогда через `deals.organization_id`); outbound task/reminder/escalation события — org NOT NULL (I5), execution/dead_letter — nullable org-preserving (O6). `event_id` — event_outbox.id (insert в той же tx, I10). `TaskAssignedEvent` несёт аддитивные provenance-поля (source/actor) при event_version=1 (ADR-006 heritage). **Контракты НЕ модифицированы.**
+
+**Findings (events):**
+- **F-EV1 ℹ️ (freeze-тайминг):** 17 EVENT_* констант определены в `contracts.py:668–684`, но НЕ добавлены в `backend/core/domain_events.py` — freeze §5: «названия добавляются при B5.5» (P8) — документированный тайминг, не drift.
+- **F-EV2 ⚠️ (handoff → часть 4):** POLICY_REGISTRY содержит **6 v1-триггеров** (freeze §5.1), но consumer-адаптеры wired только для **3** (`sla.breached`, `compliance.check_failed`, `checkpoint.completed`). `deal.status_changed` → REVIEW, `sla.warning` → SLA_WARNING reminder, `entity.review_needed` → REVIEW — policy-определены, consumer НЕ wired (события публикуются: sla.warning в EVENT_TYPES; deal.status_changed → DealTimelineConsumer). Документированный deferred (consumer wiring — S8 частично/P9; tracker), полная оценка migration lineage — часть 4.
+
+---
+
+## 16. Consumer migration / coexistence (S8) verdict — ✅ PASS (S8a–S8d, fleet-proven)
+
+**Три consumer'а с B5 paths (против s8-consumer-audit.md §1/§12, M3 single-active-path):**
+
+| Аспект | Требование (M3/S8) | Реализация | Вердикт |
+|--------|-------------------|------------|---------|
+| Per-consumer feature flags | flag OFF = legacy (prod default), ON = B5 | `AUTOMATION_CONSUMER_SLA_BREACH/COMPLIANCE_CHECK/CHECKPOINT_REMINDER_ENABLED` (config.py:102–104, default False); main.py:167/181/196 wiring | ✅ |
+| Single-active-path (M3) | ровно один path на событие, никогда dual-write | `_process`: `if self._b5_enabled: _process_b5; return; _process_legacy`; coexistence fleet-тесты 1–4 (flag matrix) | ✅ |
+| Bounded coexistence | B5-объекты аддитивны, не double-written | 049–052/056 аддитивны; legacy `notifications` row vs B5 automation rows — взаимоисключающие (s8-audit §1) | ✅ |
+| No duplicate task/reminder generation | повторная доставка не дублирует | BaseConsumer dedup + deterministic replay-stable job_key + UNIQUE backstop; fleet: duplicate event → **ни один path не бежит** (`test_duplicate_event_dedup_no_path_runs`); S6 ID2/ID5 (duplicate → same attempt), ID3 (repeat → NO_OP) | ✅ |
+| No recursion | B5 работа не re-enter consumer pipeline | AST-тесты: B5 outbox EVENT_* **не пересекаются** с publisher EVENT_TYPES (`test_b5_outbox_events_not_in_publisher_event_types`); consumer-модули никогда publish/emit (`test_consumer_modules_never_publish_or_emit`) | ✅ |
+| Registration uniqueness | каждый consumer ровно один раз на event type | `test_each_b5_consumer_registered_exactly_once` (AST main.py): sla.breached→sla_breach, compliance.check_failed/passed→compliance_check, checkpoint.completed→checkpoint_reminder; no unexpected registrations | ✅ |
+| Hardcoded recipient removal (N3/I28) | B5 paths никогда SYSTEM_USER_ID | **0 hardcoded на B5 paths** (адаптеры: no notification write на compliance path; checkpoint — N3 RecipientResolver per deal; gateway отклоняет SYSTEM_USER_ID); legacy paths сохраняют `5055acf6-…` — см. F-CON1 | ✅ |
+| Independent rollback | disable flag → legacy возобновляется | Stage D: no schema rollback, B5 rows просто перестают создаваться; per-consumer флаги независимы | ✅ |
+| Legacy path behavior (flag OFF) | неизменный production default | `notifications` row (system-user recipient, org только в payload JSONB), direct table write, consumer-owned commit, structlog only | ✅ |
+| S6/S7 protection for B5 work | durable claiming + dedup | fleet: bounded dispatch (2/2/1/0), S6 durable claiming (ID2/ID5, NO_OP), S7 dedup на реальном gateway (SQLite: same dedup_key → same row id) | ✅ |
+| Org membership (I27) | ports re-export identity | `test_automation_ports_reexport_canonical_org_ports` (same object identity); RolePoolResolverService структурно удовлетворяет frozen Protocol | ✅ |
+| App import safe | `import main` OK | `test_import_main_ok` | ✅ |
+
+**Закрытие F-ES1 (part 1 handoff ⚠️ → закрыт с уточнением):** freeze §3 S4 «escalation + ESCALATION task + notification request — одна tx». Реализация на adapter-уровне (`sla_breach_adapter.process`): (1) S6 durable attempt `create_attempt` (flush-only, commit caller'а); (2) S1 `create_task` (своя tx); (3) **позже** S6 execution → `EscalationExecutionHandler` → `EscalationService.trigger_escalation` (escalation + NotificationRequest + `escalation.triggered` + audit **одной tx**). Единой tx на всю цепочку НЕТ — гарантия переосмыслена как **durable-enqueue + at-least-once execution** (task/attempt созданы durable; execution — retryable work с job_key-идемпотентностью; никакой silent loss). Краш-окно между create_task-commit и escalation-execution покрыто S6 retry/recovery. Требует freeze-wording update на G8 (S4-строка), НЕ blocker (безопасность на ID5/ID2 + S6).
+
+---
+
+## 17. Manual operations (ADR-043 operational control / freeze §13) verdict — ✅ PASS (service-level; public API — класс B deferral)
+
+| Операция | Owner (service) | Authorization boundary | Idempotency | Audit (event) | Concurrency/CAS | Notification consequences |
+|----------|-----------------|------------------------|-------------|---------------|-----------------|---------------------------|
+| create (ручная) | S1 `create_task` | deal org; actor identity (полная auth — P9/E8) | job_key → существующий id | `task.created` | job_key UNIQUE | — |
+| claim (task) | repository-level `repo.claim` (API P9, F-TO2) | org-scope | PENDING→IN_PROGRESS; уже claimed → 409-семантика | (событие при complete) | CAS | — |
+| assign | S2 `assign` | deal org; manager (freeze §13) | same-assignee → no-op | `task.assigned` | CAS `WHERE assigned_to IS NULL` | assignee видит через события/UI |
+| reassign | S2 `reassign` | deal org; manager/admin | same-assignee → no-op; stale → `ConcurrencyConflict` | `task.assigned` (reassigned_from) | CAS `WHERE assigned_to = :prev` | — |
+| cancel (task) | S1 `cancel` | deal org; assignee/manager | PENDING/IN_PROGRESS→CANCELLED; CANCELLED повтор → no-op; terminal → `InvalidLifecycleTransition` | `task.cancelled` | CAS status | — |
+| snooze (reminder) | S3 (freeze §13: `reminder.sent` rescheduled / лог) | deal org; assignee | v1 нет отдельного состояния — маппинг на acknowledge/cancel (F-RS1) | `reminder.acknowledged`/`cancelled` | CAS status | suppress доставки |
+| acknowledge / suppress (reminder) | S3 `acknowledge` | deal org; assignee/manager | PENDING→CANCELLED; повтор → no-op | `reminder.acknowledged` | CAS status | cancelled никогда deliverable (ND1 §12.1) |
+| complete (task) | S1 `complete` | deal org; assignee/admin | IN_PROGRESS→COMPLETED; повтор → no-op | `task.completed` | CAS status | workflow effects — вне (W3) |
+| resolve (escalation) | S4 `resolve` | deal org; admin/manager | TRIGGERED→RESOLVED; повтор → no-op | `escalation.resolved` | CAS status | — |
+| override escalation (dismiss) | S4 `dismiss` | deal org; admin | TRIGGERED→DISMISSED; повтор → no-op | `escalation.resolved` (DISMISSED) | CAS status | — |
+| retry (DLQ) | S8 `resolve(RETRY)` | job org; admin; **флаг `AUTOMATION_DLQ_REPLAY_ENABLED` (default OFF)** | CAS DLQ status; RETRY → `execute_job` attempt+1 (R4, manual, не auto-loop) | DLQ resolution-поля + `dead_letter.created`/`execution.*` | CAS DLQ status | повторное действие целиком |
+| recover (restart) | S5/S8 (system) | system | restore из `automation_schedules` + scan; идемпотентен | `execution.recovered` | xact lock / CAS | — |
+| DLQ handling (IGNORE) | S8 `resolve(IGNORE)` | job org; admin | lookup-first; повтор resolve → no-op | DLQ resolution-поля | CAS | терминально |
+
+**Public API — НЕ production-ready (класс B deferral, НЕ заявляем):** `backend/api/routes/` содержит **0 automation-файлов** (grep: tasks/reminders/escalations/dead-letters/health endpoints не зарегистрированы); mutation API — P9 backlog, auth-gated (E8), `get_current_user` stub (без JWT verify / org-claim). Классификация **B (explicit deferred application/API concern)**: ADR §6/freeze §14 фиксируют B4-контракт и P9 deferral; domain-корректность (CAS, org-scope, audit) реализована на service-уровне и работает независимо от auth; небезопасные endpoints не reachable (маршруты просто отсутствуют). **API/auth follow-up — отдельный пункт, операционные команды НЕ маркируются production-ready через публичные endpoint'ы.**
+
+---
+
+## 18. Observability verdict — ✅ PASS (org-less; 1 архитектурный gap — документированный deferral)
+
+**`observability.py` против freeze R6 / plan §17.2 / §11.2 high-cardinality rule:**
+
+| Аспект | Требование | Реализация | Вердикт |
+|--------|-----------|------------|---------|
+| NO high-cardinality org labels | план §11.2: никаких org/user/email/id в metric names/labels | `AutomationMetrics` — plain counter names (thread-safe RLock, mirror accounting collector); labels только bounded dimensions (channel/provider/outcome) at export time; health snapshots — org-less агрегаты (counts, никогда rows, I28) | ✅ |
+| Execution health | freeze R6/§14 health | `AutomationHealthSnapshot` (claiming/execution/recovery flags, execution_due_count, stale_claim_count, dead_letter_backlog, oldest_due_work_age_seconds) + gauge mirror (execution_due_count/stale_claim_count/dead_letter_backlog/backlog_age) | ✅ |
+| Claim/recovery visibility | видимость claiming | counters `claimed_total`, `claim_conflict_total` (lost mark-running CAS), `recovered_total`; duration `claim_latency`; события `execution.claimed`/`execution.recovered` | ✅ |
+| Retry visibility | видимость retry-цикла | `retryable_failed_total`, `retry_delay` duration; `execution.retry_scheduled` (retry_at, failure_classification) | ✅ |
+| DLQ visibility | dead-letter backlog | `dead_lettered_total`; gauge `dead_letter_backlog`; `dead_letter.created` | ✅ |
+| Notification-request visibility (S7c) | request backlog | `notification_requests_created/deduplicated/failures_total`; gauges `notification_requests_pending`/`notification_request_age`; `NotificationHealthSnapshot` (requests_enabled, pending_count, oldest_request_age) | ✅ |
+| Notification-delivery visibility (ND5) | delivery pipeline | ND5 counters (claimed/attempted/sent/retry/permanent_failure/recovered/claim_conflict), `notification_provider_request_duration`; `NotificationDeliveryHealthSnapshot` (delivery_enabled, provider_configured, due_count, stale_claim_count, oldest_pending_age, last_success_at, last_failure_at) | ✅ |
+| Failure classification visibility | error_type + sanitized | `error_type` = failure_classification (055); `sanitize_error_summary` (≤500 симв.); classification на `execution.retry_scheduled`/`permanently_failed`; R5 audit trail | ✅ |
+| Scheduler/leader visibility | freeze R6 `automation_scheduler_last_tick`; heartbeat > 120 s → alert (S9/I21b) | heartbeat = `automation_schedules.last_run_at` (persisted, staleness → alert path, leadership False в том же tick) — **НО: НЕ зеркалится в AutomationMetrics; метрика `automation_scheduler_last_tick` отсутствует; leader gauge отсутствует; `GET /api/v1/automation/health` (freeze §14) — P9 backlog (endpoint не зарегистрирован)** | ⚠️ см. F-OBS1 |
+| AST/static guards | метрики/логи не дрейфуют | `test_dispatch.py` `_AUTOMATION_MODULES` (11 модулей) — AST pin: `logger.*` только %s positional args; coexistence AST-тесты (registration uniqueness, no publish/emit); `test_metrics_increment_org_less`/`test_nd5_observability` (plain names, org-less) | ✅ |
+
+**Findings (observability):**
+- **F-OBS1 ⚠️ (архитектурный gap, документированный deferral):** freeze R6 метрики `automation_jobs_total{job_type,status}`, `automation_job_duration_seconds`, `automation_dead_letter_count`, `automation_tasks_active{priority}`, `automation_scheduler_last_tick` — реализован **plan §17.2 subset** (имена counters/durations/gauges как в observability.py); **scheduler heartbeat/leader visibility в метрики НЕ экспортируется** (heartbeat только `last_run_at` в БД + alert-источник staleness > 120 s), имя `automation_scheduler_last_tick` отсутствует, health endpoint — P9. Alert-источник существует (S9: DB disconnect/стагнация → leadership False + лог), но метрическая экспозиция — часть P9. НЕ blocker (все runtime-флаги OFF дефолт; метрики — внутренний агрегатор, public endpoint'а нет); на G8/freeze-update зафиксировать: R6 metric names = target, plan §17.2 subset = v1.
+- **F-OBS2 ℹ️:** consumer-уровневая наблюдаемость: legacy consumers — structlog only (без counters); B5 adapter audit — `audit.<event_name>` counters через `StructlogAuditWriter(metrics=composition.metrics)` — wired в production builders (`build_sla_breach_b5_adapter` и др.).
+
+---
+
+## 19. Failure and recovery model verdict — ✅ PASS (нет silent loss для durable work)
+
+**Матрица detect → persist → retry/recover → terminal → observability (против freeze §6 M8/S6–S10, §12 R1–R5):**
+
+| Case | Detect | Persist | Retry/recover | Terminal handling | Observability |
+|------|--------|---------|---------------|-------------------|---------------|
+| Scheduler unavailable (process down при due) | следующий tick (scan-based, M8) | PENDING rows без изменений — работа не теряется | позднее выполнение на след. tick (late execute / expire / backup scan) | — | heartbeat staleness (last_run_at > 120 s → alert S9); leadership False |
+| Leader lost (connection drop) | leadership state machine → False в том же tick; bounded reconnect backoff (storm guard) | in-flight tx не зависят от leader (claiming durable) | след. tick re-elect; contention ≠ failure | — | degraded state + лог |
+| Process restart | deploy = migrate → restart; restore (I21a) | schedules в `automation_schedules`; crash mid-tick → tx rollback (lock+CAS) | след. tick переобрабатывает; crash после commit → terminal (ID3) | graceful shutdown: in-flight abandoned → recovery на boot (идемпотентен) | restore/reconcile логи |
+| Worker crash after claim | lease expiry (`claim_expires_at`) | claim row (CLAIMED/RUNNING) durable | S8 recover: CAS re-check → attempt+1 (R1) или ABANDONED+DLQ (одна tx); никогда inline handler | ABANDONED + DLQ (exhausted) | `execution.recovered`; recovered_total; stale_claim_count |
+| Handler failure | `HandlerFailure` с classification | error_type + sanitized summary; outcome | retryable allowlist (5 классов, R1) → retry_scheduled attempt+1 | poison → PERMANENTLY_FAILED + DLQ (одна tx) | retryable_failed_total / permanently_failed_total; события |
+| DB failure during claim | claim tx rollback | ничего не записано | след. tick re-scan (SKIP LOCKED) | — | лог; handler-phase DB errors → TRANSIENT_DATABASE → retry |
+| DB failure during ack (Tx B) | ack tx rollback | execution остаётся CLAIMED/RUNNING | lease expiry → recovery attempt+1 / DLQ | DLQ | claim_conflict_total; recovered_total |
+| Provider timeout (ND) | TimeoutError → TIMEOUT (retryable) | attempt row durable | ND retry 60/300/900 max 3 | permanent_failure terminal ack (видимый) | notification_retry_total / permanent_failure_total; provider_request_duration |
+| Provider uncertainty (accept-then-crash, без idempotency keys) | документированное окно (service docstring 948–956) | attempt durable | повторная доставка возможна (at-least-once); dedup на уровне канала — вне B5 (M8) | bounded retries → permanent_failure | notification_sent_total (durable acks) |
+| Notification cancellation | cancel CAS (requested/retryable_failed→cancelled) | cancelled state | никогда не deliverable (ND1 §12.1); CANCELLED reminder → `obsolete()` (terminal, never retried) | terminal | `notification.cancelled` |
+| DLQ insertion failure | poison ack + DLQ одна tx → совместный rollback | execution остаётся CLAIMED/RUNNING | lease → recovery attempt+1 → повторный poison-ack | eventual DLQ или повтор; **НЕ silent loss** | recovered_total; dead_lettered_total |
+| Stale claim (worker ещё жив) | recovery CAS re-check (status IN (CLAIMED,RUNNING) AND lease expired) | — | lost CAS → skip; поздний ack worker'а → lost CAS → CONFLICT → read-back | — | claim_conflict_total; `execution.recovered` (recovered_from) |
+| Duplicate event (redelivery) | BaseConsumer dedup (E12 неатомарный) | — | job_key idempotent create (ID5) → UNIQUE backstop → S6 ID3 no-op | — | dedup логи; consumer_duplicate_skipped |
+| Duplicate consumer invocation | S6 claim CAS + SKIP LOCKED | UNIQUE(job_key, attempt) | stable NO_OP (ID3) | — | claim_conflict_total |
+
+**НЕТ silent loss:** каждый durable work item — либо terminal (SUCCEEDED / PERMANENTLY_FAILED / ABANDONED / DEAD_LETTERED), либо retryable (PENDING / RETRYABLE_FAILED с `next_attempt_at`); ни один путь не дропает строку. Skip-паттерны (org-less / invalid payload / no-recipient) — явные + audit (`automation_skip_no_org`, адаптерные `*_skip_*` аудиты). Consumer failure → `ConsumerResult(retryable=True)`, НЕ marked processed → retry подхватит (BaseConsumer). Классификация закрыта (failure.py closed set), не-retryable классы → poison → DLQ (R2).
+
+---
+
+## 20. Drift findings (part 3, классифицированы)
+
+| # | Finding | Тип | Severity | Статус |
+|---|---------|-----|----------|--------|
+| **F-EV2** | POLICY_REGISTRY: 6 v1-триггеров (freeze §5.1), consumer-адаптеры wired только для 3 (`sla.breached`, `compliance.check_failed`, `checkpoint.completed`); `deal.status_changed` / `sla.warning` / `entity.review_needed` — policy-определены, consumer не wired (события публикуются) | Документированный deferred (consumer wiring — S8 частично, P9) | ⚠️ Medium (handoff → часть 4) | Handoff: migration lineage (часть 4); не блокирует part 3 |
+| **F-OBS1** | freeze R6 метрики (`automation_jobs_total{...}`, `automation_scheduler_last_tick`, `automation_tasks_active{priority}`) НЕ реализованы как экспортируемые; scheduler heartbeat (`last_run_at`) НЕ зеркалится в AutomationMetrics; `/health` endpoint P9 | Документированный deferral (plan §17.2 subset; alert-источник существует — S9 staleness) | ⚠️ Medium (архитектурный gap, документирован) | freeze-update на G8 (R6 metric names = target; P9 health endpoint); НЕ blocker |
+| **F-ES1 (закрытие)** | freeze §3 S4 «escalation + ESCALATION task + notification request — одна tx»: на adapter-уровне task (S1) + S6 attempt создаются раздельными tx; ESCALATION execution (S4 + request + event) — позже одной tx через S6 | Гарантия переосмыслена: durable-enqueue + at-least-once execution (не единая tx); безопасность на job_key (ID5/ID2) + S6 | ⚠️ Medium (handoff закрыт) | Freeze-wording update на G8 (S4-строка); НЕ blocker |
+| **F-CON1** | Legacy consumers сохраняют hardcoded SYSTEM_USER_ID `5055acf6-…` (sla_breach_consumer.py:161, compliance_check_consumer.py:164, checkpoint_reminder_consumer.py:169) + config.py:77 + organization/domain/models.py:24 | Pre-existing E5/G2/G3 debt; legacy disabled-by-default paths; **B5 paths — 0 hardcoded** | ℹ️ Info | Global removal НЕ заявлен (N5, G6/G7 scope guard) |
+| **F-ID1** | `consumer_processed_events` dedup — неатомарный check-then-mark (E12) | Документированный (freeze ID6; компенсирован job_key + UNIQUE) | ℹ️ Info | Не требует действия |
+| **F-EV1** | Имена outbound событий в contracts.py EVENT_* (17), НЕ в `backend/core/domain_events.py` | Freeze-тайминг (§5: добавление при B5.5, P8) | ℹ️ Info | Не требует действия |
+| **F-OBS2** | Legacy consumers — structlog only (без counters); B5 adapter audit counters — через StructlogAuditWriter (wired в production builders) | Документированное различие | ℹ️ Info | Не требует действия |
+| **F-OPS1** | Public API (tasks/reminders/escalations/dead-letters/health) — 0 routes в `backend/api/routes/`; mutation API P9 auth-gated (E8, `get_current_user` stub) | Класс B: explicit deferred application/API concern (ADR §6/freeze §14); небезопасные endpoints не reachable | ℹ️ Info | API/auth follow-up; НЕ заявляем operational API production-ready |
+
+**Архитектурных drift'ов в части 3 — 0.** Три ⚠️ (F-EV2 — handoff в часть 4; F-OBS1 — документированный metric gap; F-ES1 — закрыт с freeze-wording update на G8) + 5 ℹ️-наблюдений.
+
+---
+
+## 21. Test totals (part 3, evidence, HEAD bdffde8)
+
+| Suite | Команда | Результат |
+|-------|---------|-----------|
+| Consumers (полный каталог, включая coexistence fleet S8d) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/consumers/ --asyncio-mode=auto -q` | **79 passed, 0 failed**, 2.24s |
+| Coexistence fleet (S8d, отдельно) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/consumers/test_consumers_coexistence.py --asyncio-mode=auto -q` | **18 passed, 0 failed**, 2.01s |
+| Execution + Recovery (S6/S8) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/test_execution_service.py backend/tests/unit/automation/test_recovery_service.py --asyncio-mode=auto -q` | **53 passed, 0 failed**, 2.39s |
+| Observability + dispatch (AST guards) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/test_observability.py backend/tests/unit/automation/test_nd5_observability.py backend/tests/unit/automation/test_dispatch.py --asyncio-mode=auto -q` | **46 passed, 0 failed**, 1.96s |
+
+## 22. Вердикты (part 3)
+
+| Секция | Вердикт |
+|--------|---------|
+| 14. Idempotency matrix | ✅ PASS — 14 операций; layered idempotency (BaseConsumer → job_key ID5 → UNIQUE ID2/ID5/ID7 → S6 ID3 → owner CAS); **duplicate ownership 0**; SLA breach единый anchor (`emit_breach` CAS); S6 retry ≠ ND retry (A6); E12 неатомарность компенсирована |
+| 15. Event contracts | ✅ PASS — payload org verified (inbound nullable → explicit resolve I17; outbound org NOT NULL / execution nullable O6); correlation/causation I4; outbox I10; **контракты не модифицированы**; F-EV2 (3/6 triggers не wired) — handoff в часть 4 |
+| 16. Consumers / coexistence (S8) | ✅ PASS — M3 single-active-path fleet (18 тестов), no recursion (AST), no duplicate generation, 0 hardcoded на B5 paths, independent rollback; legacy `5055acf6` классифицирован отдельно (F-CON1); F-ES1 закрыт (durable-enqueue семантика) |
+| 17. Manual ops | ✅ PASS (service-level) — cancel/reassign/snooze/acknowledge/resolve/dismiss/claim/complete/retry/recover с CAS + org-scope + audit; **public API НЕ production-ready** (класс B deferral, P9/E8, get_current_user stub) — не заявляем |
+| 18. Observability | ✅ PASS — org-less metrics (I28), execution/claim/recovery/retry/DLQ/notification visibility, 3 health builders, AST guards; F-OBS1: scheduler/leader metric visibility — документированный gap (P9) |
+| 19. Failure model | ✅ PASS — 14 сценариев detect→persist→retry/recover→terminal→observability; **нет silent loss для durable work**; skip-паттерны audited; closed classification set + poison→DLQ (R2) |
+| Drift findings | 0 архитектурных; 3 ⚠️ (F-EV2 handoff → часть 4; F-OBS1 документированный metric gap; F-ES1 закрыт — freeze-wording на G8) + 5 ℹ️ |
+
+---
+
+## 23. Drift findings (part 2, классифицированы)
 
 | # | Finding | Тип | Severity | Статус |
 |---|---------|-----|----------|--------|
@@ -595,14 +814,14 @@ blocker. F-BC2 (part 1) закрыт в §11.
 
 ---
 
-## 15. Test totals (part 2, evidence, HEAD 27ae4c7)
+## 24. Test totals (part 2, evidence, HEAD 27ae4c7)
 
 | Suite | Команда | Результат |
 |-------|---------|-----------|
 | Фокусная сьюта part 2 (4 файла: test_sla_scan_schedule, test_scheduler_restart, test_execution_claiming, test_notification_delivery_runtime) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/test_sla_scan_schedule.py backend/tests/unit/automation/test_scheduler_restart.py backend/tests/unit/automation/test_execution_claiming.py backend/tests/unit/automation/test_notification_delivery_runtime.py --asyncio-mode=auto -q` | **79 passed, 0 failed**, 18.25s |
 | Automation unit (полный) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ --asyncio-mode=auto -q` | **961 passed, 0 failed**, 28.82s — стабильно относительно part 1 (961) |
 
-## 16. Вердикты (part 2)
+## 25. Вердикты (part 2)
 
 | Секция | Вердикт |
 |--------|---------|
@@ -617,7 +836,7 @@ blocker. F-BC2 (part 1) закрыт в §11.
 
 ---
 
-## 17. Drift findings (part 1 — классифицированы)
+## 26. Drift findings (part 1 — классифицированы)
 
 | # | Finding | Тип | Severity | Статус |
 |---|---------|-----|----------|--------|
@@ -637,14 +856,14 @@ blocker. F-BC2 (part 1) закрыт в §11.
 
 ---
 
-## 18. Test totals (part 1 — evidence, HEAD b3d65aa)
+## 27. Test totals (part 1 — evidence, HEAD b3d65aa)
 
 | Suite | Команда | Результат |
 |-------|---------|-----------|
 | Automation unit (полный) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ --asyncio-mode=auto -q` | **961 passed, 0 failed**, 29.54s |
 | Core part-1 services (9 файлов: task_orchestrator, task_events, assignment_service, assignment_strategy, assignment_provider, reminder_service, escalation_service, policy, ports) | то же, только файлы | **192 passed**, 1.51s |
 
-## 19. Вердикты (part 1)
+## 28. Вердикты (part 1)
 
 | Секция | Вердикт |
 |--------|---------|
@@ -657,8 +876,7 @@ blocker. F-BC2 (part 1) закрыт в §11.
 | Drift findings | 0 архитектурных; 2 handoff (F-ES1 ⚠️, F-BC2 ℹ️) + 7 ℹ️/Low |
 
 **ADR-043 остаётся Draft** (решение R10: Accepted только после закрытия B1–B6 +
-верификации B5.5 на gate G8) — части 1 и 2 не меняют статус; оценка blockers
-B1–B6, инвариантов I16–I31 и production readiness — части 3–4.
+верификации B5.5 на gate G8) — части 1–3 не меняют статус; оценка blockers
+B1–B6, инвариантов I16–I31 и production readiness — часть 4.
 
-*Part 2 (секции 7–16) добавлен на HEAD 27ae4c7; содержание part 1 (секции 1–6,
-17–19) не изменено, кроме перенумерации §7/§8/§9 → §17/§18/§19.*
+*Part 3 (секции 14–22) добавлен: commit `docs(b5): ADR-043 review part 3 — idempotency, events, consumers, observability, failure model evidence` (документ-в-документе: evidence собран на HEAD bdffde8). Содержание parts 1–2 не изменено, кроме перенумерации старых §14–§19 → §23–§28 (meta parts 2/1) и добавления method part 3 в §0; в §13 вердикт уточнён формулировкой «org-local tz = v2» (консистентно с таблицей секции). ADR-043 остаётся Draft.*
