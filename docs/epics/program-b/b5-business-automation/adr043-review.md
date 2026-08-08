@@ -1,9 +1,9 @@
-# ADR-043 Review — Parts 1–3/4: Intent + Bounded Context + Core Services + SLA/Scheduler/Execution/Notification/Isolation/UTC + Idempotency/Events/Consumers/Ops/Observability/Failure (evidence)
+# ADR-043 Review — Parts 1–4/4: Intent + Bounded Context + Core Services + SLA/Scheduler/Execution/Notification/Isolation/UTC + Idempotency/Events/Consumers/Ops/Observability/Failure + Migration/Invariants/Blockers/Readiness/Acceptance (evidence)
 
 ```yaml
 Epic:              Program B — B5 Business Automation
-ADR:               ADR-043 (Automation Bounded Context — Draft, revised B5.2/B5.3/B5.5/S1)
-Review part:       1–3/4 — part 1: intent, bounded-context boundary,
+ADR:               ADR-043 (Automation Bounded Context — Accepted 2026-08-08, G8 CLOSED)
+Review part:       1–4/4 — part 1: intent, bounded-context boundary,
                    TaskOrchestrator (S1), AssignmentService (S2),
                    ReminderService (S3), EscalationService (S4);
                    part 2: SLA/R5 (P6a–P6c), scheduler (S5), durable
@@ -11,24 +11,28 @@ Review part:       1–3/4 — part 1: intent, bounded-context boundary,
                    runtime (ND2–ND4), org-isolation, UTC-семантика;
                    part 3: idempotency matrix, event contracts, consumer
                    migration/coexistence (S8), manual operations,
-                   observability, failure & recovery model
+                   observability, failure & recovery model;
+                   part 4: migration lineage (048→057), инварианты I16–I31,
+                   blockers B1–B6, production readiness A/B/C, acceptance
+                   A1–A15, ADR-043 status, Gate G8
 Branch:            feature/b5-business-automation
-HEAD:              bdffde8 (docs(b5): ADR-043 review part 2 — базовый HEAD,
-                   evidence part 3; итоговый commit part 3 — см. git log)
+HEAD:              617eaa1 (docs(b5): ADR-043 review part 3 — базовый HEAD
+                   для parts 1–3; итоговый commit part 4 — см. git log)
 Review date:       2026-08-08
-Reviewer:          Architecture (subagent, parts 1–3/4)
-Result:            ✅ PASS по всем 6 секциям part 3; 0 архитектурных drift'ов;
-                   2 ⚠️ (F-EV2 — handoff в часть 4: 3/6 v1-триггеров без
-                   consumer; F-OBS1 — scheduler/leader metric visibility,
-                   документированный deferral P9) + F-ES1 закрыт (durable-
-                   enqueue семантика, freeze-wording на G8) + 5 ℹ️;
-                   idempotency layered, duplicate ownership 0; B5 paths —
-                   0 hardcoded recipients; public API — класс B deferral
+Reviewer:          Architecture (subagent, parts 1–4/4)
+Result:            ✅ ВСЕ секции PASS (parts 1–4); 0 архитектурных drift'ов;
+                   инварианты I16–I31 — 13/15 PROVEN + 2/15 PARTIALLY PROVEN
+                   (I20/I28, документированные deferral'ы), 0 NOT PROVEN;
+                   blockers B1–B6 — все RESOLVED; acceptance A1–A15 — 14 PASS
+                   + 1 PARTIAL (A15, API P9); production readiness: A COMPLETE /
+                   B COMPLETE WITH PROVIDER ADAPTER DEFERRED / C PENDING;
+                   ADR-043 Draft → ACCEPTED (2026-08-08); G8 CLOSED
 Scope:             Секции 14–19 (idempotency matrix, events, consumers,
                    ops, observability, failure model) + drift findings +
-                   test totals + вердикты (part 3). Часть 4 (migration
+                   test totals + вердикты (part 3); секции 29–38 (migration
                    lineage, инварианты I16–I31, blockers B1–B6, production
-                   readiness, ADR status) — вне этого документа
+                   readiness A/B/C, acceptance A1–A15, ADR-043 decision,
+                   G8 decision, drift closure, test totals, final verdict) (part 4)
 ```
 
 ## 0. Method
@@ -880,3 +884,231 @@ blocker. F-BC2 (part 1) закрыт в §11.
 B1–B6, инвариантов I16–I31 и production readiness — часть 4.
 
 *Part 3 (секции 14–22) добавлен: commit `docs(b5): ADR-043 review part 3 — idempotency, events, consumers, observability, failure model evidence` (документ-в-документе: evidence собран на HEAD bdffde8). Содержание parts 1–2 не изменено, кроме перенумерации старых §14–§19 → §23–§28 (meta parts 2/1) и добавления method part 3 в §0; в §13 вердикт уточнён формулировкой «org-local tz = v2» (консистентно с таблицей секции). ADR-043 остаётся Draft.*
+---
+
+## 29. Migration / persistence lineage (048 → 057) — ✅ PASS
+
+### 29.1 Линейная цепочка, один head
+
+| # | Миграция | down_revision | Содержание | Freeze/инварианты |
+|---|----------|---------------|------------|-------------------|
+| 048 | `create_document_intake_table` | `047_merge_038_046` | baseline (не B5; head на момент B5.3 — F15) | — |
+| 049 | `automation_schema_core_tables` | 048 | schema `automation` + tasks/reminders/escalations | §4.1–4.3; I17/O1 (org NOT NULL ×3), ID5 (job_key UNIQUE ×3), I23 (CAS, без version-колонки), I18 (TIMESTAMPTZ), D5 (VARCHAR+CHECK), FK SET NULL, trigger_event_id без FK (§7.2) |
+| 050 | `automation_execution_schedules` | 049 | job_executions + schedules | §4.4/§4.6; ID2 UNIQUE(job_key, attempt), claim-lease поля (plan §7.2), O6 (org NULL), schedule_key UNIQUE, heartbeat last_run_at (I21b) |
+| 051 | `automation_dead_letters` | 050 | dead_letters | §4.5; ID7 UNIQUE(job_key), O6, max_attempts≥1 CHECK |
+| 052 | `notifications_organization_id` | 051 | `notifications.organization_id` (nullable + FK + index) | §4.7/N2, M7; idempotent (inspector guards) |
+| **054** | `organization_members` | **052** | `public.organization_members` (ADR-054, перенумерован 053→054) | OM-freeze I16–I30; UNIQUE(org,user), status/lifecycle CHECK, FK RESTRICT org/user (I30), **0 seed** (I28), public schema (I29) |
+| 055 | `execution_lifecycle_states` | 054 | CHECK-расширение (8 состояний), claim_token UNIQUE + work_id, репоинт partial-индексов | S6; доказуемая schema-insufficiency (3-state CHECK не выражает lifecycle) |
+| 056 | `notification_request_fields` | 055 | 10 аддитивных колонок + partial UNIQUE `uq_notifications_dedup_key` + composite index + user_id nullable | N1–N4; guarded downgrade (data-loss caveat) |
+| 057 | `notification_delivery` | 056 | parent delivery-колонки + child `notification_delivery_attempts` | ND1 decision B; UNIQUE(notification_id, attempt_number), claim_token partial UNIQUE, guarded downgrade |
+
+**Единственный head подтверждён**: `alembic heads` → `057_notification_delivery (head)` (единственная строка). Конфликтующих heads — 0. Цепочка линейна: 048 → 049–052 → 054 → 055 → 056 → 057; **053 не существует** (перенумерация OM 053→054 после merge B5 049–052 — freeze §12/proposal §13, symbolic order «membership раньше G6»). Структурные тесты цепочки: `test_automation_migrations.py` (049–052, 055, 056: chain/single-head/имена/guards/запрет ветвления) + `test_organization_migrations.py` (054: down_revision=052, единственный линейный successor 055, no-branch, public schema, no seed, no CASCADE) — PASS (в составе прогонов §37).
+
+### 29.2 Downgrade / re-upgrade evidence (реальный PostgreSQL, dev DB, 2026-08-08)
+
+Полный цикл на dev-DB (throwaway-данных нет — все 6 automation-таблиц + organization_members + notification_delivery_attempts пусты, проверено count(*)=0):
+
+- `alembic current` до: `056_notification_request_fields` (057 ещё не был применён к dev DB).
+- `alembic upgrade head`: 056 → 057 — успешно.
+- `alembic downgrade 056`: 057 → 056 — успешно (GUARD: child table пуста → downgrade разрешён).
+- `alembic upgrade head`: повторно — успешно.
+- `alembic downgrade 048_create_document_intake_table`: **полный откат всей цепочки 057→056→055→054→052→051→050→049→048** — успешно (включая guarded downgrade 056: `user_id` NULL-rows отсутствуют → revert NOT NULL разрешён).
+- `alembic upgrade head`: **полный re-upgrade 048→049→050→051→052→054→055→056→057** — успешно; `alembic current` = `057_notification_delivery (head)`.
+
+Вердикт: цепочка полностью обратима (additive, I31), guarded downgrade'ы 056/057 не дают молчаливой потери данных, deploy-порядок migrate→start (S6) подтверждён. DB-уровневые battery для 049–052/054 документированы в G1/OM.P1 verification (throwaway PG); part 4 добавляет живой цикл на dev-PG.
+
+### 29.3 Constraints / indexes / unique keys / CAS / FK behavior (сводка)
+
+- **UNIQUE**: `uq_automation_tasks_job_key`, `uq_automation_reminders_job_key`, `uq_automation_escalations_job_key` (ID5); `uq_automation_job_executions_job_key_attempt` (ID2); `uq_automation_dead_letters_job_key` (ID7); `uq_automation_schedules_schedule_key`; `uq_automation_job_executions_claim_token` (055); `uq_org_members_org_user` (054); **partial UNIQUE** `uq_notifications_dedup_key WHERE dedup_key IS NOT NULL` (056, N4); `uq_notification_delivery_attempts_notification_attempt` + partial claim_token UNIQUE (057).
+- **CHECK (VARCHAR+CHECK, D5 закрыт)**: task status/task_type/priority; reminder status/reminder_type; escalation status/level; execution status (3-state в 050 → 8-state в 055); DLQ status/max_attempts; schedule_type; org-members status + lifecycle-timestamps; все имена детерминированы (`ck_*`, `uq_*`, `ix_*` — `test_deterministic_constraint_naming`).
+- **Partial indexes**: `(due_date) WHERE status='PENDING'`, `(status) WHERE status='PENDING'`, `(send_at) WHERE status='PENDING' AND sent_at IS NULL`, `(next_run_at) WHERE is_active`, `(status) WHERE status='PENDING_REVIEW'`, claimable-due/claim-expires (055), due-delivery (057).
+- **CAS-поля**: version-колонки НЕТ в v1 (CAS через `UPDATE ... WHERE status = :prev` — I23); единственная version-колонка — `organization_members.version` (OM I22, optimistic concurrency membership).
+- **FK behavior**: automation-агрегаты — только `ON DELETE SET NULL` (audit-история никогда не каскад-удаляется); `notification_delivery_attempts.notification_id` — `ON DELETE CASCADE` (child-ledger следует за parent); org-members — `RESTRICT` org/user, `SET NULL` actor-провенанс (I30); `notifications.organization_id` — FK → compliance.organization_profiles SET NULL (052); `trigger_event_id`/`work_id`/source-refs — без FK (кросс-контекстные UUID, §7.2).
+- **Cross-context FK**: `automation_reminders.task_id → automation.automation_tasks.id` (внутри schema) — единственный automation→automation FK.
+
+### 29.4 ADR-043 устаревшие предположения — сняты
+
+- D5 (PG enums) → закрыт VARCHAR+CHECK в 049 (нет ни одного PG enum-типа).
+- D8 (job_key-колонки) → UNIQUE job_key на всех трёх агрегатах (049).
+- D11 (per-tick xact advisory lock) → **отклонение реализации F-SCH1** (session-level advisory lock, часть 2 §8/§23) — фиксируется в freeze-update (§36).
+- Миграционная цепочка в ADR §12 (E1–E5) ссылалась на «053» как будущий OM-номер → фактически **054** (перенумерация), цепочка продолжается 055–057; ADR-043 не содержит ссылок на несуществующую 053 в текущем тексте (проверено).
+- Freeze M-фазы M0–M7 → реализованы M1 (049–051), M7 (052/056/057); M4/M5 (execution/scheduler) — через 055 + runtime; M6 (API) — P9 deferral (не schema-фаза).
+
+**0 конфликтующих heads; 0 структурных нарушений; полная обратимость подтверждена на живом PG.**
+
+---
+
+## 30. Инварианты I16–I31 — матрица доказательств
+
+| # | Инвариант | Статус | Evidence |
+|:-:|-----------|:------:|----------|
+| **I16** | Automation — 7-й bounded context (граница §2) | ✅ **PROVEN** | schema `automation` (049); пакеты services/automation + infrastructure/automation; part 1 §2: 0 write-путей в чужие контексты (grep W1/I24/I30); часть 4 grep I24 — 0 production-хитов |
+| **I17** | `organization_id NOT NULL` (tasks/reminders/escalations), снимок `deals.organization_id`; org-less → skip+log | ✅ **PROVEN** | 049: 3 колонки `nullable=False` (структурный тест); репозитории: `MissingOrganization` на org-less create, cross-org → not-found (72 теста `test_automation_repositories.py`); skip+audit `automation_skip_no_org` (consumer/scan, part 2 §12); org-less scan skip (P6 §org-less) |
+| **I18** | UTC-only, TIMESTAMPTZ, 0 naive datetime | ✅ **PROVEN** | part 2 §13: grep 0 naive `datetime.now()` в automation-коде; все колонки `DateTime(timezone=True)` (049–057); naive → `UtcValidationError` (SlaDeadline); AST-гард `test_dispatch.py` |
+| **I19** | SLA deadline = `deal_slas.due_date` (DATE, SLAService); anchor end-of-UTC-day | ✅ **PROVEN** | `SlaDeadline` (`next_day_start_utc(d+1)`, exclusive boundary) + spec-тесты (plan §10.2); единственная реализация границы (P6 §I19); runtime-адаптер через SLA scan (P6a); `emit_breach` status-CAS ≤ 1 emit; `sla:breach:{deal_id}:{sla_type}:{deadline}` deadline-inclusive (P6) |
+| **I20** | APScheduler in-process + per-tick transaction-scoped advisory xact lock; leader ≠ claiming ≠ idempotency | ⚠️ **PARTIALLY PROVEN (F-SCH1)** | Механизм лидерства **отклоняется от буквы freeze S1**: реализация — session-level `pg_try_advisory_lock` на dedicated connection (S5a), НЕ per-tick xact lock (в коде нет слоя xact-lock, grep: только `rate_limiter.py`). Безопасность переосмыслена и доказана: single-leader + S6 durable claiming CAS + PG auto-release при обрыве + split-brain-тест (part 2 §8). Разделение «leader ≠ claiming ≠ idempotency» (S2) — PROVEN. Freeze-update §36 фиксирует wording. **НЕ blocker** (part 2 вердикт) |
+| **I21** | Расписания из `automation_schedules` (restore при старте); heartbeat staleness > 120 s → alert | ✅ **PROVEN** | S5b reconcile + I21a restore (`reconciliation.py`, system_schedules); `last_run_at` heartbeat (S4/I21b); staleness > 120 s → alert-источник (S9, part 2 §8); canonical row `sla_overdue_scan` (P6b, INTERVAL 900 s) |
+| **I22** | Каждое side-effecting действие через `execute_job`; UNIQUE(job_key, attempt); SUCCESS-check | ✅ **PROVEN** | part 3 §14 idempotency matrix (14 операций, layered: BaseConsumer → job_key ID5 → UNIQUE ID2/ID5/ID7 → S6 ID3 → owner CAS); grep I22 (часть 4): все automation-записи — через repository/execution layer, прямых SQL-записей из сервисов 0; `test_dispatch.py` AST-гард |
+| **I23** | CAS-переходы (WHERE status = prev) в той же tx, что и side effect | ✅ **PROVEN** | part 1–3: S1 create/expire/complete/cancel CAS; S3 PENDING→SENT/CANCELLED; S4 TRIGGERED→RESOLVED/DISMISSED; S6 claim/ack CAS + Tx A/handler/Tx B; тесты claim-conflict/duplicate ownership 0 |
+| **I24** | Automation не пишет deal/workflow/sla/checkpoint/compliance таблицы | ✅ **PROVEN** | grep часть 4 (services+infrastructure automation, без тестов): 0 production-хитов записи (только комментарии/docstrings и read-контракты `SlaDeadline`/scan); part 1 grep W1/I24/I30 чистые; 049–052 не трогают workflow-таблицы (структурный тест `test_b5_migrations_do_not_touch_workflow_tables`) |
+| **I25** | Нет авто-advance; продвижение только `POST /deals/{id}/advance` | ✅ **PROVEN** | part 1 §3: completion НЕ auto-advance'ит Workflow (W3); task.completed → событие, advance — пользовательская команда; grep 0 вызовов DealLifecycleService.transition из automation |
+| **I26** | Recipient resolution — AssignmentService, только в орг сделки; кросс-орг запрещён | ✅ **PROVEN** (enforcement; production-wiring — G6 enablement) | ADR-054 review §8: explicit-валидация через reader (`validate_explicit_candidate`), deal-scoped fallback валидирует НЕ инферит (`deals.created_by` не доказательство членства), кросс-орг → `SourceOrganizationMismatch`; system-user никогда assignee (I28). **Production callers assign_* = 0** (G6-runtime PARTIAL caveat — task-создание идёт без assignment_decision) — это activation-deferral, не нарушение инварианта |
+| **I27** | DLQ: max 3 attempts, manual resolve, UNIQUE(job_key), audit | ✅ **PROVEN** | R1 (1/5/15, max 3) + R2 poison→DLQ (part 2 §9/part 3 §19); 051 UNIQUE(job_key) (ID7); resolve RETRY/IGNORE CAS (S8, `AUTOMATION_DLQ_REPLAY_ENABLED` default OFF — R4 manual-only); audit-поля + `automation_job_executions` история (R5) |
+| **I28** | API org-scope (ADR-005) + B4 pagination на всех automation endpoints | ⚠️ **PARTIALLY PROVEN (P9 deferral)** | Repository/service-уровень: org-scope by construction (part 2 §12, 0 cross-org bare-ID lookup). API-слой: **endpoints НЕ зарегистрированы** (0 файлов в `backend/api/routes/` для automation — часть 3 grep), B4-контракт frozen в freeze §14, `get_current_user` stub (E8). Нет ни одного endpoint без org-scope — инвариант нарушен быть не может; реализация API — explicit deferral (P9, класс B). **НЕ blocker** |
+| **I29** | Легаси `tasks` ≠ `automation_tasks`; никогда не переиспользовать | ✅ **PROVEN** | grep B5.0 (G6) + part 1 F-BC1: семантика разделена; таблицы разные; automation-миграции не создают `tasks`; sprint8 legacy AI-поверхность — вне Automation |
+| **I30** | `compliance.organization_profiles` не используется automation-контекстом | ✅ **PROVEN** | grep I30 (part 1) чистый: automation-код не читает/пишет profiles; единственные ссылки — FK-target в 052 (разрешено, структурный тест) и org-источник `deals.organization_id` (D4); part 4 grep — 0 |
+| **I31** | Миграции M0–M7 аддитивные; backfill не требуется; деплой migrate→start | ✅ **PROVEN** | Все миграции 049–057 аддитивные (049–051 создают новые таблицы; 052/056/057 — additive nullable колонки + partial indexes, legacy rows untouched); полный downgrade/re-upgrade цикл на живом PG (§29.2); backfill опционален (M3/M7); S6 deploy-порядок |
+
+**Итог: 13/15 PROVEN, 2/15 PARTIALLY PROVEN (I20 — механизм лидерства F-SCH1; I28 — API P9), 0 NOT PROVEN, 0 SUPERSEDED.** Ни один core invariant не NOT PROVEN → G8 инвариантами не блокируется. Оба PARTIALLY PROVEN — документированные deferral'ы/отклонения с переосмысленной или отложенной (не нарушенной) гарантией, оба зафиксированы в freeze-update (§36) как accepted.
+
+---
+
+## 31. Blockers B1–B6 — disposition (КРИТИЧНО)
+
+| # | Original concern (B5.3) | Evidence required (ADR §11.2 / plan §19) | Evidence now available | Final disposition |
+|---|-------------------------|------------------------------------------|------------------------|:------------------:|
+| **B1** | Нет источника user↔org membership (F4): `users/roles/clients/deal_participants` без org → recipient resolution недоказуема (I26/O5) | Модель org-мембершипа (Organization Domain extension / новый ADR) ИЛИ deal-scoped v1 + role-pool fallback | **ADR-054 ACCEPTED** (2026-08-08, adr054-review parts 1–3; G6-architecture CLOSED); миграция **054** applied (`public.organization_members`, UNIQUE(org,user), RESTRICT FKs); **G0-B CLOSED** (OM.P0–P3): `OrganizationMembershipReader` + `RolePoolResolver` live (stateless, org-scope by construction, I27-порт); `AssignmentService` — deal_scoped v1 (S2 P2: creator → role-pool → stable unassigned, валидирует через reader, НЕ инферит) + membership-цепочка (`AUTOMATION_ASSIGNMENT_STRATEGY`, config.py:97); system-user policy (I28); ADR-054 review §8: assignment integration PROVEN (explicit/role-pool/deal-scoped, кросс-орг rejection) | ✅ **RESOLVED** — архитектурно (ADR-054 Accepted) + runtime-capability (G0-B). Production-wiring (strategy swap `membership`, composition backstop) — enablement G6, НЕ architectural gap |
+| **B2** | `deals.organization_id` nullable (F3) → join-org-scope ломается, authorization обходима, orphan-пути не scoped | I17/O1: `organization_id NOT NULL` снимок; O2: org-less → skip + audit | 049: `organization_id NOT NULL` на 3 org-агрегатах (структурный тест `test_049_creates_schema_and_three_core_tables`); репозитории: org-less create → `MissingOrganization`, cross-org read/update → not-found (72 теста); consumer/scan: `automation_skip_no_org` audit (part 2 §12, P6 §org-less); org-снимок при create (O3) | ✅ **RESOLVED** |
+| **B3** | SLA-дедлайн DATE-гранулярность (F5): `deal_slas.due_date` DATE; proposal заявлял TIMESTAMPTZ | T3/I19: anchor end-of-UTC-day; reminder offsets от anchor; breach timestamps из событий | `SlaDeadline` value object (`next_day_start_utc`, exclusive, naive→`UtcValidationError`) + spec-тесты; runtime: SLA scan (P6a) + `SlaDeadlineAdapter` читает `deal_slas` через read-контракт (I24); `emit_breach` CAS anchor; `sla:breach:` job_key deadline-inclusive (P6); M8 anchor advance; **R5: implementation CLOSED** (30/30 scan-тестов) | ✅ **RESOLVED** (через I19 — как и ожидалось) |
+| **B4** | DDL ADR-043 неполон для идемпотентности (F12): нет job_key UNIQUE на агрегатах; PG enums; escalation без status | freeze §4: job_key UNIQUE NOT NULL; VARCHAR+CHECK; статус-поля | 049: `uq_automation_tasks/reminders/escalations_job_key` (ID5), VARCHAR+CHECK (D5 закрыт — 0 PG enums), escalation status CHECK (TRIGGERED/RESOLVED/DISMISSED); 050: `uq_automation_job_executions_job_key_attempt` (ID2); 051: `uq_automation_dead_letters_job_key` (ID7); 055: lifecycle CHECK 8-state + claim_token UNIQUE; 056: partial UNIQUE dedup (N4); 057: UNIQUE(notification_id, attempt_number) | ✅ **RESOLVED** |
+| **B5** | God-service (F12): TaskOrchestrator владеет assignment+create+expire; JobIdempotencyService владеет executions+DLQ | freeze §3: 8 сервисов S1–S8, разделение | `contracts.py` — 8 service-Protocols (S1 TaskOrchestrator, S2 AssignmentService, S3 ReminderService, S4 EscalationService, S5 ScheduleService/reconciliation, S6 AutomationExecutionService, S7 PolicyService, S8 RecoveryService); реализованы отдельные модули; repository-порты на агрегат; assignment-поля пишет ТОЛЬКО `update_assignment` (S2-boundary); policy — code-level registry (S7); part 1 §4 + part 2 §9 (S6/S8 разделены) | ✅ **RESOLVED** |
+| **B6** | API-контракт ADR-043 устарел (F11): `{tasks, total, page}` ≠ B4 `{items, total, limit, offset}` | freeze §14: B4-контракт на все endpoints | freeze §14 фиксирует B4 `{items,total,limit,offset}` + org-scope + AppError/404/409/422; ADR-043 §6 D14 зафиксировал замену; **0 зарегистрированных automation-endpoints** (часть 3 grep) — старый контракт физически не существует; реализация API — P9 deferral (E8 auth stub), НЕ архитектурное решение | ✅ **RESOLVED** (контракт выровнен; реализация — enablement) |
+
+**Все B1–B6: RESOLVED.** Ни один blocker не «исчез» без evidence: B1 — через ADR-054 Accepted + G0-B runtime; B2 — DDL+repository+consumer evidence; B3 — I19 runtime; B4 — DDL 049–057; B5 — 8-сервисная структура; B6 — freeze §14 + отсутствие старого контракта. Ожидаемые исходы подтвердились (B1 → ADR-054; B3 → I19); остальные — по факту кода/DDL/тестов.
+
+---
+
+## 32. Production-readiness separation (A/B/C — НЕ collapse)
+
+| Статус | Вердикт | Обоснование |
+|--------|:-------:|-------------|
+| **A. Architecture completeness** | ✅ **COMPLETE** | ADR-043 решения (7-й BC, state machine, assignment в Automation, двухуровневая идемпотентность, outbox, UTC, никогда-не-писать-чужие-таблицы) реализованы и доказаны (части 1–3: 0 архитектурного drift; §30: инварианты 13/15 PROVEN, 0 NOT PROVEN; §31: B1–B6 RESOLVED; §33: acceptance 14/15 PASS) |
+| **B. Runtime implementation completeness** | ✅ **COMPLETE WITH PROVIDER ADAPTER DEFERRED** | Полный runtime-стек реализован и протестирован: S1–S8 (services+repos), S5 scheduler (S5a–S5c), S6 execution/claiming, S8 recovery/DLQ, S7 notification-request writer (real gateway), ND1–ND5 delivery runtime (claim/attempt CAS, retry classification, recovery, observability), P6 SLA scan. **Единственный runtime-gap: production provider adapter** — только `StubNotificationProvider` (non-production, `not_wired` seam гарантирует 0 fake-readiness); public API не зарегистрирован (P9). e2e полный контур работает на stub (ND4 E2E; `test_r5_closure_full_chain_walk`) |
+| **C. Production enablement** | ⏸ **PENDING** | Все runtime-флаги default **OFF** (config.py:79–104): persistence/scheduler/leader/dispatch/recovery/sla-scan/legacy-checker/notify/requests/delivery(+claiming/recovery)/dlq-replay/execution/claiming/3 consumer-флага = 17 OFF; единственный ON — `AUTOMATION_SCHEDULER_RECONCILIATION_ENABLED=True`; `AUTOMATION_ASSIGNMENT_STRATEGY=deal_scoped` (membership swap — G6); canonical schedule row `sla_overdue_scan` bootstrapped **INACTIVE**; legacy checker retired (dual-scan guard); delivery-флаги off → rows accumulate pending (как сегодня). Rollout = операторская матрица (p6b §3, 7 hard deps + `full_b5_loop`) — вне этого review |
+
+Разделение жёсткое: **A COMPLETE ≠ B COMPLETE ≠ C PENDING** — collapse запрещён. ADR-043 принимается на уровне A (+B с документированным provider deferral); C — отдельный rollout-процесс с собственными gates (G5/G6/G7 removal conditions, операторская матрица).
+
+---
+
+## 33. Acceptance criteria A1–A15
+
+| # | Критерий | Вердикт | Concrete evidence |
+|---|----------|:-------:|-------------------|
+| A1 | Bounded context: Automation — 7-й BC, граница §2, не владеет Workflow/Deal/Compliance/Documents/delivery/legacy tasks | ✅ PASS | §30 I16/I24/I29/I30; schema `automation`; part 1 §2 (grep W1/I24/I30, 0 write-путей) |
+| A2 | Ownership: 8 сервисов, sole writers, god-service отклонён | ✅ PASS | §30 I22; B5 RESOLVED; contracts.py 8 Protocols; table-ownership (§3.1 freeze) реализован через repository-порты |
+| A3 | Persistence: schema automation, 6 таблиц, констрейнты, org-снимок, аддитивные миграции | ✅ PASS | §29: миграции 049–051 (+052/054–057), полный downgrade/re-upgrade на живом PG; I17/I31 |
+| A4 | Scheduler: APScheduler in-process, restore из БД, heartbeat, misfire M8 | ✅ PASS (F-SCH1 ⚠️ документирован) | part 2 §8; I21; P6d (coalesce, anchor advance, restart); лидерство — session-level (отклонение wording, безопасность переосмыслена) |
+| A5 | Execution: S6 durable execution, Tx A/handler/Tx B, retry R1 | ✅ PASS | part 2 §9; 055 (8-state lifecycle); G4 CLOSED (crash-tests); 53 теста execution+recovery |
+| A6 | Claiming: durable claiming, SKIP LOCKED/CAS lease, claim_token, recovery | ✅ PASS | part 2 §9; 050 claim-lease + 055 claim_token UNIQUE; `execution.recovered`/claim_conflict; G4 |
+| A7 | Idempotency: двухуровневая (job_key + execution table), layered, 0 дублей | ✅ PASS | part 3 §14 (14 операций, duplicate ownership 0); ID1–ID7; 049/050/051/056/057 UNIQUE-констрейнты |
+| A8 | Assignment: S2, deal-scoped v1, membership-цепочка, кросс-орг запрет | ✅ PASS (production caller — G6 enablement) | §30 I26; ADR-054 review §8 (assignment integration PROVEN); S2 P2 (18 тестов strategy); system-user policy |
+| A9 | SLA: I19 граница, DATE-anchor, backup scan, R5 | ✅ PASS | §30 I19; part 2 §7; P6 (30/30 scan-тестов, `test_full_chain_scan_emits_breach`); R5 implementation CLOSED / enablement PENDING |
+| A10 | Notifications: S7 request writer, N1–N4, dedup, cancellation, org | ✅ PASS | part 2 §10; 056 (request-поля, partial UNIQUE dedup); real `SQLAlchemyNotificationGateway`; reminder+request одна tx; cancellation CAS |
+| A11 | Delivery boundary: Notification domain владеет delivery, provider Protocol, runtime | ✅ PASS (production adapter deferred) | part 2 §11; ND1–ND5 (057, delivery runtime, retry classification, uncertainty window); `StubNotificationProvider` explicitly NON-PRODUCTION; `not_wired` seam |
+| A12 | Org isolation: org-снимок, org-scoped queries, cross-org forbid, org-less skip | ✅ PASS | §30 I17; part 2 §12 (0 cross-org bare-ID lookup, unbounded tenant-сканы отсутствуют); P6 org-less skip+audit |
+| A13 | Observability: org-less метрики, health, AST-гарды | ✅ PASS (F-OBS1 — документированный metric gap P9) | part 3 §18; AutomationMetrics + 3 health builders + ND5 (10 org-less метрик); scheduler-heartbeat metric visibility — P9 deferral (alert-источник существует) |
+| A14 | Recovery: DLQ, retry backoff, stale-claim recovery, restart | ✅ PASS | part 3 §19 (14 сценариев, нет silent loss); I27; G7 (R1/R2/R4/R5); 055/051 persistence |
+| A15 | Operational controls: DLQ resolve, manual ops, runbooks | ⚠️ **PARTIAL** | Service-level: §17 manual ops (cancel/reassign/snooze/ack/complete/resolve/retry/recover — CAS+org-scope+audit) PROVEN; **operator-facing API не зарегистрирован** (P9/E8), `AUTOMATION_DLQ_REPLAY_ENABLED` OFF, runbook-контур — enablement. НЕ blocker (класс B deferral, §17 заключение) |
+
+**Итог: A1–A14 PASS (14/15), A15 PARTIAL (service-level proven, API-surface deferred), 0 FAIL.** Единственный PARTIAL — операционные API (класс B, P9) — не меняет архитектурных предположений.
+
+---
+
+## 34. ADR-043 decision — ✅ ACCEPTED
+
+**Основание:**
+1. **0 архитектурных blocker'ов**: B1–B6 все RESOLVED (§31) — формальное требование R10 выполнено.
+2. **Инварианты**: I16–I31 — 13/15 PROVEN, 2/15 PARTIALLY PROVEN с документированными deferral'ами, 0 NOT PROVEN (§30).
+3. **Acceptance**: A1–A15 — 14 PASS + 1 PARTIAL, 0 FAIL (§33).
+4. **Drift**: части 1–3 — 0 архитектурных drift'ов; все findings — freeze-определения, документированные deferral'ы или закрытые handoff'ы (F-ES1, F-BC2 закрыты; F-EV2/F-OBS1/F-SCH1 — accepted, §36).
+5. **ADR-054** уже ACCEPTED (G6-architecture CLOSED) — единственная внешняя зависимость (B1) закрыта.
+6. **e2e + grep**: полный контур (scan → `sla.breached` → S8 consumer → ESCALATION task → NotificationRequest; ND4 request → claim → send(stub) → retry → permanent) + grep-аудиты I17/I22/I24 чистые (свежий прогон §29–§30) + full-suite baseline без новых failures (§37).
+
+**Non-blocking follow-ups (post-freeze enablement work, класс B, явно определены):**
+- **Provider production adapter** (ND3/ND5: `StubNotificationProvider` → production adapter; G6/G7 removal condition) — НЕ меняет архитектуру: Protocol frozen, runtime provider-independent, замена = конфигурация.
+- **Production flags** (17 OFF → операторская матрица rollout; p6b §3, `full_b5_loop`) — enablement, не решение.
+- **Auth/API** (P9/E8: `get_current_user` stub → JWT; регистрация endpoints с B4-контрактом + org-scope; `automation.api` флаг) — deferred application concern (класс B).
+- **Membership strategy swap** (`AUTOMATION_ASSIGNMENT_STRATEGY=membership`, composition backstop wiring) — G6 enablement, флаг-переключение без schema-изменений.
+- **Least-loaded / availability** (v2, assignment) — документированный v2-deferral (ADR-054 review T4).
+- **Metric exposure** (F-OBS1: scheduler heartbeat → метрики, health endpoint) — P9.
+
+Ни один deferred item не меняет архитектурное предположение (проверено: provider = adapter-seam; flags default off; endpoints отсутствуют; strategy — валидирующий не инферирующий путь; v2 — вне v1-контракта) → **Draft не сохраняется; решение принимается**.
+
+**ADR-043: Draft → Accepted** (2026-08-08). Отдельная ревизия ADR (§13) фиксирует статус, evidence, deviations, deferred enablement, lineage, invariant evidence, readiness separation, связь с ADR-054.
+
+---
+
+## 35. G8 decision — ✅ CLOSED
+
+**G8 (plan §18) required evidence:**
+| Требование G8 | Evidence | Статус |
+|---------------|----------|:------:|
+| B1–B6 карта (§19 плана) закрыта | §31: все 6 RESOLVED | ✅ |
+| e2e полный контур (trigger → task → reminder → escalation → DLQ) | `test_r5_closure_full_chain_walk`, `test_full_chain_scan_emits_breach` (scan → breach → S8 consumer → ESCALATION → NotificationRequest); ND4 E2E (request → claim → send(stub) → retry → permanent); DLQ e2e (G7); 30/30 scan-тестов | ✅ |
+| grep-аудиты I17/I22/I24 чистые | §29/§30: 049 org NOT NULL ×3; I22 — записи только через repository/execution; I24 — 0 foreign writes (свежий grep 2026-08-08) | ✅ |
+| full-suite baseline без новых failures | §37: automation+consumers **1040 passed** (961+79 baseline, 0 новых); organization **164 passed**; `import main` OK | ✅ |
+| Blocking defects: любой открытый B1–B6 | **0 открытых** | ✅ |
+
+**Вердикт: G8 CLOSED (2026-08-08).** ADR-043 → Accepted (§34). Оговорка, НЕ коллапсирующая gate: production enablement (flags ON, provider production adapter, API) — отдельный rollout-процесс (C-статус §32), его gates (G5/G6/G7 removal conditions) остаются открытыми до операционного включения; это enablement, а не архитектурная верификация B5.5. Трекер §ND5 record «ADR-043 Accepted заблокирован до production-провайдера» — **пересмотрена**: G8 blocking defects = только B1–B6; provider adapter классифицирован как post-freeze enablement (класс B) — зафиксировано в §34 и tracker-update.
+
+---
+
+## 36. Drift findings (part 4) — closure & freeze-update items
+
+| # | Finding | Тип | Severity | Статус (part 4) |
+|---|---------|-----|----------|-----------------|
+| **F-EV2** (handoff из part 3) | POLICY_REGISTRY: 6 v1-триггеров; consumer-адаптеры wired для 3; `deal.status_changed`/`sla.warning`/`entity.review_needed` — policy-определены, consumer не wired (события публикуются) | Документированный deferred (consumer wiring — S8 частично, P9) | ⚠️ Medium | **Закрыт как deferred**: S7 policy registry — единственное место trigger→action; wiring дополнительных consumer'ов — инкрементальный enablement (P9/будущие slices), архитектура (policy определяет, consumer'ы диспатчат) не нарушена; события публикуются (outbox, I10); **НЕ blocker** |
+| **F-SCH1** (part 2) | freeze S1 wording: per-tick xact lock vs session-level advisory lock | Документированное отклонение формулировки freeze | ⚠️ Medium | **Accepted deviation** → freeze-update §23 (S1 wording: session-level `pg_try_advisory_lock` + dedicated connection; безопасность переосмыслена: single-leader + S6 CAS claiming + PG auto-release; split-brain-тест); поправить комментарии postgres_lock.py/leadership.py (код-комментарий, вне review) |
+| **F-OBS1** (part 3) | R6 metric names ≠ план §17.2 subset; scheduler heartbeat не экспортируется в метрики; health endpoint P9 | Документированный deferral (P9) | ⚠️ Medium | **Accepted**: R6 names = target, plan §17.2 subset = v1; P9 health/metrics exposure — enablement; alert-источник существует (S9) |
+| **F-ES1** (parts 1–3, закрыт) | freeze §3 S4 «одна tx» vs durable-enqueue + at-least-once execution | Гарантия переосмыслена | ⚠️ Medium | **Closed** (part 3): freeze-wording fix на G8 (S4-строка) — включён в freeze-update §23 |
+| **F-ND1 / F-BC2** | delivery runtime физически в services/infrastructure automation; контракт — Notification-owned | Boundary wording vs layout | ℹ️ Info | freeze §2.2 wording уточняется (§23) |
+| **F-TO1** | freeze §4.1 lifecycle-строка опускает IN_PROGRESS→CANCELLED | Freeze-internal under-spec | ℹ️ Low | freeze §4.1 wording — §23 |
+| **F-CON1 / F-ID1 / F-EV1 / F-OBS2 / F-OPS1 / F-AS1 / F-RS1 / F-RS2 / F-TO2 / F-BC1** | части 1–3 ℹ️-наблюдения | Pre-existing debt / freeze-определения / deferral'ы | ℹ️ | Без изменений; F-OPS1 (API) — часть §34 deferred enablement |
+
+**Итог: 0 архитектурных drift'ов в части 4; все ⚠️ — accepted deviations/deferral'ы с evidence; freeze-update (минимальный, evidence-only) — §36.1 ниже.**
+
+### 36.1 Freeze-update (b5-automation-freeze.md) — зафиксировано (см. коммит 2)
+
+- §18 gates: **B5.5 gate → CLOSED (2026-08-08)** — e2e + grep I17/I22/I24 + full-suite baseline; ADR-043 → Accepted (R10 выполнен).
+- §22 summary: ADR-043 — Draft → **Accepted**.
+- S1 wording (I20): per-tick xact lock → session-level advisory lock (F-SCH1, accepted deviation).
+- S4 wording (F-ES1): durable-enqueue + at-least-once (не единая tx).
+- §2.2 (F-ND1): layout note — delivery runtime физически в automation-пакетах, контракт Notification-owned.
+- §4.1 (F-TO1): lifecycle IN_PROGRESS→CANCELLED явно.
+- Новый §23 «Gate G8 — final status update»: gate status, accepted deviations, implementation mapping, production readiness A/B/C, ADR-043 Accepted, relationship to ADR-054.
+
+**НЕ изменено (frozen architecture untouched):** границы, ownership, 8 сервисов, агрегаты/DDL, события, инварианты I16–I31 (тексты), M0–M7, retry/DLQ правила, API-контракты. Изменения — только статус/evidence/wording.
+
+---
+
+## 37. Test totals (part 4, evidence, HEAD 617eaa1, 2026-08-08)
+
+| Suite | Команда | Результат |
+|-------|---------|-----------|
+| Automation + consumers (полный каталог) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` | **1040 passed, 0 failed**, 29.00s |
+| Organization (включая test_organization_migrations.py — цепочка 054) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/organization/ --asyncio-mode=auto -q` | **164 passed, 0 failed**, 2.91s |
+| Combined | automation 961 (baseline, стабилен с part 1) + consumers 79 + organization 164 | **1204 passed, 0 failed** |
+| Legacy baseline | 961 (automation, part 1/2/3 стабильно) + 79 (consumers, part 3) + 164 (org) | 0 новых failures относительно всех задокументированных baselines (961/79/164/917/1040) |
+| App import | `python -c "import main"` (backend) | **OK** |
+| Alembic | `alembic heads` / `alembic current` | **057_notification_delivery — единственный head**; dev DB после part-4 цикла на head |
+
+Новых failures — 0. Структурные тесты миграций (test_automation_migrations.py + test_organization_migrations.py) входят в automation/org suites — PASS.
+
+---
+
+## 38. Final verdict (parts 1–4)
+
+| Раздел | Вердикт |
+|--------|---------|
+| 1–6 (part 1: intent/boundary/S1–S4) | ✅ PASS — 0 drift |
+| 7–13 (part 2: SLA/scheduler/execution/notification/org/UTC) | ✅ PASS — 1 ⚠️ (F-SCH1) |
+| 14–22 (part 3: idempotency/events/consumers/ops/observability/failure) | ✅ PASS — F-EV2 handoff закрыт; F-OBS1 accepted |
+| 29. Migration lineage | ✅ PASS — линейная цепочка 048→057, один head, полный downgrade/re-upgrade на живом PG, guarded downgrade'ы |
+| 30. Invariants I16–I31 | ✅ 13/15 PROVEN, 2/15 PARTIALLY PROVEN (I20/I28 — документированные deferral'ы), **0 NOT PROVEN** |
+| 31. Blockers B1–B6 | ✅ **все RESOLVED** (B1 → ADR-054 Accepted; B3 → I19; B2/B4/B5/B6 — DDL/repo/service/freeze evidence) |
+| 32. Production readiness | A **COMPLETE** / B **COMPLETE WITH PROVIDER ADAPTER DEFERRED** / C **PENDING** (не collapse) |
+| 33. Acceptance A1–A15 | ✅ 14 PASS + 1 PARTIAL (A15 — API surface P9), 0 FAIL |
+| 34. ADR-043 | ✅ **ACCEPTED** (Draft → Accepted, 2026-08-08) |
+| 35. G8 | ✅ **CLOSED** |
+
+**Финальное резюме:** ADR-043 (Automation Bounded Context) — архитектурно завершён, все 6 blocking conditions закрыты с evidence, инварианты I16–I31 доказаны (2 документированных partial), acceptance 14/15, 0 архитектурного drift'а за 4 части review. Runtime-ядро полное (1040+164 тестов, e2e на stub); production enablement (флаги, provider-адаптер, API) — явный post-freeze процесс с собственными gates. **ADR-043: Accepted. G8: Closed.**
