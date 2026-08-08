@@ -44,10 +44,32 @@ Gauges (set by ``NotificationHealthBuilder``):
   delivery — the delivery backlog
 - ``notification_request_age``      — oldest pending request age in seconds
 
-High-cardinality rule (plan §11.2): NO org / work ids as metric labels —
-labels are limited to stable bounded dimensions (status/job_type). The
-aggregator itself stores plain counter names only; the health snapshot is an
-org-less aggregate (counts, never rows) so it cannot leak tenant data (I28).
+Notification-DELIVERY metrics (ND1 §9.3 / ND5, recorded by the ND2 delivery
+service + the ND2 repository + the ``NotificationDeliveryHealthBuilder``):
+
+Counters:
+- ``notification_claimed_total``               — attempts claimed (attempt rows)
+- ``notification_attempted_total``             — provider send invoked
+- ``notification_sent_total``                  — provider accepted (durable acks)
+- ``notification_retry_total``                 — retries scheduled
+- ``notification_permanent_failure_total``     — terminal failures (acks AND
+  recovery exhaustion)
+- ``notification_recovered_total``             — expired claims recovered
+- ``notification_claim_conflict_total``        — lost UNIQUE claim race (two
+  workers on the same row)
+
+Durations (seconds):
+- ``notification_provider_request_duration``   — provider ``send`` wall time
+
+Gauges (set by ``NotificationDeliveryHealthBuilder``):
+- ``notification_delivery_due_count`` — claimable due parents
+- ``notification_backlog_age``        — oldest due row anchor age in seconds
+
+High-cardinality rule (plan §11.2): NO org / user / email / notification ids
+as metric names or labels — labels are limited to stable bounded dimensions
+(channel/provider/outcome) at export time. The aggregator itself stores plain
+counter names only; the health snapshot is an org-less aggregate (counts and
+timestamps, never rows) so it cannot leak tenant data (I28).
 """
 
 from __future__ import annotations
@@ -144,6 +166,47 @@ NOTIFICATION_REQUESTS_DEDUPLICATED_TOTAL = "notification_requests_deduplicated_t
 NOTIFICATION_REQUEST_FAILURES_TOTAL = "notification_request_failures_total"
 NOTIFICATION_REQUESTS_PENDING = "notification_requests_pending"
 NOTIFICATION_REQUEST_AGE = "notification_request_age"
+
+# ---------------------------------------------------------------------------
+# Notification-DELIVERY metric names (ND1 §9.3 / ND5) — single source for the
+# delivery service (services layer), the delivery repository (infrastructure
+# layer) and the delivery health builder, so the names can never drift.
+# Names are org-less by construction (plan §11.2): no org / user / email /
+# notification ids — a future exporter adds ONLY bounded labels (channel /
+# provider / outcome) at export time.
+# ---------------------------------------------------------------------------
+
+NOTIFICATION_DELIVERY_DUE_COUNT = "notification_delivery_due_count"
+NOTIFICATION_DELIVERY_CLAIMED_TOTAL = "notification_claimed_total"
+NOTIFICATION_DELIVERY_ATTEMPTED_TOTAL = "notification_attempted_total"
+NOTIFICATION_DELIVERY_SENT_TOTAL = "notification_sent_total"
+NOTIFICATION_DELIVERY_RETRY_TOTAL = "notification_retry_total"
+NOTIFICATION_DELIVERY_PERMANENT_FAILURE_TOTAL = "notification_permanent_failure_total"
+NOTIFICATION_DELIVERY_RECOVERED_TOTAL = "notification_recovered_total"
+NOTIFICATION_DELIVERY_CLAIM_CONFLICT_TOTAL = "notification_claim_conflict_total"
+NOTIFICATION_DELIVERY_BACKLOG_AGE = "notification_backlog_age"
+NOTIFICATION_DELIVERY_PROVIDER_REQUEST_DURATION = "notification_provider_request_duration"
+
+#: The ND5 delivery counter inventory (bounded, org-less).
+DELIVERY_COUNTER_NAMES: frozenset[str] = frozenset(
+    {
+        NOTIFICATION_DELIVERY_CLAIMED_TOTAL,
+        NOTIFICATION_DELIVERY_ATTEMPTED_TOTAL,
+        NOTIFICATION_DELIVERY_SENT_TOTAL,
+        NOTIFICATION_DELIVERY_RETRY_TOTAL,
+        NOTIFICATION_DELIVERY_PERMANENT_FAILURE_TOTAL,
+        NOTIFICATION_DELIVERY_RECOVERED_TOTAL,
+        NOTIFICATION_DELIVERY_CLAIM_CONFLICT_TOTAL,
+    }
+)
+#: The ND5 delivery duration inventory.
+DELIVERY_DURATION_NAMES: frozenset[str] = frozenset(
+    {NOTIFICATION_DELIVERY_PROVIDER_REQUEST_DURATION}
+)
+#: The ND5 delivery gauge inventory.
+DELIVERY_GAUGE_NAMES: frozenset[str] = frozenset(
+    {NOTIFICATION_DELIVERY_DUE_COUNT, NOTIFICATION_DELIVERY_BACKLOG_AGE}
+)
 
 # ---------------------------------------------------------------------------
 # Health snapshot model (plan §17.3 — the /health contract, org-less aggregate)
@@ -298,6 +361,118 @@ class NotificationHealthBuilder:
             pending_count=pending,
             oldest_request_age_seconds=oldest_age,
         )
+
+
+# ---------------------------------------------------------------------------
+# Notification-DELIVERY health (ND5, plan §17.3 extension) — org-less aggregate
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class NotificationDeliveryHealthSnapshot:
+    """Notification-delivery health — org-less aggregate (I28-safe).
+
+    - ``delivery_enabled`` — the ``automation.notification-delivery`` flag
+      (ND1 §10); a disabled pipeline is reported as-is (explicit, never
+      mistaken for an idle-but-enabled one).
+    - ``provider_configured`` — at least one v1 channel maps to a provider
+      in the wired registry. False while the production delivery gate is
+      open (only the non-production stub exists) → the runtime would
+      report ``not_wired`` on every cycle.
+    - ``due_count`` — claimable due parents (mirror of the claim-scan
+      predicate: pending/retryable_failed, due, provenance-routed, no
+      active unexpired claim). Backlog pressure gauge.
+    - ``stale_claim_count`` — expired CLAIMED/SENDING leases awaiting the
+      recovery worker.
+    - ``oldest_pending_age_seconds`` — age of the oldest due row's anchor
+      (``requested_at``, fallback ``created_at``); None when the due queue
+      is empty.
+    - ``last_success_at`` / ``last_failure_at`` — most recent terminal
+      success (SENT/DELIVERED) / permanent-failure attempt timestamp
+      (None when the ledger has none). Recent-outcome signal for ops.
+    """
+
+    delivery_enabled: bool
+    provider_configured: bool
+    due_count: int
+    stale_claim_count: int
+    oldest_pending_age_seconds: float | None = None
+    last_success_at: datetime | None = None
+    last_failure_at: datetime | None = None
+
+
+class NotificationDeliveryHealthBuilder:
+    """Read-only observer computing the notification-delivery health (ND5).
+
+    Reads org-less aggregates ONLY (counts + timestamps — never rows, never
+    org-scoped, I28) through the delivery repository (duck-typed, same
+    convention as ``AutomationHealthBuilder``); mirrors the gauges
+    (``notification_delivery_due_count`` / ``notification_backlog_age``) into
+    the ``AutomationMetrics`` instance so alerts (freeze R6) have a stable
+    in-memory source, exactly like the S6/S7c health builders. Never writes.
+    """
+
+    def __init__(
+        self,
+        *,
+        repository,
+        delivery_enabled: bool = False,
+        provider_registry=None,
+        clock: Clock | None = None,
+        metrics: AutomationMetrics | None = None,
+    ) -> None:
+        self._repository = repository
+        self._delivery_enabled = delivery_enabled
+        self._provider_registry = provider_registry
+        self._clock = clock or UTCClock()
+        self._metrics = metrics
+
+    async def build(self) -> NotificationDeliveryHealthSnapshot:
+        """Compute + (optionally) gauge-mirror the delivery health snapshot."""
+        now = self._clock.now()
+        due = await self._repository.count_due_deliveries(now=now)
+        stale = await self._repository.count_expired_claims(now=now)
+        oldest = await self._repository.oldest_due_anchor(now=now)
+        last_ok = await self._repository.last_delivery_success_at()
+        last_fail = await self._repository.last_delivery_failure_at()
+
+        oldest_age: float | None = None
+        if oldest is not None:
+            oldest_age = max(0.0, (now - oldest).total_seconds())
+
+        if self._metrics is not None:
+            self._metrics.set_gauge(NOTIFICATION_DELIVERY_DUE_COUNT, float(due))
+            if oldest_age is not None:
+                self._metrics.set_gauge(NOTIFICATION_DELIVERY_BACKLOG_AGE, oldest_age)
+
+        return NotificationDeliveryHealthSnapshot(
+            delivery_enabled=self._delivery_enabled,
+            provider_configured=_delivery_provider_configured(self._provider_registry),
+            due_count=due,
+            stale_claim_count=stale,
+            oldest_pending_age_seconds=oldest_age,
+            last_success_at=last_ok,
+            last_failure_at=last_fail,
+        )
+
+
+def _delivery_provider_configured(provider_registry) -> bool:
+    """True when at least one v1 channel maps to a provider (duck-typed).
+
+    A registry with channels but no provider behind any of them (or None) →
+    False: the runtime would fail every send ``unsupported_channel`` (or
+    report ``not_wired``) — the health view must not claim readiness.
+    """
+    if provider_registry is None:
+        return False
+    from backend.services.automation.notification_provider import (
+        SUPPORTED_CHANNELS_V1,
+    )
+
+    return any(
+        provider_registry.provider_for(channel) is not None
+        for channel in SUPPORTED_CHANNELS_V1
+    )
 
 
 def utc_now() -> datetime:

@@ -11,6 +11,9 @@ imports, session-bound, no globals):
   outbox emitter (``SQLAlchemyNotificationDeliveryEventEmitter``,
   notification.claimed/sent/retry_scheduled/permanently_failed/cancelled,
   Transaction B semantics — the service owns the commit boundary);
+- health (``NotificationDeliveryHealthBuilder``, ND5) — the org-less delivery
+  health snapshot (due_count / stale_claim_count / backlog age / last
+  success+failure) mirroring its gauges into the shared metrics;
 - loops (``NotificationDeliveryDispatchLoop`` / ``NotificationDeliveryRecoveryLoop``)
   — bounded, leader + flag gated (ND4 runtime module);
 - runtime (``NotificationDeliveryRuntime``) — the leader-gated facade with the
@@ -45,7 +48,10 @@ from backend.services.automation.notification_delivery_service import (
     NotificationDeliveryFeatureFlags,
     NotificationDeliveryService,
 )
-from backend.services.automation.observability import AutomationMetrics
+from backend.services.automation.observability import (
+    AutomationMetrics,
+    NotificationDeliveryHealthBuilder,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +61,8 @@ class NotificationDeliveryRuntimeStack:
     - ``service`` — the lifecycle core (claim/ack/recover/events) over the
       builder's ``AsyncSession``;
     - ``repository`` — the SQLAlchemy delivery ledger adapter (same session);
+    - ``health_builder`` — the ND5 org-less delivery health observer
+      (``NotificationDeliveryHealthSnapshot`` + gauge mirror, I28);
     - ``dispatch_loop`` / ``recovery_loop`` — bounded, leader + flag gated
       cycles (ND4 runtime module);
     - ``runtime`` — the leader-gated facade driving the loops (``dispatch_now``
@@ -63,6 +71,7 @@ class NotificationDeliveryRuntimeStack:
 
     service: NotificationDeliveryService
     repository: object
+    health_builder: NotificationDeliveryHealthBuilder
     dispatch_loop: NotificationDeliveryDispatchLoop
     recovery_loop: NotificationDeliveryRecoveryLoop
     runtime: NotificationDeliveryRuntime
@@ -108,7 +117,7 @@ def build_notification_delivery_runtime(
         SQLAlchemyNotificationDeliveryRepository,
     )
 
-    repository = SQLAlchemyNotificationDeliveryRepository(session)
+    repository = SQLAlchemyNotificationDeliveryRepository(session, metrics=metrics)
     service = NotificationDeliveryService(
         repository=repository,
         worker_id=worker_id,
@@ -123,6 +132,16 @@ def build_notification_delivery_runtime(
         template_registry=template_registry,
         system_user_id=system_user_id,
         event_emitter=SQLAlchemyNotificationDeliveryEventEmitter(session),
+        # ND5: org-less counters/durations (ND1 §9.3) — never a decision input.
+        metrics=metrics,
+    )
+    # ND5: the org-less delivery health observer (I28) — mirrors the gauges
+    # (due_count / backlog_age) into the shared metrics for the alert source.
+    health_builder = NotificationDeliveryHealthBuilder(
+        repository=repository,
+        delivery_enabled=delivery_enabled,
+        provider_registry=provider_registry,
+        metrics=metrics,
     )
     dispatch_loop = NotificationDeliveryDispatchLoop(
         delivery_service=service,
@@ -158,6 +177,7 @@ def build_notification_delivery_runtime(
     return NotificationDeliveryRuntimeStack(
         service=service,
         repository=repository,
+        health_builder=health_builder,
         dispatch_loop=dispatch_loop,
         recovery_loop=recovery_loop,
         runtime=runtime,

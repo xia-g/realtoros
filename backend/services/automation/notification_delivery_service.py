@@ -6,8 +6,12 @@ notifications (durable lease), acknowledge outcomes (CAS), recover expired
 claims. It deliberately does NOT:
 
 - call any provider (``NotificationProvider`` Protocol + adapters are ND3);
-- schedule anything (scheduler wiring is ND4);
-- emit events / audit / metrics (observability is ND4/ND5).
+- schedule anything (scheduler wiring is ND4).
+
+Observability is a SIDE CHANNEL, never a decision input: when wired, the
+service emits the ``notification.*`` outbox events (ND4, Transaction B —
+same tx as the ack) and records org-less counters/durations (ND5, ND1 §9.3 —
+metrics never influence lifecycle decisions).
 
 Architecture decision **B** (ND1 §3): the per-attempt ledger lives in
 ``notification_delivery_attempts`` (child table); the parent
@@ -46,6 +50,7 @@ in-flight attempts (gating them would strand claims).
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
@@ -73,6 +78,16 @@ from backend.services.automation.notification_provider import (
     ProviderMessage,
     ProviderResult,
     provider_idempotency_key,
+)
+from backend.services.automation.observability import (
+    NOTIFICATION_DELIVERY_ATTEMPTED_TOTAL,
+    NOTIFICATION_DELIVERY_CLAIMED_TOTAL,
+    NOTIFICATION_DELIVERY_PERMANENT_FAILURE_TOTAL,
+    NOTIFICATION_DELIVERY_PROVIDER_REQUEST_DURATION,
+    NOTIFICATION_DELIVERY_RECOVERED_TOTAL,
+    NOTIFICATION_DELIVERY_RETRY_TOTAL,
+    NOTIFICATION_DELIVERY_SENT_TOTAL,
+    AutomationMetrics,
 )
 from backend.services.automation.recipient_resolution import (
     RecipientResolution,
@@ -391,6 +406,7 @@ class NotificationDeliveryService:
         template_registry: NotificationTemplateRegistry | None = None,
         system_user_id=None,
         event_emitter: NotificationDeliveryEventEmitter | None = None,
+        metrics: AutomationMetrics | None = None,
     ) -> None:
         self._repository = repository
         self._worker_id = worker_id
@@ -407,6 +423,16 @@ class NotificationDeliveryService:
         # ND4 events (optional — a service without an emitter records the
         # lifecycle in the attempt ledger but emits no outbox events).
         self._event_emitter = event_emitter
+        # ND5 observability (optional, org-less counters/durations — ND1 §9.3).
+        self._metrics = metrics
+
+    # ------------------------------------------------------------------ #
+    # observability helper (ND5 — org-less metric names only, ND1 §9.3)   #
+    # ------------------------------------------------------------------ #
+
+    def _count(self, name: str, value: int = 1) -> None:
+        if self._metrics is not None:
+            self._metrics.increment(name, value)
 
     @property
     def delivery_enabled(self) -> bool:
@@ -466,6 +492,8 @@ class NotificationDeliveryService:
                 claim.claim_token,
                 owner,
             )
+        if claims:
+            self._count(NOTIFICATION_DELIVERY_CLAIMED_TOTAL, len(claims))
         # ND4 events: notification.claimed for every claim taken. The claim
         # transaction already committed inside ``claim_due_notifications``; the
         # outbox inserts commit here in a SHORT second transaction (documented
@@ -533,6 +561,7 @@ class NotificationDeliveryService:
         )
         if attempt is None:
             return DeliveryAckResult(attempt=None, parent_updated=False)
+        self._count(NOTIFICATION_DELIVERY_SENT_TOTAL)
         parent_updated = await self._finalize_parent_success(
             notification_id,
             organization_id=organization_id,
@@ -652,6 +681,7 @@ class NotificationDeliveryService:
         )
         if attempt is None:
             return DeliveryAckResult(attempt=None, parent_updated=False)
+        self._count(NOTIFICATION_DELIVERY_PERMANENT_FAILURE_TOTAL)
         parent_updated = await self._repository.update_parent_delivery(
             notification_id,
             organization_id=organization_id,
@@ -839,6 +869,7 @@ class NotificationDeliveryService:
             )
             if recovered is None:
                 return DeliveryRecoveryResult(skipped=1)
+            self._count(NOTIFICATION_DELIVERY_RECOVERED_TOTAL)
             await self._repository.update_parent_delivery(
                 attempt.notification_id,
                 organization_id=attempt.organization_id,
@@ -871,6 +902,7 @@ class NotificationDeliveryService:
         )
         if recovered is None:
             return DeliveryRecoveryResult(skipped=1)
+        self._count(NOTIFICATION_DELIVERY_PERMANENT_FAILURE_TOTAL)
         await self._repository.update_parent_delivery(
             attempt.notification_id,
             organization_id=attempt.organization_id,
@@ -1046,7 +1078,18 @@ class NotificationDeliveryService:
             template_key=claim.template_key,
         )
         try:
-            result = await provider.send(message, context)
+            # ND5: attempted_total counts every provider invocation (a raise
+            # is still an attempt); the duration histogram wraps the send.
+            self._count(NOTIFICATION_DELIVERY_ATTEMPTED_TOTAL)
+            started = time.monotonic()
+            try:
+                result = await provider.send(message, context)
+            finally:
+                if self._metrics is not None:
+                    self._metrics.record_duration(
+                        NOTIFICATION_DELIVERY_PROVIDER_REQUEST_DURATION,
+                        time.monotonic() - started,
+                    )
         except Exception as exc:  # noqa: BLE001
             # The contract says adapters translate errors into
             # ProviderResult; ANY exception escaping is an unknown-outcome
@@ -1226,6 +1269,7 @@ class NotificationDeliveryService:
         )
         if attempt is None:
             return DeliveryAckResult(attempt=None, parent_updated=False)
+        self._count(NOTIFICATION_DELIVERY_RETRY_TOTAL)
         parent_updated = await self._repository.update_parent_delivery(
             notification_id,
             organization_id=organization_id,

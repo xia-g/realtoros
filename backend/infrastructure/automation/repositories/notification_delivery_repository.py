@@ -50,11 +50,18 @@ from backend.models.notification_delivery_attempt import NotificationDeliveryAtt
 from backend.services.automation.notification_delivery_service import (
     ACTIVE_CLAIM_STATUSES,
     ATTEMPT_STATUS_CLAIMED,
+    ATTEMPT_STATUS_DELIVERED,
+    ATTEMPT_STATUS_PERMANENTLY_FAILED,
     ATTEMPT_STATUS_RETRYABLE_FAILED,
+    ATTEMPT_STATUS_SENT,
     PARENT_CLAIMABLE_STATUSES,
     PARENT_STATUS_CANCELLED,
     DeliveryClaim,
     NotificationDeliveryAttemptRecord,
+)
+from backend.services.automation.observability import (
+    NOTIFICATION_DELIVERY_CLAIM_CONFLICT_TOTAL,
+    AutomationMetrics,
 )
 
 #: Batch ceiling (same as the automation repositories' MAX_PAGE_SIZE).
@@ -68,11 +75,46 @@ def _insert_cls(session: AsyncSession):
     return pg_insert
 
 
+def _due_delivery_filters(now: datetime) -> list:
+    """Claim-scan predicate — SINGLE source for claiming AND the due-count
+    health read (ND5), so the gauge can never drift from what a dispatch
+    cycle would actually claim: claimable parent status, due by
+    ``next_attempt_at``, provenance-routed (automation-originated rows only),
+    and no active claim with an unexpired lease (in-flight work is not due).
+    """
+    return [
+        Notification.status.in_(PARENT_CLAIMABLE_STATUSES),
+        or_(
+            Notification.next_attempt_at.is_(None),
+            Notification.next_attempt_at <= now,
+        ),
+        # Provenance routing (ND1 §11): automation-originated rows only.
+        # Legacy rows (dedup_key NULL AND source_aggregate_type NULL) are
+        # invisible to the worker — E11 handles them.
+        or_(
+            Notification.dedup_key.is_not(None),
+            Notification.source_aggregate_type.is_not(None),
+        ),
+        # Claim absent or lease expired: no active attempt with an unexpired
+        # lease (recovery re-queues the stale history row).
+        ~select(NotificationDeliveryAttempt.id)
+        .where(
+            NotificationDeliveryAttempt.notification_id == Notification.id,
+            NotificationDeliveryAttempt.status.in_(ACTIVE_CLAIM_STATUSES),
+            NotificationDeliveryAttempt.claim_expires_at > now,
+        )
+        .exists(),
+    ]
+
+
 class SQLAlchemyNotificationDeliveryRepository:
     """SQLAlchemy adapter for the delivery attempt ledger (ND2)."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self, session: AsyncSession, metrics: AutomationMetrics | None = None
+    ) -> None:
         self._session = session
+        self._metrics = metrics
 
     # ------------------------------------------------------------------ #
     # mapping                                                             #
@@ -166,29 +208,7 @@ class SQLAlchemyNotificationDeliveryRepository:
 
         result = await self._session.execute(
             select(Notification)
-            .where(
-                Notification.status.in_(PARENT_CLAIMABLE_STATUSES),
-                or_(
-                    Notification.next_attempt_at.is_(None),
-                    Notification.next_attempt_at <= now,
-                ),
-                # Provenance routing (ND1 §11): automation-originated rows
-                # only. Legacy rows (dedup_key NULL AND source_aggregate_type
-                # NULL) are invisible to the worker — E11 handles them.
-                or_(
-                    Notification.dedup_key.is_not(None),
-                    Notification.source_aggregate_type.is_not(None),
-                ),
-                # Claim absent or lease expired: no active attempt with an
-                # unexpired lease (recovery re-queues the stale history row).
-                ~select(NotificationDeliveryAttempt.id)
-                .where(
-                    NotificationDeliveryAttempt.notification_id == Notification.id,
-                    NotificationDeliveryAttempt.status.in_(ACTIVE_CLAIM_STATUSES),
-                    NotificationDeliveryAttempt.claim_expires_at > now,
-                )
-                .exists(),
-            )
+            .where(*_due_delivery_filters(now))
             .order_by(Notification.next_attempt_at.asc(), Notification.id.asc())
             .limit(batch)
             .with_for_update(skip_locked=True)
@@ -203,9 +223,13 @@ class SQLAlchemyNotificationDeliveryRepository:
                 row, attempt_number=attempt_number, token=token, worker_id=worker_id,
                 claimed_at=now, lease_until=lease_until,
             )
-            if inserted is None:
+            if not inserted:
                 # Lost the UNIQUE race (another worker claimed concurrently
                 # on a dialect without FOR UPDATE) → skip, not an error.
+                # ND5: counted — a claim conflict is a real multi-worker
+                # signal (org-less, ND1 §9.3).
+                if self._metrics is not None:
+                    self._metrics.increment(NOTIFICATION_DELIVERY_CLAIM_CONFLICT_TOTAL)
                 continue
             claims.append(
                 DeliveryClaim(
@@ -500,6 +524,113 @@ class SQLAlchemyNotificationDeliveryRepository:
             .limit(max(1, min(limit, MAX_PAGE_SIZE)))
         )
         return [self._to_record(r) for r in result.scalars().all()]
+
+    # ------------------------------------------------------------------ #
+    # health reads (ND5 — org-less aggregates ONLY, the health-builder    #
+    # contract; never rows, never org-scoped, I28)                        #
+    # ------------------------------------------------------------------ #
+
+    async def count_due_deliveries(self, *, now: datetime) -> int:
+        """Claimable due parents (ND5) — org-less COUNT over the SAME
+        ``_due_delivery_filters`` predicate the claiming scan uses, so the
+        ``notification_delivery_due_count`` gauge can never drift from what
+        a dispatch cycle would actually claim.
+        """
+        now = ensure_utc(now)
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(Notification)
+            .where(*_due_delivery_filters(now))
+        )
+        raw = result.scalar_one()
+        assert raw is not None  # count() never yields NULL
+        return int(raw)
+
+    async def count_expired_claims(self, *, now: datetime) -> int:
+        """Expired CLAIMED/SENDING leases (ND5) — org-less COUNT mirroring
+        the ``list_expired_claims_locked`` scan predicate exactly (stale
+        leases awaiting the recovery worker).
+        """
+        now = ensure_utc(now)
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(NotificationDeliveryAttempt)
+            .where(
+                NotificationDeliveryAttempt.status.in_(ACTIVE_CLAIM_STATUSES),
+                NotificationDeliveryAttempt.claimed_by.is_not(None),
+                NotificationDeliveryAttempt.claim_expires_at < now,
+            )
+        )
+        raw = result.scalar_one()
+        assert raw is not None  # count() never yields NULL
+        return int(raw)
+
+    async def oldest_due_anchor(self, *, now: datetime) -> datetime | None:
+        """Oldest due row's anchor (``requested_at``, fallback ``created_at``)
+        over the due-delivery predicate (ND5) — None when the due queue is
+        empty. The health builder derives the backlog age from it.
+        """
+        now = ensure_utc(now)
+        result = await self._session.execute(
+            select(
+                func.min(
+                    func.coalesce(
+                        Notification.requested_at, Notification.created_at
+                    )
+                )
+            )
+            .select_from(Notification)
+            .where(*_due_delivery_filters(now))
+        )
+        raw = result.scalar_one()
+        if raw is None:
+            return None
+        if isinstance(raw, datetime):
+            return ensure_utc(raw)
+        return datetime.fromisoformat(str(raw).replace(" ", "T")).replace(
+            tzinfo=timezone.utc
+        )
+
+    async def last_delivery_success_at(self) -> datetime | None:
+        """Most recent terminal success (SENT/DELIVERED attempt's
+        ``completed_at``) — None when the ledger has none (ND5). Org-less
+        MAX over the attempt table, never rows.
+        """
+        result = await self._session.execute(
+            select(func.max(NotificationDeliveryAttempt.completed_at)).where(
+                NotificationDeliveryAttempt.status.in_(
+                    (ATTEMPT_STATUS_SENT, ATTEMPT_STATUS_DELIVERED)
+                )
+            )
+        )
+        raw = result.scalar_one()
+        if raw is None:
+            return None
+        if isinstance(raw, datetime):
+            return ensure_utc(raw)
+        return datetime.fromisoformat(str(raw).replace(" ", "T")).replace(
+            tzinfo=timezone.utc
+        )
+
+    async def last_delivery_failure_at(self) -> datetime | None:
+        """Most recent terminal failure (PERMANENTLY_FAILED attempt's
+        ``completed_at``) — None when the ledger has none (ND5). Org-less
+        MAX over the attempt table, never rows.
+        """
+        result = await self._session.execute(
+            select(func.max(NotificationDeliveryAttempt.completed_at)).where(
+                NotificationDeliveryAttempt.status
+                == ATTEMPT_STATUS_PERMANENTLY_FAILED
+            )
+        )
+        raw = result.scalar_one()
+        if raw is None:
+            return None
+        if isinstance(raw, datetime):
+            return ensure_utc(raw)
+        return datetime.fromisoformat(str(raw).replace(" ", "T")).replace(
+            tzinfo=timezone.utc
+        )
 
     async def get_notification(self, notification_id: UUID) -> Notification | None:
         """Parent read-back (tests / ops)."""

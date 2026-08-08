@@ -19,6 +19,9 @@ stack over a session:
   (plan §17.2/§17.3, org-less aggregates, I28).
 - ``NotificationHealthBuilder`` (S7c) — notification-request health: pending
   count + oldest request age + the S7 flag, mirrored into the same metrics.
+- ``NotificationDeliveryHealthBuilder`` (ND5) — notification-DELIVERY health:
+  due count / stale claims / backlog age / last success+failure (org-less
+  aggregates, I28), mirrored into the same metrics.
 - ``StructlogAuditWriter`` — the production audit sink (structlog pipeline).
 
 Feature flags default OFF (plan §15, env ``AUTOMATION_*`` in config.py):
@@ -88,6 +91,7 @@ from backend.services.automation.notification_delivery_service import (
 from backend.services.automation.observability import (
     AutomationHealthBuilder,
     AutomationMetrics,
+    NotificationDeliveryHealthBuilder,
     NotificationHealthBuilder,
 )
 from backend.services.automation.recovery_service import (
@@ -124,6 +128,9 @@ class AutomationComposition:
     # ND4 events over the same session). Optional: None keeps the composition
     # exactly as pre-ND4 (the delivery worker is simply not wired).
     notification_delivery_service: NotificationDeliveryService | None = None
+    # B5 ND5 — the org-less delivery health observer (I28) over the same
+    # repository; None when the delivery runtime is not wired.
+    notification_delivery_health_builder: NotificationDeliveryHealthBuilder | None = None
 
 
 def build_automation_composition(
@@ -298,8 +305,14 @@ def build_automation_composition(
     # contact reader stay OPTIONAL: without them ``execute_due_notifications``
     # reports an explicit ``not_wired`` result (the production delivery gate
     # G6/G7 stays open — a real provider plugs in by configuration, ND5+).
+    # ND5: the repository + service share the composition's metrics (org-less
+    # counters/durations, ND1 §9.3) and the delivery health builder mirrors
+    # its gauges into the same instance (freeze R6 alert source).
+    notification_delivery_repository = SQLAlchemyNotificationDeliveryRepository(
+        session, metrics=metrics
+    )
     notification_delivery_service = NotificationDeliveryService(
-        repository=SQLAlchemyNotificationDeliveryRepository(session),
+        repository=notification_delivery_repository,
         worker_id=f"{worker_id}:notification-delivery",
         feature_flags=NotificationDeliveryFeatureFlags(
             delivery_enabled=notification_delivery_enabled,
@@ -312,6 +325,13 @@ def build_automation_composition(
         template_registry=notification_delivery_template_registry,
         system_user_id=system_user_id,
         event_emitter=SQLAlchemyNotificationDeliveryEventEmitter(session),
+        metrics=metrics,
+    )
+    notification_delivery_health_builder = NotificationDeliveryHealthBuilder(
+        repository=notification_delivery_repository,
+        delivery_enabled=notification_delivery_enabled,
+        provider_registry=notification_delivery_provider_registry,
+        metrics=metrics,
     )
 
     return AutomationComposition(
@@ -329,4 +349,5 @@ def build_automation_composition(
         reminder_repository=reminder_repository,
         escalation_repository=escalation_repository,
         notification_delivery_service=notification_delivery_service,
+        notification_delivery_health_builder=notification_delivery_health_builder,
     )

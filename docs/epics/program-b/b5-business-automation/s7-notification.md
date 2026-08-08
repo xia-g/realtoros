@@ -1,6 +1,6 @@
 ---
 title: "B5 S7 — Notification Architecture: Audit, Ownership, Model Decision"
-status: Draft (решения приняты; имплементация S7b–S7d завершена — durable writer REAL, delivery deferred B5.6+)
+status: Final (S7 closed — durable writer REAL; delivery runtime реализован ND2–ND5, provider production stub/OPEN — tracker §ND5)
 date: 2026-08-07
 author: RealtorOS Architecture (B5 S7a)
 context: Program B — B5 Business Automation, feature/b5-business-automation
@@ -426,10 +426,10 @@ acceptance (ADR-043/054 остаются Draft; G0-B реализация verifi
 | Event | Значение | Эмиттер |
 |-------|----------|---------|
 | `notification.requested.v1` | request durable-accepted, ожидает доставки (физически `status='pending'`) | Automation gateway — persist (S7b/S7c) |
-| `notification.sent.v1` | доставка инициирована провайдеру | delivery worker (B5.6+, deferred) |
-| `notification.delivered.v1` | подтверждена доставка получателю | delivery worker (B5.6+, deferred) |
-| `notification.retryable_failed.v1` | временный provider failure → retry (attempts / next_attempt_at) | delivery worker (B5.6+, deferred) |
-| `notification.permanently_failed.v1` | terminal rejection → terminal state/event Notification domain | delivery worker (B5.6+, deferred) |
+| `notification.sent.v1` | доставка инициирована провайдеру | delivery runtime (ND2–ND5, реализован) |
+| `notification.delivered.v1` | подтверждена доставка получателю | delivery runtime (ND2–ND5; только при sync-подтверждении — receipts НЕ фейкаются) |
+| `notification.retryable_failed.v1` | временный provider failure → retry (attempts / next_attempt_at) | delivery runtime (ND2–ND5, реализован) |
+| `notification.permanently_failed.v1` | terminal rejection → terminal state/event Notification domain | delivery runtime (ND2–ND5, реализован) |
 
 Обязательные поля события: `producer`, `consumer`, `org` (`organization_id`), `notification_id`
 (строка request'а), `source` (`source_aggregate_type`/`source_aggregate_id`), `status`,
@@ -449,8 +449,8 @@ acceptance (ADR-043/054 остаются Draft; G0-B реализация verifi
 
 ### 12.2 Delivery-scan контракт (durable handoff)
 
-Будущий delivery worker (B5.6+) читает automation-request'ы ТОЛЬКО через орг-scoped, read-only
-скан — без изменений схемы/контракта:
+Delivery worker реализован (ND2–ND5) и читает automation-request'ы через
+орг-scoped, read-only скан — без изменений схемы/контракта:
 
 ```sql
 SELECT ... FROM notifications
@@ -538,14 +538,20 @@ condition флага `automation.notify` — «G6/G7: доставка пров�
 | Gate | Статус | Обоснование |
 |------|:------:|-------------|
 | **G4 — notification-request writer (N1) integration portion** | ✅ **CLOSED** | durable request persistence REAL на `notifications` (056) в tx caller'а; production `SQLAlchemyNotificationGateway` wired (composition, NO test double); org scope mandatory (I5/I17); dedup в DB (partial UNIQUE + org-namespaced ключи, N4); Reminder/Escalation атомарность; execution-retries не дублируют requests (ID3+N4); recipient-семантика (N3) валидирована; hardcoded recipient = 0 в gateway path (D4); delivery ownership зафиксирован (D3); observability (S7c) реализована; automation unit **721 passed**, `import main` OK, `alembic current == heads == 056` |
-| **Delivery runtime gate (G6/G7, «доставка проверена»)** | ⛔ **OPEN** | provider delivery DEFERRED (D3, B5.6+): delivery worker/provider-интеграции/статусов `sent/delivered/failed` НЕТ; `automation.notify` removal condition не выполнена; флаг `automation.notification-requests` остаётся off (explicit disabled-mode) |
+| **Delivery runtime gate (G6/G7, «доставка проверена»)** | 🔶 **runtime CLOSED / provider production OPEN** | delivery runtime реализован (ND2–ND5): миграция 057, claiming/attempt CAS, retry policy, recovery, `sent/retryable_failed/permanently_failed` статусы, events v1, observability + health (ND5); automation + consumers **1040 passed**, `import main` OK, alembic head 057; **НО** production-провайдер отсутствует — только `StubNotificationProvider` (non-production), seam `not_wired` гарантирует 0 fake-readiness, все delivery-флаги default off (enablement PENDING, G6/G7 removal condition не выполнена) |
 
-**НЕ overstate:** закрыта INTEGRATION-часть (N1 writer + durable contract),
-НЕ delivery. Доставка — собственность Notification domain (B5.6+), контракт
-зафиксирован в §12 (status vocabulary, delivery-scan predicate, org-изоляция).
+**НЕ overstate:** закрыта INTEGRATION-часть (N1 writer + durable contract) и
+delivery runtime (ND2–ND5). Открыт ТОЛЬКО production-провайдер (stub
+non-production, `not_wired` seam, флаги off). Доставка — собственность
+Notification domain, контракт зафиксирован в §12 (status vocabulary,
+delivery-scan predicate, org-изоляция).
 
-### 14.3 Что остаётся (S7d → S8)
+### 14.3 Что остаётся (S7d → ND1+)
 
+- **Provider production adapter** — OPEN (ND5 gate): только `StubNotificationProvider`
+  (non-production); seam `not_wired` (health `provider_configured=false`, runtime fail
+  `unsupported_channel`) гарантирует 0 fake-readiness; delivery-флаги default off →
+  enablement PENDING (G6/G7 removal condition).
 - 3 legacy consumer'а (sla_breach:89, compliance_check:90, checkpoint_reminder:95)
   с hardcoded recipient `5055acf6-…` → **S8** (rewire на `execute_job`, per-consumer
   flag + отдельный rollback; org presence в payload; M3 coexistence; grep 0 hits).

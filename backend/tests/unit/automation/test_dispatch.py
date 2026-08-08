@@ -556,6 +556,20 @@ _AUTOMATION_MODULES = (
     # S7c: the production NotificationGateway logs too (created/deduplicated/
     # rejected/org_mismatch) — same %s positional-only rule.
     "backend/infrastructure/automation/notification_gateway.py",
+    # ND2–ND5: the notification-DELIVERY stack logs (service, runtime, stub
+    # provider) — same %s positional-only rule. All ND modules exist; the
+    # repository/models are included so NEW logger calls there are guarded
+    # too (the walk is a no-op until one appears).
+    "backend/services/automation/notification_delivery_service.py",
+    "backend/services/automation/notification_delivery_runtime.py",
+    "backend/services/automation/notification_provider.py",
+    "backend/services/automation/recipient_resolution.py",
+    "backend/services/automation/template_registry.py",
+    "backend/services/automation/notification_events.py",
+    "backend/infrastructure/automation/notification_delivery_runtime.py",
+    "backend/infrastructure/automation/notification_providers.py",
+    "backend/infrastructure/automation/repositories/notification_delivery_repository.py",
+    "backend/models/notification_delivery_attempt.py",
 )
 
 

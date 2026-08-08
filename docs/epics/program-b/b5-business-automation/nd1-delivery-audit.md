@@ -1,6 +1,6 @@
 ---
 title: "B5 ND1 — Notification Delivery Audit: Model/Runtime Contracts, Architecture Decisions"
-status: Draft (решения приняты; runtime-код НЕ пишется здесь — ND2+)
+status: Final (runtime CLOSED, provider production OPEN — ND5 gate, tracker §ND5)
 date: 2026-08-07
 author: RealtorOS Architecture (B5 ND1a)
 context: Program B — B5 Business Automation, feature/b5-business-automation
@@ -630,13 +630,15 @@ expiry), `notification_cancelled`, `notification_invalid_recipient`,
 | Gate | Статус | Обоснование |
 |------|:------:|-------------|
 | ND1 (audit + decisions) | ✅ **CLOSED** (этот документ) | аудит полный, классификация §1.11, решения A1–A10 зафиксированы, evidence приложен |
-| **Delivery runtime gate (G6/G7)** | ⛔ **OPEN** | runtime-код/миграция 057/провайдеры — ND2+; production-провайдер отсутствует; флаги default off |
+| **Delivery runtime core (G6/G7, «доставка проверена»)** | ✅ **CLOSED (runtime)** | миграция 057 применена (ND2), runtime/claiming/recovery/retry реализованы (ND2–ND4), observability + health (ND5), automation + consumers **1040 passed**, `import main` OK, alembic head 057 |
+| **Provider production adapter (G6/G7)** | ⛔ **OPEN** | существует только non-production `StubNotificationProvider`; `not_wired` seam (health `provider_configured=false`, runtime fail `unsupported_channel`) гарантирует отсутствие fake-readiness; все delivery-флаги default off — enablement PENDING |
 | N1 writer (S7) | ✅ CLOSED (без изменений) | gateway production, 0 doubles |
 
 **НЕ overstate:** ND1 фиксирует контракты (model B, 057, provider Protocol,
 lifecycle, retry, events, flags, legacy routing). Реализация — ND2 (миграция
-057 + runtime), ND3 (provider adapters/test), ND4 (events/observability/API),
-ND5 (e2e + gates).
+057 + runtime), ND3 (provider adapters/test), ND4 (runtime wiring/E2E), ND5
+(observability + health + gate). Production-провайдер остаётся OPEN: только
+stub, seam `not_wired` активен, флаги default off (см. tracker §ND5).
 
 ---
 
