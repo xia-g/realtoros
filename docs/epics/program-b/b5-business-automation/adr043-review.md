@@ -1,22 +1,29 @@
-# ADR-043 Review — Part 1/4: Intent + Bounded Context + Core Services (evidence)
+# ADR-043 Review — Parts 1–2/4: Intent + Bounded Context + Core Services + SLA/Scheduler/Execution/Notification/Isolation/UTC (evidence)
 
 ```yaml
 Epic:              Program B — B5 Business Automation
 ADR:               ADR-043 (Automation Bounded Context — Draft, revised B5.2/B5.3/B5.5/S1)
-Review part:       1/4 — intent reconstruction, bounded-context boundary,
+Review part:       1–2/4 — part 1: intent, bounded-context boundary,
                    TaskOrchestrator (S1), AssignmentService (S2),
-                   ReminderService (S3), EscalationService (S4)
+                   ReminderService (S3), EscalationService (S4);
+                   part 2: SLA/R5 (P6a–P6c), scheduler (S5), durable
+                   execution (S6), NotificationRequest (S7), provider
+                   runtime (ND2–ND4), org-isolation, UTC-семантика
 Branch:            feature/b5-business-automation
-HEAD:              b3d65aa (docs(b5): ADR-054 accepted — architecture review evidence)
+HEAD:              27ae4c7 (docs(b5): ADR-043 review part 1 — intent, bounded
+                   context, core services evidence)
 Review date:       2026-08-08
-Reviewer:          Architecture (subagent, part 1/4)
-Result:            ✅ PASS по всем 5 секциям; архитектурных drift'ов 0;
-                   2 handoff-наблюдения для частей 2–4
-Scope:             Секции 1–6 + drift findings + test totals. Части 2–4 (SLA/R5,
-                   scheduler/execution, notification/provider/isolation/UTC/
-                   idempotency, events/consumers, ops, инварианты I16–I31,
-                   blockers B1–B6, production readiness, ADR status) — вне этого
-                   документа (см. план review 1/4)
+Reviewer:          Architecture (subagent, parts 1–2/4)
+Result:            ✅ PASS по всем 7 секциям part 2; 1 drift-находка ⚠️ (freeze
+                   §6 S1 wording «per-tick xact lock» vs session-level lock),
+                   3 ℹ️-наблюдения; R5: implementation CLOSED / production
+                   enablement PENDING (gate G5); F-BC2 (part 1) закрыт
+Scope:             Секции 7–13 (SLA/R5, scheduler, execution, notification,
+                   provider, isolation, UTC) + drift findings + test totals +
+                   вердикты (part 2). Части 3–4 (idempotency matrix, events,
+                   consumers, ops, observability, failure model, migration
+                   lineage, инварианты I16–I31, blockers B1–B6, production
+                   readiness, ADR status) — вне этого документа
 ```
 
 ## 0. Method
@@ -42,6 +49,30 @@ I29 (легаси `tasks`), notification write-пути, `TaskOrchestratorServic
 `AssignmentService` инстанцирования в production.
 
 Тесты: `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ --asyncio-mode=auto -q` — **961 passed, 0 failed** (29.54s); фокусная сьюта part-1 (9 файлов) — **192 passed** (1.51s).
+
+**Часть 2 (этот документ, секции 7–13):** дополнительно прочитаны полностью —
+`sla/deadline.py`, `sla/scan.py` (P6a), `infrastructure/automation/sla_scan.py`,
+`system_schedules.py` (P6b), `scheduler.py` (S5a–S5c), `dispatch.py` (S5c),
+`leadership.py` + `infrastructure/automation/postgres_lock.py` (S5a),
+`reconciliation.py` (S5b), `execution_service.py` (S6),
+`recovery_service.py` (S8), `domain/execution.py`, `domain/retry_policy.py`,
+`domain/failure.py`, `notification_delivery_runtime.py` (S5-модуль + ND4),
+`notification_delivery_service.py` (ND2), `notification_provider.py` (ND3),
+`recipient_resolution.py` (ND3), `notification_gateway.py` (S7),
+`infrastructure/automation/notification_delivery_runtime.py` + `notification_providers.py`,
+`models/notification.py` (052/056/057), `models/notification_delivery_attempt.py` (057),
+`services/sla_service.py` (emit_breach, I19), `main.py` (P6c legacy guard),
+`config.py:84–104` (feature flags), `infrastructure/automation/composition.py`
+(wiring), `infrastructure/automation/repositories/job_execution_repository.py` +
+`notification_delivery_repository.py` (SKIP LOCKED / org-scope), плюс
+`nd1-delivery-audit.md` (граница Notification domain), `implementation-plan.md`
+§P5, `implementation-tracker.md` §S5/§P6, `p6b-sla-scan-schedule.md`.
+
+Grep-аудиты part 2: `pg_try_advisory_xact_lock` в automation-коде (0 — только
+`rate_limiter.py`), naive `datetime.now()` в `services/automation/` (0),
+cross-org bare-ID lookup в репозиториях (0 — все `get(org, id)` + `get_system`),
+unbounded tenant-сканы (0 — LIMIT + MAX_PAGE_SIZE), `smtp|send_email|smtplib`
+в automation-коде (0 — нет production-провайдеров).
 
 ---
 
@@ -334,7 +365,259 @@ request). F-ES1 — задокументированный handoff для час
 
 ---
 
-## 7. Drift findings (классифицированы)
+## 7. SLA architecture / R5 verdict — ✅ PASS (implementation), R5 = CLOSED(impl) / PENDING(prod)
+
+**`sla/deadline.py`, `sla/scan.py` (P6a), `infrastructure/automation/sla_scan.py`,
+`system_schedules.py` (P6b), `main.py` (P6c) против freeze §7 T1–T6 / I19 / R5
+/ B5.3 блокера B3:**
+
+| Аспект | Требование (freeze/ADR) | Реализация | Вердикт |
+|--------|-------------------------|------------|---------|
+| SLAService — канонический источник дедлайнов (I19) | `deal_slas.due_date` (DATE, владелец SLAService) | `sla_service.py:84` `due_date = today + timedelta(days=sla_days)` (DATE); `:147` breach `due_date < date.today()`; scan читает `deal_slas` read-only | ✅ |
+| DATE-гранулярность preserved (B3) | без TIMESTAMPTZ-дрейфа в дедлайне | `deal_slas.due_date` — DATE-колонка; `SlaDeadline` оборачивает `date` | ✅ |
+| I19 end-of-UTC-day централизован (T3) | ОДНА реализация границы | `SlaDeadline`: `next_day_start_utc` (exclusive next-day 00:00Z), `end_of_day_utc` = −1 µs, `is_breached(now) = now >= next_day_start_utc`, `reminder_send_at = anchor − offset`; `RuntimeSlaDeadlineAdapter` — единственный runtime-импл; scan: reader фильтрует `due_date < before` (before = UTC-дата now) + defense-in-depth `SlaDeadline.is_breached` | ✅ |
+| `sla_overdue_scan` — каноническая периодика (P6b/R5) | canonical `automation_schedules` row; без partial enablement | `system_schedules.py`: ключ `sla_overdue_scan`, INTERVAL 900 s (легаси cron-интент, не выдуман), handler-allowlist; dependency matrix (7 hard deps) — bootstrap активирует row ТОЛЬКО при полной матрице; `next_run_at` пишется только при создании | ✅ |
+| Scan bounded + keyset | ограниченные батчи, детерминированный курсор | batch 500, max 10 батчей/execution (backlog остаётся на следующий scan); keyset `(due_date, sla_id)` ASC; reader `LIMIT` | ✅ |
+| Per-item failure isolation | одна плохая строка не роняет scan | malformed rows → skipped + counted (reader); per-SLA `emit_breach` try/except → propagate (S6 `classify_failure` → retryable TRANSIENT_DATABASE); handler-итог — через S6 outcome | ✅ |
+| Idempotency key детерминированный | deadline-inclusive occurrence | `IdempotencyKey.sla_breach_occurrence(deal_id, sla_type, due_date)` — смена дедлайна = НОВЫЙ occurrence (тест `test_sla_breach_occurrence_deadline_change_new_key`); статус-CAS в `SLAService.emit_breach` — anchor «at most once per SLA lifetime» | ✅ |
+| Org-less deals skip + audit (O2/I17) | frozen имя `automation_skip_no_org` | scan: `deal.organization_id is None` → skip + audit `AUDIT_SKIP_NO_ORG` (`automation_skip_no_org`), no work | ✅ |
+| S5 leader → durable occurrence → S6 → SLA handler = runtime chain | freeze M5 «real triggers» | `automation_schedules` row → S5b reconciler (local job, allowlisted handler) → APScheduler fire → `SlaOverdueScanDispatcher` (persist occurrence via `create_attempt`, ID2; anchor advance M8 `max(persisted, now)+interval`) → `ExecutionDispatchLoop` claim (SKIP LOCKED, lease) → `execute_claimed_work` → `handler_instances[WorkType.SLA_OVERDUE_SCAN]` (composition.py:262) → `SLAOverdueScanHandler` → `SLAServiceBreachEmitter` → `SLAService.emit_breach` (CAS pending/active/warning→breached + `sla.breached` outbox) | ✅ |
+| Legacy `sla-overdue-checker` retired/guarded (P6c) | dual-scan guard; дефолт inert | `main.py` `legacy_sla_checker_registration_enabled`: регистрация ТОЛЬКО при legacy ON + scan OFF; AST-тест пиннит `if`-guard; `test_legacy_sla_checker_retirement.py` (регистрации нет в `_TASK_REGISTRY`) | ✅ |
+| R5 классификация | implementation vs enablement | **implementation CLOSED** (P6a/P6b/P6c код + тесты, tracker §P6) / **production enablement PENDING** (все флаги OFF дефолт: `AUTOMATION_SLA_SCAN_ENABLED`, `AUTOMATION_SCHEDULER_*`, `AUTOMATION_CLAIMING/EXECUTION/RECOVERY_ENABLED`; активация — полная dependency matrix, gate G5) | ✅ (классификация) |
+
+**Findings (SLA/R5):**
+- **F-SLA1 ℹ️ (owner-side, документированный Known Issue):**
+  `SLAService.create_sla` использует `date.today()` (server-local date) для
+  DATE-дедлайна — это владелец (B3), НЕ automation-код; scan интерпретирует
+  DATE через UTC-границу (`next_day_start_utc`). Граничное окно суток —
+  документированный Known Issue (freeze T4 «ложные breach-окна на границе
+  суток»), не автоматизационный drift.
+
+**Вердикт: ✅ PASS (implementation).** I19-граница реализована ровно один раз
+(`SlaDeadline`), scan — bounded + keyset + per-item isolation, org-less skip +
+audit (O2), occurrence key детерминированный и deadline-inclusive, реальная
+runtime-цепочка S5→S6→handler→`SLAService.emit_breach` собрана в composition.
+**R5 классифицирован отдельно: implementation CLOSED / production enablement
+PENDING (gate G5)** — НЕ blocker; временная митигация SystemJob API (freeze
+§16 R5) остаётся до G5.
+
+---
+
+## 8. Scheduler architecture (S5) verdict — ✅ PASS (1 drift-находка по формулировке freeze S1)
+
+**`scheduler.py`, `dispatch.py`, `leadership.py`, `postgres_lock.py`,
+`reconciliation.py` против freeze §6 S1–S12 / I20–I21 / §17:**
+
+| Аспект | Требование | Реализация | Вердикт |
+|--------|-----------|------------|---------|
+| AsyncIOScheduler, UTC | freeze R3/R4; APScheduler in-process | `reconciliation.py` `SchedulerPolicy`: `AsyncIOScheduler`, `timezone=utc`, `misfire_grace_time=300`, `coalesce=True`, `max_instances=1`; внутренние jobs `automation:internal:dispatch/recovery` с `IntervalTrigger(timezone=policy.timezone)` | ✅ |
+| Advisory-lock leader election | freeze S1/I20a (см. F-SCH1) | `leadership.py` + `postgres_lock.py`: **session-level** `pg_try_advisory_lock` на **dedicated long-lived connection** (NullPool — никогда request pool); **FNV-1a 64-bit** ключ `advisory_lock_key(database_name)` (детерминирован, db-scoped, 63-bit positive); state machine starting→acquiring→leader/follower→degraded→stopping→stopped; connection-loss → leadership False **в том же tick**; bounded reconnect backoff (storm guard); contention ≠ failure | ⚠️ см. F-SCH1 |
+| Canonical `automation_schedules`, reconciliation (S3/I21a) | таблица — источник истины; restore при старте | `ScheduleReconciler`: полный active set (paged), детерминированные local job id `automation:schedule:system:{key}`, add/update/remove, reject не-allowlisted handler/битого trigger; `next_run_at` reconciler НЕ пишет (tick владеет M8); **system-only** (O6, org-колонки нет); restore = первый reconcile на leadership | ✅ |
+| Bounded dispatch (S5c) | один tick = один bounded batch | `ExecutionDispatchLoop.run_once`: leader re-verify → S6 matrix (claiming AND execution) → `claim_due` (SKIP LOCKED, lease, batch 50 clamped) → execute bounded; per-item errors isolated (never abort cycle); no loop/sleep в callback | ✅ |
+| Recovery loop (S5c) | bounded; никогда inline | `ExpiredClaimRecoveryLoop.run_once`: leader + `automation.recovery` → `recover_expired_claims(batch)` → attempt+1 (R1) / ABANDONED+DLQ; recovered rows → следующий dispatch cycle | ✅ |
+| max_instances=1, coalesce/misfire (S11/S12) | no self-overlap; coalesce 1 catch-up | policy: max_instances=1, coalesce=True, misfire 300 s (SystemJob-совместимость; correctness НЕ зависит — scan-based, S12); docstring фиксирует | ✅ |
+| Restart safety (S6–S9) | deploy = migrate → restart; graceful shutdown; crash-safe | `release()`: stop reconcile loop → `scheduler.shutdown(wait=False)` (in-flight abandoned; next boot restore idempotent) → election stop (explicit unlock); crash mid-tick → tx rollback (lock + CAS) → следующий tick; crash после commit → terminal (ID3); DB disconnect → лог + leadership False → alert | ✅ |
+| Rolling deploy / split-brain (S10) | два процесса одновременно | только leader тикает; overlap (оба «лидера») → **durable claiming CAS = final protection** (tracker §S5 тест `test_split_brain_both_leaders_durable_claim_is_final_protection`) | ✅ (через claiming; см. F-SCH1) |
+| **Leader ≠ claiming ≠ idempotency** (S2/I20b) | 3 независимых гарантии | явно разделены: leadership (session lock, S5a) → claiming (CAS/SKIP LOCKED, I23) → idempotency (job_key ID2/ID3); каждый цикл re-verify `is_leader` (никогда stale in-memory flag) | ✅ |
+
+**Findings (Scheduler):**
+- **F-SCH1 ⚠️ (freeze-text drift, документированное отклонение):** freeze §6 S1
+  (`pg_try_advisory_xact_lock` per-tick, transaction-scoped, «не-победитель
+  пропускает tick») и §17 («Persistent leader с heartbeat (pg_try_advisory_lock
+  session-level) — **отклонена**») предписывают per-tick xact lock; реализация
+  (S5a, tracker §S5) использует **session-level** `pg_try_advisory_lock` на
+  dedicated connection. При этом docstring'и `postgres_lock.py:17` /
+  `leadership.py:22` заявляют, что «per-tick `pg_try_advisory_xact_lock` из
+  freeze S1 остаётся отдельным слоем» — **этот слой в automation-коде НЕ
+  существует** (grep: `pg_try_advisory_xact_lock` только в `rate_limiter.py`).
+  Гарантии переосмыслены: единственный leader + S6 durable claiming CAS
+  (split-brain тест) + PG auto-release session lock при обрыве соединения
+  (crash-safe); failover-окно ограничено `retry_interval` (5 s) + backoff.
+  Это документированное отклонение от текста freeze (требует freeze-update на
+  G8) и устаревший комментарий в коде. **НЕ blocker** — слои claiming и
+  idempotency (2/3) без изменений, безопасность дублей на них и держится.
+
+**Вердикт: ✅ PASS** (с F-SCH1 ⚠️ как документированным отклонением формулировки
+freeze). APScheduler+UTC, canonical restore (I21a), bounded dispatch/recovery,
+max_instances/coalesce/misfire, restart-safety, split-brain через claiming —
+всё реализовано; три независимые гарантии (leader ≠ claiming ≠ idempotency)
+соблюдены явно.
+
+---
+
+## 9. Durable execution (S6) verdict — ✅ PASS
+
+**`execution_service.py` (1103 стр.), `recovery_service.py`, `domain/execution.py`,
+`domain/retry_policy.py`, `domain/failure.py`, `job_execution_repository.py`
+против freeze §4.4 / I22–I23 / §12 R1–R5 / plan §7.2:**
+
+| Аспект | Требование | Реализация | Вердикт |
+|--------|-----------|------------|---------|
+| `claim_due_work` SKIP LOCKED | durable batch claim | `claim_due_work`: eligible scan (PENDING/RETRYABLE_FAILED, due, lease absent/expired) `SELECT…FOR UPDATE SKIP LOCKED`, детерминированный order (`next_attempt_at ASC, id ASC`), bounded (clamped `MAX_PAGE_SIZE`); per-row CAS → CLAIMED + token + lease; flush + **COMMIT** (lease, не tx) | ✅ |
+| Lease/claim token, CAS | token — proof; CAS на ack | uuid4 `claim_token` (UNIQUE); `mark_running` CAS (status+token+claimed_by); lost CAS → read-back: same token + terminal → idempotent ack (no write); foreign token → CONFLICT; missing → NOT_FOUND | ✅ |
+| Tx A claim, handler вне tx, Tx B ack | никаких долгих tx во время handler | Tx A: `mark_running` (CAS + `execution.started` + audit, commit) → **ID3 SUCCESS-check** (prior SUCCESS → no-op, handler не запускается) → handler ВНЕ любой execution tx → Tx B: `finalize` + событие + audit (commit; retry: history row `next_attempt_at=NULL` + attempt+1 PENDING в той же tx) | ✅ |
+| Expired claim recovery | lease expiry → retry queue | `recover_expired_claims`: bounded batch, `FOR UPDATE SKIP LOCKED`, per-row CAS (`status IN (CLAIMED,RUNNING) AND lease expired`) → attempt+1 (R1 backoff) или ABANDONED + DLQ в той же tx; lost CAS → skip; никогда inline handler | ✅ |
+| Retry policy (R1) | max 3; 1м→5м→15м | `RetryPolicy`: max_attempts=3, base 60 s ×5 capped 900 s (1/5/15), deterministic jitter (FNV-1a seed); `should_retry` = attempts_left AND classification allowlisted; exhausted/не-allowlisted → permanent path | ✅ |
+| Failure classification | стабильные классы; не всё retryable | `classify_failure`: `HandlerFailure.classification`, AutomationError-коды, DB module-name → TRANSIENT_DATABASE, TimeoutError/ConnectionError; UNKNOWN = poison; allowlist 5 retryable-классов | ✅ |
+| DLQ (R2/ID7) | poison → `automation_dead_letters` PENDING_REVIEW | `DeadLetterWriter` seam → `AutomationRecoveryService.move_to_dead_letter` в той же tx, lookup-first + UNIQUE(job_key), `DuplicateCommand` → re-lookup; recovery-exhausted → ABANDONED + DLQ | ✅ |
+| Idempotency (ID2/ID3/ID5) | UNIQUE(job_key, attempt); SUCCESS-check; create-first | UNIQUE(job_key, attempt) (055); `find_success` → no-op success без handler; `create_attempt` lookup-first (стабильный дубликат) | ✅ |
+| Bounded work | нет бесконечных циклов | claim batch ≤ MAX_PAGE_SIZE; dispatch per-item isolation (одна ошибка ≠ abort цикла); один run_once = один batch | ✅ |
+| Execution states + terminal | полный lifecycle | `ExecutionAttemptStatus`: PENDING→CLAIMED→RUNNING→SUCCEEDED / RETRYABLE_FAILED (history, never re-claimable) / PERMANENTLY_FAILED / DEAD_LETTERED / ABANDONED (055); терминальные — SUCCEEDED, PERMANENTLY_FAILED, ABANDONED, DEAD_LETTERED | ✅ |
+| Dead-letter durable + recovery defined | DLQ строка durable; recovery = manual | DLQ row durable в tx poison-ack; `execution.permanently_failed`/`dead_letter.created`/audit в той же tx; recovery: resolve RETRY/IGNORE (R4, API backlog P9), CAS-идемпотентен | ✅ |
+
+**Вердикт: ✅ PASS.** Durable claiming (SKIP LOCKED + lease), claim-token CAS,
+Tx A/handler/Tx B границы, expired-claim recovery, R1-политика (1/5/15, max 3),
+стабильная классификация с poison-путем (R2), DLQ в той же tx (UNIQUE job_key),
+ID2/ID3-идемпотентность — реализованы 1:1 с freeze. Документированное failure
+window (aggregate committed, ack lost) покрывается at-least-once + идемпотентностью
+владельца-сервиса.
+
+---
+
+## 10. NotificationRequest boundary (S7) verdict — ✅ PASS
+
+**`notification_gateway.py` (S7 N1 writer), `notification_delivery_service.py` (ND2),
+`models/notification.py` (052/056/057), миграция 056 против freeze §11 N1–N5 /
+nd1-delivery-audit.md:**
+
+| Аспект | Требование | Реализация | Вердикт |
+|--------|-----------|------------|---------|
+| Automation владеет созданием request как следствие automation actions | N1: Automation создаёт request-строку | S3 `send_reminder` / S4 `trigger_escalation` создают `NotificationRequest` через `NotificationGateway.create_request` в той же tx, что и агрегатный переход (part 1 evidence); gateway — command-only writer | ✅ |
+| Notification domain владеет: persistence, provider abstraction, attempts, retry policy, delivery state | контракт, B5.6+/ND | ND2 `NotificationDeliveryService` + `notification_delivery_attempts` (057, дочерняя таблица — решение B); ND3 provider contract; ND4 runtime; delivery retry policy — Notification-owned (ND1 §8.4: max 3, 60/300/900, deterministic jitter) | ✅ |
+| НЕТ retry ownership duplication | Automation retry ≠ Notification delivery retry | nd1-delivery-audit A6: delivery retry в Notification domain, **отдельно от S6** (S6 — retry триггерного выполнения); S6 execution attempts vs ND delivery attempts — разные таблицы/политики | ✅ |
+| Org mandatory, org-namespaced dedup (I5/I17/N4) | request без org невозможен | gateway: `organization_id is None` → `SourceOrganizationMissing`; хранимый dedup_key **org-namespaced** (`{org}:{dedup_key}`) — cross-org collision невозможен по построению; partial UNIQUE backstop (056) | ✅ |
+| Recipient resolved, не hardcoded (N3/D4) | resolved user_id; SYSTEM_USER_ID никогда | `user_id` = resolved recipient при создании; `SYSTEM_USER_ID` → `InvalidActorIdentity` (I28/ADR-054 §2.9); membership backstop при wired reader (G0-B pass-through); destinations — только через contact reader (`recipient_resolution.py`), никогда hardcoded | ✅ |
+| Atomic task/reminder/escalation → notification request | одна tx | S3/S4: агрегат + request + outbox событие + audit в одной tx; gateway flush-only (никогда сам не коммитит) — атомарность видима в БД (S3 integration battery) | ✅ |
+| Cancellation propagation | cancelled никогда deliverable | `NotificationDeliveryService.cancel_notification`: CAS from requested/retryable_failed → cancelled; `notification.cancelled` outbox; без нового request доставка невозможна (ND1 §12.1) | ✅ |
+| Durable delivery claiming, delivery idempotency | claim + dedup на уровне доставки | `claim_due_notifications` (SKIP LOCKED, **provenance-routed** — только automation-originated rows, legacy E11 не трогаем), UNIQUE(notification_id, attempt_number) backstop, `ON CONFLICT DO NOTHING`; ack CAS (claim_token + org); `provider_idempotency_key = notification:{id}` — стабильный на все попытки | ✅ |
+| Uncertainty window documented | accepted-then-crash окно | `execute_due_notifications` docstring (948–956): провайдер без поддержки ключей + crash после accept → возможна повторная доставка (runtime не видит первый accept) — документировано | ✅ |
+
+**Вердикт: ✅ PASS.** S7-граница 1:1 с freeze N1–N5: Automation — только
+request-интент (flush-only команда), Notification — persistence/delivery/retry/
+state; org обязателен + org-namespaced dedup; recipient resolved; атомарность
+создания; cancellation propagation; durable claiming + idempotency; uncertainty
+window зафиксирован. Retry-ownership дублирования нет (A6).
+
+---
+
+## 11. Provider delivery runtime boundary (ND3) verdict — ✅ PASS (production delivery НЕ complete)
+
+**`notification_provider.py` (ND3 contract), `notification_providers.py` (stub),
+`notification_delivery_service.py` (ND2 executor), ND4 runtime против nd1-delivery-audit.md
+§5/§6/§10, freeze N1:**
+
+| Аспект | Требование | Реализация | Вердикт |
+|--------|-----------|------------|---------|
+| `NotificationProvider` Protocol существует | порт-абстракция | `notification_provider.py`: `NotificationProvider` (provider_type, `send → ProviderResult`), `ProviderResult` — единственная граница (accepted/sent/delivered/retryable/permanent флаги; provider-specific объекты/исключения не покидают адаптер), `ProviderMessage`/`DeliveryContext`, `NotificationProviderRegistry` (1 channel ≤ 1 provider) | ✅ |
+| StubNotificationProvider явно NON-PRODUCTION | тест/дев-адаптер | `notification_providers.py`: «⚠️ NOT PRODUCTION CODE — test/dev adapter only»; детерминированный fake (без сети/wall clock), idempotency-леджер (повторный ключ → оригинальный message_id без новой отправки), поведения SUCCESS/DELAYED/TIMEOUT/RETRYABLE/PERMANENT/ACCEPTED_THEN_CRASH | ✅ |
+| Delivery runtime provider-independent | runtime не знает провайдеров | loops (`NotificationDeliveryDispatchLoop`/`RecoveryLoop`) **никогда не зовут provider напрямую** и не эмитят события — делегируют в service (ND3 boundary); service: registry/contact/template — optional deps; `not_wired` → explicit результат (ничего не клеймится, не silent drop) | ✅ |
+| Provider adapter replaceable без изменения Automation domain logic | подмена через конфигурацию | provider = порт; адаптеры — infra; подключение реального провайдера — конфигурация registry (ND5+), не код Automation; S3/S4 видят только `create_request` | ✅ |
+| Production enablement требует отдельный rollout gate | G6/G7 | `NOTIFICATION_DELIVERY_*` флаги OFF дефолт; ND4 hard-dep matrix (scheduler stack + delivery/claiming/recovery); gate G6/G7 OPEN; `build_notification_delivery_runtime` принимает registry/contact reader optional — без них `not_wired` | ✅ |
+| НЕ маркировать provider production delivery как complete | 0 production-провайдеров | grep `smtp|send_email|smtplib` в automation-коде → **0**; docs: «production delivery gate (G6/G7) stays OPEN»; stub никогда не wire-ится в prod | ✅ |
+
+**Закрытие F-BC2 (part 1 handoff):** `nd1-delivery-audit.md:316` фиксирует
+«`backend/services/automation/...` — НЕТ: это Notification domain, новый модуль» —
+физическое размещение ND-runtime под automation-пакетами **документировано** как
+Notification domain (не Automation), разделяющее scheduler/leadership
+инфраструктуру (shared `LeaderElection`, один leader на automation domain).
+Документированное решение — не drift владения; на freeze-update (G8) стоит
+уточнить §2.2 формулировку «вне Automation» с оговоркой про физический layout.
+
+**Вердикт: ✅ PASS.** Контракт существует, stub явно NON-PRODUCTION, runtime
+provider-independent, замена адаптера — конфигурация, production enablement —
+отдельный gate (G6/G7). **Production delivery НЕ маркируется complete**: 0
+провайдеров, флаги OFF, gate OPEN.
+
+---
+
+## 12. Organization isolation (весь B5 path) verdict — ✅ PASS
+
+**Вся цепочка event → aggregate → assignment → schedule/job → execution →
+notification request → delivery против freeze §8 O1–O6 / I17 / I28:**
+
+| Аспект | Требование | Реализация | Вердикт |
+|--------|-----------|------------|---------|
+| org_id propagation на каждом tenant-owned boundary | O1/I17 | события несут org (I5); агрегаты `organization_id NOT NULL` (049); assignment org-scoped (S2, part 1); execution rows несут `work.organization_id` (055, org-scoped когда job org-scoped); notification request org mandatory; delivery attempts — org snapshot + org-scoped scans/acks | ✅ |
+| `deals.organization_id` nullable → automation агрегаты требуют explicit org | снимок, не join (O1/I17) | DDL 049 NOT NULL; репозитории `get(org, id)` org-scoped, cross-org → not-found (I28); org-less create → `MissingOrganization` | ✅ |
+| Org-less deal → skip + audit (O2) | `automation_skip_no_org` | scan: org-less deal → skip + audit (см. §7); S1 create: `SourceOrganizationMissing` (part 1) | ✅ |
+| System schedules org=NULL (O6) | системные расписания без org | `automation_schedules` БЕЗ org-колонки; reconciler system-only; будущий tenant-scope — отдельный repo path (`list_tenant`) + отдельный job-id namespace (`automation:schedule:tenant:{org}:{key}`) | ✅ |
+| System jobs не случайно tenant jobs (O6) | system-wide work без org | `WorkType.SCHEDULE_FIRE`/`SLA_OVERDUE_SCAN`: `organization_id=None`; handler отклоняет org-scoped scan work (`SLA_SCAN_WORK_WITH_ORG` → ORGANIZATION_MISMATCH) | ✅ |
+| Notifications несут org_id (N2/M7) | additive nullable org | `notifications.organization_id` (052, additive, nullable для легаси); automation-запросы ТРЕБУЮТ org (gateway); org-namespaced dedup | ✅ |
+| Cross-org lookup по bare primary ID = **blocker** | запрещён (I28) | **НЕ НАЙДЕН**: все repo `get()` org-scoped (`get(organization_id, id)`); system rows — только через `get_system`; `find_by_job_key` (DLQ) — global по UNIQUE job_key (глобально уникален, не cross-org exposure) | ✅ (отсутствует) |
+| Unbounded tenant lookup в production mutation/read path = **blocker** | bounded scans | **НЕ НАЙДЕН**: claim-сканы bounded (LIMIT + MAX_PAGE_SIZE clamp, deterministic order), system-worker scope; reconciliation paged; health snapshot org-less (counts only, I28) | ✅ (отсутствует) |
+
+**Вердикт: ✅ PASS.** Оба потенциальных blocker-паттерна (cross-org bare-ID
+lookup, unbounded tenant lookup) **отсутствуют** в коде; org-propagated на каждом
+tenant-owned boundary; system schedules/system jobs — явно O6; notification
+requests несут org с обязательной проверкой.
+
+---
+
+## 13. UTC/timezone semantics verdict — ✅ PASS
+
+**Против freeze §7 T1–T6 / I18 / D2 (B5.2):**
+
+| Аспект | Требование | Реализация | Вердикт |
+|--------|-----------|------------|---------|
+| Internal timestamps UTC-aware (I18/T1) | TIMESTAMPTZ; aware UTC | `DateTime(timezone=True)` в 049–057; `require_utc_aware` на всех value boundaries (primitives, `ExecutionWork.scheduled_for`, ScheduleRecord, claims); `UTCClock` default | ✅ |
+| Naive rejected (I18) | naive → ошибка | `require_utc_aware` → `UtcValidationError`; тесты: `test_primitives.test_naive_rejected`, `test_deadline`, `test_sla_overdue_scan.test_naive_clock_rejected`, `test_execution_work` | ✅ |
+| Org-local timezone = presentation/input concern (T4/D2) | v2, вне B5 | «org-local end of business day» — будущий path в `RuntimeSlaDeadlineAdapter` (deadline.py:80–81), никогда в сервисах | ✅ |
+| v1 scheduling UTC | все clocks UTC | `SchedulerPolicy.timezone=utc`; `IntervalTrigger(timezone=…)`; occurrence key — compact UTC (`strftime %Y%m%dT%H%M%SZ` после `astimezone(utc)`) | ✅ |
+| SLA DATE через I19 (T3) | anchor end-of-UTC-day | `SlaDeadline.next_day_start_utc` (exclusive next-day boundary); `reminder_send_at = anchor − offset`; escalation delay от `breached_at` (TIMESTAMPTZ события) | ✅ |
+| Нет implicit server-local tz dependence | automation не зависит от tz сервера | grep naive `datetime.now()` в `services/automation/` → **0** (все — `datetime.now(timezone.utc)`); clock injection (T5) | ✅ |
+| APScheduler UTC | policy UTC | timezone=utc на всех trigger'ах reconciler'а и internal jobs (S5c/ND4) | ✅ |
+| Misfire/coalesce documented (M8/S11/S12) | политика зафиксирована | `SchedulerPolicy` + docstring: misfire 300 s (SystemJob-совместимость; correctness НЕ зависит — scan-based), coalesce=True (1 catch-up run), max_instances=1 | ✅ |
+
+**Findings (UTC):**
+- **F-UTC1 ℹ️ (owner-side, документированный Known Issue):** см. F-SLA1 —
+  `SLAService.create_sla` (B3, владелец) вычисляет DATE `date.today()`
+  (server-local), scan интерпретирует через UTC-границу; Known Issue freeze T4.
+
+**Вердикт: ✅ PASS.** UTC-only соблюдён: naive rejected на границах, 0 naive
+`datetime.now()` в automation-коде, org-local tz явно v2, SLA DATE через
+единственную I19-границу, APScheduler UTC, misfire/coalesce задокументированы.
+
+---
+
+## 14. Drift findings (part 2, классифицированы)
+
+| # | Finding | Тип | Severity | Статус |
+|---|---------|-----|----------|--------|
+| **F-SCH1** | freeze §6 S1/S10 + §17 предписывают per-tick transaction-scoped `pg_try_advisory_xact_lock` и явно отклоняют session-level persistent leader; реализация (S5a, tracker §S5) — session-level `pg_try_advisory_lock` на dedicated connection. Docstring'и заявляют «per-tick xact lock остаётся отдельным слоем» — **этого слоя в коде нет** (grep: только `rate_limiter.py`) | Документированное отклонение формулировки freeze (безопасность переосмыслена: single-leader + S6 durable claiming CAS + PG auto-release при обрыве; split-brain тест) + устаревший комментарий в коде | ⚠️ Medium | Freeze-update на G8 (S1 wording); поправить комментарии postgres_lock.py/leadership.py; НЕ blocker |
+| **F-SLA1** | `SLAService.create_sla` (B3, владелец) использует `date.today()` (server-local date) для DATE-дедлайна; scan интерпретирует DATE через UTC-границу | Owner-side Known Issue (freeze T4 — граничное окно суток), не automation-код | ℹ️ Info | Документировано (T4); не требует действия |
+| **F-UTC1** | = F-SLA1 (UTC-аспект того же наблюдения) | Owner-side Known Issue | ℹ️ Info | Документировано (T4) |
+| **F-ND1** | ND delivery runtime физически живёт в `services/automation/` + `infrastructure/automation/`, при этом `nd1-delivery-audit.md:316` документирует его как Notification domain (новый модуль); разделяет scheduler/leader-инфраструктуру Automation | Boundary wording vs физический layout (закрывает handoff F-BC2 из part 1) | ℹ️ Info | Документировано; freeze-update §2.2 — уточнить формулировку на G8 |
+
+**Архитектурных drift'ов по владению/границам/жизненным циклам в части 2 — 0.**
+Единственная ⚠️-находка — F-SCH1: документированное отклонение текста freeze
+(механизм лидерства), с переосмысленными гарантиями и split-brain-тестом; не
+blocker. F-BC2 (part 1) закрыт в §11.
+
+---
+
+## 15. Test totals (part 2, evidence, HEAD 27ae4c7)
+
+| Suite | Команда | Результат |
+|-------|---------|-----------|
+| Фокусная сьюта part 2 (4 файла: test_sla_scan_schedule, test_scheduler_restart, test_execution_claiming, test_notification_delivery_runtime) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/test_sla_scan_schedule.py backend/tests/unit/automation/test_scheduler_restart.py backend/tests/unit/automation/test_execution_claiming.py backend/tests/unit/automation/test_notification_delivery_runtime.py --asyncio-mode=auto -q` | **79 passed, 0 failed**, 18.25s |
+| Automation unit (полный) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ --asyncio-mode=auto -q` | **961 passed, 0 failed**, 28.82s — стабильно относительно part 1 (961) |
+
+## 16. Вердикты (part 2)
+
+| Секция | Вердикт |
+|--------|---------|
+| 7. SLA architecture / R5 (P6) | ✅ PASS (implementation) — I19-граница единственная (`SlaDeadline`), scan bounded+keyset+per-item isolation, org-less skip+audit (O2), детерминированный occurrence key, реальная цепочка S5→S6→handler→`SLAService.emit_breach`; legacy checker retired/guarded (P6c). **R5: implementation CLOSED / production enablement PENDING (gate G5)** |
+| 8. Scheduler (S5) | ✅ PASS (с F-SCH1 ⚠️) — AsyncIOScheduler+UTC, session-level advisory-lock leadership (FNV-1a, dedicated connection), canonical restore (I21a), bounded dispatch/recovery, max_instances=1/coalesce/misfire, restart safety, split-brain через durable claiming; leader ≠ claiming ≠ idempotency соблюдены |
+| 9. Durable execution (S6) | ✅ PASS — SKIP LOCKED claim + lease/token CAS, Tx A/handler/Tx B, expired-claim recovery, R1 (1/5/15, max 3), классификация с poison-путем, DLQ в той же tx (UNIQUE job_key), ID2/ID3 |
+| 10. NotificationRequest (S7) | ✅ PASS — Automation владеет request-интентом, Notification владеет delivery; org mandatory + org-namespaced dedup; recipient resolved; атомарность; cancellation propagation; durable claiming + idempotency; uncertainty window документирован; retry-ownership не дублируется (A6) |
+| 11. Provider runtime (ND3) | ✅ PASS — Protocol существует, stub явно NON-PRODUCTION, runtime provider-independent, замена адаптера = конфигурация, production enablement = отдельный gate (G6/G7); **production delivery НЕ complete** (0 провайдеров); F-BC2 закрыт |
+| 12. Org-isolation (B5 path) | ✅ PASS — org-propagated на каждом tenant-owned boundary; org-less skip+audit; system schedules/jobs O6; notifications с org; **cross-org bare-ID lookup и unbounded tenant lookup отсутствуют** (оба потенциальных blocker-паттерна не найдены) |
+| 13. UTC/timezone | ✅ PASS — UTC-only, naive rejected, org-local tz = v2, SLA DATE через I19, 0 naive `datetime.now()` в automation-коде, APScheduler UTC, misfire/coalesce документированы |
+| Drift findings | 1 ⚠️ (F-SCH1 — документированное отклонение текста freeze S1, не blocker) + 3 ℹ️ (F-SLA1/F-UTC1 — owner-side Known Issue T4; F-ND1 — layout); архитектурных drift'ов владения — 0 |
+
+---
+
+## 17. Drift findings (part 1 — классифицированы)
 
 | # | Finding | Тип | Severity | Статус |
 |---|---------|-----|----------|--------|
@@ -354,14 +637,14 @@ request). F-ES1 — задокументированный handoff для час
 
 ---
 
-## 8. Test totals (evidence, HEAD b3d65aa)
+## 18. Test totals (part 1 — evidence, HEAD b3d65aa)
 
 | Suite | Команда | Результат |
 |-------|---------|-----------|
 | Automation unit (полный) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/automation/ --asyncio-mode=auto -q` | **961 passed, 0 failed**, 29.54s |
 | Core part-1 services (9 файлов: task_orchestrator, task_events, assignment_service, assignment_strategy, assignment_provider, reminder_service, escalation_service, policy, ports) | то же, только файлы | **192 passed**, 1.51s |
 
-## 9. Вердикты (part 1)
+## 19. Вердикты (part 1)
 
 | Секция | Вердикт |
 |--------|---------|
@@ -374,5 +657,8 @@ request). F-ES1 — задокументированный handoff для час
 | Drift findings | 0 архитектурных; 2 handoff (F-ES1 ⚠️, F-BC2 ℹ️) + 7 ℹ️/Low |
 
 **ADR-043 остаётся Draft** (решение R10: Accepted только после закрытия B1–B6 +
-верификации B5.5 на gate G8) — part 1 не меняет статус; оценка blockers B1–B6,
-инвариантов I16–I31 и production readiness — части 2–4.
+верификации B5.5 на gate G8) — части 1 и 2 не меняют статус; оценка blockers
+B1–B6, инвариантов I16–I31 и production readiness — части 3–4.
+
+*Part 2 (секции 7–16) добавлен на HEAD 27ae4c7; содержание part 1 (секции 1–6,
+17–19) не изменено, кроме перенумерации §7/§8/§9 → §17/§18/§19.*
