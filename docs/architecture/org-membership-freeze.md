@@ -1,6 +1,6 @@
 ---
 title: "Organization Membership — Architecture Freeze"
-status: Implemented — G0-B CLOSED (OM.P3); ADR-054 остаётся Draft до формального review
+status: Implemented — G0-B CLOSED (OM.P3); ADR-054 Accepted (2026-08-08, adr054-review.md parts 1–3)
 date: 2026-08-05
 author: RealtorOS Architecture
 context: Organization Membership capability — Gate G0 (B5). Расширяет Architecture Freeze v4 (I1–I15); новые инварианты I16+ (продолжение конвенции).
@@ -60,7 +60,7 @@ base_commit: ed62d30
 | **I27** | **Automation потребляет членство только через порт `OrganizationMembershipReader`/`RolePoolResolver`** | grep в backend/services/automation/: нет прямых SQL по organization_members |
 | **I28** | **System-actor политика: SYSTEM_USER_ID без фейкового членства; system-actions — `actor=system`, bypass с аудитом** | validate_member(system) → False; нет INSERT membership для 5055acf6 |
 | **I29** | **Таблицы членства — в `public`, НЕ в automation schema** | `SELECT schemaname FROM pg_tables WHERE tablename='organization_members'` = public |
-| **I30** | **Миграции членства аддитивные (053+), FK без стирания истории (ON DELETE RESTRICT org/user)** | миграция 053: RESTRICT, NOT NULL, UNIQUE, CHECK; downgrade = drop (до активации в проде) |
+| **I30** | **Миграции членства аддитивные (054+), FK без стирания истории (ON DELETE RESTRICT org/user)** | миграция 054: RESTRICT, NOT NULL, UNIQUE, CHECK; downgrade = drop (до активации в проде) |
 
 ## 4. Lifecycle invariants (детализация I21)
 
@@ -162,8 +162,8 @@ least-loaded assignment (B5 v2).
 | Gate | Evidence |
 |------|----------|
 | **G0-A** (архитектура закрыта) | ADR-054 Draft + audit + proposal + этот freeze закоммичены → **этот коммит**; B5 S1 стартует |
-| **G0-B** (runtime capability) | **CLOSED** (OM.P3-коммит) — OM.P0–P3: миграция 054 applied (verification SQL PASS), OrganizationMembershipService + Reader/RolePoolResolver реализованы (stateless), порт-тесты зелёные (371 passed org+automation); swap `assignment-strategy=membership` возможен (флаг остаётся `deal_scoped` — переключение B5-сторона, G6) |
-| ADR-054 Accepted | После review + verified G0-B + готовности B5 G6 (ADR-043 остаётся Draft до B1–B6 + B5.5) |
+| **G0-B** (runtime capability) | **CLOSED** (OM.P3-коммит) — OM.P0–P3: миграция 054 applied (verification SQL PASS), OrganizationMembershipService + Reader/RolePoolResolver реализованы (stateless), порт-тесты зелёные (org 164/164 + automation/consumers 1040 после T1 fix 2026-08-08); swap `assignment-strategy=membership` возможен (флаг остаётся `deal_scoped` — переключение B5-сторона, G6) |
+| ADR-054 Accepted | ✅ **CLOSED 2026-08-08** — формальный review adr054-review.md (parts 1–3, commits e19a89e/b4e01dc): инварианты I16–I30 **15/15 PROVEN**; acceptance A1–A12 **12/12 PASS**; deviations D1–D8 все safe (ADR update не требуется); риски 0 blocking (auth/API — explicit deferral, классификация B); 0 архитектурного drift. G6-architecture CLOSED этим принятием; G6-runtime wiring — B5-side (OM.P6). ADR-043 остаётся Draft до B1–B6 + B5.5 |
 
 ### Implementation evidence (OM.P0–P3, G0-B)
 
@@ -176,7 +176,7 @@ least-loaded assignment (B5 v2).
 | Auth stub (E8) | НЕ заявляется | `get_current_user` — stub; полная API security НЕ заявляется (§11); domain-correctness изоляция ≠ application authorization |
 | Mutation APIs | **Disabled** | POST/PUT-мутации членства НЕ зарегистрированы (freeze §8; регистрация — OM.P5 после auth) |
 | event_id replay fix | **Production correctness fix** (OM.P2) | Outbox row id PINNED к caller `event_id` (ранее `EventAdapter.to_integration` чеканил свой id → re-emit дублировал outbox row); re-emit того же события → `ON CONFLICT (id) DO UPDATE`, без дубликатов; зафиксировано test_event_replay_regression.py (9 тестов) |
-| Тесты | 371 passed | org 164 (108 baseline + 56 новых) + automation 207, без failures; app import smoke OK; полный unit suite — см. OM.P3-отчёт (baseline collection errors вне scope) |
+| Тесты | 164 org + 1040 automation/consumers | org **164/164** (после T1 fix 2026-08-08), automation + consumers **1040 passed**, app import smoke OK; полный unit suite — см. adr054-review.md test totals |
 
 **Deferred (B5-owned, НЕ входят в G0-B):** least-loaded assignment (B5 v2), активация
 scheduler/consumers, публичные read APIs (B4), swap `automation.assignment-strategy=membership` —

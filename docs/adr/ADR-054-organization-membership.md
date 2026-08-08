@@ -1,7 +1,9 @@
 ---
 title: "Organization Membership — canonical user↔org membership в Organization Domain"
-status: Draft
+status: Accepted
 date: 2026-08-05
+review_date: 2026-08-08
+review_evidence: docs/epics/program-b/b5-business-automation/adr054-review.md (parts 1–3, commits e19a89e/b4e01dc; invariants I16–I30 15/15 PROVEN, acceptance A1–A12 12/12 PASS, 0 architectural drift)
 author: RealtorOS Architecture
 context: Gate G0 для B5 (ADR-043 Draft, blocker B1). B5.4 решение «вариант B» — Organization Membership принадлежит Organization Domain. Реализация B5 не начинается до закрытия Gate G0.
 based_on:
@@ -17,9 +19,10 @@ base_commit: ed62d30
 
 # ADR-054: Organization Membership — canonical user↔org membership
 
-> **Статус: Draft (реализация verified — G0-B CLOSED).** G0-A пройден; реализация OM.P0–P3
-> закоммичена и verified (evidence — §7). Draft сохраняется до формального review-вердикта и
-> принятия (условия §10 proposal); после принятия — контракты frozen.
+> **Статус: Accepted (2026-08-08).** G0-A пройден; реализация OM.P0–P3 закоммичена и verified
+> (evidence — §7); формальный review (parts 1–3, adr054-review.md) завершён: 15/15 инвариантов
+> I16–I30 PROVEN, 12/12 acceptance criteria PASS, 0 архитектурного drift. Контракты — frozen.
+> Follow-ups (auth integration, публичные APIs, B5 swap) — §5/§6, не блокируют принятие.
 
 ---
 
@@ -169,8 +172,10 @@ System-actions bypass membership validation с `actor=system`/`source=system`; s
 3. **OM.P4–P5**: read API (B4), auth integration, мутирующий API.
 4. **OM.P6**: B5 swap `assignment-strategy=membership` (флаг), recipient resolution.
 5. **OM.P7**: observability, деградационные метрики, финальная верификация.
-6. ADR-054 → **Accepted** после verified реализации + готовности B5 G6; ADR-043 остаётся Draft
-   до закрытия B1–B6 + verified B5.5 (этот ADR закрывает B1, не весь список).
+6. ADR-054 → **Accepted (2026-08-08)** после verified реализации (G0-B) + формального review
+   (adr054-review.md parts 1–3: 15/15 инвариантов PROVEN, A1–A12 PASS, 0 drift); B5 G6-architecture
+   CLOSED этим принятием; G6-runtime wiring (production composition + strategy swap) — OM.P6/B5-side.
+   ADR-043 остаётся Draft до закрытия B1–B6 + verified B5.5 (этот ADR закрывает B1, не весь список).
 
 ## 6. Deferred (явно)
 
@@ -190,7 +195,7 @@ invited/onboarding · reactivate · мульти-роль (`organization_member_
 | Read adapter | OM.P3 | `MembershipQueryService` — stateless, org-scope by construction (I23), pagination limit=100/offset=0, статус-фильтр active по умолчанию (I24), no cache |
 | Role pool | OM.P3 | `RolePoolResolverService` — stateless, делегирует MembershipQueryService; кандидаты — `MemberRef{user_id, role_key, status}`; `exclude_user_ids` kwonly |
 | Composition root | OM.P3 | `build_membership_read_ports(session)` в `backend/infrastructure/organization/__init__.py` — удовлетворяет B5-портам (структурно + re-export identity, I27) |
-| Порт-тесты | 371 passed | `pytest backend/tests/unit/organization/ backend/tests/unit/automation/` — org 164 (108 baseline + 56 новых) + automation 207, без failures; app import smoke (`import main`) OK |
+| Порт-тесты | 164 passed (org) + 1040 (automation+consumers) | `pytest backend/tests/unit/organization/` — **164/164** (T1 stale migration-test fixed 2026-08-08); `pytest backend/tests/unit/automation/ backend/tests/unit/consumers/` — **1040 passed**; app import smoke (`import main`) OK |
 | SYSTEM_USER_ID (I28) | Реализована | `validate_role_eligibility(org, SYSTEM_USER_ID, …)` → False; system user никогда не кандидат; фейковое членство не создаётся |
 | Auth stub (E8) | НЕ заявляется | `get_current_user` — stub (api/dependencies.py); полная API security НЕ заявляется (§2.7); мутирующие routes НЕ зарегистрированы (OM.P5) |
 | Mutation APIs | **Disabled** | POST/PUT-мутации членства не регистрируются до OM.P5 (freeze §8) |
@@ -206,10 +211,15 @@ test_b5_protocol_compat.py).
 
 ## 8. Статус
 
-**Draft (реализация verified — G0-B CLOSED).** Предложен 2026-08-05. G0-A пройден (review-вердикт
-на proposal-пакет); реализация OM.P0–P3 закоммичена на feature/org-membership и verified
-(evidence — §7). Принятие — отдельным review-вердиктом после закрытия условий (§15 proposal) и
-подтверждения B5 G6-готовности. До принятия: контракты этого ADR — proposal-level, не frozen.
+**Accepted (2026-08-08).** Предложен 2026-08-05 (Draft). G0-A пройден (review-вердикт на
+proposal-пакет); реализация OM.P0–P3 закоммичена на feature/org-membership и verified (G0-B
+CLOSED, evidence §7). Формальный review завершён 2026-08-08 (adr054-review.md parts 1–3,
+commits e19a89e/b4e01dc): **15/15 инвариантов I16–I30 PROVEN, 12/12 acceptance criteria
+A1–A12 PASS, 0 архитектурного drift, 0 unsafe deviations, 0 blocking risks** (auth/API —
+explicit deferral, классификация B). Контракты этого ADR — **frozen**. B5 G6-architecture
+CLOSED этим принятием; G6-runtime wiring остаётся за B5 (OM.P6). Follow-ups: OM.P4–P5
+(auth integration, read API B4, мутирующий API), OM.P6 (B5 swap), N5 (hardcoded recipient
+removal, B5-owned), v2 (invited/reactivate/multi-role) — §5/§6.
 
 ## 9. Связь с другими ADR
 

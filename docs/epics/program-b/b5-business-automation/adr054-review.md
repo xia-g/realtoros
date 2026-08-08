@@ -1,19 +1,18 @@
-# ADR-054 Review — Part 1+2: Evidence + Ownership + Persistence + Lifecycle + Roles + Ports + Dependency + Assignment + System Actor + Events + Isolation
+# ADR-054 Review — Parts 1–3: Evidence + Ownership + Persistence + Lifecycle + Roles + Ports + Dependency + Assignment + System Actor + Events + Isolation + Auth + Invariants + Deviations + Risks + Acceptance + ADR Status
 
 ```yaml
 Epic:              Program B — B5 Business Automation
-ADR:               ADR-054 (Organization Membership, Draft)
-Review part:       2/3 — ports, dependency direction, assignment integration,
-                   SYSTEM_USER_ID, events/outbox, organization isolation
-                   (sections 6-11; part 1 = sections 1-5, commit e19a89e)
+ADR:               ADR-054 (Organization Membership)
+Review part:       3/3 — FINAL (auth classification, mutation API, migration
+                   lineage, deferred features, invariants I16–I30 matrix,
+                   deviations, risks, acceptance A1–A12, ADR status, G6
+                   decision; parts 1–2 = sections 1–11, commits e19a89e + b4e01dc)
 Branch:            feature/b5-business-automation
-HEAD:              e19a89e (part 2 baseline = part 1 commit)
+HEAD:              b4e01dc (part 2 baseline = part 1 commit)
 Review date:       2026-08-08
-Reviewer:          Architecture (subagent, part 2)
-Scope:             Evidence + verdicts ONLY; part 3 (auth classification,
-                   migration lineage, invariants I16-I30, deviations, risks,
-                   acceptance criteria, ADR status update, freeze update,
-                   T1 fix) — NOT in this part
+Reviewer:          Architecture (subagent, parts 1–3)
+Result:            ✅ ACCEPTED (ADR-054 status Draft → Accepted; G6-architecture CLOSED)
+Scope:             Evidence + verdicts for sections 1–20; T1 test fix committed separately
 ```
 
 ## 0. Method
@@ -428,6 +427,260 @@ part-2-релевантные сьюты зелёные.
 | 10. Events/outbox | ✅ PASS — финальный v1-набор, versioned envelope/payloads, caller event_id preserved (production fix в ADR §7), replay-safe, rollback-атомарность, stable identity, distinct events |
 | 11. Organization isolation | ✅ PASS — org-scope by construction; cross-org reads→not-found, writes→404; zero role/candidate leak; per-org статусы; org в events/audit; negative evidence на каждый пункт |
 
-Part 2 scope завершён (секции 6–11 + вердикты). Part 3 (auth classification,
-migration lineage, invariants I16–I30, deviations, risks, acceptance criteria,
-ADR-054 status update, freeze update, T1 fix) — вне этого документа.
+Part 2 scope завершён (секции 6–11 + вердикты).
+
+---
+
+# Часть 3 (секции 12–20) — FINAL
+
+## 12. Auth limitation classification — **B (explicitly deferred application/API concern)**
+
+**Вопрос:** ADR-054 язык про `get_current_user` stub — это architecture blocker (A)
+или explicitly deferred application/API concern (B)?
+
+**Вердикт: B.** Полная API security не была обещана ADR как часть acceptance —
+наоборот, она **явно исключена** из скоупа принятия:
+
+| Evidence | Значение |
+|----------|----------|
+| ADR-054 §2.7: «Application authorization (кто мутирует членство) — **deferred до стабилизации auth** (E8: `get_current_user` stub, JWT verify не подключён, org-claim нет)» | Deferral зафиксирован в самом ADR при принятии решения, не как oversight |
+| ADR-054 §2.7: «**Полная API security НЕ заявляется** до реального auth (требование задачи)» | Acceptance criteria ADR НЕ включают complete authorization |
+| Freeze §11: «`get_current_user` — stub (api/dependencies.py:35–50); JWT verify не подключён; org-claim нет. Поэтому: **полная API security НЕ заявляется**; гарантируется только domain-correctness изоляция» | Freeze явно разделяет domain-correctness (гарантируется с v1) и application authorization (deferred) |
+| ADR-054 §6 Deferred: «auth (JWT verify, org-claim, авторизация операторов)» | Auth — в списке явно deferred |
+| ADR-054 §5 rollout: «**OM.P4–P5**: read API (B4), auth integration, мутирующий API» | Auth integration — отдельный rollout-слайс после review |
+| `backend/api/dependencies.py:35–50` — stub: возвращает `ctx.user_id` / `"stub-user-id"` при любом credentials, без JWT verify, без org-claim | Фактическое состояние соответствует §2.7/freeze §11 |
+| Domain-correctness изоляция (org-scope by construction, I23) доказана секциями 1–11 — работает **независимо** от auth | Membership domain architecture валидна самостоятельно |
+| Мутирующие API не зарегистрированы (freeze §8; проверено §13) — нет insecure endpoint на stub | Stub не экспонирует опасный путь |
+
+**Заключение:** membership domain architecture валидна независимо от auth;
+`get_current_user` stub — публичная authorization неполна, НО это явно deferred
+application/API concern, задокументированный в ADR §2.7/§6 и freeze §11, а не
+нарушение ADR. ADR **не обещал** complete authorization как часть acceptance →
+не blocker. Auth замена stub → OM.P5, отдельный ADR если изменит контракты
+(freeze §11).
+
+---
+
+## 13. Mutation API decision — ✅ safe deferral (НЕ missing domain functionality)
+
+| Проверка | Результат |
+|----------|-----------|
+| Public membership mutation APIs отсутствуют/disabled | grep `member` в `backend/api/routes/` → **0 файлов, 0 совпадений**; freeze §8: POST/PUT-мутации «НЕ регистрируются до OM.P5 (auth)»; ADR §7: «Mutation APIs \| **Disabled** \| POST/PUT-мутации членства не регистрируются до OM.P5» |
+| Нет insecure endpoint на stub | Нет ни одного membership route (read или write) в `backend/api/` — stub `get_current_user` не используется ни одним membership handler |
+| Internal services получают trusted org/actor context через controlled composition | `OrganizationMembershipService` вызывается только из domain/infrastructure composition с явными org/user аргументами; actor provenance (created_by/updated_by, NULL=system) на уровне service; B5 assignment chain — через порты (§7/§8) |
+| Требовал ли ADR mutation APIs для v1 | **Нет**: ADR §5 rollout ставит мутирующий API в OM.P5 (после auth); freeze §8 «НЕ регистрируются до OM.P5»; §6 deferred. Capability закрыта (G0-B), runtime доступен внутренне |
+
+**Заключение:** отсутствие публичных mutation APIs — **safe deferral** в рамках
+самого ADR (freeze §8, ADR §5/§6/§7), НЕ missing domain functionality.
+OrganizationMembershipService (sole writer) полностью реализован и протестирован
+(секции 1–3); публичное экспонирование — осознанно отложено за auth-гейтом.
+
+---
+
+## 14. Migration lineage verdict — ✅ PASS (chain valid, single head)
+
+| Проверка | Результат |
+|----------|-----------|
+| Chain 054→055→056→057, один head | `down_revision`: 055=`054_organization_members`, 056=`055_execution_lifecycle_states`, 057=`056_notification_request_fields`; programmatic head-check → **единственный head `057_notification_delivery`**; 054 имеет ровно одного ребёнка (055) — ветвления нет |
+| OM следует за B5 049–052 lineage корректно | 054.down_revision = `052_notifications_organization_id` (B5 head на момент merge); 054 — **не 053**: перенумерация 053→054 задокументирована (ADR §2.8, freeze §12, миграция docstring «Renumbered: 053 -> 054»), вызвана merge-порядком B5 049–052, symbolic order сохранён (membership раньше G6) |
+| 055–057 не нарушают ownership | 055 (execution lifecycle states), 056 (notification request fields), 057 (notification delivery) — automation/notification-таблицы, НЕ membership: ни одна не создаёт/не пишет `organization_members` (проверено part 1 §1 grep) |
+| Downgrade behavior tested | 054 downgrade = `drop_table` (допустим до активации в проде, freeze §12); `test_upgrade_and_downgrade_present` PASS; 055–057 — аддитивные (I31 B5) |
+| No migration history rewrite | История не переписывалась: файл 054 существует с OM.P1 под именем 054; перенумерация зафиксирована в docstring и ADR §2.8, не silent rewrite |
+| ADR-054 текст про obsolete exact number (053) | ADR §2.8 уже говорит «Миграция **054_organization_members** … Перенумерована 053 → 054» — корректно; §1.2 «миграции 053+» — symbolic dependency wording (plan-level), допустимо; freeze §3 (I30 check-column) и §12 упоминают «миграция 053» — косметика T2, уточняется в freeze-update (§20) |
+
+**Заключение:** chain valid: 054 — законный линейный преемник 052, 055–057 —
+законные линейные преемники 054, один head, никакого ветвления и никакого
+rewrite истории. T1-тест кодировал устаревший инвариант «054 = head» — исправлен
+(отдельный коммит, §19).
+
+---
+
+## 15. Deferred features — классификация (ни один не блокирует acceptance)
+
+| Feature | Классификация | Обоснование |
+|---------|---------------|-------------|
+| Invitation workflow (invited) | Future enhancement (v2) | ADR §2.3: «invited — deferred (нет onboarding; create = сразу active)»; freeze §4; v2-контракт зафиксирован |
+| Public mutation API | Future enhancement (OM.P5, после auth) | ADR §5/§6/§7, freeze §8 — явно deferred; НЕ required для v1 |
+| JWT org claims | Future enhancement (auth program E8) | ADR §2.7/§6; org-claim нет в JWT — задокументировано |
+| Production auth stabilization | Future enhancement (OM.P5) | ADR §2.7, freeze §11 — explicit deferral, не blocker (§12) |
+| Least-loaded assignment | Future enhancement (B5 v2) | ADR §6 «least-loaded assignment (B5 v2)»; ADR-054 §2.4: resolver — eligibility-only, НЕ assignment policy |
+| User availability | Future enhancement | Не в v1-скоупе (candidate-статусы = membership status); availability — B5-сторона |
+| Advanced team hierarchy | Future enhancement | Не в ADR v1 (v1: single role per membership, registry codes) |
+| Org-local permission model | Future enhancement | ADR §2.4: «authorization permissions — отсутствуют до auth (deferred)» |
+
+Ни один из них не был mandatory для v1-acceptance: все перечислены в ADR §6 /
+freeze §14 как явно deferred, контракты будущих версий зафиксированы (v2 события,
+reactivate, invited), а v1-capability полностью реализована.
+
+---
+
+## 16. Invariants I16–I30 matrix (org-membership-freeze §3)
+
+| # | Инвариант | Вердикт | Evidence |
+|:-:|-----------|---------|----------|
+| I16 | `public.organization_members` — единственный canonical источник user↔org membership | **PROVEN** | Audit OM.0: ни одна таблица с (org,user) парой до 054; миграция 054 создаёт таблицу; sole writer (§1 part 1); grep по другим писателям — 0 |
+| I17 | UNIQUE(organization_id, user_id) — один membership на пару | **PROVEN** | `uq_org_members_org_user` в миграции 054; `test_create_idempotent_by_org_user` (повторный create → existing, без события) |
+| I18 | OrganizationMembershipService — sole writer | **PROVEN** | §1 part 1: INSERT/UPDATE-путь только через service → repository; automation — порты-only |
+| I19 | org и user immutable в членстве | **PROVEN** | `cas_transition` guard (ValueError при org/user в values); нет update-пути; freeze I19: SQL-триггер не требуется — service не имеет пути |
+| I20 | Нет hard delete; финал = archived | **PROVEN** | `DELETE FROM organization_members` / `delete(OrganizationMember` — 0 совпадений repo-wide; интерфейс репозитория без delete |
+| I21 | Статусная машина active/suspended/revoked/archived | **PROVEN** | §3 part 1: `ALLOWED_TRANSITIONS`, CHECK `ck_org_members_status`, terminal statuses, invalid-transition tests |
+| I22 | Оптимистичная конкуренция: version на каждой мутации | **PROVEN** | CAS `WHERE … version=:expected_version`; `ConcurrencyConflictError`; `test_stale_caller_version_conflict` PASS |
+| I23 | Org-изоляция: каждый query org-scoped; нет lookup по membership id без org | **PROVEN** | §11 part 2: `test_no_unscoped_membership_id_lookup`; все методы порта принимают organization_id первым |
+| I24 | revoked/suspended исключены из candidate-запросов | **PROVEN** | `CANDIDATE_STATUSES={active}`; statuses=('active',) default; 3 negative-теста PASS |
+| I25 | Нет role inference: org-роль ≠ глобальная роль ≠ role-pool | **PROVEN** | §4 part 1: registry codes (manager/agent/admin/viewer) ≠ глобальные roles; `roles` не читается; unknown role → RoleNotFoundError / [] |
+| I26 | События org.member.* через Transactional Outbox, payload org, metadata correlation | **PROVEN** | §10 part 2: V1_EMITTED_EVENTS, envelope-тесты, outbox INSERT ON CONFLICT, 9 replay-тестов |
+| I27 | Automation потребляет членство только через порты | **PROVEN** | §1/§7: re-export identity, port-only imports в automation, `test_automation_ports_import_does_not_pull_infrastructure` |
+| I28 | System-actor политика: SYSTEM_USER_ID без фейкового членства | **PROVEN** | §9 part 2: create rejected, validate→False, pool-фильтр, no seed (test_no_system_membership_seed) |
+| I29 | Таблицы членства — в public, НЕ automation schema | **PROVEN** | `test_public_schema_not_automation` PASS; миграция 054 без schema="automation" |
+| I30 | Миграции аддитивные, FK RESTRICT org/user (история не стирается) | **PROVEN** | `test_no_destructive_cascade` PASS (RESTRICT + SET NULL, no CASCADE); 054–057 аддитивные |
+
+**Критичных NOT PROVEN — 0.** Все 15 инвариантов I16–I30 — **PROVEN** с прямым
+evidence (миграция/репозиторий/service/порты/тесты/composition/B5 integration).
+Ни один инвариант не SUPERSEDED (реализация нигде не слабее freeze; три усиления
+— gen_random_uuid default, lifecycle-timestamp CHECK, индексы — задокументированы
+в part 1 §2 как согласованные с freeze, не supersede).
+
+---
+
+## 17. Deviation table (architecture decision → implementation)
+
+| # | Architecture decision (ADR/freeze) | Implementation | Difference | Rationale | Safe? | ADR update required? |
+|---|------------------------------------|----------------|------------|-----------|:-----:|:---------------------:|
+| D1 | Миграция «053+» (ADR §1.2 plan-level) | Фактический файл **054** | Номер 053→054 | Merge-порядок B5 049–052; документировано ADR §2.8 + freeze §12 + docstring | ✅ Safe | Нет (уже документировано; §14) |
+| D2 | Lifecycle: ADR §2.3 диаграмма «suspended ⇄ active (reactivate v2)» | v1: НЕТ reactivate; suspend → только revoke/archive; reactivate → детерминированный `InvalidLifecycleTransitionError` | v2-переход не реализован в v1 | Freeze §4: reactivate — v2; v1-контракт фиксирует rejection | ✅ Safe | Нет (совпадает с freeze §4; v2-контракт зафиксирован) |
+| D3 | Роль: ADR §2.2 — одна колонка `role_code`, таблица `organization_member_roles` отклонена для v1 (альтернатива D) | v-table: одна строка = один role_code; отдельной role-таблицы нет | Нет отдельной таблицы ролей | ADR §2.2/альтернатива D: мульти-роль без потребителей; v2 аддитивно | ✅ Safe | Нет (ADR сам решил так) |
+| D4 | Event inventory (ADR §2.6, freeze §7): v1 emitted {created,suspended,revoked,archived,role_assigned} | `V1_EMITTED_EVENTS` — ровно 5; v2-константы (activated, role_revoked) без emitter-пути | Нет | Freeze §7; assert в emitter | ✅ Safe | Нет |
+| D5 | CAS/version (ADR §2.2, I22) | `version` INT DEFAULT 1 + CAS `WHERE version` + ConcurrencyConflictError | Нет | Совпадает 1:1 | ✅ Safe | Нет |
+| D6 | Read adapter shape (ADR §7): stateless MembershipQueryService, MemberRef DTO, pagination | `MembershipQueryService` + `RolePoolResolverService`, оба stateless, MemberRef{user_id,role_key,status} | Нет | Совпадает 1:1 (part 2 §6) | ✅ Safe | Нет |
+| D7 | System actor impl (ADR §2.9, I28) | reject create, validate→False, pool-фильтр, actor=system provenance, no seed | Нет | Совпадает 1:1 (part 2 §9) | ✅ Safe | Нет |
+| D8 | Composition wiring (ADR §5 OM.P6, freeze §14/§15) | `build_membership_read_ports(session)` существует; production B5 composition пока не wire-ит membership reader в gateway (composition.py:193–197), флаг `deal_scoped` до G6 | Membership wiring в production composition — deferred | ADR §5 rollout OM.P4–P6; G6-swap флагом; задокументировано (T4) | ✅ Safe (deferred, не drift) | Нет (уже в ADR §5) |
+
+**Ни одного unsafe deviation.** Все различия — задокументированные решения самого
+ADR/freeze (D2–D7) или документированная перенумерация/деferral (D1, D8).
+ADR-update не требуется ни по одному пункту.
+
+---
+
+## 18. Risks re-evaluation (ADR §4 / freeze §13 против текущего состояния)
+
+| Риск | Статус | Evidence |
+|------|--------|----------|
+| Нет original membership source | **RESOLVED** | Миграция 054 + OrganizationMembershipService (sole writer) создали canonical источник (I16/I18); G0-B CLOSED |
+| Global roles unscoped | **RESOLVED (design-level)** | I25: org-роли — отдельный registry (manager/agent/admin/viewer), inference запрещена; глобальные `roles` не читаются OM (part 1 §4) |
+| Auth stub (get_current_user) | **DEFERRED (documented)** | ADR §2.7/§6, freeze §11; классификация B (§12); не blocker; OM.P5 |
+| SYSTEM_USER_ID legacy (hardcoded recipient) | **MITIGATED / deferred** | I28: system никогда не кандидат/assignee/actor; N5 (hardcoded recipient removal) — B5-owned, вне ADR-054; system-fallback → stable unassigned (part 2 §8/§9) |
+| Nullable deal org (`deals.organization_id`) | **MITIGATED (runtime)** | `SourceOrganizationMissing` / `SourceOrganizationMismatch`; deal-scoped chain обрабатывает org-less deals; audit + метрика (part 2 §8) |
+| Candidate resolution dependency (membership lookup в assignment tx) | **RESOLVED** | Membership-backed chain реализована и протестирована (part 2 §8); capability-absent → deal-scoped fallback (G0-B tolerance) |
+| Cross-org leakage | **RESOLVED** | Org-scope by construction (I23); negative-тесты (part 2 §11): cross-org reads→not-found, writes→404, zero leak |
+| Event replay duplication | **RESOLVED** | Outbox `ON CONFLICT (id) DO UPDATE`; caller event_id pinned (production fix OM.P2); 9 replay-тестов (part 2 §10) |
+
+**Блокирующих рисков — 0.** Все риски resolved / mitigated / explicitly deferred
+(и deferred-риски задокументированы в ADR §4/§6, freeze §13/§14 как принятые).
+
+---
+
+## 19. Acceptance criteria A1–A12
+
+| # | Критерий | Вердикт | Evidence |
+|:-:|----------|:-------:|----------|
+| A1 | Org ownership (membership принадлежит Organization Domain; Automation — порты-only) | ✅ **PASS** | §1: sole writer, порты-only, 0 drift |
+| A2 | Canonical persistence (миграция 1:1 с ADR §2.2/§5.1) | ✅ **PASS** | §2: 054 applied; RESTRICT/SET NULL, UNIQUE, CHECK, version, индексы; усиления задокументированы |
+| A3 | Org isolation (org-scope by construction, zero cross-org leak) | ✅ **PASS** | §11: negative-тесты на каждый пункт |
+| A4 | Lifecycle (4 статуса, терминальность, CAS, outbox-атомарность) | ✅ **PASS** | §3: state machine 1:1 с freeze §4/§7 |
+| A5 | Role semantics (5 концепций разделены, inference отсутствует) | ✅ **PASS** | §4: registry, eligibility-only resolver |
+| A6 | Read ports (frozen B5 S1 контракты реализованы) | ✅ **PASS** | §6: 17 protocol-compat тестов |
+| A7 | SYSTEM_USER_ID (нет fake membership, никогда кандидат/assignee) | ✅ **PASS** | §9: create rejected, validate→False, no seed |
+| A8 | Outbox idempotency (replay-safe, без дубликатов) | ✅ **PASS** | §10: 9 replay-тестов, ON CONFLICT (id) |
+| A9 | No direct table coupling (Automation не трогает membership persistence) | ✅ **PASS** | §7: REJECT-проверки, import-isolation тесты |
+| A10 | Runtime integration (membership-backed assignment chain) | ✅ **PASS** | §8: assignment 65 + strategy 13 + app import; G6-runtime механика proven |
+| A11 | Auth gated (мутации за auth; нет insecure endpoint на stub) | ✅ **PASS** | §12/§13: mutation APIs не зарегистрированы вообще (сильнее гейта); stub не экспонирует пути; внутренние вызовы — trusted composition |
+| A12 | No blocking risk | ✅ **PASS** | §18: 0 блокирующих рисков |
+
+**Все 12 критериев — PASS.** A11 выполнен усиленно: публичные мутирующие API
+отсутствуют (не просто gated), поэтому stub-авторизация не экспонирует ни одного
+insecure endpoint. Deferred-элементы (auth integration, public read/mutation APIs,
+G6 production swap) — явно вне acceptance-скоупа ADR (ADR §5/§6, freeze §8/§11/§14).
+
+---
+
+## 20. ADR status + G6 decision + freeze update
+
+### ADR-054 status: **ACCEPTED** (Draft → Accepted)
+
+Принятие обосновано, НЕ «code exists»: все 15 инвариантов I16–I30 PROVEN (§16),
+все 12 acceptance criteria A1–A12 PASS (§19), архитектурных drift'ов — 0 (parts
+1–2), unsafe deviations — 0 (§17), блокирующих рисков — 0 (§18), auth/API —
+explicit deferral (§12/§13/§15), migration lineage valid (§14). Остаётся только
+T1 (stale test) — исправлен отдельным коммитом.
+
+**Follow-ups (не блокируют принятие, уже задокументированы в ADR §5/§6):**
+OM.P4–P5 auth integration + read APIs (B4) + мутирующий API; OM.P6 B5 swap
+`assignment-strategy=membership`; N5 hardcoded recipient removal (B5-owned);
+v2: invited/reactivate/multi-role. ADR-043 остаётся Draft (B1–B6 + B5.5).
+
+### G6-architecture: **CLOSED** (отдельного blocker нет)
+
+ADR-054 Accepted закрывает единственный открытый architecture-компонент G6
+(tracker §12: «G6-architecture OPEN — ADR-054 Draft»). G6-runtime остаётся
+PARTIAL с caveat (assign_* 0 production callers, membership wiring в composition
+— P6; tracker §12/§ND5) — это B5-owned operational wiring, вне acceptance-скоупа
+ADR-054, и НЕ влияет на G6-architecture verdict. ADR-054 update фиксирует это.
+
+### Freeze update (org-membership-freeze.md) — минимально, только где evidence требует
+
+- §3 I30 check-column: «миграция 053» → «миграция 054» (T2, фактический номер).
+- §12 уже корректен (054 applied, перенумерация задокументирована).
+- §15 gate «ADR-054 Accepted» → CLOSED (2026-08-08, evidence — этот review).
+- Добавлена строка implementation evidence: invariants I16–I30 PROVEN, deviations
+  D1–D8 accepted, acceptance A1–A12 PASS.
+- Frozen решения НЕ менялись (никаких правок под accidental code).
+
+---
+
+## Drift findings (final, part 3)
+
+| # | Finding | Тип | Severity | Статус |
+|---|---------|-----|----------|--------|
+| **T1** | `test_no_other_migration_references_054` — устаревший инвариант «054 = head»; 055 — законный линейный преемник | Stale test | ⚠️ Medium | ✅ **FIXED** (отдельный коммит: разрешён единственный линейный successor 055, ветвление по-прежнему запрещено) |
+| T2 | freeze §3 (I30) «миграция 053» | Косметика документации | ℹ️ Low | ✅ Исправлено в freeze-update (§20) |
+| T3 | ADR-054 §7 «371 passed» | Устаревшая цифра | ℹ️ Info | ✅ Обновлено в ADR-054 update (см. ниже) |
+| T4 | Production composition не wire-ит membership reader; флаг deal_scoped до G6 | Задокументированный deferred | ℹ️ Info | Не требует действия (ADR §5; G6-runtime PARTIAL caveat) |
+
+Архитектурных drift'ов по итогам всех трёх частей — **0**.
+
+---
+
+## Test totals (final, HEAD b4e01dc + T1 fix)
+
+| Suite | Команда | Результат |
+|-------|---------|-----------|
+| Organization unit (полный) | `PYTHONPATH=. backend/.venv/bin/python -m pytest backend/tests/unit/organization/ --asyncio-mode=auto -q` | **164 passed, 0 failed** (T1 fixed), 2.96s |
+| Automation + consumers | `… backend/tests/unit/automation/ backend/tests/unit/consumers/ --asyncio-mode=auto -q` | **1040 passed, 0 failed**, 29.39s |
+| App import smoke | `… test_app_import.py` | **2 passed** |
+
+## Вердикты (final, parts 1–3)
+
+| Секция | Вердикт |
+|--------|---------|
+| 1. Ownership | ✅ PASS |
+| 2. Canonical persistence | ✅ PASS (finding T1 — stale test, fixed) |
+| 3. Lifecycle | ✅ PASS |
+| 4. Role semantics | ✅ PASS |
+| 5. Multi-org | ✅ PASS |
+| 6. Read-port contracts | ✅ PASS |
+| 7. Dependency direction | ✅ PASS |
+| 8. Assignment integration | ✅ PASS (G6-runtime механика proven) |
+| 9. SYSTEM_USER_ID | ✅ PASS |
+| 10. Events/outbox | ✅ PASS |
+| 11. Organization isolation | ✅ PASS |
+| 12. Auth classification | ✅ B — explicitly deferred application/API concern |
+| 13. Mutation API | ✅ Safe deferral (НЕ missing functionality) |
+| 14. Migration lineage | ✅ PASS (chain 054→055→056→057, single head 057) |
+| 15. Deferred features | ✅ Ни один не блокирует acceptance |
+| 16. Invariants I16–I30 | ✅ 15/15 PROVEN |
+| 17. Deviations | ✅ D1–D8 — все safe, ADR update не требуется |
+| 18. Risks | ✅ 0 blocking; resolved/mitigated/deferred |
+| 19. Acceptance A1–A12 | ✅ 12/12 PASS |
+| 20. ADR status | ✅ **ACCEPTED**; G6-architecture **CLOSED** |
+
+**ADR-054: Draft → ACCEPTED. G6-architecture: CLOSED. Review завершён (3/3).**
