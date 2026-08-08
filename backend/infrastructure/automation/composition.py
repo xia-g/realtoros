@@ -49,6 +49,7 @@ from backend.infrastructure.automation.adapters import (
     SQLAlchemyAutomationEscalationEventEmitter,
     SQLAlchemyAutomationExecutionEventEmitter,
     SQLAlchemyAutomationReminderEventEmitter,
+    SQLAlchemyNotificationDeliveryEventEmitter,
     SQLAlchemyTransaction,
     StructlogAuditWriter,
 )
@@ -65,6 +66,9 @@ from backend.infrastructure.automation.repositories.escalation_repository import
 from backend.infrastructure.automation.repositories.job_execution_repository import (
     SQLAlchemyAutomationJobExecutionRepository,
 )
+from backend.infrastructure.automation.repositories.notification_delivery_repository import (
+    SQLAlchemyNotificationDeliveryRepository,
+)
 from backend.infrastructure.automation.repositories.reminder_repository import (
     SQLAlchemyAutomationReminderRepository,
 )
@@ -76,6 +80,10 @@ from backend.services.automation.domain.execution import ExecutionHandler, WorkT
 from backend.services.automation.execution_service import (
     AutomationExecutionService,
     ExecutionFeatureFlags,
+)
+from backend.services.automation.notification_delivery_service import (
+    NotificationDeliveryFeatureFlags,
+    NotificationDeliveryService,
 )
 from backend.services.automation.observability import (
     AutomationHealthBuilder,
@@ -112,6 +120,10 @@ class AutomationComposition:
     schedule_repository: SQLAlchemyAutomationScheduleRepository
     reminder_repository: SQLAlchemyAutomationReminderRepository
     escalation_repository: SQLAlchemyAutomationEscalationRepository
+    # B5 ND4 — the notification delivery runtime core (claim/ack/recover +
+    # ND4 events over the same session). Optional: None keeps the composition
+    # exactly as pre-ND4 (the delivery worker is simply not wired).
+    notification_delivery_service: NotificationDeliveryService | None = None
 
 
 def build_automation_composition(
@@ -124,6 +136,14 @@ def build_automation_composition(
     worker_id: str = "worker:automation",
     system_user_id: UUID | None = None,
     sla_scan_handler: ExecutionHandler | None = None,
+    # ── B5 ND4 — notification delivery runtime wiring ──
+    notification_delivery_enabled: bool = False,
+    notification_delivery_claiming_enabled: bool = False,
+    notification_delivery_recovery_enabled: bool = False,
+    notification_delivery_provider_registry=None,
+    notification_delivery_contact_reader=None,
+    notification_delivery_membership_reader=None,
+    notification_delivery_template_registry=None,
 ) -> AutomationComposition:
     """Composition-root factory: ``session`` → the S6/S8 + S3/S4 runtime stack.
 
@@ -149,6 +169,19 @@ def build_automation_composition(
             runtime dispatches ``sla_overdue_scan`` work to it; None (default)
             keeps the pre-P6b behavior (the work type resolves to the registry
             class, which fails with a visible dependency rejection until wired).
+        notification_delivery_enabled: B5 ND4 — ``automation.notification-delivery``
+            (ND1 §10): the delivery worker (claim+send) active. OFF = rows
+            accumulate pending (as today). Requires claiming for any work.
+        notification_delivery_claiming_enabled: ND4 — ``automation.notification-claiming``:
+            the claim/attempt lifecycle (without this the worker does not take rows).
+        notification_delivery_recovery_enabled: ND4 — ``automation.notification-recovery``:
+            expired-claim recovery + re-claim.
+        notification_delivery_provider_registry / contact_reader /
+            membership_reader / template_registry: ND3/ND4 wiring seams — all
+            OPTIONAL. Without a provider registry + contact reader the delivery
+            service reports an explicit ``not_wired`` result and claims nothing
+            (the production delivery gate G6/G7 stays open; a real provider
+            plugs in by configuration, ND5+).
 
     The gateway is wired WITHOUT a membership reader (S7 D5, G0-B): recipient
     validation is representation-level (org always present, resolved user_id,
@@ -257,6 +290,30 @@ def build_automation_composition(
         metrics=metrics,
     )
 
+    # B5 ND4 — the notification delivery runtime core (ND2/ND3/ND4): claim →
+    # resolve → provider send → ack over the same session, with the ND4
+    # outbox emitter (notification.claimed/sent/retry_scheduled/
+    # permanently_failed/cancelled — Transaction B). Flags are the
+    # NOTIFICATION_DELIVERY_* settings (ND1 §10); the provider registry /
+    # contact reader stay OPTIONAL: without them ``execute_due_notifications``
+    # reports an explicit ``not_wired`` result (the production delivery gate
+    # G6/G7 stays open — a real provider plugs in by configuration, ND5+).
+    notification_delivery_service = NotificationDeliveryService(
+        repository=SQLAlchemyNotificationDeliveryRepository(session),
+        worker_id=f"{worker_id}:notification-delivery",
+        feature_flags=NotificationDeliveryFeatureFlags(
+            delivery_enabled=notification_delivery_enabled,
+            claiming_enabled=notification_delivery_claiming_enabled,
+            recovery_enabled=notification_delivery_recovery_enabled,
+        ),
+        provider_registry=notification_delivery_provider_registry,
+        contact_reader=notification_delivery_contact_reader,
+        membership_reader=notification_delivery_membership_reader,
+        template_registry=notification_delivery_template_registry,
+        system_user_id=system_user_id,
+        event_emitter=SQLAlchemyNotificationDeliveryEventEmitter(session),
+    )
+
     return AutomationComposition(
         execution_service=execution_service,
         recovery_service=recovery_service,
@@ -271,4 +328,5 @@ def build_automation_composition(
         schedule_repository=schedule_repository,
         reminder_repository=reminder_repository,
         escalation_repository=escalation_repository,
+        notification_delivery_service=notification_delivery_service,
     )

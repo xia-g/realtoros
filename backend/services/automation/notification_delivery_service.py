@@ -53,6 +53,19 @@ from uuid import UUID
 
 from backend.services.automation.domain.retry_policy import RetryPolicy
 from backend.services.automation.domain.failure import sanitize_error_summary
+from backend.services.automation.notification_events import (
+    EVENT_NOTIFICATION_CANCELLED,
+    EVENT_NOTIFICATION_CLAIMED,
+    EVENT_NOTIFICATION_PERMANENTLY_FAILED,
+    EVENT_NOTIFICATION_RETRY_SCHEDULED,
+    EVENT_NOTIFICATION_SENT,
+    NotificationCancelledEvent,
+    NotificationClaimedEvent,
+    NotificationDeliveryEventEmitter,
+    NotificationPermanentlyFailedEvent,
+    NotificationRetryScheduledEvent,
+    NotificationSentEvent,
+)
 from backend.services.automation.notification_provider import (
     DeliveryContext,
     NotificationProvider,
@@ -82,6 +95,9 @@ PARENT_STATUS_SENT = "sent"
 PARENT_STATUS_DELIVERED = "delivered"
 PARENT_STATUS_RETRYABLE_FAILED = "retryable_failed"
 PARENT_STATUS_PERMANENTLY_FAILED = "permanently_failed"
+#: Cancellation terminal (ND1 §12.1): CAS from requested/retryable_failed only;
+#: a cancelled request is NEVER deliverable without a new request.
+PARENT_STATUS_CANCELLED = "cancelled"
 
 #: Attempt statuses (child table, UPPERCASE — ND1 §4.1).
 ATTEMPT_STATUS_CLAIMED = "CLAIMED"
@@ -307,6 +323,25 @@ class DeliveryExecutionResult:
 
 
 @dataclass(frozen=True, slots=True)
+class CancellationResult:
+    """Outcome of one ``cancel_notification`` call (ND1 §12.1).
+
+    - ``cancelled`` — the CAS won: requested/retryable_failed → cancelled
+      (terminal; the request is never deliverable without a new request).
+    - ``not_found`` — no row under the org scope.
+    - ``not_cancellable`` — the request is past the cancellable statuses
+      (sent/delivered/permanently_failed/cancelled — ``sent`` cannot be
+      unsent) OR the CAS was lost to a concurrent transition (claim/ack/
+      another cancel). ``status`` is the observed status at read time.
+    """
+
+    cancelled: bool = False
+    not_found: bool = False
+    not_cancellable: bool = False
+    status: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class NotificationDeliveryFeatureFlags:
     """ND1 §10 feature flags (config.py ``NOTIFICATION_DELIVERY_*``).
 
@@ -355,6 +390,7 @@ class NotificationDeliveryService:
         membership_reader=None,
         template_registry: NotificationTemplateRegistry | None = None,
         system_user_id=None,
+        event_emitter: NotificationDeliveryEventEmitter | None = None,
     ) -> None:
         self._repository = repository
         self._worker_id = worker_id
@@ -368,6 +404,9 @@ class NotificationDeliveryService:
         self._membership_reader = membership_reader
         self._template_registry = template_registry
         self._system_user_id = system_user_id
+        # ND4 events (optional — a service without an emitter records the
+        # lifecycle in the attempt ledger but emits no outbox events).
+        self._event_emitter = event_emitter
 
     @property
     def delivery_enabled(self) -> bool:
@@ -427,6 +466,28 @@ class NotificationDeliveryService:
                 claim.claim_token,
                 owner,
             )
+        # ND4 events: notification.claimed for every claim taken. The claim
+        # transaction already committed inside ``claim_due_notifications``; the
+        # outbox inserts commit here in a SHORT second transaction (documented
+        # window: a crash between the two loses only the informational claimed
+        # event — the attempt row is durable and the ack events follow). Ack
+        # events (sent/retry/permanent) DO commit in the same tx as the ack.
+        if self._event_emitter is not None and claims:
+            for claim in claims:
+                await self._event_emitter.emit_claimed(
+                    NotificationClaimedEvent(
+                        event_type=EVENT_NOTIFICATION_CLAIMED,
+                        notification_id=claim.notification_id,
+                        organization_id=claim.organization_id,
+                        occurred_at=claim.claimed_at,
+                        attempt=claim.attempt_number,
+                        user_id=claim.user_id,
+                        causation_id=claim.causation_id,
+                        correlation_id=claim.correlation_id,
+                    ),
+                    causation_id=claim.causation_id,
+                )
+            await self._repository.commit()
         return claims
 
     # ------------------------------------------------------------------ #
@@ -442,6 +503,8 @@ class NotificationDeliveryService:
         attempt_number: int,
         provider_type: str | None = None,
         provider_message_id: str | None = None,
+        channel: str | None = None,
+        user_id: UUID | None = None,
         delivered: bool = False,
         now: datetime | None = None,
     ) -> DeliveryAckResult:
@@ -450,8 +513,9 @@ class NotificationDeliveryService:
         Receipts stop at sent (ND1 §12.2): ``delivered`` is ONLY set on a
         sync provider confirmation — never faked. The attempt CAS and the
         parent CAS commit together (no lost-ack window). The parent stays
-        untouched when its CAS is lost (e.g. cancelled while sending) —
-        the attempt history still records the outcome.
+        untouched when its CAS is lost (e.g. request cancelled while sending) —
+        the attempt history still records the outcome. ``notification.sent``
+        is emitted in the SAME transaction as the ack (Transaction B).
         """
         now = self._now(now)
         status = PARENT_STATUS_DELIVERED if delivered else PARENT_STATUS_SENT
@@ -476,6 +540,22 @@ class NotificationDeliveryService:
             delivered=delivered,
             now=now,
         )
+        if self._event_emitter is not None:
+            await self._event_emitter.emit_sent(
+                NotificationSentEvent(
+                    event_type=EVENT_NOTIFICATION_SENT,
+                    notification_id=notification_id,
+                    organization_id=organization_id,
+                    occurred_at=now,
+                    attempt=attempt_number,
+                    user_id=user_id,
+                    channel=channel,
+                    provider_type=provider_type,
+                    provider_message_id=provider_message_id,
+                    delivered=delivered,
+                ),
+                causation_id=attempt.causation_id,
+            )
         await self._repository.commit()
         return DeliveryAckResult(attempt=attempt, parent_updated=parent_updated)
 
@@ -488,6 +568,8 @@ class NotificationDeliveryService:
         attempt_number: int,
         failure_classification: DeliveryFailureClassification | str,
         error_summary: str | None = None,
+        channel: str | None = None,
+        user_id: UUID | None = None,
         now: datetime | None = None,
     ) -> DeliveryAckResult:
         """CLAIMED/SENDING → RETRYABLE_FAILED + next_attempt_at scheduled.
@@ -506,6 +588,8 @@ class NotificationDeliveryService:
                 attempt_number=attempt_number,
                 failure_classification=failure_classification,
                 error_summary=error_summary,
+                channel=channel,
+                user_id=user_id,
                 now=now,
             )
         if not self._policy.has_attempts_left(attempt_number):
@@ -519,6 +603,8 @@ class NotificationDeliveryService:
                     error_summary
                     or f"exhausted after {attempt_number} attempts (max {self._policy.max_attempts})"
                 ),
+                channel=channel,
+                user_id=user_id,
                 now=now,
             )
         return await self._finalize_retryable(
@@ -528,6 +614,8 @@ class NotificationDeliveryService:
             attempt_number=attempt_number,
             failure_classification=failure_classification,
             error_summary=error_summary,
+            channel=channel,
+            user_id=user_id,
             now=self._now(now),
         )
 
@@ -540,12 +628,16 @@ class NotificationDeliveryService:
         attempt_number: int,
         failure_classification: DeliveryFailureClassification | str,
         error_summary: str | None = None,
+        channel: str | None = None,
+        user_id: UUID | None = None,
         now: datetime | None = None,
     ) -> DeliveryAckResult:
         """CLAIMED/SENDING → PERMANENTLY_FAILED (terminal, no retry).
 
         Terminal on both the attempt and the parent — the request is never
         deliverable without a new request (ND1 §12.1 semantics).
+        ``notification.permanently_failed`` is emitted in the SAME
+        transaction as the ack (Transaction B).
         """
         now = self._now(now)
         attempt = await self._repository.acknowledge_attempt(
@@ -570,8 +662,122 @@ class NotificationDeliveryService:
                 "last_error": sanitize_error_summary(error_summary),
             },
         )
+        if self._event_emitter is not None:
+            await self._event_emitter.emit_permanently_failed(
+                NotificationPermanentlyFailedEvent(
+                    event_type=EVENT_NOTIFICATION_PERMANENTLY_FAILED,
+                    notification_id=notification_id,
+                    organization_id=organization_id,
+                    occurred_at=now,
+                    attempt=attempt_number,
+                    user_id=user_id,
+                    channel=channel,
+                    provider_type=attempt.provider_type,
+                    failure_classification=_as_value(failure_classification),
+                    last_error=sanitize_error_summary(error_summary),
+                    causation_id=attempt.causation_id,
+                    correlation_id=attempt.correlation_id,
+                ),
+                causation_id=attempt.causation_id,
+            )
         await self._repository.commit()
         return DeliveryAckResult(attempt=attempt, parent_updated=parent_updated)
+
+    # ------------------------------------------------------------------ #
+    # Cancellation (ND1 §12.1 — CAS; ``notification.cancelled`` in the     #
+    # same tx as the parent CAS)                                           #
+    # ------------------------------------------------------------------ #
+
+    async def cancel_notification(
+        self,
+        notification_id: UUID,
+        *,
+        organization_id: UUID | None,
+        actor: str | None = None,
+        now: datetime | None = None,
+    ) -> CancellationResult:
+        """Cancel a pending/retryable request (ND1 §12.1 CAS).
+
+        CAS: ``status IN (pending, retryable_failed) → cancelled``
+        (terminal — a cancelled request is NEVER deliverable without a new
+        request). ``sent``/``delivered``/``permanently_failed`` are NOT
+        cancellable (sent cannot be unsent); a repeated cancel of an
+        already-cancelled request is ``not_cancellable`` (stable, no error).
+
+        Cancellation race with a claimed/acknowledging worker: the parent
+        CAS is the single decision point. If the request is claimed
+        (attempt CLAIMED/SENDING in flight) the parent is still
+        pending/retryable_failed → the cancel CAS wins and the parent
+        becomes cancelled; the in-flight ack's parent CAS then loses
+        (``parent_updated=False`` — the attempt history still records the
+        outcome, ND1 §12.1). If a concurrent ack won the parent first
+        (sent/permanently_failed), the cancel CAS loses → ``not_cancellable``
+        with the observed status.
+
+        ``notification.cancelled`` is emitted in the SAME transaction as the
+        parent CAS (Transaction B semantics — the event commits atomically
+        with the transition).
+        """
+        now = self._now(now)
+        # Read the parent under the org scope (I28: cross-org reads as
+        # absent — never an existence hint).
+        existing = await self._repository.get_notification(notification_id)
+        if existing is None or existing.organization_id != organization_id:
+            return CancellationResult(not_found=True)
+        if existing.status not in PARENT_CLAIMABLE_STATUSES:
+            # sent/delivered/permanently_failed/cancelled — not cancellable
+            # (sent cannot be unsent); a repeated cancel is a stable no-op.
+            logger.info(
+                "notification_cancel_rejected notification_id=%s status=%s actor=%s",
+                notification_id,
+                existing.status,
+                actor or self._worker_id,
+            )
+            return CancellationResult(not_cancellable=True, status=existing.status)
+        cancelled = await self._repository.cancel_notification(
+            notification_id,
+            organization_id=organization_id,
+            now=now,
+        )
+        if not cancelled:
+            # The CAS was lost to a concurrent transition (an ack/claim/another
+            # cancel landed between the read and the UPDATE) — read the parent
+            # once more for the observed status (best-effort; the ack history
+            # still records the outcome).
+            observed = await self._repository.get_notification(notification_id)
+            observed_status = (
+                observed.status
+                if observed is not None and observed.organization_id == organization_id
+                else existing.status
+            )
+            logger.info(
+                "notification_cancel_cas_lost notification_id=%s status=%s actor=%s",
+                notification_id,
+                observed_status,
+                actor or self._worker_id,
+            )
+            return CancellationResult(not_cancellable=True, status=observed_status)
+        if self._event_emitter is not None:
+            await self._event_emitter.emit_cancelled(
+                NotificationCancelledEvent(
+                    event_type=EVENT_NOTIFICATION_CANCELLED,
+                    notification_id=notification_id,
+                    organization_id=organization_id,
+                    occurred_at=now,
+                    user_id=existing.user_id,
+                    causation_id=existing.causation_id,
+                    correlation_id=existing.correlation_id,
+                ),
+                causation_id=existing.causation_id,
+            )
+        await self._repository.commit()
+        logger.info(
+            "notification_cancelled notification_id=%s org=%s actor=%s",
+            notification_id,
+            organization_id,
+            actor or self._worker_id,
+        )
+        return CancellationResult(cancelled=True, status=PARENT_STATUS_CANCELLED)
 
     # ------------------------------------------------------------------ #
     # Recovery                                                            #
@@ -996,9 +1202,15 @@ class NotificationDeliveryService:
         attempt_number: int,
         failure_classification: DeliveryFailureClassification | str,
         error_summary: str | None,
+        channel: str | None = None,
+        user_id: UUID | None = None,
         now: datetime,
     ) -> DeliveryAckResult:
-        """Retryable ack: attempt CAS + parent requeue in one transaction."""
+        """Retryable ack: attempt CAS + parent requeue in one transaction.
+
+        ``notification.retry_scheduled`` is emitted in the SAME transaction
+        as the ack (Transaction B) with the scheduled ``retry_at``.
+        """
         retry_at = self._policy.next_retry_at(
             now, attempt_number, jitter_seed=str(notification_id)
         )
@@ -1024,6 +1236,24 @@ class NotificationDeliveryService:
                 "last_error": sanitize_error_summary(error_summary),
             },
         )
+        if self._event_emitter is not None:
+            await self._event_emitter.emit_retry_scheduled(
+                NotificationRetryScheduledEvent(
+                    event_type=EVENT_NOTIFICATION_RETRY_SCHEDULED,
+                    notification_id=notification_id,
+                    organization_id=organization_id,
+                    occurred_at=now,
+                    attempt=attempt_number,
+                    user_id=user_id,
+                    channel=channel,
+                    provider_type=attempt.provider_type,
+                    failure_classification=_as_value(failure_classification),
+                    retry_at=retry_at,
+                    causation_id=attempt.causation_id,
+                    correlation_id=attempt.correlation_id,
+                ),
+                causation_id=attempt.causation_id,
+            )
         await self._repository.commit()
         logger.info(
             "notification_retry_scheduled notification_id=%s attempt=%s retry_at=%s "

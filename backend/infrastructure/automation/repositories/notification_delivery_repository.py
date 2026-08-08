@@ -52,6 +52,7 @@ from backend.services.automation.notification_delivery_service import (
     ATTEMPT_STATUS_CLAIMED,
     ATTEMPT_STATUS_RETRYABLE_FAILED,
     PARENT_CLAIMABLE_STATUSES,
+    PARENT_STATUS_CANCELLED,
     DeliveryClaim,
     NotificationDeliveryAttemptRecord,
 )
@@ -355,6 +356,37 @@ class SQLAlchemyNotificationDeliveryRepository:
             .values(**values)
         )
         return int(result.rowcount or 0)
+
+    async def cancel_notification(
+        self,
+        notification_id: UUID,
+        *,
+        organization_id: UUID | None,
+        now: datetime,
+    ) -> bool:
+        """Parent cancel CAS (ND1 §12.1): ``status IN (pending,
+        retryable_failed) → cancelled`` (terminal — a cancelled request is
+        NEVER deliverable without a new request).
+
+        ``now`` clears the due-delivery anchor (``next_attempt_at``) so the
+        cancelled row is invisible to the due-delivery scan. Returns True
+        when the CAS won; False when the parent is missing under the org
+        scope OR moved past the claimable statuses (a concurrent ack/claim/
+        another cancel won — the ack history still records the outcome).
+        """
+        result = await self._session.execute(
+            update(Notification)
+            .where(
+                Notification.id == notification_id,
+                Notification.organization_id == organization_id,
+                Notification.status.in_(PARENT_CLAIMABLE_STATUSES),
+            )
+            .values(
+                status=PARENT_STATUS_CANCELLED,
+                next_attempt_at=None,
+            )
+        )
+        return int(result.rowcount or 0) == 1
 
     # ------------------------------------------------------------------ #
     # recovery (CAS — flush only; the SERVICE commits per row)            #

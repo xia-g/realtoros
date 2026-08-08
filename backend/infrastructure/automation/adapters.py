@@ -62,6 +62,19 @@ from backend.services.automation.contracts import (
 from backend.services.automation.execution_service import (
     ExecutionEventEmitter,
 )
+from backend.services.automation.notification_events import (
+    EVENT_NOTIFICATION_CANCELLED,
+    EVENT_NOTIFICATION_CLAIMED,
+    EVENT_NOTIFICATION_PERMANENTLY_FAILED,
+    EVENT_NOTIFICATION_RETRY_SCHEDULED,
+    EVENT_NOTIFICATION_SENT,
+    NOTIFICATION_EVENT_VERSION,
+    NotificationCancelledEvent,
+    NotificationClaimedEvent,
+    NotificationPermanentlyFailedEvent,
+    NotificationRetryScheduledEvent,
+    NotificationSentEvent,
+)
 from backend.services.automation.ports import AuditEntry, DealRef
 from backend.services.automation.task_orchestrator import (
     PRODUCER,
@@ -521,6 +534,113 @@ class SQLAlchemyAutomationEscalationEventEmitter:
                 "event_type": event_type,
                 "aggregate_type": "AutomationEscalation",
                 "aggregate_id": str(aggregate_id),
+                "payload": json.dumps(asdict(event), sort_keys=True, default=str),
+                "metadata": json.dumps(metadata, sort_keys=True, default=str),
+            },
+        )
+
+
+class SQLAlchemyNotificationDeliveryEventEmitter:
+    """Writes ``notification.*`` delivery events into ``event_outbox`` (I10, ND4).
+
+    Flush-only, never commits — the ``NotificationDeliveryService`` owns the
+    transaction boundary (ack events + attempt CAS + parent CAS commit
+    atomically; the claimed event commits in the service's short second
+    transaction). Implements the frozen ``NotificationDeliveryEventEmitter``
+    seam (notification_events.py). Idempotent per event_id
+    (``ON CONFLICT (id) DO UPDATE``) — a retried emission cannot duplicate a
+    row (replay-safe). ``aggregate_type`` is ``Notification`` (the delivery
+    request is the aggregate); ``aggregate_id`` is the notification id.
+    event_version=1 (freeze §5.2 — additive fields only).
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def emit_claimed(
+        self, event: NotificationClaimedEvent, *, causation_id: str | None = None
+    ) -> None:
+        await self._emit(
+            EVENT_NOTIFICATION_CLAIMED, event, causation_id=causation_id
+        )
+
+    async def emit_sent(
+        self, event: NotificationSentEvent, *, causation_id: str | None = None
+    ) -> None:
+        await self._emit(EVENT_NOTIFICATION_SENT, event, causation_id=causation_id)
+
+    async def emit_retry_scheduled(
+        self,
+        event: NotificationRetryScheduledEvent,
+        *,
+        causation_id: str | None = None,
+    ) -> None:
+        await self._emit(
+            EVENT_NOTIFICATION_RETRY_SCHEDULED, event, causation_id=causation_id
+        )
+
+    async def emit_permanently_failed(
+        self,
+        event: NotificationPermanentlyFailedEvent,
+        *,
+        causation_id: str | None = None,
+    ) -> None:
+        await self._emit(
+            EVENT_NOTIFICATION_PERMANENTLY_FAILED, event, causation_id=causation_id
+        )
+
+    async def emit_cancelled(
+        self, event: NotificationCancelledEvent, *, causation_id: str | None = None
+    ) -> None:
+        await self._emit(
+            EVENT_NOTIFICATION_CANCELLED, event, causation_id=causation_id
+        )
+
+    # ------------------------------------------------------------------ #
+    # internals                                                          #
+    # ------------------------------------------------------------------ #
+
+    async def _emit(
+        self,
+        event_type: str,
+        event: (
+            NotificationClaimedEvent
+            | NotificationSentEvent
+            | NotificationRetryScheduledEvent
+            | NotificationPermanentlyFailedEvent
+            | NotificationCancelledEvent
+        ),
+        *,
+        causation_id: str | None,
+    ) -> None:
+        metadata = {
+            "event_version": NOTIFICATION_EVENT_VERSION,
+            "producer": PRODUCER,
+            "aggregate_type": "Notification",
+            "correlation_id": event.correlation_id,
+            "causation_id": causation_id,
+        }
+        await self._session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    payload = EXCLUDED.payload,
+                    metadata = EXCLUDED.metadata
+                """
+            ),
+            {
+                "id": str(event.event_id),
+                "event_type": event_type,
+                "aggregate_type": "Notification",
+                "aggregate_id": str(event.notification_id),
                 "payload": json.dumps(asdict(event), sort_keys=True, default=str),
                 "metadata": json.dumps(metadata, sort_keys=True, default=str),
             },
