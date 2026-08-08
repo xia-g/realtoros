@@ -33,6 +33,7 @@ G0–G8, backlog S1–S10).
 | ND3 | **Provider adapter + retry + idempotency**: `NotificationProvider` Protocol implementation (`notification_provider.py`), `StubNotificationProvider` (non-production, `backend/infrastructure/automation/notification_providers.py`), `RecipientResolutionService` (contact reader + membership backstop), `TemplateRegistry` (allowlist, deterministic render, NO eval), delivery execution (attempt CAS → provider send → retry/permanent classification, attempt_number idempotency), provider idempotency + uncertainty window (timeout → retryable, no double-count) | `c2332fb feat(b5): ND3 notification provider adapter, retry, idempotency` | 57 новых (24 execution + 19 provider contract + 14 recipient) → 1012 всего | ✅ CLOSED (этот документ, §ND5) |
 | ND4 | **Runtime wiring + E2E**: `notification_delivery_runtime.py` (delivery/recovery/leadership cycles, bounded dispatch), `NotificationEvents` (events v1: sent/retryable_failed/permanently_failed/recovered, outbox), composition wiring (runtime stack, provider registry, flags), E2E request → claim → send (stub) → retry → permanent | `6f98a12 feat(b5): ND4 notification delivery runtime wiring, E2E` | 20 новых (runtime) → 1032 всего | ✅ CLOSED (этот документ, §ND5) |
 | ND5 | **Delivery observability + health + docs + gate (этот слайс)**: `observability.py` delivery metrics (10 org-less counters/durations/gauge констант: `notification_claimed_total`, `notification_attempted_total`, `notification_sent_total`, `notification_retry_total`, `notification_permanent_failure_total`, `notification_recovered_total`, `notification_claim_conflict_total`, `notification_delivery_due_count`, `notification_backlog_age`, `notification_provider_request_duration`) + `NotificationDeliveryHealthSnapshot`/`NotificationDeliveryHealthBuilder` (org-less агрегат, I28-safe, clock injectable, provider-configured duck-typing); counters wired в сервис (durable outcomes only) и infra-репозиторий (claim-conflict counter на `if not inserted`); 5 health-read методов репозитория (count_due/count_expired/oldest_due_anchor/last_success/last_failure, общий `_due_delivery_filters` predicate — gauge не может дрейфовать от claim-scan); wiring в ОБА composition root (runtime + composition); AST-гард `_AUTOMATION_MODULES` +10 ND модулей; 8 тестов | этот слайс (см. §ND5) | 8 новых → 1040 всего | ✅ CLOSED (этот документ, §ND5) |
+| G8 | **ADR-043 final acceptance (этот слайс, docs-only)**: freeze §23 (Gate G8 — final status, accepted deviations F-SCH1/F-ES1/F-ND1/F-TO1), tracker final rows (G8 CLOSED, ADR-043 Accepted), ND5 record переклассификация (provider adapter → post-freeze enablement, класс B — НЕ блокер ADR-043) | этот слайс (см. §G8) | 0 новых (docs-only); baseline 1040 | ✅ CLOSED (этот документ) |
 
 ---
 
@@ -200,9 +201,10 @@ DuplicateCommand — глобальный UNIQUE backstop).
 | R5 (sla-overdue-checker фикс / health) | ⛔ UNRESOLVED (вне scope S2; план P6) |
 | Public mutation APIs | ⛔ БЛОКИРОВАНЫ (`get_current_user` stub, план §12 precondition P9; endpoints не зарегистрированы) |
 | Миграции | 049–052 + 054 applied (dev DB `alembic current == heads == 054`; 053 пропущен — перенумерация 053→054 в org-membership) |
-| ADR-043 | Draft (НЕ менять; evidence-ревизия §12 добавлена 2026-08-05) |
-| ADR-054 | Draft (формальный review pending; B5-сторона integration evidence — см. §S2-P2) |
+| ADR-043 | ✅ **Accepted** (2026-08-08, Gate G8; финальный статус — §G8) |
+| ADR-054 | ✅ **Accepted** (2026-08-08; B5-сторона integration evidence — см. §S2-P2, org-membership freeze) |
 | **G6 (plan §18)** | **PARTIAL** — B5-owned selection & assignment policy закрыта (§G6); открыты: consumer migration (S8), hardcoded recipient (N5), M3 coexistence, ADR-054 acceptance, API/auth (E8) |
+| **G8 (plan §18)** | ✅ **CLOSED** (2026-08-08 — ADR-043 Accepted, B5.5 delivery verified; финальный статус — §G8) |
 
 ### 11. Files
 
@@ -1222,7 +1224,7 @@ Scan work — system-wide (O6, `organization_id=None`; org-scoped → `ORGANIZAT
 | Provider delivery (notification) | **DEFERRED** (D3, B5.6+): B5 путь пишет durable NotificationRequest (`notifications`, 056); delivery worker/provider-статусный контур вне Automation |
 | Public mutation APIs | **БЛОКИРОВАНЫ** (`get_current_user` stub E8, P9; endpoints не зарегистрированы) |
 | ADR-054 | **Draft** (формальный review pending; принятие — G6: membership wiring + assign_* production callers) |
-| ADR-043 | **Draft** (R10: B1–B6 все закрыты + B5.5 verified на G8 → Accepted) |
+| ADR-043 | ✅ **Accepted** (2026-08-08, Gate G8 — B1–B6 closed + B5.5 verified; см. §G8) |
 
 ### Прогон
 
@@ -1238,7 +1240,7 @@ Scan work — system-wide (O6, `organization_id=None`; org-scoped → `ORGANIZAT
 | Gate | Статус |
 |------|:------:|
 | **Delivery runtime core** (claim/attempt CAS, retry, recovery, events, observability, health) | ✅ **CLOSED** (ND2–ND5) |
-| **Provider production adapter** (G6/G7 «доставка проверена») | ⛔ **OPEN** — только non-production `StubNotificationProvider`; seam `not_wired` (health `provider_configured=false`, runtime fail `unsupported_channel`) гарантирует 0 fake-readiness; delivery-флаги default off |
+| **Provider production adapter** (G6/G7 «доставка проверена») | ⛔ **OPEN** — только non-production `StubNotificationProvider`; seam `not_wired` (health `provider_configured=false`, runtime fail `unsupported_channel`) гарантирует 0 fake-readiness; delivery-флаги default off. **Переклассифицирован 2026-08-08 (§G8): post-freeze enablement, класс B — НЕ блокер ADR-043 acceptance** |
 | **Enablement** | ⏸ **PENDING** — `NOTIFICATION_DELIVERY_ENABLED` / `NOTIFICATION_DELIVERY_CLAIMING_ENABLED` / `NOTIFICATION_DELIVERY_RECOVERY_ENABLED` default False; rows accumulate pending (как сегодня) до rollout |
 
 ### Delivery architecture (реализовано)
@@ -1261,9 +1263,9 @@ Scan work — system-wide (O6, `organization_id=None`; org-scoped → `ORGANIZAT
 | Provider production enablement | **PENDING** — только `StubNotificationProvider`, `not_wired` seam активен, флаги off (G6/G7 removal condition не выполнена) |
 | Public mutation APIs | **БЛОКИРОВАНЫ** (E8 `get_current_user` stub, P9; endpoints не зарегистрированы) |
 | ADR-054 | **Draft** (формальный review pending; принятие — G6: membership wiring + assign_* production callers) |
-| ADR-043 | **Draft** (R10: B1–B6 все закрыты + B5.5 verified на G8 → Accepted) |
+| ADR-043 | ✅ **Accepted** (2026-08-08, Gate G8 — B1–B6 closed + B5.5 verified; см. §G8) |
 
-**ADR-043 blocker evidence (новое, ND5):** G8 требует «B5.5 delivery verification»; ND5 закрывает runtime-часть, но **provider production adapter отсутствует** — B5.5 не может быть verified на production-провайдере (только stub), т.е. ADR-043 Accepted остаётся заблокирован до production-провайдера (G6/G7 removal).
+**ADR-043 blocker evidence (новое, ND5) — ПЕРЕКЛАССИФИКАЦИЯ (2026-08-08, §G8):** запись на момент ND5 утверждала, что отсутствие production provider adapter блокирует ADR-043 acceptance (G8 «B5.5 delivery verification» на production-провайдере). **Пересмотрено на G8:** B5.5 verified на runtime-контуре (e2e полный контур, grep-аудиты I17/I22/I24, full-suite 1204 теста, 0 новых failures) — production provider adapter является **post-freeze enablement, класс B** (ADR-043 §13.5/§13.6, freeze §23), НЕ блокером ADR-043. G6/G7 removal-условие относится к операционному включению доставки (класс C enablement), вне acceptance ADR-043.
 
 ### Прогон (ND5)
 
@@ -1274,3 +1276,49 @@ Scan work — system-wide (O6, `organization_id=None`; org-scoped → `ORGANIZAT
 *Обновлено 2026-08-07 (P6d — restart/misfire tests, M8 anchor advance, docs, R5 gate): 15 новых тестов в `test_sla_scan_schedule.py` (30 всего: misfire coalesce, anchor advance `advance_schedule_anchor`, crash/recovery idempotency, DLQ, `test_r5_closure_full_chain_walk`, rollback flag); dispatcher advance persisted `next_run_at` (CAS, ConcurrencyConflict-swallow); automation + consumers **917 passed** (902 baseline + 15, 0 новых failures); `import main` OK; alembic head 056 (миграций нет); **R5: implementation CLOSED / enablement PENDING** (runtime-флаги default False). Predecessor: P6c `897648f` (902).*
 
 *Обновлено 2026-08-08 (ND5 — delivery observability, health, docs, gate): `test_nd5_observability.py` (8: counters increment on durable outcomes, claim-conflict counter на lost UNIQUE race, metrics never influence lifecycle, health snapshot full, provider-configured false when not_wired, no org/notification ids in metric names, ND modules в AST-гарде sync+async); `observability.py` +10 org-less delivery метрик + `NotificationDeliveryHealthBuilder`; repository +5 health-read методов (общий `_due_delivery_filters` predicate), `if not inserted` conflict counter; wiring в оба composition root; AST-гард `_AUTOMATION_MODULES` +10 ND модулей; automation + consumers **1040 passed** (1032 baseline + 8, 0 новых failures); `import main` OK; **alembic head 057** (единственный); **ND5 gate: runtime core CLOSED / provider production adapter OPEN** (только StubNotificationProvider, not_wired seam, delivery-флаги default off — enablement PENDING). Predecessor: ND4 `6f98a12` (1032).*
+
+---
+
+## §G8 — Gate G8: ADR-043 final acceptance (этот слайс)
+
+**Commits:** `docs(b5): ADR-043 accepted — final architecture review, Gate G8` (этот слайс) — ADR-043 §9/§13 (status Accepted, revised 2026-08-08), freeze §23 (Gate G8 — final status), tracker final rows.
+
+### Gate verdict (этот слайс)
+
+| Gate | Статус |
+|------|:------:|
+| **G8 (plan §18, B5.5 delivery complete)** | ✅ **CLOSED** — e2e-контур триггер → task → reminder → escalation → DLQ верифицирован; grep-аудиты I17/I22/I24 — 0 нарушений; инварианты 13/15 PROVEN + 2/15 PARTIALLY PROVEN (I20 — лидерство F-SCH1; I28 — API P9/E8), оба — не blocker; full-suite baseline **1204** (automation+consumers 1040 + organization 164), 0 новых failures; alembic head 057 (единственный) |
+| **ADR-043** | ✅ **Accepted** (2026-08-08) — решение R10 выполнено: blocking conditions **B1–B6 закрыты** с evidence (ADR-043 §13.2, `adr043-review.md` parts 1–4: `27ae4c7`, `bdffde8`, `617eaa1`, `f81306e`), B5.5 delivery verified; принятие зафиксировано в ADR-043 §9/§13 |
+| **ADR-054** | ✅ **Accepted** (2026-08-08, org-membership freeze) — обязательная зависимость B1 закрыта (ADR-043 §13.8); НЕ переоткрывается |
+| G6 (plan §18) | **PARTIAL** (остаётся) — consumer migration ✅ (S8a–S8d), ADR-054 ✅ Accepted; открыты enablement-пункты: membership strategy swap, API/auth (E8/P9), production provider adapter — все класс C/B enablement, вне G8 |
+
+### ADR-043 blockers (B1–B6) — финальный статус
+
+| # | Блокер | Статус | Evidence |
+|---|--------|:------:|----------|
+| B1 | user↔org membership (I26/O5) | ✅ RESOLVED | ADR-054 Accepted + миграция 054 (`public.organization_members`) + G0-B (reader/role-pool live) + `AssignmentService` deal_scoped v1 / membership chain (`AUTOMATION_ASSIGNMENT_STRATEGY`); production-wiring (strategy swap) — enablement G6 |
+| B2 | Org-less deals (F3) | ✅ RESOLVED | I17/O1: `organization_id NOT NULL` (049); `MissingOrganization`/not-found; skip+audit `automation_skip_no_org` |
+| B3 | SLA DATE-гранулярность (F5) | ✅ RESOLVED | I19 `SlaDeadline` (exclusive next-day UTC boundary) + runtime-адаптер (P6a) + `emit_breach` CAS; R5 implementation CLOSED |
+| B4 | DDL идемпотентность (F12) | ✅ RESOLVED | 049: job_key UNIQUE ×3 (ID5), VARCHAR+CHECK; 050: UNIQUE(job_key, attempt) (ID2); 051: UNIQUE(job_key) DLQ (ID7); 055/056/057: lifecycle CHECK, claim_token UNIQUE, partial UNIQUE dedup |
+| B5 | God-service (F12) | ✅ RESOLVED | 8 сервисов (contracts.py Protocols): assignment→S2, executions→S6, DLQ→S8, policies→S7; assignment-поля только `update_assignment` (S2-boundary) |
+| B6 | API-контракт (F11) | ✅ RESOLVED | freeze §14 B4 `{items,total,limit,offset}`; 0 зарегистрированных endpoints; реализация API — P9 deferral (E8) |
+
+### ND5 record — переклассификация (обязательный ревью, см. §ND5)
+
+ND5 запись утверждала: «provider production adapter отсутствует → ADR-043 Accepted заблокирован до production-провайдера (G6/G7 removal)». **Пересмотрено на G8:** production provider adapter — **post-freeze enablement, класс B** (ADR-043 §13.5/§13.6, freeze §23): runtime-контур доставки реализован и верифицирован (ND2–ND5, 1040 тестов, e2e через stub + `not_wired` seam гарантирует 0 fake-readiness); B5.5 верифицирован на runtime-уровне. **ADR-043 acceptance НЕ зависит от production-провайдера**; G6/G7 removal-условие относится к операционному включению доставки (класс C).
+
+### Accepted deviations (freeze wording — ADR-043 §13.1, freeze §23)
+
+**F-SCH1** (S1 wording — session-level advisory lock вместо per-tick xact lock), **F-ES1** (S4 wording — durable-enqueue + at-least-once, не единая tx), **F-ND1** (§2.2 layout — delivery runtime в automation-пакетах, контракт Notification-owned), **F-TO1** (§4.1 wording — IN_PROGRESS→CANCELLED явно). Все — уточнения формулировок; архитектурные решения ADR-043 не изменены (0 отклонений решений).
+
+### Readiness (A/B/C — ADR-043 §13.5, freeze §23)
+
+- **A. Architecture completeness: COMPLETE** — 0 архитектурного drift; blockers closed; 13/15 PROVEN + 2/15 PARTIALLY (не blocker).
+- **B. Runtime implementation completeness: COMPLETE WITH PROVIDER ADAPTER DEFERRED** — S1–S8, S5/S6, P6, ND1–ND5; единственный gap — production provider adapter (класс B enablement).
+- **C. Production enablement: PENDING** — 17 runtime-флагов default OFF (config.py:79–104), `AUTOMATION_ASSIGNMENT_STRATEGY=deal_scoped`, `sla_overdue_scan` INACTIVE; rollout — операторская матрица (p6b §3), вне ADR.
+
+### Прогон (G8)
+
+Docs-only слайс: 0 новых тестов (baseline automation+consumers **1040** / full suite **1204**, 0 новых failures — подтверждено `adr043-review.md` parts 1–4 и ADR-043 §13.7); `import main` OK; alembic head 057 (единственный).
+
+*Обновлено 2026-08-08 (G8 — ADR-043 final acceptance): ADR-043 status Draft → Accepted (revised 2026-08-08, §9/§13), freeze §23 добавлен (B5.5 gate CLOSED, accepted deviations F-SCH1/F-ES1/F-ND1/F-TO1, readiness A/B/C), tracker final rows (G8 CLOSED, ADR-043 Accepted), ND5 record переклассифицирован (provider adapter → post-freeze enablement, класс B — НЕ блокер ADR-043). Predecessor: ND5 (1040).*

@@ -1,7 +1,7 @@
 ---
-status: Draft
+status: Accepted
 date: 2026-07-31
-revised: 2026-08-05
+revised: 2026-08-08
 author: Architect (RealtorOS)
 context: Program B — B5 Business Automation
 based_on:
@@ -754,7 +754,7 @@ CREATE TABLE automation_schedules (
 
 ## 9. Статус
 
-**Draft** — предложен 2026-07-31. **Ревизия 2026-08-05 (B5.2)** — актуализация по аудиту B5.0 и Proposal B5.1. **Ревизия 2026-08-05 (B5.3)** — architecture review: вердикт «accept-with-changes» + blocking conditions B1–B6 (см. §11). **НЕ Accepted**: решение вступает в силу только после закрытия blocking conditions и верификации B5.5 delivery (gates в `docs/architecture/b5-automation-freeze.md` §18). До этого момента: контекст Automation заморожен в Freeze v2/v3/v4 как Draft; события `task.*`/`reminder.*`/`escalation.*` НЕ заморожены; `automation_*` таблицы не создаются.
+**Accepted — 2026-08-08 (Gate G8, B5.5 delivery verification).** Draft с 2026-07-31; ревизии B5.2 (2026-08-05, аудит B5.0 + Proposal B5.1), B5.3 (2026-08-05, architecture review «accept-with-changes» + blocking conditions B1–B6), B5.5/S1 (2026-08-05, blocker evidence §12). **Решение R10 выполнено на gate G8**: все blocking conditions B1–B6 закрыты с evidence (см. §13 и `adr043-review.md` parts 1–4), B5.5 delivery верифицирован (e2e полный контур, grep-аудиты I17/I22/I24, full-suite baseline 1204 теста). Полная история принятия — §13.
 
 ---
 
@@ -842,6 +842,57 @@ CREATE TABLE automation_schedules (
 нового evidence нет: mutation API заблокированы до стабилизации identity, план §12 P9) — не трогались.
 
 **Дальше:** закрытие B1 через G0-B (OM.P0–P3, ветка org-membership) — рекомендованный следующий слайс; затем S2 (TaskOrchestrator/AssignmentService); финальное снятие всех условий — на gate G8, затем `status: Accepted` отдельной ревизией.
+
+---
+
+## 13. Ревизия 2026-08-08 (B5.5/G8) — acceptance (blockers closed, ADR Accepted)
+
+Основание: `docs/epics/program-b/b5-business-automation/adr043-review.md` parts 1–4 (commits `27ae4c7`, `bdffde8`, `617eaa1`, part 4 — `f81306e`), `b5-automation-freeze.md`, `org-membership-freeze.md`, `implementation-tracker.md` (§S1–S10, P6, ND1–ND5), ADR-054 (Accepted). **Статус: Draft → Accepted. Gate G8: CLOSED.** Ниже — только evidence-обновления; разделы §1–§12 остаются историей решения.
+
+### 13.1 Final architecture decisions (подтверждены, без изменений)
+
+7-й bounded context; Task state machine (PENDING→IN_PROGRESS→COMPLETED/FAILED; PENDING→EXPIRED/CANCELLED; CAS, I23); Assignment в Automation (S2, НЕ Workflow); двухуровневая идемпотентность (job_key + `UNIQUE(job_key, attempt)`, ID1–ID7); dead letter = ручное вмешательство (R4); Automation никогда не пишет `deal.status`/`deal.lifecycle_stage`/`deal_slas`/`deal_checkpoints` (I24); все automation-события через Transactional Outbox (I10); UTC-only (I18); schema `automation`; org ← `deals.organization_id` (D4, I17/O1); VARCHAR+CHECK (D5); 8 сервисов (D13); B4-API-контракт (D14). **Реализация не отклонила ни одно решение ADR** — единственные отклонения от буквы freeze-текста (не от решения): F-SCH1 (лидерство session-level vs per-tick xact lock wording — безопасность переосмыслена: single-leader + S6 CAS claiming + PG auto-release, split-brain-тест) и F-ES1 (S4 «одна tx» → durable-enqueue + at-least-once, безопасность на job_key/ID5/ID2 + S6). Оба — accepted deviations, зафиксированы в freeze §23.
+
+### 13.2 Blocker closure (B1–B6, полная карта — adr043-review §31)
+
+| # | Блокер | Закрыт | Evidence |
+|---|--------|:------:|----------|
+| B1 | Источник user↔org membership (I26/O5) | ✅ **RESOLVED** | **ADR-054 Accepted** (2026-08-08, G6-architecture CLOSED) + миграция 054 (`public.organization_members`) + G0-B CLOSED (`OrganizationMembershipReader`/`RolePoolResolver` live) + `AssignmentService` deal_scoped v1 / membership chain (`AUTOMATION_ASSIGNMENT_STRATEGY`, config.py:97); production-wiring (strategy swap) — enablement G6 |
+| B2 | Org-less deals (F3) | ✅ **RESOLVED** | I17/O1: `organization_id NOT NULL` на 3 агрегатах (049); репозитории `MissingOrganization`/not-found; skip+audit `automation_skip_no_org` (consumer/scan) |
+| B3 | SLA DATE-гранулярность (F5) | ✅ **RESOLVED** | I19: `SlaDeadline` (exclusive next-day UTC boundary) + runtime-адаптер (P6a) + `emit_breach` CAS; R5 implementation CLOSED (30/30 scan-тестов) |
+| B4 | DDL идемпотентность (F12) | ✅ **RESOLVED** | 049: job_key UNIQUE ×3 (ID5), VARCHAR+CHECK; 050: UNIQUE(job_key, attempt) (ID2); 051: UNIQUE(job_key) DLQ (ID7); 055/056/057: lifecycle CHECK, claim_token UNIQUE, partial UNIQUE dedup |
+| B5 | God-service (F12) | ✅ **RESOLVED** | 8 сервисов (contracts.py Protocols): assignment→S2, executions→S6, DLQ→S8, policies→S7; assignment-поля только `update_assignment` (S2-boundary) |
+| B6 | API-контракт (F11) | ✅ **RESOLVED** | freeze §14 B4 `{items,total,limit,offset}`; 0 зарегистрированных endpoints (старый контракт не существует); реализация API — P9 deferral (E8) |
+
+### 13.3 Migration lineage (реализовано, один head)
+
+**048 → 049–052 → 054 → 055 → 056 → 057** (линейно, без ветвления; 053 перенумерован в 054 после merge B5 049–052 — freeze §12). `alembic heads` = `057_notification_delivery` (единственный). Полный downgrade до 048 и re-upgrade до head верифицированы на живом PostgreSQL (2026-08-08): 057→056 guarded (child table), 056→055 guarded (`user_id` NULL-rows check), все 049–052/054/055 — чистый revert. Миграции аддитивные (I31), backfill не требуется (M3/M7). Dev DB приведена к head 057 этим циклом.
+
+### 13.4 Invariant evidence (I16–I31, полная матрица — adr043-review §30)
+
+**13/15 PROVEN, 2/15 PARTIALLY PROVEN, 0 NOT PROVEN.** PARTIALLY PROVEN: **I20** (лидерство — механизм session-level advisory lock, F-SCH1, документированное отклонение wording freeze S1; разделение leader≠claiming≠idempotency PROVEN) и **I28** (API org-scope + B4 pagination — реализация API отложена на P9/E8; repository/service org-scope PROVEN; нарушение невозможно — endpoints не зарегистрированы). Оба — не blocker.
+
+### 13.5 Production readiness separation (A/B/C — НЕ collapse)
+
+- **A. Architecture completeness: COMPLETE** — все решения реализованы, 0 архитектурного drift (parts 1–4), blockers closed, invariants proven.
+- **B. Runtime implementation completeness: COMPLETE WITH PROVIDER ADAPTER DEFERRED** — S1–S8 + S5 scheduler + S6 execution/claiming + S8 recovery/DLQ + S7 request writer + ND1–ND5 delivery runtime + P6 SLA scan; единственный gap — production provider adapter (`StubNotificationProvider` non-production, `not_wired` seam).
+- **C. Production enablement: PENDING** — 17 runtime-флагов default OFF (config.py:79–104), `AUTOMATION_ASSIGNMENT_STRATEGY=deal_scoped`, `sla_overdue_scan` bootstrapped INACTIVE, delivery-флаги off. Rollout — операторская матрица (p6b §3: 7 hard deps + `full_b5_loop`), вне этого ADR.
+
+### 13.6 Deferred enablement work (post-freeze, класс B — НЕ меняет архитектуру)
+
+Provider production adapter (G6/G7 removal); production flags ON; auth/API (P9/E8: JWT `sub`, endpoints с B4-контрактом + org-scope, `automation.api`); membership strategy swap (`AUTOMATION_ASSIGNMENT_STRATEGY=membership` + composition backstop wiring — G6); least-loaded/availability (v2); metric exposure (F-OBS1: heartbeat → метрики, health endpoint — P9). Все перечисленные — явные enablement-пункты, НЕ архитектурные изменения (проверено adr043-review §34).
+
+### 13.7 Acceptance (A1–A15)
+
+14/15 PASS + 1 PARTIAL (A15 — operational controls: service-level proven, operator-facing API P9), 0 FAIL (adr043-review §33). Тесты: automation+consumers **1040 passed**, organization **164 passed** (1204 суммарно), 0 новых failures; `import main` OK.
+
+### 13.8 Relationship to ADR-054
+
+ADR-054 (Organization Membership, Accepted 2026-08-08) — **обязательная зависимость B1**, закрыта: membership-модель является источником user↔org для recipient resolution (I26/O5 → OM freeze I16–I30); Automation потребляет только порты `OrganizationMembershipReader`/`RolePoolResolver` (I27, re-export identity, 0 прямых SQL); миграция 054 — часть той же линейной цепочки (052→054→055); system-user политика (I28) разделена. ADR-054 НЕ переоткрывается.
+
+### 13.9 Final
+
+Решение ADR-043 вступает в силу с 2026-08-08 (gate G8): контекст Automation — 7-й bounded context в системе; события `task.*`/`reminder.*`/`escalation.*`/`notification.*` — замороженные контракты (freeze §5); `automation_*` таблицы созданы (049–051) и расширены (055); до операционного включения (флаги C-статуса) runtime пассивен — поведение системы не изменяется (all flags OFF).
 
 ---
 

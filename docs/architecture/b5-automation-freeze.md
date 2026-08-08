@@ -481,12 +481,33 @@ base_commit: 2bf4d13
 | Workflow/Notification контракты | ✅ Frozen (I24/I25, N1–N5) |
 | Retry/DLQ/Recovery | ✅ Frozen (I27) |
 | Migration M0–M7 | ✅ Frozen (I31) |
-| ADR-043 | ⚠️ **Draft** + blocking conditions (B1–B6) — решение R10 |
+| ADR-043 | ✅ **Accepted** (2026-08-08, Gate G8 — blocking conditions B1–B6 закрыты; см. §23) |
 | R5 (sla-overdue-checker) | ⚠️ Подтверждён, remediation B5.4/M5, временная митигация SystemJob API |
+
+---
+
+## 23. Gate G8 — final status (2026-08-08)
+
+**B5.5 gate (delivery complete, §18 п.6): CLOSED.** E2E-контур триггер → task → reminder → escalation → DLQ верифицирован; grep-аудиты I17/I22/I24 — 0 нарушений; full-suite baseline **1204 теста** (automation+consumers 1040, organization 164), 0 новых failures; alembic head 057 (единственный). **ADR-043 → Accepted** (2026-08-08): решение R10 выполнено — все blocking conditions B1–B6 закрыты с evidence (полная карта — ADR-043 §13, `adr043-review.md` parts 1–4), B5.5 delivery verified. G8 — последний gate плана B5.5; этот раздел фиксирует финальный статус и accepted wording-deviations. **Frozen architecture (§1–§22) остаётся в силе без изменений.**
+
+### Accepted deviations (уточнения формулировок freeze; архитектурные решения ADR-043 не изменены — ADR-043 §13.1)
+
+| ID | Freeze-раздел | Уточнение | Класс |
+|----|---------------|-----------|:-----:|
+| **F-SCH1** | §6 S1 (I20) | Лидерство: session-level `pg_try_advisory_lock` на dedicated connection (single-leader + S6 durable claiming CAS + PG auto-release + split-brain-тест) вместо per-tick xact lock | wording |
+| **F-ES1** | §3 S4 | «Escalation + ESCALATION task + notification request — одна tx» → durable-enqueue + at-least-once execution; безопасность на job_key (ID5/ID2) + S6 claiming | wording |
+| **F-ND1** | §2.2 | Layout-note: ND delivery runtime физически живёт в automation-пакетах (`services/automation/`, `infrastructure/automation/`); контракт — Notification-owned (boundary wording) | layout |
+| **F-TO1** | §4.1 | Lifecycle-строка дополнена: IN_PROGRESS→CANCELLED явно (переход разрешён §13 manual-ops) | wording |
+
+### Readiness (A/B/C — разделение сохранено, ADR-043 §13.5)
+
+- **A. Architecture completeness: COMPLETE** — 0 архитектурного drift; blockers B1–B6 closed; инварианты 13/15 PROVEN + 2/15 PARTIALLY PROVEN (I20 — лидерство F-SCH1; I28 — API P9/E8), оба — не blocker.
+- **B. Runtime implementation completeness: COMPLETE WITH PROVIDER ADAPTER DEFERRED** — S1–S8, S5 scheduler, S6 execution/claiming, S8 recovery/DLQ, S7 request writer, ND1–ND5 delivery runtime, P6 SLA scan; единственный gap — production provider adapter (`StubNotificationProvider`, `not_wired` seam) — post-freeze enablement, класс B (не архитектурное изменение).
+- **C. Production enablement: PENDING** — 17 runtime-флагов default OFF (config.py:79–104), `AUTOMATION_ASSIGNMENT_STRATEGY=deal_scoped`, `sla_overdue_scan` INACTIVE, delivery-флаги off; rollout — операторская матрица (p6b §3), вне этого ADR.
 
 ---
 
 *Документ создан 2026-08-05 (B5.3 architecture review). Версия 1.0.0.*
 *Base commit: `2bf4d13` (docs(b5): B5.0 current-state audit + B5.1 proposal revision + ADR-043 revision).*
 *Predecessors: Architecture Freeze v4, ADR-043 (Draft, rev. B5.2), B5.0–B5.2 docs.*
-*Следующий checkpoint: B5.4 impl plan (после закрытия blocking conditions B1–B6).*
+*Следующий checkpoint (финальный, 2026-08-08): Gate G8 CLOSED, ADR-043 Accepted (§23). Операционное включение — класс C enablement: rollout-матрица флагов, production provider adapter (G6/G7 removal), API P9/E8.*
