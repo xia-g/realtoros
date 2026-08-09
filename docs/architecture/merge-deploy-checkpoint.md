@@ -140,3 +140,61 @@
 - Follow-ups (вне scope, не блокеры):
   1. Закоммитить PYTHONPATH fix в `deploy/realtoros-api.service` (live unit уже исправлен).
   2. P1 из final verification: org endpoints (dual-import collision `compliance.organization_profiles is already defined`) — следующая программа.
+
+---
+
+## 7. B5 Merge/Deploy Checkpoint — B5 Business Automation + Organization Membership (2026-08-09)
+
+**Date:** 2026-08-09
+**Status:** MERGE GO ✅ · DEPLOY READY (package prepared) ⚠️ BLOCKED on prerequisites (venv + unit PYTHONPATH) · STG-00 / rollout **NO-GO** (deploy pending)
+**Merge:** `b27de0a` (master) — `merge: B5 Business Automation + Organization Membership`
+**Migration:** `057_notification_delivery` (single head; **prod DB уже на 057** — миграции 049–057 применены заранее, старый код + 057 proven safe 1.5 дня)
+**Services:** Backend :8090 (systemd `realtoros-api`, active), Frontend :3000, OCR :8001 — код B5 НЕ развёрнут
+
+### 7.1 Merge Commit
+
+| Факт | Значение |
+|---|---|
+| Commit | `b27de0a` — Merge feature/b5-business-automation into master (no-ff, ort strategy, conflict-free) |
+| Стратегия | Pure-ancestor merge (master `ed62d30` ⊆ feature `924cd44`); `--no-ff` для audit trail; дерево = integration tree `a9f835e` (`git diff a9f835e master --stat` = пусто) |
+| Состав | B5 Business Automation (GAP1–GAP4, ND1–ND5, S5–S8, P6/SLA) + Organization Membership (ADR-054), миграции 049–057, 194 файла / +77330 строк |
+
+### 7.2 Post-Merge Validation (2026-08-09, локально)
+
+| Check | Result |
+|---|---|
+| `git status` | clean (master) ✅ |
+| `PYTHONPATH=. backend/.venv/bin/alembic heads` | **057_notification_delivery (head)** — единственный ✅ |
+| App import + OpenAPI | `import main` OK; **152 paths** ✅ |
+| `GET /health/automation` (TestClient) | **200** ✅ |
+| `GET /metrics` (TestClient) | **200** ✅ |
+| Critical B5 suite (`pytest backend/tests/unit/automation backend/tests/unit/consumers backend/tests/unit/organization --asyncio-mode=auto`) | **1415 passed, 0 failed** ✅ |
+| `git diff a9f835e master --stat` | пусто (master ≡ integration tree) ✅ |
+| Push | **НЕ выполнен** — `origin/master` (764a9f7) unchanged, local master содержит его; команда зафиксирована: `git push origin master` |
+
+### 7.3 Deployment Steps (next — единственный оставшийся шаг до STG-00 preflight)
+
+1. **Backup (pre-deploy):** `pg_dump -Fc realtoros > realtoros-b5-predeploy.dump` + verify (`pg_restore -l`); backup `.env` (`cp .env .env.bak-b5`).
+2. **Venv prerequisite (BLOCKER):** root venv **без `prometheus-client`** → `pip install -r backend/requirements.txt` (и root `.venv`/`venv`, и `backend/.venv` — тот интерпретатор, что использует unit).
+3. **PYTHONPATH unit fix (BLOCKER):** git-версия `deploy/realtoros-api.service` НЕ содержит `backend/` в `PYTHONPATH` (drift §2.3); закоммитить фикс: `PYTHONPATH=/home/xiag/real-estate-os:/home/xiag/real-estate-os/backend:/home/xiag/real-estate-os/services/accounting_binding`, затем `sudo systemctl daemon-reload`.
+4. **Code deploy:** `git checkout master && git pull` (после push) → `deploy/restart.sh` (frontend build + restart `realtoros-api`/`ocr`/`frontend`, nginx reload) **или** `sudo systemctl restart realtoros-api` (быстрый путь, без frontend build).
+5. **Migrations:** `PYTHONPATH=.:backend backend/.venv/bin/python -m alembic upgrade head` → **no-op** (DB уже 057); verify `alembic current` = 057.
+6. **Health checks:** `/health` 200 · `/health/automation` **200** (`status=disabled`, `automation.enabled=false`, `errors` пуст — G5.6 STG-00) · `/metrics` **200** (валидная Prometheus exposition) · OpenAPI ≥ 152 paths · `journalctl -u realtoros-api` без ERROR.
+7. **Observation:** 24 ч без ERROR + снимок automation-таблиц (automation_tasks/reminders/job_executions/schedules/dead_letters, delivery attempts) → затем STG-00 GO → STG-01 (раздел 11 rollout-execution-log).
+
+### 7.4 Backup / Rollback
+
+- **Backup:** pg_dump snapshot (шаг 1) + `.env` copy; git state = merge commit `b27de0a` (recoverable via `git reset --hard b27de0a`).
+- **Rollback (флаги):** все B5-флаги OFF по умолчанию → rollback = `git checkout <prev> && restart` (10–30 s), без schema rollback (I31 forward-only).
+- **Rollback (DB):** если бы 049–057 не были применены — `alembic downgrade 048` + restore dump; НЕ требуется (DB уже 057, proven safe 1.5 дня со старым кодом).
+- **Rollback (venv):** `pip install` — идемпотентно; при проблеме — пересоздать venv из `requirements.txt`.
+
+### 7.5 Follow-up Tasks
+
+| # | Task | Owner |
+|---|------|-------|
+| 1 | Push `master` (b27de0a) → origin (remote unchanged, команда готова: `git push origin master`) | operator |
+| 2 | `pip install -r backend/requirements.txt` в root venv (prometheus-client) | operator (deploy) |
+| 3 | Закоммитить PYTHONPATH `backend/` fix в `deploy/realtoros-api.service` (live unit уже исправлен) | operator (deploy) |
+| 4 | Deploy B5 (restart.sh/systemctl) + post-deploy smoke (G5.6 STG-00) | operator (deploy) |
+| 5 | On-call ownership (C17) — до первой стадии | program lead |

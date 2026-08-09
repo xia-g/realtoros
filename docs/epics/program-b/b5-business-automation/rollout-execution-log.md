@@ -1,9 +1,22 @@
 # B5 Rollout Execution Log — STG-00 Preflight / Baseline Record
 
 > **Дата:** 2026-08-09
-> **Ветка:** `feature/b5-business-automation` · **HEAD:** `9a808af` (GAP3d — docs) · **DB head (код):** `057_notification_delivery` (единственный)
-> **Статус:** STG-00 = **NO-GO** (главный blocker: B5 не смержен в master / не задеплоен в production; prod DB на 048, ожидается 057)
+> **Ветка:** `feature/b5-business-automation` · **HEAD (фича):** `924cd44` (docs STG-00 preflight) · **DB head (код):** `057_notification_delivery` (единственный)
+> **Статус:** STG-00 = **NO-GO** (главный blocker: B5 **смержен в master (`b27de0a`), но НЕ задеплоен** в production; deploy pending)
 > **Ни одна стадия этим документом НЕ включается** (docs-only preflight; scope guard — приложение C).
+>
+> ---
+>
+> ## ⏫ Обновление 2026-08-09 (post-merge): B5 смержен в master, deploy pending
+>
+> | Факт | Значение | Evidence |
+> |------|----------|----------|
+> | **Merge commit** | `b27de0a` — `merge: B5 Business Automation + Organization Membership` (no-ff, ort, conflict-free) на `master` | `git log master` |
+> | **Tree** | `git diff a9f835e master --stat` = пусто (master-дерево идентично integration tree) | `git diff` |
+> | **Post-merge validation** | alembic heads = 057 (single); OpenAPI 152 paths; `/health/automation` 200; `/metrics` 200 (TestClient); critical suite automation+consumers+organization = 1415 passed, 0 failed | см. merge-deploy-checkpoint.md §7 |
+> | **B5 задеплоен в prod?** | **НЕТ — deploy pending** (merge ≠ deploy ≠ rollout) | prod smoke (раздел 9): 404 |
+> | **DB prod** | **уже на `057`** (миграции 049–057 применены заранее; старый код + 057 proven safe 1.5 дня) | факт контекста; прямой DB-доступ недоступен (5432 closed) |
+> | **STG-00** | остаётся **NO-GO** — код не задеплоен → evidence-гейты G5.6 не могут быть собраны | раздел 10 |
 >
 > Источники фактов: rollout-plan.md (C2 STG-00/STG-01, C3–C7, C14–C17, части 4–6), `backend/config.py` (22+ automation settings, счёт на HEAD 9a808af), `backend/migrations/versions` (головы), `backend/main.py` (wiring), `deploy/realtoros-api.service`, `deploy/restart.sh`, live-пробы prod (192.168.1.109:8090), локальный прогон тестов (1251 passed).
 
@@ -13,13 +26,13 @@
 
 | Аспект | Значение | Evidence |
 |--------|----------|----------|
-| Локальный HEAD | `9a808af` на `feature/b5-business-automation`, working tree clean | `git status` / `git log` |
-| B5 vs master | 66 коммитов впереди `master` (ed62d30); точка ветвления = ed62d30 (deploy checkpoint) | `git rev-list --count master..HEAD` = 66 |
-| B5 vs origin/master | 121 коммит впереди `origin/master` (764a9f7); `origin/master` — предок локального `master` (0 коммитов в origin/master вне master); ветка 9a808af содержится ТОЛЬКО в `feature/b5-business-automation` | `git rev-list --left-right --count master...origin/master` = 55 0; `git branch -a --contains 9a808af` |
-| **B5 смержен в master?** | **НЕТ** | см. выше; коммит `9a808af` не входит ни в `master`, ни в `origin/master` |
-| **B5 задеплоен в prod?** | **НЕТ** — prod не содержит ни одного B5-артефакта | см. smoke (раздел 9): `/health/automation` 404, `/metrics` 404, OpenAPI 150 путей без automation |
+| Локальный HEAD | `924cd44` на `feature/b5-business-automation` (смержена в master `b27de0a`), working tree clean | `git status` / `git log` |
+| B5 vs master | Смержена: `b27de0a` (no-ff) на `master`; до merge — 66 коммитов впереди `master` (ed62d30) | `git merge --no-ff feature/b5-business-automation` |
+| B5 vs origin/master | 123 коммита впереди `origin/master` (764a9f7); `origin/master` — предок локального `master`; **push НЕ выполнен** (remote unchanged, команда зафиксирована: `git push origin master`) | `git rev-parse origin/master master` |
+| **B5 смержен в master?** | **ДА** — `b27de0a` (merge commit, no-ff, conflict-free; дерево = integration tree a9f835e) | `git log master`; `git diff a9f835e master --stat` = пусто |
+| **B5 задеплоен в prod?** | **НЕТ** — prod не содержит ни одного B5-артефакта (deploy pending) | см. smoke (раздел 9): `/health/automation` 404, `/metrics` 404, OpenAPI 150 путей без automation |
 | Prod-поверхность | `/health` отдаёт **hardcoded** `migration_head: "034_control_plane_schema"` + `feature_freeze/architecture_freeze` (та же строка, что и в health.py master/HEAD — это устаревшая константа, НЕ живая ревизия БД); `/api/v1/platform/health` = `sprints 1-8.8`, `/api/v1/control/metrics` (снапшот 2026-06-17) — **этих роутов нет ни в master, ни в HEAD** → prod-код СТАРШЕ локального master (Platform Baseline v2 era) | live-curl + `git grep` |
-| DB prod | Прямого доступа из сессии нет (порт 5432 closed, SSH 22 refused). Факт контекста: prod на **048** (document intake); ожидание плана: **057**. `/health` hardcoded 034 — не индикатор | port probe; контекст задачи |
+| DB prod | Прямого доступа из сессии нет (порт 5432 closed, SSH 22 refused). Факт контекста: **prod уже на `057`** (миграции 049–057 применены заранее; старый код + 057 proven safe 1.5 дня). `/health` hardcoded 034 — не индикатор | port probe; контекст задачи |
 | systemd / worker | `deploy/realtoros-api.service`: uvicorn `--workers 1`, порт 8090, `EnvironmentFile=/home/xiag/real-estate-os/.env`, PYTHONPATH root + accounting_binding | репо-файл (prod-версия файла live недоступна) |
 | Доступ к prod | HTTP 8090/80 — открыт (live-пробы возможны); SSH 22 — refused; psql — недоступен (5432 closed) | port probes |
 
@@ -115,13 +128,13 @@ Rollback-дизайн задокументирован (C4.1), unit-уровен
 
 | # | Blocker | Evidence | Severity |
 |---|---------|----------|:--------:|
-| B1 | **B5 не смержен в master / не задеплоен в production** | 9a808af только на `feature/b5-business-automation` (66 ahead of master, 121 ahead of origin/master); prod: `/health/automation` 404, `/metrics` 404, OpenAPI 150 путей без automation-роутов; prod-поверхность (platform/health sprints 1-8.8, control/metrics) старше локального master | **critical** (единственный/главный) |
-| B2 | **DB prod на 048, ожидается 057** (миграции 049–057 не применены; automation-таблиц в prod нет) | факт контекста; live-проверка невозможна (5432 closed); `/health` hardcoded 034 — не индикатор | **critical** (в составе B1-деплоя: `alembic upgrade head` до рестарта) |
+| B1 | **B5 смержен в master (`b27de0a`), но НЕ задеплоен в production** | prod: `/health/automation` 404, `/metrics` 404, OpenAPI 150 путей без automation-роутов; prod-поверхность (platform/health sprints 1-8.8, control/metrics) старше локального master | **critical** (единственный/главный) |
+| B2 | ~~DB prod на 048~~ → **РЕШЁН: prod DB уже на `057`** (049–057 применены заранее, старый код + 057 proven safe 1.5 дня); при деплое код + существующая 057 — downgrade НЕ требуется, `alembic upgrade head` no-op | факт контекста; live-проверка невозможна (5432 closed) | ~~critical~~ → resolved |
 | B3 | Evidence-гейты STG-00 (G5.6: `/health/automation` 200 `status=disabled`, `automation.enabled=false`, `errors` пуст; `/metrics` валидная exposition) не могут быть собраны — эндпоинтов в prod нет | live-404 | high (следствие B1) |
 | B4 | On-call ownership не назначен (C17) | план | medium (назначается до первой стадии) |
 | B5 | Runner-конфиг тестов: `asyncio_mode=auto` обязателен (в репо нет pytest-конфига) | 1251 pass только с `-o asyncio_mode=auto` | low (не код) |
 
-**Verdict:** STG-00 = **NO-GO**. Главный blocker — **B1 (B5 не смержен/не задеплоен)**, вместе с **B2 (DB prod 048 vs 057)**. Порядок разблокировки: merge B5 в master → deploy (restart.sh/systemctl) → `alembic upgrade head` (057) ДО рестарта → повторный STG-00 preflight с live health/metrics evidence (G5.6 STG-00) → GO только после 24 ч наблюдения без ERROR и снимка automation-таблиц.
+**Verdict:** STG-00 = **NO-GO**. Главный blocker — **B1 (B5 смержен в master, но НЕ задеплоен)**; B2 (DB 048 vs 057) **решён** — prod DB уже на 057. Порядок разблокировки: **deploy (единственный оставшийся шаг)**: venv prerequisite (root venv: `pip install -r backend/requirements.txt` — prometheus-client) → PYTHONPATH unit fix (git-версия `deploy/realtoros-api.service` без `backend/`) → deploy (restart.sh/systemctl) → `alembic upgrade head` (no-op, DB уже 057) → повторный STG-00 preflight с live health/metrics evidence (G5.6 STG-00) → GO только после 24 ч наблюдения без ERROR и снимка automation-таблиц.
 
 ## 11. STG-01 change set (подготовлен, НЕ применён)
 
@@ -154,9 +167,9 @@ Rollback-дизайн задокументирован (C4.1), unit-уровен
 - Live-пробы: 192.168.1.109:8090 (health/live/ready/metrics/version/automation/metrics/notifications/pending/platform/health/control/metrics/openapi.json), порты 22/80/8090/5432
 - Локальный прогон: `pytest backend/tests/unit/automation backend/tests/unit/consumers -o asyncio_mode=auto` → 1251 passed
 
-### B. Git-топология (проверено 2026-08-09)
-- `master` = ed62d30 (deploy checkpoint «Platform Baseline v2 live»); `origin/master` = 764a9f7 — предок master (master на 55 впереди origin/master по локальным refs)
-- `feature/b5-business-automation` = 9a808af, 66 впереди master, 121 впереди origin/master; merge-base = ed62d30
+### B. Git-топология (проверено 2026-08-09, post-merge)
+- `master` = **`b27de0a`** (merge commit `merge: B5 Business Automation + Organization Membership`, no-ff, ort, conflict-free; дерево = integration tree `a9f835e`, `git diff a9f835e master` пуст); `origin/master` = 764a9f7 — предок master (123 коммита впереди; **push не выполнен** — remote unchanged)
+- `feature/b5-business-automation` = 924cd44, полностью влита в master; merge-base = ed62d30
 
 ### C. Scope guard (STG-00)
 Включение любых флагов (включая STG-01 change set из раздела 11), merge B5 в master, deploy, реальная SMTP-валидация (GAP-3B), изменения ADR, изменения кода — **НЕ выполнены** этим документом. STG-01 change set — только подготовка к будущей стадии.
