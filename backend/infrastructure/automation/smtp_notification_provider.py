@@ -576,6 +576,23 @@ class SMTPNotificationProvider:
     def config(self) -> SMTPProviderConfig:
         return self._config
 
+    def health_metadata(self) -> dict[str, Any]:
+        """Bounded, secret-free provider metadata for the health view (GAP3b).
+
+        The ONLY provider dimensions the health contract exposes: provider
+        type, production-readiness and the TLS mode. NEVER host, username,
+        password, from_address or any raw SMTP error text (I28 — the health
+        view must not carry credentials or recipient data). Duck-typed so
+        the ND5 health builder can read it without a class-name check; a
+        provider without this method (e.g. the NON-PRODUCTION stub) falls
+        back to ``provider_type`` + ``is_production_ready`` only.
+        """
+        return {
+            "provider_type": self.provider_type,
+            "production_ready": self.is_production_ready,
+            "tls_mode": self._config.effective_tls_mode.value,
+        }
+
     # -- port -------------------------------------------------------- #
 
     async def send(

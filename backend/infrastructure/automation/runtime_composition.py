@@ -31,20 +31,25 @@ Lifecycle contract (GAP1a):
 - The composition is session-bound: the caller owns the long-lived
   ``AsyncSession`` and closes it after the runtimes are released.
 
-Provider safety (GAP1a §4):
+Provider safety (GAP1a §4 + GAP3b §1):
 
-- The ONLY provider in the repository is the NON-PRODUCTION
+- The ONLY other provider in the repository is the NON-PRODUCTION
   ``StubNotificationProvider`` (ND1 §6, gate G6/G7 OPEN). This composition
-  NEVER wires it: ``provider_registry`` / ``contact_reader`` /
-  ``membership_reader`` / ``template_registry`` stay ``None``, so the
-  delivery service reports ``not_wired`` on every cycle and claims nothing.
+  NEVER wires it: the provider registry is wired ONLY when the BOUNDED
+  provider selection (``NotificationProviderKind``) yields a production-
+  capable provider — the SMTP adapter (GAP3a), selected by
+  ``NOTIFICATION_PROVIDER=smtp`` and constructed only when the ``SMTP_*``
+  configuration is valid (``build_smtp_provider_from_settings``).
 - If the environment enables ANY ``NOTIFICATION_DELIVERY_*`` flag while no
-  production provider is available, the wiring FAILS SAFE: it logs a
+  production-capable provider is available (stub default / unknown value /
+  invalid or absent SMTP config), the wiring FAILS SAFE: it logs a
   configuration error and forces the whole delivery domain into an
   explicitly disabled state (``delivery_gate_blocked=True``; health snapshot
   ``delivery_enabled=False`` / ``provider_configured=False``). Real
   notifications can never be sent through the stub, and the production
-  delivery gate stays open (a real provider plugs in by configuration, ND5+).
+  delivery gate stays open (a real provider plugs in by configuration).
+- Construction NEVER sends: the provider boundary is reached ONLY by an
+  explicit dispatch cycle after the runtime is ``acquire()``d.
 
 Logging rule (S6 regression guard): every log call uses ONLY ``%s``
 positional message args — never arbitrary keyword arguments.
@@ -54,6 +59,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
@@ -74,6 +80,10 @@ from backend.infrastructure.automation.sla_scan import (
     build_sla_overdue_scan_handler,
     build_sla_scan_schedule_stack,
 )
+from backend.infrastructure.automation.smtp_notification_provider import (
+    SMTPProviderConfigError,
+    build_smtp_provider_from_settings,
+)
 from backend.services.automation.dispatch import (
     ExecutionDispatchLoop,
     ExpiredClaimRecoveryLoop,
@@ -81,6 +91,10 @@ from backend.services.automation.dispatch import (
 from backend.services.automation.leadership import LeaderElection, WorkerId
 from backend.services.automation.notification_delivery_runtime import (
     NotificationDeliveryRuntimeFlags,
+)
+from backend.services.automation.notification_provider import (
+    CHANNEL_EMAIL,
+    ChannelProviderRegistry,
 )
 from backend.services.automation.observability import AutomationMetrics
 from backend.services.automation.reconciliation import ScheduleReconciler
@@ -96,10 +110,40 @@ from backend.services.automation.system_schedules import (
 logger = logging.getLogger("automation.runtime_composition")
 
 __all__ = [
+    "NotificationProviderKind",
     "ProductionAutomationConfig",
     "ProductionAutomationRuntime",
     "build_production_automation_runtime",
 ]
+
+
+class NotificationProviderKind(StrEnum):
+    """BOUNDED provider selection (GAP3b §1) — the only two choices.
+
+    ``STUB`` is the test/development default and is NEVER production-capable:
+    the composition refuses to wire it, so any delivery flag ON with stub
+    forces the delivery gate blocked (fail-safe). ``SMTP`` is the production
+    email provider, wired ONLY when the SMTP_* configuration is valid
+    (``build_smtp_provider_from_settings``, GAP3a); invalid/absent SMTP
+    config → the gate stays blocked. An unknown ``NOTIFICATION_PROVIDER``
+    value resolves to ``STUB`` (never a production provider) with a
+    configuration error logged.
+    """
+
+    STUB = "stub"
+    SMTP = "smtp"
+
+
+def _resolve_provider_kind(raw: str | None) -> NotificationProviderKind:
+    """Map the ``NOTIFICATION_PROVIDER`` string to the bounded enum.
+
+    Unknown values FAIL SAFE to ``STUB`` — a value outside the bounded set
+    can never select a production provider (GAP3b §1).
+    """
+    try:
+        return NotificationProviderKind((raw or "stub").strip().lower() or "stub")
+    except ValueError:
+        return NotificationProviderKind.STUB
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +184,11 @@ class ProductionAutomationConfig:
     notification_delivery_enabled: bool = False
     notification_delivery_claiming_enabled: bool = False
     notification_delivery_recovery_enabled: bool = False
+    #: B5 GAP3b §1 — provider selection (BOUNDED enum: stub|smtp). Default
+    #: "stub" is NEVER production-capable: delivery enablement requested
+    #: with stub → the gate stays blocked. "smtp" is production-capable and
+    #: is wired only when the SMTP_* configuration is valid.
+    notification_provider: str = "stub"
 
     @classmethod
     def from_settings(cls, settings: Any) -> "ProductionAutomationConfig":
@@ -164,6 +213,9 @@ class ProductionAutomationConfig:
             notification_delivery_enabled=settings.NOTIFICATION_DELIVERY_ENABLED,
             notification_delivery_claiming_enabled=settings.NOTIFICATION_DELIVERY_CLAIMING_ENABLED,
             notification_delivery_recovery_enabled=settings.NOTIFICATION_DELIVERY_RECOVERY_ENABLED,
+            notification_provider=(
+                getattr(settings, "NOTIFICATION_PROVIDER", "stub") or "stub"
+            ).strip().lower() or "stub",
         )
 
 
@@ -199,18 +251,29 @@ class ProductionAutomationRuntime:
     delivery_stack: NotificationDeliveryRuntimeStack | None
     #: The delivery runtime's own APScheduler instance (internal jobs).
     delivery_scheduler: AsyncIOScheduler | None
-    #: Provider-safety state (GAP1a §4): True when the environment enabled a
-    #: delivery flag but no production provider exists → the delivery domain
-    #: was forced into the explicitly disabled state.
+    #: Provider-safety state (GAP1a §4 / GAP3b §1): True when the environment
+    #: enabled a delivery flag but no PRODUCTION-CAPABLE provider could be
+    #: wired (stub default / unknown value / invalid or absent SMTP config)
+    #: → the delivery domain was forced into the explicitly disabled state.
+    #: A valid SMTP provider (or no delivery request) keeps it False.
     delivery_gate_blocked: bool
     #: The single in-memory metrics aggregator for the automation domain.
     metrics: AutomationMetrics
+    #: The application settings object the composition was built from (the
+    #: ``SMTP_*`` source for the provider wiring, GAP3b); None when not passed.
+    settings: Any | None = None
+    #: The wired production notification provider (GAP3b §1): the SMTP adapter
+    #: when ``NOTIFICATION_PROVIDER=smtp`` and the ``SMTP_*`` configuration is
+    #: valid; None otherwise (stub default / unknown value / invalid or absent
+    #: SMTP config) — the NON-PRODUCTION stub is NEVER wired here.
+    delivery_provider: Any | None = None
 
 
 def build_production_automation_runtime(
     session: AsyncSession,
     *,
     config: ProductionAutomationConfig,
+    settings: Any | None = None,
 ) -> ProductionAutomationRuntime:
     """Session + config → the wired production automation runtime stack.
 
@@ -219,12 +282,15 @@ def build_production_automation_runtime(
     acquisition, APScheduler bootstrap and claiming happen only when the
     lifespan calls ``acquire()`` with the scheduler + election flags on.
 
-    Provider safety: ``provider_registry`` / ``contact_reader`` /
-    ``membership_reader`` / ``template_registry`` are NEVER wired (the only
-    provider in the repository is the NON-PRODUCTION stub). When the
-    environment enables any ``NOTIFICATION_DELIVERY_*`` flag, the delivery
-    domain is forced into the explicitly disabled state and a configuration
-    error is logged (fail-safe, GAP1a §4).
+    Provider wiring (GAP1a §4 + GAP3b §1): the BOUNDED provider selection
+    (``NotificationProviderKind``) resolves to the SMTP adapter ONLY when
+    ``NOTIFICATION_PROVIDER=smtp`` AND the ``SMTP_*`` configuration is valid
+    (``build_smtp_provider_from_settings`` — needs the ``settings`` object);
+    the NON-PRODUCTION stub is NEVER wired. When the environment enables any
+    ``NOTIFICATION_DELIVERY_*`` flag without a production-capable provider,
+    the delivery domain is forced into the explicitly disabled state and a
+    configuration error is logged (fail-safe). Construction never sends: the
+    provider boundary is reached only by an explicit dispatch cycle.
     """
     worker = WorkerId.generate(instance_id=config.worker_instance or None)
     election = build_leader_election(config.database_url, worker_id=worker)
@@ -305,26 +371,82 @@ def build_production_automation_runtime(
         metrics=metrics,
     )
 
-    # ── Provider safety (GAP1a §4) ───────────────────────────────────
-    # The ONLY provider in the repository is the NON-PRODUCTION
-    # ``StubNotificationProvider`` (ND1 §6) — it is NEVER wired here. If the
-    # environment enables any delivery flag, FAIL SAFE: force the whole
-    # delivery domain into the explicitly disabled state (health:
-    # ``delivery_enabled=False`` / ``provider_configured=False``) and log a
-    # configuration error. The production delivery gate G6/G7 stays OPEN.
-    delivery_gate_blocked = bool(
+    # ── Provider wiring (GAP1a §4 + GAP3b §1) ────────────────────────
+    # The BOUNDED provider selection maps to the SMTP adapter ONLY when
+    # NOTIFICATION_PROVIDER=smtp AND the SMTP_* configuration is valid
+    # (build_smtp_provider_from_settings — needs the settings object). The
+    # NON-PRODUCTION StubNotificationProvider (ND1 §6) is NEVER wired here:
+    # the provider registry stays None unless a production-capable provider
+    # exists (GAP3b §1 — the stub is the test/development default).
+    provider_kind = _resolve_provider_kind(config.notification_provider)
+    delivery_provider = None
+    provider_config_error: str | None = None
+    if provider_kind is NotificationProviderKind.SMTP:
+        if settings is None:
+            provider_config_error = (
+                "NOTIFICATION_PROVIDER=smtp but the application settings "
+                "object was not passed to the composition (SMTP_* config "
+                "unavailable)"
+            )
+        else:
+            try:
+                delivery_provider = build_smtp_provider_from_settings(settings)
+            except SMTPProviderConfigError as exc:
+                # Invalid SMTP config is a startup/readiness error, never a
+                # crash of an unrelated API operation (GAP3a §12).
+                provider_config_error = (
+                    f"invalid SMTP provider configuration ({exc})"
+                )
+            if delivery_provider is None and provider_config_error is None:
+                # SMTP selected but not configured (empty SMTP_HOST) → the
+                # gate stays blocked; no provider is constructed (GAP3a §12).
+                provider_config_error = (
+                    "NOTIFICATION_PROVIDER=smtp but SMTP is not configured "
+                    "(SMTP_HOST empty)"
+                )
+    if delivery_provider is not None:
+        logger.info(
+            "notification_provider_wired provider=%s worker_id=%s "
+            "production_ready=%s",
+            provider_kind.value,
+            worker.value,
+            "yes" if delivery_provider.is_production_ready else "no",
+        )
+
+    delivery_requested = bool(
         config.notification_delivery_enabled
         or config.notification_delivery_claiming_enabled
         or config.notification_delivery_recovery_enabled
     )
+    # GAP1a §4 + GAP3b: any delivery flag WITHOUT a production-capable
+    # provider (stub default / unknown value / invalid or absent SMTP config)
+    # FAILS SAFE → the whole delivery domain is forced into the explicitly
+    # disabled state (health: delivery_enabled=False / provider_configured=False).
+    # The production delivery gate G6/G7 stays OPEN.
+    delivery_gate_blocked = delivery_requested and delivery_provider is None
     if delivery_gate_blocked:
         logger.warning(
             "notification_delivery_configuration_error reason=%s "
-            "forced_disabled=yes worker_id=%s",
-            "no production notification provider wired "
-            "(only the NON-PRODUCTION StubNotificationProvider exists); "
-            "delivery stays explicitly disabled (gate G6/G7 open)",
+            "forced_disabled=yes worker_id=%s provider=%s",
+            provider_config_error
+            or (
+                "no production notification provider wired (only the "
+                "NON-PRODUCTION StubNotificationProvider exists); delivery "
+                "stays explicitly disabled (gate G6/G7 open)"
+            ),
             worker.value,
+            provider_kind.value,
+        )
+    elif provider_config_error is not None:
+        # The provider selection itself is broken, but no delivery flag is ON
+        # → the app keeps running (delivery is disabled anyway); the operator
+        # still sees the misconfiguration at startup.
+        logger.warning(
+            "notification_delivery_configuration_error reason=%s "
+            "forced_disabled=no worker_id=%s provider=%s",
+            provider_config_error,
+            worker.value,
+            provider_kind.value,
         )
     delivery_enabled_effective = (
         False if delivery_gate_blocked else config.notification_delivery_enabled
@@ -338,9 +460,14 @@ def build_production_automation_runtime(
         recovery_enabled=delivery_enabled_effective,
         worker_id=f"{config.worker_id}:notification-delivery",
         system_user_id=config.system_user_id,
-        # NEVER the stub — the provider registry / contact reader stay None so
-        # the service reports ``not_wired`` and claims nothing.
-        provider_registry=None,
+        # GAP3b: the provider registry is wired ONLY when a production-capable
+        # provider was constructed; otherwise the seams stay None so the
+        # service reports ``not_wired`` and claims nothing (GAP1a §4).
+        provider_registry=(
+            ChannelProviderRegistry({CHANNEL_EMAIL: delivery_provider})
+            if delivery_provider is not None
+            else None
+        ),
         contact_reader=None,
         membership_reader=None,
         template_registry=None,
@@ -370,4 +497,6 @@ def build_production_automation_runtime(
         delivery_scheduler=delivery_scheduler,
         delivery_gate_blocked=delivery_gate_blocked,
         metrics=metrics,
+        settings=settings,
+        delivery_provider=delivery_provider,
     )

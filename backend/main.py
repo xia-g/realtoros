@@ -480,7 +480,7 @@ async def lifespan(app: FastAPI):
         automation_session = async_session_factory()
         app.state.automation_runtime_session = automation_session
         automation_runtime = build_production_automation_runtime(
-            automation_session, config=automation_config
+            automation_session, config=automation_config, settings=settings
         )
         app.state.automation_runtime = automation_runtime
 

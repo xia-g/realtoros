@@ -389,6 +389,13 @@ class NotificationDeliveryHealthSnapshot:
       in the wired registry. False while the production delivery gate is
       open (only the non-production stub exists) → the runtime would
       report ``not_wired`` on every cycle.
+    - ``provider_type`` — the wired provider's type (``"smtp"``), None when
+      nothing is wired (the NON-PRODUCTION stub is never wired by the
+      production composition — GAP1a §4 / GAP3b).
+    - ``provider_production_ready`` — the wired provider's capability
+      marker (GAP3a §11): False for the stub / unwired / insecure-dev SMTP.
+    - ``provider_tls_mode`` — the SMTP TLS mode (bounded, non-secret);
+      None when no SMTP provider is wired. Never host/username/password.
     - ``due_count`` — claimable due parents (mirror of the claim-scan
       predicate: pending/retryable_failed, due, provenance-routed, no
       active unexpired claim). Backlog pressure gauge.
@@ -400,15 +407,22 @@ class NotificationDeliveryHealthSnapshot:
     - ``last_success_at`` / ``last_failure_at`` — most recent terminal
       success (SENT/DELIVERED) / permanent-failure attempt timestamp
       (None when the ledger has none). Recent-outcome signal for ops.
+    - ``last_failure_classification`` — bounded classification of the most
+      recent terminal failure (frozen ``DeliveryFailureClassification``,
+      ND1 §8.3) — never a free-text error (GAP3b health contract).
     """
 
     delivery_enabled: bool
     provider_configured: bool
     due_count: int
     stale_claim_count: int
+    provider_type: str | None = None
+    provider_production_ready: bool = False
+    provider_tls_mode: str | None = None
     oldest_pending_age_seconds: float | None = None
     last_success_at: datetime | None = None
     last_failure_at: datetime | None = None
+    last_failure_classification: str | None = None
 
 
 class NotificationDeliveryHealthBuilder:
@@ -445,6 +459,8 @@ class NotificationDeliveryHealthBuilder:
         oldest = await self._repository.oldest_due_anchor(now=now)
         last_ok = await self._repository.last_delivery_success_at()
         last_fail = await self._repository.last_delivery_failure_at()
+        last_fail_class = await self._repository.last_delivery_failure_classification()
+        provider = _delivery_provider_metadata(self._provider_registry)
 
         oldest_age: float | None = None
         if oldest is not None:
@@ -457,32 +473,74 @@ class NotificationDeliveryHealthBuilder:
 
         return NotificationDeliveryHealthSnapshot(
             delivery_enabled=self._delivery_enabled,
-            provider_configured=_delivery_provider_configured(self._provider_registry),
+            provider_configured=provider["configured"],
+            provider_type=provider["provider_type"],
+            provider_production_ready=provider["production_ready"],
+            provider_tls_mode=provider["tls_mode"],
             due_count=due,
             stale_claim_count=stale,
             oldest_pending_age_seconds=oldest_age,
             last_success_at=last_ok,
             last_failure_at=last_fail,
+            last_failure_classification=last_fail_class,
         )
 
 
-def _delivery_provider_configured(provider_registry) -> bool:
-    """True when at least one v1 channel maps to a provider (duck-typed).
+def _delivery_provider_metadata(provider_registry) -> dict[str, Any]:
+    """Bounded provider metadata for the health view (GAP3b §3).
 
-    A registry with channels but no provider behind any of them (or None) →
-    False: the runtime would fail every send ``unsupported_channel`` (or
-    report ``not_wired``) — the health view must not claim readiness.
+    Returns the ONLY provider dimensions the health contract exposes:
+    ``configured`` / ``provider_type`` / ``production_ready`` / ``tls_mode``
+    (the TLS mode is a bounded enum value — never host, username, password
+    or raw SMTP error text; I28). The first v1 channel with a provider wins
+    (one channel → at most one provider, ND1 §10). Duck-typed: a provider
+    with ``health_metadata()`` (the SMTP adapter, GAP3b) contributes the
+    TLS mode; any other provider (e.g. the NON-PRODUCTION stub) falls back
+    to ``provider_type`` + ``is_production_ready`` — the stub lacks the
+    capability marker, so ``production_ready`` is False (GAP3a §11).
     """
     if provider_registry is None:
-        return False
+        return {
+            "configured": False,
+            "provider_type": None,
+            "production_ready": False,
+            "tls_mode": None,
+        }
     from backend.services.automation.notification_provider import (
         SUPPORTED_CHANNELS_V1,
     )
 
-    return any(
-        provider_registry.provider_for(channel) is not None
-        for channel in SUPPORTED_CHANNELS_V1
-    )
+    for channel in SUPPORTED_CHANNELS_V1:
+        provider = provider_registry.provider_for(channel)
+        if provider is None:
+            continue
+        meta = getattr(provider, "health_metadata", None)
+        if callable(meta):
+            try:
+                info = meta()
+                info = info if isinstance(info, dict) else {}
+            except Exception:  # noqa: BLE001 — bounded fallback, never crash health
+                info = {}
+            return {
+                "configured": True,
+                "provider_type": info.get("provider_type"),
+                "production_ready": bool(info.get("production_ready")),
+                "tls_mode": info.get("tls_mode"),
+            }
+        return {
+            "configured": True,
+            "provider_type": getattr(provider, "provider_type", None),
+            "production_ready": bool(
+                getattr(provider, "is_production_ready", False)
+            ),
+            "tls_mode": None,
+        }
+    return {
+        "configured": False,
+        "provider_type": None,
+        "production_ready": False,
+        "tls_mode": None,
+    }
 
 
 def utc_now() -> datetime:

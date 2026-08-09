@@ -246,6 +246,11 @@ class AutomationRuntimeFlags:
     notification_delivery_enabled: bool = False
     notification_delivery_claiming_enabled: bool = False
     notification_delivery_recovery_enabled: bool = False
+    #: B5 GAP3b — provider selection (BOUNDED enum: stub|smtp). "stub" is
+    #: the test/development default and is NEVER production-capable: delivery
+    #: flags ON with stub → the GAP1a composition forces the gate blocked
+    #: (health delivery_enabled=false). "smtp" intends a production provider.
+    notification_provider: str = "stub"
 
     @classmethod
     def from_settings(cls, settings: Any) -> "AutomationRuntimeFlags":
@@ -267,6 +272,9 @@ class AutomationRuntimeFlags:
             notification_delivery_enabled=settings.NOTIFICATION_DELIVERY_ENABLED,
             notification_delivery_claiming_enabled=settings.NOTIFICATION_DELIVERY_CLAIMING_ENABLED,
             notification_delivery_recovery_enabled=settings.NOTIFICATION_DELIVERY_RECOVERY_ENABLED,
+            notification_provider=(
+                getattr(settings, "NOTIFICATION_PROVIDER", "stub") or "stub"
+            ).strip().lower() or "stub",
         )
 
 
@@ -546,7 +554,12 @@ class AutomationRuntimeReadiness:
             f.notification_delivery_enabled
             or f.notification_delivery_claiming_enabled
             or f.notification_delivery_recovery_enabled
-        ):
+        ) and f.notification_provider != "smtp":
+            # GAP3b: the warning fires ONLY when the provider selection cannot
+            # yield a production provider (stub default / unknown). Selecting
+            # smtp intends a production provider — the actual SMTP config
+            # validity is observed by the health delivery section, not by this
+            # flag-level classification.
             warnings.append(
                 EnablementWarning(
                     code="delivery_without_provider",

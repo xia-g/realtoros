@@ -227,7 +227,18 @@ class NotificationRequestsHealthView:
 
 @dataclass(frozen=True, slots=True)
 class DeliveryHealthView:
-    """ND4/ND5 notification-delivery view — local state + cluster gauges."""
+    """ND4/ND5 notification-delivery view — local state + cluster gauges.
+
+    Provider surface (GAP3b §3): ``provider_type`` / ``provider_configured``
+    / ``provider_production_ready`` / ``provider_tls_mode`` — the ONLY
+    provider dimensions exposed. NEVER hostname, username, password,
+    from_address or raw SMTP errors with recipients (I28). The TLS mode is
+    a bounded enum value (starttls | implicit_tls | insecure_explicit_dev_only);
+    the NON-PRODUCTION stub is never wired by the composition → stub state
+    reports ``provider_configured=False`` / ``provider_production_ready=False``.
+    ``last_failure_classification`` is the bounded frozen failure class
+    (ND1 §8.3) — never a free-text error.
+    """
 
     status: AutomationHealthStatus
     enabled: bool
@@ -235,6 +246,9 @@ class DeliveryHealthView:
     provider_configured: bool
     matrix_ok: bool
     missing_dependencies: tuple[str, ...] = ()
+    provider_type: str | None = None
+    provider_production_ready: bool = False
+    provider_tls_mode: str | None = None
     runtime_started: bool = False
     is_leader: bool = False
     due_count: int = 0
@@ -242,6 +256,7 @@ class DeliveryHealthView:
     oldest_pending_age_seconds: float | None = None
     last_success_at: datetime | None = None
     last_failure_at: datetime | None = None
+    last_failure_classification: str | None = None
     last_dispatch_at: datetime | None = None
     last_recovery_at: datetime | None = None
     errors: tuple[str, ...] = ()
@@ -406,6 +421,9 @@ def _notifications_to_dict(v: NotificationsHealthView) -> dict[str, Any]:
             "enabled": delivery.enabled,
             "gate_blocked": delivery.gate_blocked,
             "provider_configured": delivery.provider_configured,
+            "provider_type": delivery.provider_type,
+            "provider_production_ready": delivery.provider_production_ready,
+            "provider_tls_mode": delivery.provider_tls_mode,
             "matrix_ok": delivery.matrix_ok,
             "missing_dependencies": list(delivery.missing_dependencies),
             "runtime_started": delivery.runtime_started,
@@ -415,6 +433,7 @@ def _notifications_to_dict(v: NotificationsHealthView) -> dict[str, Any]:
             "oldest_pending_age_seconds": _age(delivery.oldest_pending_age_seconds),
             "last_success_at": _iso(delivery.last_success_at),
             "last_failure_at": _iso(delivery.last_failure_at),
+            "last_failure_classification": delivery.last_failure_classification,
             "last_dispatch_at": _iso(delivery.last_dispatch_at),
             "last_recovery_at": _iso(delivery.last_recovery_at),
             "errors": list(delivery.errors),
@@ -803,6 +822,9 @@ class AutomationHealthAggregator:
             enabled=snap.delivery_enabled,
             gate_blocked=False,
             provider_configured=snap.provider_configured,
+            provider_type=snap.provider_type,
+            provider_production_ready=snap.provider_production_ready,
+            provider_tls_mode=snap.provider_tls_mode,
             matrix_ok=bool(matrix is not None and matrix.ok),
             missing_dependencies=matrix.missing if matrix is not None else (),
             runtime_started=stack.runtime.started,
@@ -812,6 +834,7 @@ class AutomationHealthAggregator:
             oldest_pending_age_seconds=snap.oldest_pending_age_seconds,
             last_success_at=snap.last_success_at,
             last_failure_at=snap.last_failure_at,
+            last_failure_classification=snap.last_failure_classification,
             last_dispatch_at=stack.runtime.last_dispatch_at,
             last_recovery_at=stack.runtime.last_recovery_at,
         )
@@ -949,6 +972,11 @@ def _delivery_status(snap, matrix) -> AutomationHealthStatus:
     if not snap.delivery_enabled:
         return AutomationHealthStatus.DISABLED
     if not snap.provider_configured:
+        return AutomationHealthStatus.BLOCKED
+    if not snap.provider_production_ready:
+        # A wired provider that is NOT production-capable (the NON-PRODUCTION
+        # stub / insecure dev-only SMTP) can never be used for real delivery
+        # → the operator intent is unfulfillable (GAP3b §3).
         return AutomationHealthStatus.BLOCKED
     if matrix is not None and not matrix.ok:
         return AutomationHealthStatus.BLOCKED

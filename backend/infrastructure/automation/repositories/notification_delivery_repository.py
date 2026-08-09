@@ -632,6 +632,27 @@ class SQLAlchemyNotificationDeliveryRepository:
             tzinfo=timezone.utc
         )
 
+    async def last_delivery_failure_classification(self) -> str | None:
+        """Bounded classification of the most recent terminal failure (GAP3b).
+
+        The ``failure_classification`` of the newest PERMANENTLY_FAILED
+        attempt (``completed_at`` DESC, 1 row) — None when the ledger has
+        none. The classification is a FROZEN bounded enum value
+        (``DeliveryFailureClassification`` — ND1 §8.3), never a free-text
+        error: safe to expose in the health view (no recipient, no SMTP
+        error body). Org-less MAX-style read, never rows.
+        """
+        result = await self._session.execute(
+            select(NotificationDeliveryAttempt.failure_classification)
+            .where(
+                NotificationDeliveryAttempt.status
+                == ATTEMPT_STATUS_PERMANENTLY_FAILED
+            )
+            .order_by(NotificationDeliveryAttempt.completed_at.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
     async def get_notification(self, notification_id: UUID) -> Notification | None:
         """Parent read-back (tests / ops)."""
         result = await self._session.execute(

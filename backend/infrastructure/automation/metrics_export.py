@@ -20,7 +20,11 @@ name is validated against ``FORBIDDEN_METRIC_TOKENS`` (org/user/task/deal/
 execution/notification ids, correlation ids, recipient addresses). A
 violation raises ``CardinalityViolation`` — fail loud, never silently export
 a tenant id. The AST tests in ``test_prometheus_export.py`` additionally
-prove the recording modules can never introduce such a name.
+prove the recording modules can never introduce such a name. Bounded-label
+gate (GAP3b §2): a label may be allowlisted into ``ALLOWED_LABELS`` ONLY
+when it has a bounded value set in ``BOUNDED_LABEL_VALUES`` (provider /
+outcome) — ``validate_bounded_label`` is the single gate for label values,
+and the collector rejects an unbounded allowlist at construction.
 
 Naming: existing registry naming is kept as-is (``scheduler_leader``,
 ``claimed_total``, … — snake_case, no prefix). The ONLY internal name that is
@@ -49,12 +53,14 @@ from backend.services.automation.observability import AutomationMetrics
 
 __all__ = [
     "ALLOWED_LABELS",
+    "BOUNDED_LABEL_VALUES",
     "AutomationMetricsCollector",
     "CardinalityViolation",
     "FORBIDDEN_METRIC_TOKENS",
     "PROMETHEUS_CONTENT_TYPE",
     "PrometheusAutomationExporter",
     "sanitize_metric_name",
+    "validate_bounded_label",
 ]
 
 #: Canonical Prometheus text exposition content type (GAP4b §4). The library's
@@ -84,7 +90,29 @@ FORBIDDEN_METRIC_TOKENS: frozenset[str] = frozenset(
 #: dimension (consumer name, state, outcome, provider type, channel, work
 #: type) ever needs to become a label, it MUST be allowlisted here first; the
 #: AST guard tests fail when this set is non-empty without updating them.
+#: GAP3b §2 constraint: ALLOWED_LABELS may only contain labels that have a
+#: bounded value set in ``BOUNDED_LABEL_VALUES`` (provider / outcome) — a
+#: label without a bounded value set is unbounded cardinality by construction.
 ALLOWED_LABELS: frozenset[str] = frozenset()
+
+#: BOUNDED label dimensions (GAP3b §2) — the ONLY labels that may ever be
+#: allowlisted into ``ALLOWED_LABELS``. Each dimension carries its FULL
+#: bounded value set: a label value outside the set (or a label without a
+#: set) is unbounded series cardinality (plan §11.2 — fail loud, never
+#: silently export a tenant/instance id). ``validate_bounded_label`` is the
+#: single gate for every label value that ever reaches the exposition.
+BOUNDED_LABEL_VALUES: dict[str, frozenset[str]] = {
+    #: Provider selection (GAP3b §1) — the ONLY two providers that can ever
+    #: exist in the composition: the production SMTP adapter ("smtp") and the
+    #: NON-PRODUCTION stub ("stub", test/development default). A provider
+    #: value outside this set cannot exist by construction.
+    "provider": frozenset({"smtp", "stub"}),
+    #: Delivery attempt terminal outcomes (ND1 §8.1 parent statuses) — the
+    #: bounded outcome vocabulary of the delivery ledger.
+    "outcome": frozenset(
+        {"sent", "delivered", "retryable_failed", "permanently_failed"}
+    ),
+}
 
 _INVALID_NAME_CHARS = re.compile(r"[^a-zA-Z0-9_:]")
 
@@ -105,6 +133,31 @@ def sanitize_metric_name(name: str) -> str:
     return _INVALID_NAME_CHARS.sub("_", name)
 
 
+def validate_bounded_label(label: str, value: str) -> str:
+    """Validate a label value against its bounded set (GAP3b §2).
+
+    A label may be allowlisted into ``ALLOWED_LABELS`` ONLY when it has a
+    bounded value set in ``BOUNDED_LABEL_VALUES`` (provider / outcome); every
+    value emitted for such a label must belong to that set. An unknown label
+    dimension or an out-of-set value raises ``CardinalityViolation`` (fail
+    loud — plan §11.2): a label value outside the bounded set is unbounded
+    series cardinality (e.g. a tenant/instance id) and is never silently
+    exported. Returns the value unchanged on success.
+    """
+    allowed = BOUNDED_LABEL_VALUES.get(label)
+    if allowed is None:
+        raise CardinalityViolation(
+            f"label {label!r} is not a bounded label dimension "
+            f"(bounded dimensions: {sorted(BOUNDED_LABEL_VALUES)})"
+        )
+    if value not in allowed:
+        raise CardinalityViolation(
+            f"label value {value!r} for {label!r} is outside the bounded "
+            f"set {sorted(allowed)} (plan §11.2 — unbounded label cardinality)"
+        )
+    return value
+
+
 class AutomationMetricsCollector:
     """Prometheus ``collect()`` view over one or more ``AutomationMetrics``.
 
@@ -118,6 +171,16 @@ class AutomationMetricsCollector:
         *sources: AutomationMetrics | None,
         label_allowlist: frozenset[str] = ALLOWED_LABELS,
     ) -> None:
+        # GAP3b §2: the allowlist may only contain labels with a bounded
+        # value set — an unbounded label dimension is rejected at
+        # construction (fail loud, never silently emit a tenant id).
+        unknown = set(label_allowlist) - set(BOUNDED_LABEL_VALUES)
+        if unknown:
+            raise CardinalityViolation(
+                f"label(s) {sorted(unknown)} are not bounded label dimensions "
+                "(ALLOWED_LABELS may only contain labels with a bounded "
+                "value set in BOUNDED_LABEL_VALUES — GAP3b §2)"
+            )
         self._sources = tuple(src for src in sources if src is not None)
         self._label_allowlist = label_allowlist
 

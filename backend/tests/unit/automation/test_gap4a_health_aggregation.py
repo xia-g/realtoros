@@ -216,9 +216,15 @@ def delivery_snapshot(
     last_ok=None,
     last_fail=None,
 ) -> NotificationDeliveryHealthSnapshot:
+    # GAP3b: a wired provider in the GAP4a vocabulary is production-capable
+    # (the NON-PRODUCTION stub is never wired by the composition) → the
+    # snapshot carries the bounded provider dimensions coherently.
     return NotificationDeliveryHealthSnapshot(
         delivery_enabled=enabled,
         provider_configured=provider,
+        provider_production_ready=provider,
+        provider_type="smtp" if provider else None,
+        provider_tls_mode="starttls" if provider else None,
         due_count=due,
         stale_claim_count=stale,
         oldest_pending_age_seconds=oldest,
@@ -917,10 +923,12 @@ async def test_report_schema_stable_and_bounded():
         "status", "enabled", "pending_count", "oldest_request_age_seconds", "errors",
     }
     assert set(payload["notifications"]["delivery"]) == {
-        "status", "enabled", "gate_blocked", "provider_configured", "matrix_ok",
-        "missing_dependencies", "runtime_started", "is_leader", "due_count",
-        "stale_claim_count", "oldest_pending_age_seconds", "last_success_at",
-        "last_failure_at", "last_dispatch_at", "last_recovery_at", "errors",
+        "status", "enabled", "gate_blocked", "provider_configured",
+        "provider_type", "provider_production_ready", "provider_tls_mode",
+        "matrix_ok", "missing_dependencies", "runtime_started", "is_leader",
+        "due_count", "stale_claim_count", "oldest_pending_age_seconds",
+        "last_success_at", "last_failure_at", "last_failure_classification",
+        "last_dispatch_at", "last_recovery_at", "errors",
     }
     assert payload["readiness"]["core_api"] == "independent"
     assert payload["readiness"]["overall"] == payload["status"]
