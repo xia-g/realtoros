@@ -11,7 +11,9 @@ Runtime foundation:
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,12 +28,41 @@ from backend.core.middleware import RequestContextMiddleware
 from backend.core.observability import DatabaseHealthCheck
 
 
+def legacy_sla_checker_registration_enabled(
+    *, legacy_checker_enabled: bool, sla_scan_enabled: bool
+) -> bool:
+    """P6c dual-scan guard for the DEPRECATED ``sla-overdue-checker`` registration.
+
+    The legacy checker (``main.py`` B5 Phase 1 ``register_task``) is RETIRED:
+    R5 root cause (p6-sla-audit.md §2) is that it was registered but never
+    ``schedule_job()``'d, so it never fired — the P6b system SLA scan
+    (``automation_schedules`` → S5 → S6 → ``SLAOverdueScanHandler``) is now the
+    SINGLE breach-scan trigger. The registration survives ONLY as an explicit
+    rollback path:
+
+    - legacy flag ON  + scan flag OFF → True  (rollback: legacy checker registers)
+    - legacy flag OFF + scan flag OFF → False (default after retirement — inert)
+    - legacy flag OFF + scan flag ON  → False (new scan owns the cadence)
+    - legacy flag ON  + scan flag ON  → False (guard: NEVER both scanners —
+      the new scan is authoritative whenever its flag is on)
+
+    No dual scanning at ANY flag combination.
+    """
+    return legacy_checker_enabled and not sla_scan_enabled
+
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan — startup and shutdown."""
 
     # ── Startup ────────────────────────────────────────────────
     logger = get_logger("app")
+
+    # Pre-declared so the GAP2a consumer metrics + the GAP4b Prometheus
+    # exporter below can reference it safely when the event-publisher block
+    # fails before the assignment (falls back to None → runtime metrics only).
+    consumer_metrics = None
 
     # Re-attach structlog StreamHandler after uvicorn's logging init
     # (Stream D Phase 3: uvicorn may have displaced our handler)
@@ -116,27 +147,154 @@ async def lifespan(app: FastAPI):
         from backend.infrastructure.consumers.sla_breach_consumer import (
             SLABreachConsumer,
         )
+        from backend.infrastructure.consumers.sla_breach_adapter import (
+            build_sla_breach_b5_adapter,
+        )
         from backend.infrastructure.consumers.compliance_check_consumer import (
             ComplianceCheckConsumer,
+        )
+        from backend.infrastructure.consumers.compliance_check_adapter import (
+            build_compliance_check_b5_adapter,
         )
         from backend.infrastructure.consumers.checkpoint_reminder_consumer import (
             CheckpointReminderConsumer,
         )
+        from backend.infrastructure.consumers.checkpoint_reminder_adapter import (
+            build_checkpoint_reminder_b5_adapter,
+        )
 
+        # ── B5 GAP2a: consumer runtime readiness (fail-closed policy) ──────
+        # Settings → readiness model → immutable per-consumer policy → consumer
+        # AND its builder (readiness.py — no env reads inside consumers).
+        #   - routing flag OFF (default) → legacy path, unchanged;
+        #   - flag ON + required execution chain → B5 path with the REAL
+        #     execution/claiming/recovery/notification-requests flags (GAP-2
+        #     fix: no more silent write-only durable work);
+        #   - flag ON + missing chain + AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED
+        #     → explicit queue-only observation stage (rollout C8.2 Шаг A);
+        #   - flag ON + missing chain + queue-only OFF → BLOCKED: the consumer
+        #     STAYS on the legacy path (S8 coexistence/rollback, GAP2a §8) —
+        #     never silent write-only, never a silent drop; observable via
+        #     metric + startup summary.
+        from backend.services.automation.observability import AutomationMetrics
+        from backend.services.automation.readiness import (
+            AutomationRuntimeReadiness,
+            ConsumerName,
+        )
+
+        consumer_metrics = AutomationMetrics()
+        consumer_readiness = AutomationRuntimeReadiness.from_settings(settings)
+        consumer_readiness.record_startup_metrics(consumer_metrics)
+
+        sla_breach_policy = consumer_readiness.consumer_policy(ConsumerName.SLA_BREACH)
+        compliance_check_policy = consumer_readiness.consumer_policy(
+            ConsumerName.COMPLIANCE_CHECK
+        )
+        checkpoint_reminder_policy = consumer_readiness.consumer_policy(
+            ConsumerName.CHECKPOINT_REMINDER
+        )
+
+        # S8a: sla_breach is flag-gated (single-active-path, M3) — flag ON +
+        # full execution chain → B5 runtime path (idempotent ESCALATION task +
+        # durable S6 attempt via the lazy builder, executed by the S6 runtime);
+        # OFF or BLOCKED (GAP2a) → the legacy notification path (unchanged).
+        # Rollback = disable the flag, no schema rollback.
         sla_breach = SLABreachConsumer(
             dsn=settings.DATABASE_SYNC_URL,
             session_factory=async_session_factory,
+            b5_enabled=sla_breach_policy.effective_b5_enabled,
+            b5_runtime_builder=lambda session: build_sla_breach_b5_adapter(
+                session,
+                system_user_id=UUID(settings.SYSTEM_USER_ID),
+                execution_enabled=sla_breach_policy.execution_enabled,
+                claiming_enabled=sla_breach_policy.claiming_enabled,
+                recovery_enabled=sla_breach_policy.recovery_enabled,
+                notification_requests_enabled=sla_breach_policy.notification_requests_enabled,
+                metrics=consumer_metrics,
+            ),
+            runtime_status=sla_breach_policy.status,
         )
 
+        # S8b: compliance_check is flag-gated (single-active-path, M3) — flag
+        # ON → B5 runtime path (idempotent COMPLIANCE_REVIEW task via the lazy
+        # builder — CREATE_TASK only, immediate path, no runtime deps); OFF
+        # (default) → the legacy notification path (unchanged). Rollback =
+        # disable the flag, no schema rollback.
         compliance_check = ComplianceCheckConsumer(
             dsn=settings.DATABASE_SYNC_URL,
             session_factory=async_session_factory,
+            b5_enabled=compliance_check_policy.effective_b5_enabled,
+            b5_runtime_builder=lambda session: build_compliance_check_b5_adapter(
+                session,
+                system_user_id=UUID(settings.SYSTEM_USER_ID),
+                execution_enabled=compliance_check_policy.execution_enabled,
+                claiming_enabled=compliance_check_policy.claiming_enabled,
+                recovery_enabled=compliance_check_policy.recovery_enabled,
+                notification_requests_enabled=compliance_check_policy.notification_requests_enabled,
+                metrics=consumer_metrics,
+            ),
+            runtime_status=compliance_check_policy.status,
         )
 
+        # S8c: checkpoint_reminder is flag-gated (single-active-path, M3) —
+        # flag ON → B5 runtime path (idempotent STAGE_ENTRY reminder via the
+        # lazy builder + per-deal recipient resolver); OFF (default) → the
+        # legacy notification path (unchanged). Rollback = disable the flag,
+        # no schema rollback.
         checkpoint_reminder = CheckpointReminderConsumer(
             dsn=settings.DATABASE_SYNC_URL,
             session_factory=async_session_factory,
+            b5_enabled=checkpoint_reminder_policy.effective_b5_enabled,
+            b5_runtime_builder=lambda session: build_checkpoint_reminder_b5_adapter(
+                session,
+                system_user_id=UUID(settings.SYSTEM_USER_ID),
+                execution_enabled=checkpoint_reminder_policy.execution_enabled,
+                claiming_enabled=checkpoint_reminder_policy.claiming_enabled,
+                recovery_enabled=checkpoint_reminder_policy.recovery_enabled,
+                notification_requests_enabled=checkpoint_reminder_policy.notification_requests_enabled,
+                metrics=consumer_metrics,
+            ),
+            runtime_status=checkpoint_reminder_policy.status,
         )
+
+        # GAP2a §7/§10 — central startup validation (non-fatal) + readiness
+        # summary: per-consumer route / readiness / missing dependency codes.
+        # %s positional args only (S6 regression guard) — no arbitrary logger
+        # kwargs, no secrets, no org ids.
+        readiness_logger = logging.getLogger("automation.consumer_readiness")
+        for policy in (
+            sla_breach_policy,
+            compliance_check_policy,
+            checkpoint_reminder_policy,
+        ):
+            status = policy.status
+            readiness_logger.info(
+                "automation_consumer_readiness consumer=%s routing=%s "
+                "readiness=%s b5_effective=%s missing=%s codes=%s",
+                status.consumer.value,
+                status.routing_mode.value,
+                status.runtime_readiness.value if status.runtime_readiness else "-",
+                policy.effective_b5_enabled,
+                ",".join(status.missing_dependencies) or "-",
+                ",".join(status.missing_codes) or "-",
+            )
+        for warning in consumer_readiness.enablement_report().warnings:
+            if warning.severity == "warning":
+                readiness_logger.warning(
+                    "automation_enablement_%s severity=%s classification=%s detail=%s",
+                    warning.code,
+                    warning.severity,
+                    warning.classification,
+                    warning.detail,
+                )
+            else:
+                readiness_logger.info(
+                    "automation_enablement_%s severity=%s classification=%s detail=%s",
+                    warning.code,
+                    warning.severity,
+                    warning.classification,
+                    warning.detail,
+                )
 
         # Register EntityResolved consumer (Program C / ADR-052 — entity.resolved → SAME_AS edge)
         from backend.infrastructure.consumers.entity_resolved_consumer import (
@@ -225,54 +383,228 @@ async def lifespan(app: FastAPI):
     try:
         from backend.core.scheduler import start_scheduler, register_task
 
-        # Register cron job: SLA overdue checker (every 15 min)
-        async def sla_overdue_checker(job_id, payload):
-            """Cron job: scan active SLAs and check for overdue/warning."""
-            from backend.database import async_session_factory as asf
-            from backend.services.sla_service import SLAService
-            from backend.services.sla_repository import SLARepository
-            from backend.services.playbook_repository import PlaybookRepository
-            from backend.models.deal import Deal
+        # P6c — legacy ``sla-overdue-checker`` RETIRED (deprecated, rollback
+        # path only). R5 root cause: registered but never schedule_job()'d, so
+        # it never fired; the P6b system SLA scan (automation_schedules → S5 →
+        # S6 → SLAOverdueScanHandler) is now the SINGLE breach-scan trigger.
+        # Registration happens ONLY when the explicit rollback flag is ON and
+        # the new scan is OFF (dual-scan guard — never both scanners).
+        if legacy_sla_checker_registration_enabled(
+            legacy_checker_enabled=settings.AUTOMATION_LEGACY_SLA_CHECKER_ENABLED,
+            sla_scan_enabled=settings.AUTOMATION_SLA_SCAN_ENABLED,
+        ):
+            # Register cron job: SLA overdue checker (every 15 min) — DEPRECATED
+            async def sla_overdue_checker(job_id, payload):
+                """Cron job: scan active SLAs and check for overdue/warning.
 
-            async with asf() as session:
-                # Fetch all active deals with non-completed SLAs
-                rows = await session.execute(
-                    text(
-                        """
-                        SELECT DISTINCT d.id
-                        FROM deals d
-                        JOIN deal_slas ds ON ds.deal_id = d.id
-                        WHERE ds.status NOT IN ('completed')
-                          AND d.status NOT IN ('completed', 'cancelled', 'archived')
-                        """
+                Deprecated (P6c): rollback path only, behind
+                AUTOMATION_LEGACY_SLA_CHECKER_ENABLED. The P6b system SLA scan
+                is the canonical breach-scan trigger.
+                """
+                from backend.database import async_session_factory as asf
+                from backend.services.sla_service import SLAService
+                from backend.services.sla_repository import SLARepository
+                from backend.services.playbook_repository import PlaybookRepository
+                from backend.models.deal import Deal
+
+                async with asf() as session:
+                    # Fetch all active deals with non-completed SLAs
+                    rows = await session.execute(
+                        text(
+                            """
+                            SELECT DISTINCT d.id
+                            FROM deals d
+                            JOIN deal_slas ds ON ds.deal_id = d.id
+                            WHERE ds.status NOT IN ('completed')
+                              AND d.status NOT IN ('completed', 'cancelled', 'archived')
+                            """
+                        )
                     )
+                    deal_ids = [row[0] for row in rows.fetchall()]
+                    if not deal_ids:
+                        logger.debug("sla_overdue_checker_no_active_slas")
+                        return
+
+                    sla_repo = SLARepository(session)
+                    playbook_repo = PlaybookRepository(session)
+                    sla_service = SLAService(session, playbook_repo, sla_repo)
+
+                    for deal_id in deal_ids:
+                        result = await session.get(Deal, deal_id)
+                        if result is None:
+                            continue
+                        await sla_service.check_and_emit(result)
+
+                logger.info(
+                    "sla_overdue_checker_completed",
+                    deals_checked=len(deal_ids),
                 )
-                deal_ids = [row[0] for row in rows.fetchall()]
-                if not deal_ids:
-                    logger.debug("sla_overdue_checker_no_active_slas")
-                    return
 
-                sla_repo = SLARepository(session)
-                playbook_repo = PlaybookRepository(session)
-                sla_service = SLAService(session, playbook_repo, sla_repo)
-
-                for deal_id in deal_ids:
-                    result = await session.get(Deal, deal_id)
-                    if result is None:
-                        continue
-                    await sla_service.check_and_emit(result)
-
+            register_task("sla-overdue-checker", sla_overdue_checker)
+            logger.info("legacy_sla_checker_registered_deprecated_rollback_path")
+        else:
             logger.info(
-                "sla_overdue_checker_completed",
-                deals_checked=len(deal_ids),
+                "legacy_sla_checker_not_registered_deprecated_retired "
+                "legacy=%s scan=%s",
+                settings.AUTOMATION_LEGACY_SLA_CHECKER_ENABLED,
+                settings.AUTOMATION_SLA_SCAN_ENABLED,
             )
-
-        register_task("sla-overdue-checker", sla_overdue_checker)
 
         await start_scheduler()
         logger.info("apscheduler_started")
     except Exception as e:
         logger.warning("apscheduler_start_failed", error=str(e))
+
+    # ── B5 GAP1a: production automation runtime composition ──────────
+    # Constructs the S5c AutomationSchedulerRuntime + ND4
+    # NotificationDeliveryRuntime with production dependencies, reusing the
+    # composition factories (runtime_composition.py — no runtime internals
+    # re-implemented here). Startup order: core DB deps → composition deps →
+    # scheduler runtime start (if enabled) → delivery runtime start (if
+    # enabled). Both runtimes are CONSTRUCTED but never START unless their
+    # flags are on: acquire() with disabled flags is a documented no-op
+    # (rollback = disable the flag, plan §15). Provider safety (GAP1a §4):
+    # the NON-PRODUCTION StubNotificationProvider is never wired — the
+    # delivery domain is forced into an explicitly disabled state whenever
+    # the environment enables a delivery flag without a production provider.
+    app.state.automation_runtime = None
+    app.state.automation_runtime_session = None
+    try:
+        from backend.database import async_session_factory
+        from backend.infrastructure.automation.runtime_composition import (
+            ProductionAutomationConfig,
+            build_production_automation_runtime,
+        )
+
+        automation_config = ProductionAutomationConfig.from_settings(settings)
+        automation_session = async_session_factory()
+        app.state.automation_runtime_session = automation_session
+        automation_runtime = build_production_automation_runtime(
+            automation_session, config=automation_config, settings=settings
+        )
+        app.state.automation_runtime = automation_runtime
+
+        # P6b: idempotent SLA scan canonical-row bootstrap (dependency-matrix
+        # gated — activates the row only when the full S5/S6 matrix is on).
+        # Non-fatal: a transient DB failure must not block the runtime wiring.
+        if automation_runtime.sla_scan is not None:
+            try:
+                bootstrap = await automation_runtime.sla_scan.bootstrap()
+                logger.info(
+                    "sla_scan_schedule_bootstrap",
+                    created=bootstrap.created,
+                    activated=bootstrap.activated,
+                    deactivated=bootstrap.deactivated,
+                    unchanged=bootstrap.unchanged,
+                    blocked=bootstrap.blocked,
+                    is_active=bootstrap.is_active,
+                )
+            except Exception as e:
+                logger.warning("sla_scan_schedule_bootstrap_failed", error=str(e))
+
+        # Scheduler runtime start — no-op when scheduler/election flags OFF.
+        await automation_runtime.scheduler_runtime.acquire()
+        scheduler_health = automation_runtime.scheduler_runtime.health_snapshot()
+        logger.info(
+            "automation_scheduler_runtime_configured",
+            scheduler_enabled=scheduler_health.scheduler_enabled,
+            leader_election_enabled=scheduler_health.leader_election_enabled,
+            execution_dispatch_enabled=scheduler_health.execution_dispatch_enabled,
+            recovery_dispatch_enabled=scheduler_health.recovery_dispatch_enabled,
+            runtime_started=scheduler_health.runtime_started,
+            worker_id=automation_runtime.scheduler_runtime.worker_id.value,
+        )
+
+        # Delivery runtime start — no-op when the scheduler/election flags are
+        # OFF; provider-safety forced-disabled state is reflected in health.
+        if automation_runtime.delivery_stack is not None:
+            await automation_runtime.delivery_stack.runtime.acquire()
+            delivery_runtime = automation_runtime.delivery_stack.runtime
+            logger.info(
+                "automation_delivery_runtime_configured",
+                delivery_enabled=delivery_runtime.flags.delivery_enabled,
+                claiming_enabled=delivery_runtime.flags.claiming_enabled,
+                recovery_enabled=delivery_runtime.flags.recovery_enabled,
+                matrix_ok=delivery_runtime.matrix.ok,
+                gate_blocked=automation_runtime.delivery_gate_blocked,
+                runtime_started=delivery_runtime.started,
+                worker_id=delivery_runtime.worker_id.value,
+            )
+    except Exception as e:
+        logger.warning("automation_runtime_wiring_failed", error=str(e))
+        app.state.automation_runtime = None
+        if app.state.automation_runtime_session is not None:
+            try:
+                await app.state.automation_runtime_session.close()
+            except Exception:
+                pass
+            app.state.automation_runtime_session = None
+
+    # ── B5 GAP4a: automation health aggregation (endpoint /health/automation) ──
+    # ONE aggregator over the GAP-1 runtime + the GAP2a readiness model — never
+    # a second runtime, never a second metrics stack. Wired even when the
+    # runtime wiring failed (runtime=None → sections report disabled + a
+    # sanitized error code; the endpoint still answers, GAP4a §6).
+    app.state.automation_health = None
+    try:
+        # Defensive: ``consumer_readiness`` is built inside the event-publisher
+        # try-block above; if that block failed early, fall back to a fresh
+        # model from settings (pure flag computation, no env side effects).
+        try:
+            readiness_model = consumer_readiness
+        except UnboundLocalError:
+            from backend.services.automation.readiness import (
+                AutomationRuntimeReadiness,
+            )
+
+            readiness_model = AutomationRuntimeReadiness.from_settings(settings)
+
+        from backend.services.automation.health import AutomationHealthAggregator
+
+        app.state.automation_health = AutomationHealthAggregator(
+            runtime=app.state.automation_runtime,
+            readiness=readiness_model,
+        )
+        logger.info("automation_health_aggregator_wired")
+    except Exception as e:
+        logger.warning("automation_health_wiring_failed", error=str(e))
+        app.state.automation_health = None
+
+    # ── B5 GAP4b: Prometheus export (canonical GET /metrics) ───────────
+    # ONE exporter over the EXISTING in-memory AutomationMetrics instances
+    # (the GAP-1 composition metrics + the GAP2a consumer metrics) — no
+    # duplicate counters, no second metrics stack (GAP4b §2). Wired
+    # defensively, exactly like the health aggregator: never raises into the
+    # lifespan; an unwired exporter makes /metrics answer an empty (but
+    # valid) exposition so a scrape target never 500s on boot races.
+    app.state.automation_metrics_exporter = None
+    try:
+        metric_sources = []
+        # ``consumer_metrics`` (GAP2a) is pre-declared above and set inside
+        # the event-publisher try-block; it stays None when that block failed
+        # early → the exporter falls back to the runtime metrics alone.
+        if consumer_metrics is not None:
+            metric_sources.append(consumer_metrics)
+        runtime_metrics = getattr(
+            getattr(app.state, "automation_runtime", None), "metrics", None
+        )
+        if runtime_metrics is not None:
+            metric_sources.append(runtime_metrics)
+
+        from backend.infrastructure.automation.metrics_export import (
+            PrometheusAutomationExporter,
+        )
+
+        app.state.automation_metrics_exporter = PrometheusAutomationExporter(
+            *metric_sources
+        )
+        logger.info(
+            "automation_prometheus_exporter_wired sources=%s",
+            len(metric_sources),
+        )
+    except Exception as e:
+        logger.warning("automation_prometheus_wiring_failed", error=str(e))
+        app.state.automation_metrics_exporter = None
 
     # ── Knowledge Runtime Bootstrap ────────────────────────────
     try:
@@ -315,6 +647,31 @@ async def lifespan(app: FastAPI):
 
     # ── Shutdown ───────────────────────────────────────────────
     logger.info("application_stopping")
+
+    # ── Shutdown: B5 automation runtimes (reverse of startup, idempotent) ──
+    # Delivery first, then the scheduler (both share the leader election; the
+    # scheduler release stops it). Tolerates never-started runtimes and
+    # partial failures — each release is isolated.
+    automation_runtime = getattr(app.state, "automation_runtime", None)
+    if automation_runtime is not None:
+        if automation_runtime.delivery_stack is not None:
+            try:
+                await automation_runtime.delivery_stack.runtime.release()
+                logger.info("automation_delivery_runtime_stopped")
+            except Exception as e:
+                logger.warning("automation_delivery_runtime_stop_failed", error=str(e))
+        try:
+            await automation_runtime.scheduler_runtime.release()
+            logger.info("automation_scheduler_runtime_stopped")
+        except Exception as e:
+            logger.warning("automation_scheduler_runtime_stop_failed", error=str(e))
+    automation_session = getattr(app.state, "automation_runtime_session", None)
+    if automation_session is not None:
+        try:
+            await automation_session.close()
+            logger.info("automation_runtime_session_closed")
+        except Exception as e:
+            logger.warning("automation_runtime_session_close_failed", error=str(e))
 
     # Stop APScheduler (B5 Phase 1)
     try:

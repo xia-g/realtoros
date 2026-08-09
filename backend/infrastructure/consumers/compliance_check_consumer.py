@@ -7,10 +7,22 @@ Design points:
   - Extends BaseConsumer — inherits idempotent dedup via ConsumerStateRepository
   - Uses SQLAlchemy async session for writing notifications
   - No direct DB reads — all data comes from the event payload
+
+S8b (B5 runtime rewire, per-consumer flag ``automation.consumer.compliance-check``,
+env ``AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED``, default False):
+  - flag OFF (default) → the legacy path below (unchanged, single-active-path);
+  - flag ON → the B5 path (``ComplianceCheckB5Adapter``): idempotent
+    COMPLIANCE_REVIEW task (S1, HIGH — frozen policy ``compliance.check_failed``,
+    CREATE_TASK only). No notification is written on the B5 path and no
+    recipient is hardcoded (I28/ADR-054 §2.9). ``compliance.check_passed``
+    stays a no-action event (policy has no entry). Rollback = disable the flag
+    — no schema rollback (see
+    docs/epics/program-b/b5-business-automation/s8-consumer-audit.md).
 """
 
 from __future__ import annotations
 
+from typing import Callable
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -18,13 +30,18 @@ from structlog import get_logger
 
 from backend.core.integration_event import IntegrationEvent
 from backend.infrastructure.consumer_base import BaseConsumer
+from backend.infrastructure.consumers.compliance_check_adapter import (
+    ComplianceCheckB5Adapter,
+    ComplianceCheckB5RuntimeBuilder,
+)
 from backend.models.notification import Notification
+from backend.services.automation.readiness import ConsumerRuntimeStatus
 
 logger = get_logger(__name__)
 
 
 class ComplianceCheckConsumer(BaseConsumer):
-    """Consumes compliance.check_failed → creates notification.
+    """Consumes compliance.check_failed → notification.
 
     Also handles compliance.check_passed (logged but no action).
 
@@ -44,11 +61,80 @@ class ComplianceCheckConsumer(BaseConsumer):
         self,
         dsn: str,
         session_factory: async_sessionmaker,
+        *,
+        b5_enabled: bool = False,
+        b5_runtime_builder: ComplianceCheckB5RuntimeBuilder | None = None,
+        runtime_status: ConsumerRuntimeStatus | None = None,
     ) -> None:
         super().__init__(consumer_name=self.consumer_name, dsn=dsn)
         self._session_factory = session_factory
+        #: S8b flag — OFF = legacy path (production default), ON = B5 path.
+        #: GAP2a: the composition root passes the EFFECTIVE value from the
+        #: readiness policy (fail-closed: blocked → False, legacy unchanged).
+        self._b5_enabled = b5_enabled
+        #: Session → B5 adapter factory (production: build_compliance_check_b5_adapter).
+        self._b5_runtime_builder = b5_runtime_builder
+        #: GAP2a — immutable startup status (routing mode / readiness /
+        #: missing deps) for inspection; the consumer never parses config.
+        self._runtime_status = runtime_status
+
+    @property
+    def runtime_status(self) -> ConsumerRuntimeStatus | None:
+        """The immutable startup readiness status (GAP2a §9), if provided."""
+        return self._runtime_status
 
     async def _process(self, event: IntegrationEvent) -> None:
+        """Route to exactly ONE path (M3 single-active-path, S8b)."""
+        if self._b5_enabled:
+            await self._process_b5(event)
+            return
+        await self._process_legacy(event)
+
+    # ------------------------------------------------------------------ #
+    # S8b B5 runtime path (flag ON)                                       #
+    # ------------------------------------------------------------------ #
+
+    async def _process_b5(self, event: IntegrationEvent) -> None:
+        """B5 path: adapter → idempotent COMPLIANCE_REVIEW task, one session.
+
+        The adapter resolves the org explicitly (I17; org-less → skip+audit),
+        creates the idempotent COMPLIANCE_REVIEW task (S1, HIGH — frozen policy
+        CREATE_TASK only). No notification, no escalation, no reminder — the
+        task IS the automation outcome (execute-once semantics, plan §10).
+        """
+        if self._b5_runtime_builder is None:
+            # Misconfiguration must be visible, not silently legacy (explicit
+            # disabled mode, S7 convention) — the event retries until fixed.
+            raise RuntimeError(
+                "compliance_check B5 path enabled but no b5_runtime_builder injected"
+            )
+
+        async with self._session_factory() as session:
+            adapter = self._b5_runtime_builder(session)
+            try:
+                outcome = await adapter.process(event)
+            except Exception:
+                await session.rollback()
+                raise
+            # TaskOrchestrator commits its own tx; nothing else is flushed
+            # here — the outer commit keeps the session clean for replay.
+            await session.commit()
+
+        logger.info(
+            "compliance_check_b5_processed",
+            event_id=str(event.event_id),
+            deal_id=str(event.aggregate_id),
+            status=outcome.status.value,
+            job_key=outcome.job_key,
+            organization_id=str(outcome.organization_id) if outcome.organization_id else None,
+            correlation_id=(event.metadata or {}).get("correlation_id", ""),
+        )
+
+    # ------------------------------------------------------------------ #
+    # Legacy path (flag OFF — unchanged production behavior)              #
+    # ------------------------------------------------------------------ #
+
+    async def _process_legacy(self, event: IntegrationEvent) -> None:
         """Process a compliance.check_failed event — create notification."""
         payload = event.payload
         metadata = event.metadata or {}

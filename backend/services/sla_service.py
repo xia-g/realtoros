@@ -153,6 +153,55 @@ class SLAService:
 
         return False
 
+    async def emit_breach(
+        self,
+        deal: Deal,
+        sla,
+        *,
+        occurrence_key: str | None = None,
+    ) -> bool:
+        """I19 SLA-level breach — mark breached (once) + enqueue ``sla.breached``.
+
+        Canonical occurrence marker = the status transition (pending/active/
+        warning → breached) via ``mark_breached``'s CAS (``WHERE status IN
+        (pending, active, warning)``): an already-breached/completed SLA — or a
+        concurrent breach (e.g. the reactive path won) — is a no-op returning
+        False. The event is therefore emitted AT MOST ONCE per SLA lifetime;
+        this is the dedup anchor across repeated scans, restarts, multiple
+        leaders, event replay and S6 retries (task P6a §5).
+
+        The I19 boundary (``now >= next_day_start_utc(due_date)``) is the
+        CALLER's decision (scan / adapter boundary, plan §10.1 T2) — this
+        method performs the owner transition + event emission only. The
+        optional ``occurrence_key`` (semantic ``sla:breach:...`` key, P6a) is
+        carried into the event metadata for replay/observability.
+
+        Returns True when the breach event was emitted (first transition).
+        """
+        if sla.status not in ("pending", "active", "warning"):
+            # Already breached/completed — idempotent no-op (never re-emit).
+            return False
+        updated = await self._sla_repo.mark_breached(sla.id)
+        if updated is None:
+            # CAS miss — concurrent breach already transitioned this SLA
+            # (the winner emitted the event). Never double-emit.
+            logger.info(
+                "sla_breach_cas_miss",
+                deal_id=str(deal.id),
+                sla_id=str(sla.id),
+                stage_key=sla.stage_key,
+            )
+            return False
+        await self._emit_sla_breached(deal, sla, occurrence_key=occurrence_key)
+        logger.info(
+            "sla_breach_emitted",
+            deal_id=str(deal.id),
+            sla_id=str(sla.id),
+            stage_key=sla.stage_key,
+            occurrence_key=occurrence_key,
+        )
+        return True
+
     async def get_remaining_time(self, deal: Deal) -> timedelta | None:
         """Return the remaining time until the current stage SLA's due date.
 
@@ -246,6 +295,7 @@ class SLAService:
         sla,
         event_type: str,
         extra_payload: dict | None = None,
+        occurrence_key: str | None = None,
     ) -> None:
         """Emit an SLA event via DomainEvent → EventAdapter → INSERT into event_outbox."""
         payload = {
@@ -268,13 +318,19 @@ class SLAService:
             payload=payload,
         )
 
+        metadata = {
+            "producer": "sla-engine",
+            "deal_id": str(deal.id),
+        }
+        if occurrence_key is not None:
+            # P6a: stable semantic occurrence identity (deadline-inclusive) for
+            # scan-originated breaches — replay/observability/dedup analysis.
+            metadata["occurrence_key"] = occurrence_key
+
         integration_event = EventAdapter.to_integration(
             domain_event,
             aggregate_type="Deal",
-            metadata={
-                "producer": "sla-engine",
-                "deal_id": str(deal.id),
-            },
+            metadata=metadata,
         )
 
         event_dict = integration_event.to_dict()
@@ -313,9 +369,13 @@ class SLAService:
             correlation_id=domain_event.correlation_id,
         )
 
-    async def _emit_sla_breached(self, deal: Deal, sla) -> None:
+    async def _emit_sla_breached(
+        self, deal: Deal, sla, *, occurrence_key: str | None = None
+    ) -> None:
         """Emit sla.breached event to event_outbox."""
-        await self._emit_sla_event(deal, sla, EVENT_SLA_BREACHED)
+        await self._emit_sla_event(
+            deal, sla, EVENT_SLA_BREACHED, occurrence_key=occurrence_key
+        )
 
     async def _emit_sla_warning(
         self, deal: Deal, sla, remaining: timedelta

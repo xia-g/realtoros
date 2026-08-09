@@ -76,5 +76,60 @@ class Settings(BaseSettings):
     # ── System ────────────────────────────────────────────────────
     SYSTEM_USER_ID: str = "5055acf6-e7f2-4b9a-82f7-f19eba6caff6"
 
+    # ── Automation (B5) ───────────────────────────────────────────
+    # Plan §15 feature flags — all defaults OFF (safe), env-scoped. Rollback =
+    # set flag back to default (or revert migrations 049–052, I31). Removal
+    # condition per flag documented in implementation-plan.md §15.
+    # Mapping: <plan flag name (implementation-plan §15)> ↔ env var below.
+    AUTOMATION_PERSISTENCE_ENABLED: bool = False   # automation.persistence — migrations 049–052 applied; models active (P1–P2). Removal: G1 passed, DDL in prod.
+    AUTOMATION_SCHEDULER_ENABLED: bool = False     # automation.scheduler — ScheduleService tick + advisory lock + restore (P5). Removal: G4 passed (claiming crash-tests).
+    AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED: bool = False  # automation.scheduler-leader — session-level advisory-lock leader election (S5a). Removal: G4 passed (multi-worker claiming crash-tests).
+    AUTOMATION_SCHEDULER_RECONCILIATION_ENABLED: bool = True   # automation.scheduler-reconcile — reconcile loop + I21a restore (S5b). Default ON: S5b shipped reconciliation under scheduler+leader; hardening/rollback knob.
+    AUTOMATION_SCHEDULER_DISPATCH_ENABLED: bool = False        # automation.scheduler-dispatch — bounded execution dispatch cycle (S5c). ALSO requires S6 AUTOMATION_CLAIMING_ENABLED + AUTOMATION_EXECUTION_ENABLED (dependency matrix).
+    AUTOMATION_SCHEDULER_RECOVERY_ENABLED: bool = False        # automation.scheduler-recovery — expired-claim recovery cycle (S5c). ALSO requires S6 AUTOMATION_RECOVERY_ENABLED (dependency matrix).
+    AUTOMATION_SLA_SCAN_ENABLED: bool = False  # automation.sla-scan — backup breach scan + real sla-overdue-checker triggers (P6b/R5). Default OFF: the canonical system schedule row is bootstrapped INACTIVE until the full S5/S6 dependency matrix is on. Removal: G5 passed, SLA loop operational.
+    AUTOMATION_LEGACY_SLA_CHECKER_ENABLED: bool = False  # automation.legacy-sla-checker (P6c) — DEPRECATED main.py register_task("sla-overdue-checker") rollback path. R5 root cause (p6-sla-audit.md §2): the checker was registered but NEVER schedule_job()'d, so it never fired; the P6b system SLA scan (automation_schedules → S5 → S6 → SLAOverdueScanHandler) is now the SINGLE breach-scan trigger. Default OFF after retirement: the legacy checker is NOT registered. Rollback BEFORE full rollout = set this ON + AUTOMATION_SLA_SCAN_ENABLED OFF (dual-scan guard: registration is skipped whenever the scan flag is ON — no dual scanning at ANY flag combination). Removal: G5 passed + full rollout.
+    AUTOMATION_NOTIFICATION_DISPATCH_ENABLED: bool = False  # automation.notify — notification-request writer active (P8/N1). Removal: G6/G7 delivery verified.
+    AUTOMATION_NOTIFICATION_REQUESTS_ENABLED: bool = False  # automation.notification-requests — production NotificationGateway (S7 N1 writer into `notifications`). OFF = gateway raises NotificationRequestsDisabled (EXPLICIT disabled mode, no silent drop). Removal: G6/G7 delivery verified.
+    NOTIFICATION_DELIVERY_ENABLED: bool = False  # automation.notification-delivery (ND1 §10) — delivery worker/scan active (claim+send). OFF = rows accumulate pending (as today). Removal: G6/G7 delivery verified.
+    NOTIFICATION_DELIVERY_CLAIMING_ENABLED: bool = False  # automation.notification-claiming (ND1 §10) — claim/attempt lifecycle (without this the worker does not take rows). Removal: together with delivery.
+    NOTIFICATION_DELIVERY_RECOVERY_ENABLED: bool = False  # automation.notification-recovery (ND1 §10) — expired-claim recovery + re-claim. OFF = expired claims wait for manual intervention. Removal: together with delivery.
+    NOTIFICATION_PROVIDER: str = "stub"  # B5 GAP3b — provider selection, BOUNDED enum: stub|smtp. "stub" = test/development default, NEVER production-capable (the GAP1a composition refuses to wire it: any delivery flag ON with stub → delivery_gate_blocked=True). "smtp" = production email via SMTPNotificationProvider, wired ONLY when the SMTP_* configuration is valid (GAP3a); invalid/absent SMTP config → gate blocked (fail-safe). Unknown value → treated as stub (never production).
+    AUTOMATION_ASSIGNMENT_STRATEGY: str = "deal_scoped"  # automation.assignment-strategy — deal_scoped|membership (P3/G6). Membership default after ADR-054 in prod.
+    AUTOMATION_DLQ_REPLAY_ENABLED: bool = False   # automation.dlq-replay — DLQ resolve RETRY API (P7/P9). Removal: G7 passed.
+    AUTOMATION_EXECUTION_ENABLED: bool = False    # automation.execution — AutomationExecutionService executes claimed attempts (S6/P7). Removal: G4 passed, execution loop operational.
+    AUTOMATION_CLAIMING_ENABLED: bool = False     # automation.claiming — durable claiming (claim_due_work) active (S6/P7). Removal: G4 passed (claiming crash-tests).
+    AUTOMATION_RECOVERY_ENABLED: bool = False     # automation.recovery — expired-claim recovery + DLQ writer (S8/P7). Removal: G7 passed.
+    AUTOMATION_CONSUMER_SLA_BREACH_ENABLED: bool = False  # automation.consumer.sla-breach — S8a: sla.breached consumer rewired to B5 runtime (flag ON = B5 path for THIS consumer only; OFF = legacy path). Rollback: disable flag, no schema rollback. Removal: G6 (consumers migrated) passed.
+    AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED: bool = False  # automation.consumer.compliance-check — S8b: compliance.check_failed consumer rewired to B5 runtime (flag ON = B5 path for THIS consumer only; OFF = legacy path). Rollback: disable flag, no schema rollback. Removal: G6 (consumers migrated) passed.
+    AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED: bool = False  # automation.consumer.checkpoint-reminder — S8c: checkpoint.completed consumer rewired to B5 runtime (flag ON = B5 path for THIS consumer only; OFF = legacy path). Rollback: disable flag, no schema rollback. Removal: G6 (consumers migrated) passed.
+    AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED: bool = False  # GAP2a — explicit queue-only rollout control (plan C8.2 Шаг A): consumer flags ON without the full execution chain → the B5 path persists durable work only (write-only observation stage), observable via metrics + startup summary. Default OFF = fail-closed: a consumer flag ON without the required runtime chain keeps the consumer on the LEGACY path (blocked, never silent write-only). NOT a per-consumer switch — one explicit control for the write-only observation stage of all three consumers.
+
+    # ── Automation worker identity (B5 GAP1a) ─────────────────────────
+    AUTOMATION_WORKER_INSTANCE: str = ""  # ops-policy instance label for the automation WorkerId (e.g. "prod-a", "staging-b"); empty → "default". Never a security identity — claim/audit/log attribution only.
+
+    # ── SMTP email provider (B5 GAP3a) ────────────────────────────────
+    # Production email delivery (SMTPNotificationProvider). All values come
+    # from the environment; SMTP_PASSWORD is a SECRET — never logged, excluded
+    # from repr/log_safe/health/metrics (no SMTP URL with credentials is ever
+    # built). Empty SMTP_HOST = provider NOT configured (the email channel
+    # stays unsupported and the delivery gate stays blocked until composition
+    # wires it — GAP-1 policy). TLS: STARTTLS or implicit TLS, both with
+    # certificate verification; plaintext (insecure_explicit_dev_only) requires
+    # the explicit SMTP_ALLOW_INSECURE_DEV_ONLY=True dev/test override and is
+    # never production-ready.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""                     # optional; must be paired with SMTP_PASSWORD
+    SMTP_PASSWORD: str = ""                     # SECRET — never logged
+    SMTP_FROM_ADDRESS: str = ""                 # required when SMTP is configured
+    SMTP_FROM_DISPLAY_NAME: str = ""
+    SMTP_TLS_MODE: str = "starttls"             # starttls | implicit_tls | insecure_explicit_dev_only
+    SMTP_CONNECTION_TIMEOUT_SECONDS: float = 10.0
+    SMTP_SEND_TIMEOUT_SECONDS: float = 30.0
+    SMTP_EHLO_HOSTNAME: str = ""
+    SMTP_MESSAGE_ID_DOMAIN: str = ""            # default: SMTP host when a valid RFC domain, else localhost
+    SMTP_ALLOW_INSECURE_DEV_ONLY: bool = False  # dev/test plaintext override — NEVER in production
+
 
 settings = Settings()
