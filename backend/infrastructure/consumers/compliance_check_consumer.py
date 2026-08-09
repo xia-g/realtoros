@@ -35,6 +35,7 @@ from backend.infrastructure.consumers.compliance_check_adapter import (
     ComplianceCheckB5RuntimeBuilder,
 )
 from backend.models.notification import Notification
+from backend.services.automation.readiness import ConsumerRuntimeStatus
 
 logger = get_logger(__name__)
 
@@ -63,13 +64,24 @@ class ComplianceCheckConsumer(BaseConsumer):
         *,
         b5_enabled: bool = False,
         b5_runtime_builder: ComplianceCheckB5RuntimeBuilder | None = None,
+        runtime_status: ConsumerRuntimeStatus | None = None,
     ) -> None:
         super().__init__(consumer_name=self.consumer_name, dsn=dsn)
         self._session_factory = session_factory
         #: S8b flag — OFF = legacy path (production default), ON = B5 path.
+        #: GAP2a: the composition root passes the EFFECTIVE value from the
+        #: readiness policy (fail-closed: blocked → False, legacy unchanged).
         self._b5_enabled = b5_enabled
         #: Session → B5 adapter factory (production: build_compliance_check_b5_adapter).
         self._b5_runtime_builder = b5_runtime_builder
+        #: GAP2a — immutable startup status (routing mode / readiness /
+        #: missing deps) for inspection; the consumer never parses config.
+        self._runtime_status = runtime_status
+
+    @property
+    def runtime_status(self) -> ConsumerRuntimeStatus | None:
+        """The immutable startup readiness status (GAP2a §9), if provided."""
+        return self._runtime_status
 
     async def _process(self, event: IntegrationEvent) -> None:
         """Route to exactly ONE path (M3 single-active-path, S8b)."""

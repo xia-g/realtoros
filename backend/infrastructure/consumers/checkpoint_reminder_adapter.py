@@ -397,6 +397,10 @@ class CheckpointReminderB5Adapter:
 def build_checkpoint_reminder_b5_adapter(
     session,
     *,
+    execution_enabled: bool = False,
+    claiming_enabled: bool = False,
+    recovery_enabled: bool = False,
+    notification_requests_enabled: bool = False,
     system_user_id: UUID | None = None,
     metrics: object | None = None,
 ) -> CheckpointReminderB5Adapter:
@@ -409,6 +413,13 @@ def build_checkpoint_reminder_b5_adapter(
     same session (deal creator = recipient, N3) and a session-bound cross-org
     job_key resolver (UNIQUE(job_key) guard, ID5). The caller (consumer) owns
     the session commit/rollback.
+
+    GAP2a (§5): the S6 runtime flags are passed through into the composition —
+    the S7 NotificationGateway is ``enabled=notification_requests_enabled``:
+    with the flag OFF the gateway raises ``NotificationRequestsDisabled``
+    (EXPLICIT disabled mode — never a silent notification drop). The
+    composition root hands these flags from the immutable
+    ``ConsumerRuntimePolicy`` (readiness.py); no env reads here.
     """
     from backend.infrastructure.automation.adapters import StructlogAuditWriter
     from backend.infrastructure.automation.composition import build_automation_composition
@@ -417,6 +428,10 @@ def build_checkpoint_reminder_b5_adapter(
 
     composition = build_automation_composition(
         session,
+        execution_enabled=execution_enabled,
+        claiming_enabled=claiming_enabled,
+        recovery_enabled=recovery_enabled,
+        notification_requests_enabled=notification_requests_enabled,
         system_user_id=system_user_id,
     )
     audit_writer = StructlogAuditWriter(metrics=metrics or composition.metrics)

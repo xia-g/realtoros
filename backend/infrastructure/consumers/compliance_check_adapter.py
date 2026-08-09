@@ -307,6 +307,10 @@ class ComplianceCheckB5Adapter:
 def build_compliance_check_b5_adapter(
     session,
     *,
+    execution_enabled: bool = False,
+    claiming_enabled: bool = False,
+    recovery_enabled: bool = False,
+    notification_requests_enabled: bool = False,
     system_user_id: UUID | None = None,
     metrics: object | None = None,
 ) -> ComplianceCheckB5Adapter:
@@ -317,6 +321,14 @@ def build_compliance_check_b5_adapter(
     ``SQLAlchemyTransaction``) plus the ``StructlogAuditWriter`` and a
     session-bound cross-org job_key resolver (UNIQUE(job_key) guard, ID5).
     The caller (consumer) owns the session commit/rollback.
+
+    GAP2a (§3/§5): the S6 runtime flags are accepted for UNIFORM policy
+    wiring from the composition root (``ConsumerRuntimePolicy``), but the
+    CREATE_TASK-only path consumes NONE of them — the COMPLIANCE_REVIEW task
+    IS the automation outcome (no deferred work, no notification), so the
+    immediate path needs no scheduler/execution deps. They are deliberately
+    not wired anywhere here; the readiness model reports this consumer as
+    ``ready`` whenever its routing flag is ON.
     """
     from backend.infrastructure.automation.adapters import (
         SQLAlchemyAutomationTaskEventEmitter,

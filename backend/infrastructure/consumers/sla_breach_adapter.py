@@ -309,6 +309,11 @@ def build_sla_breach_b5_adapter(
     over the same session/transaction conventions. The ``metrics`` instance
     (default: the composition's own) feeds the audit counters (plan §11.2).
     The caller (consumer) owns the session commit/rollback.
+
+    GAP2a (§5): the S6 runtime flags come from the composition root's
+    immutable ``ConsumerRuntimePolicy`` (readiness.py) — NEVER the silent
+    defaults. With ``notification_requests_enabled`` OFF the S7 gateway
+    raises ``NotificationRequestsDisabled`` (EXPLICIT disabled mode).
     """
     from backend.infrastructure.automation.adapters import (
         SQLAlchemyAutomationTaskEventEmitter,

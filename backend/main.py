@@ -11,6 +11,7 @@ Runtime foundation:
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from uuid import UUID
 
@@ -157,48 +158,138 @@ async def lifespan(app: FastAPI):
             build_checkpoint_reminder_b5_adapter,
         )
 
-        # S8a: sla_breach is flag-gated (single-active-path, M3) — flag ON →
-        # B5 runtime path (idempotent ESCALATION task + durable S6 attempt via
-        # the lazy builder); OFF (default) → the legacy notification path
-        # (unchanged). Rollback = disable the flag, no schema rollback.
+        # ── B5 GAP2a: consumer runtime readiness (fail-closed policy) ──────
+        # Settings → readiness model → immutable per-consumer policy → consumer
+        # AND its builder (readiness.py — no env reads inside consumers).
+        #   - routing flag OFF (default) → legacy path, unchanged;
+        #   - flag ON + required execution chain → B5 path with the REAL
+        #     execution/claiming/recovery/notification-requests flags (GAP-2
+        #     fix: no more silent write-only durable work);
+        #   - flag ON + missing chain + AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED
+        #     → explicit queue-only observation stage (rollout C8.2 Шаг A);
+        #   - flag ON + missing chain + queue-only OFF → BLOCKED: the consumer
+        #     STAYS on the legacy path (S8 coexistence/rollback, GAP2a §8) —
+        #     never silent write-only, never a silent drop; observable via
+        #     metric + startup summary.
+        from backend.services.automation.observability import AutomationMetrics
+        from backend.services.automation.readiness import (
+            AutomationRuntimeReadiness,
+            ConsumerName,
+        )
+
+        consumer_metrics = AutomationMetrics()
+        consumer_readiness = AutomationRuntimeReadiness.from_settings(settings)
+        consumer_readiness.record_startup_metrics(consumer_metrics)
+
+        sla_breach_policy = consumer_readiness.consumer_policy(ConsumerName.SLA_BREACH)
+        compliance_check_policy = consumer_readiness.consumer_policy(
+            ConsumerName.COMPLIANCE_CHECK
+        )
+        checkpoint_reminder_policy = consumer_readiness.consumer_policy(
+            ConsumerName.CHECKPOINT_REMINDER
+        )
+
+        # S8a: sla_breach is flag-gated (single-active-path, M3) — flag ON +
+        # full execution chain → B5 runtime path (idempotent ESCALATION task +
+        # durable S6 attempt via the lazy builder, executed by the S6 runtime);
+        # OFF or BLOCKED (GAP2a) → the legacy notification path (unchanged).
+        # Rollback = disable the flag, no schema rollback.
         sla_breach = SLABreachConsumer(
             dsn=settings.DATABASE_SYNC_URL,
             session_factory=async_session_factory,
-            b5_enabled=settings.AUTOMATION_CONSUMER_SLA_BREACH_ENABLED,
+            b5_enabled=sla_breach_policy.effective_b5_enabled,
             b5_runtime_builder=lambda session: build_sla_breach_b5_adapter(
                 session,
                 system_user_id=UUID(settings.SYSTEM_USER_ID),
+                execution_enabled=sla_breach_policy.execution_enabled,
+                claiming_enabled=sla_breach_policy.claiming_enabled,
+                recovery_enabled=sla_breach_policy.recovery_enabled,
+                notification_requests_enabled=sla_breach_policy.notification_requests_enabled,
+                metrics=consumer_metrics,
             ),
+            runtime_status=sla_breach_policy.status,
         )
 
-        # S8b: compliance_check is flag-gated (single-active-path, M3) — flag ON →
-        # B5 runtime path (idempotent COMPLIANCE_REVIEW task via the lazy
-        # builder); OFF (default) → the legacy notification path (unchanged).
-        # Rollback = disable the flag, no schema rollback.
+        # S8b: compliance_check is flag-gated (single-active-path, M3) — flag
+        # ON → B5 runtime path (idempotent COMPLIANCE_REVIEW task via the lazy
+        # builder — CREATE_TASK only, immediate path, no runtime deps); OFF
+        # (default) → the legacy notification path (unchanged). Rollback =
+        # disable the flag, no schema rollback.
         compliance_check = ComplianceCheckConsumer(
             dsn=settings.DATABASE_SYNC_URL,
             session_factory=async_session_factory,
-            b5_enabled=settings.AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED,
+            b5_enabled=compliance_check_policy.effective_b5_enabled,
             b5_runtime_builder=lambda session: build_compliance_check_b5_adapter(
                 session,
                 system_user_id=UUID(settings.SYSTEM_USER_ID),
+                execution_enabled=compliance_check_policy.execution_enabled,
+                claiming_enabled=compliance_check_policy.claiming_enabled,
+                recovery_enabled=compliance_check_policy.recovery_enabled,
+                notification_requests_enabled=compliance_check_policy.notification_requests_enabled,
+                metrics=consumer_metrics,
             ),
+            runtime_status=compliance_check_policy.status,
         )
 
-        # S8c: checkpoint_reminder is flag-gated (single-active-path, M3) — flag
-        # ON → B5 runtime path (idempotent STAGE_ENTRY reminder via the lazy
-        # builder + per-deal recipient resolver); OFF (default) → the legacy
-        # notification path (unchanged). Rollback = disable the flag, no schema
-        # rollback.
+        # S8c: checkpoint_reminder is flag-gated (single-active-path, M3) —
+        # flag ON → B5 runtime path (idempotent STAGE_ENTRY reminder via the
+        # lazy builder + per-deal recipient resolver); OFF (default) → the
+        # legacy notification path (unchanged). Rollback = disable the flag,
+        # no schema rollback.
         checkpoint_reminder = CheckpointReminderConsumer(
             dsn=settings.DATABASE_SYNC_URL,
             session_factory=async_session_factory,
-            b5_enabled=settings.AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED,
+            b5_enabled=checkpoint_reminder_policy.effective_b5_enabled,
             b5_runtime_builder=lambda session: build_checkpoint_reminder_b5_adapter(
                 session,
                 system_user_id=UUID(settings.SYSTEM_USER_ID),
+                execution_enabled=checkpoint_reminder_policy.execution_enabled,
+                claiming_enabled=checkpoint_reminder_policy.claiming_enabled,
+                recovery_enabled=checkpoint_reminder_policy.recovery_enabled,
+                notification_requests_enabled=checkpoint_reminder_policy.notification_requests_enabled,
+                metrics=consumer_metrics,
             ),
+            runtime_status=checkpoint_reminder_policy.status,
         )
+
+        # GAP2a §7/§10 — central startup validation (non-fatal) + readiness
+        # summary: per-consumer route / readiness / missing dependency codes.
+        # %s positional args only (S6 regression guard) — no arbitrary logger
+        # kwargs, no secrets, no org ids.
+        readiness_logger = logging.getLogger("automation.consumer_readiness")
+        for policy in (
+            sla_breach_policy,
+            compliance_check_policy,
+            checkpoint_reminder_policy,
+        ):
+            status = policy.status
+            readiness_logger.info(
+                "automation_consumer_readiness consumer=%s routing=%s "
+                "readiness=%s b5_effective=%s missing=%s codes=%s",
+                status.consumer.value,
+                status.routing_mode.value,
+                status.runtime_readiness.value if status.runtime_readiness else "-",
+                policy.effective_b5_enabled,
+                ",".join(status.missing_dependencies) or "-",
+                ",".join(status.missing_codes) or "-",
+            )
+        for warning in consumer_readiness.enablement_report().warnings:
+            if warning.severity == "warning":
+                readiness_logger.warning(
+                    "automation_enablement_%s severity=%s classification=%s detail=%s",
+                    warning.code,
+                    warning.severity,
+                    warning.classification,
+                    warning.detail,
+                )
+            else:
+                readiness_logger.info(
+                    "automation_enablement_%s severity=%s classification=%s detail=%s",
+                    warning.code,
+                    warning.severity,
+                    warning.classification,
+                    warning.detail,
+                )
 
         # Register EntityResolved consumer (Program C / ADR-052 — entity.resolved → SAME_AS edge)
         from backend.infrastructure.consumers.entity_resolved_consumer import (
