@@ -1,6 +1,6 @@
 ---
 title: "B5 ND1 — Notification Delivery Audit: Model/Runtime Contracts, Architecture Decisions"
-status: Final (runtime CLOSED, provider production OPEN — ND5 gate, tracker §ND5)
+status: Final (runtime CLOSED, provider production adapter CLOSED — GAP-3A; controlled validation PENDING — GAP-3B; tracker §ND5, rollout-plan ЧАСТЬ 6)
 date: 2026-08-07
 author: RealtorOS Architecture (B5 ND1a)
 context: Program B — B5 Business Automation, feature/b5-business-automation
@@ -393,6 +393,10 @@ class NotificationProvider(Protocol):
 → «готово к провайдеру, провайдера нет». Никакого fake production-readiness
 (правило D3/S7 §7: не фейкать доставку).
 
+**Обновление (GAP-3A, 2026-08-09):** production-провайдер реализован —
+`SMTPNotificationProvider` (GAP3a `09d9541` + GAP3b `a5c4652` + GAP3c `ff57201`,
+см. §16); gate-статус — §13.
+
 ---
 
 ## 7. Recipient resolution + templates
@@ -631,14 +635,17 @@ expiry), `notification_cancelled`, `notification_invalid_recipient`,
 |------|:------:|-------------|
 | ND1 (audit + decisions) | ✅ **CLOSED** (этот документ) | аудит полный, классификация §1.11, решения A1–A10 зафиксированы, evidence приложен |
 | **Delivery runtime core (G6/G7, «доставка проверена»)** | ✅ **CLOSED (runtime)** | миграция 057 применена (ND2), runtime/claiming/recovery/retry реализованы (ND2–ND4), observability + health (ND5), automation + consumers **1040 passed**, `import main` OK, alembic head 057 |
-| **Provider production adapter (G6/G7)** | ⛔ **OPEN** | существует только non-production `StubNotificationProvider`; `not_wired` seam (health `provider_configured=false`, runtime fail `unsupported_channel`) гарантирует отсутствие fake-readiness; все delivery-флаги default off — enablement PENDING |
+| **Provider production adapter (G6/G7)** | ✅ **CLOSED (adapter impl — GAP-3A)** / ⛔ **controlled validation PENDING (GAP-3B)** | production `SMTPNotificationProvider` (GAP3a `09d9541`) + composition/health/metrics wiring (GAP3b `a5c4652`) + integration tests/sandbox tool (GAP3c `ff57201`); `StubNotificationProvider` остаётся non-production; `not_wired` seam (health `provider_configured=false`, runtime fail `unsupported_channel`) гарантирует отсутствие fake-readiness; все delivery-флаги default off — enablement PENDING (GAP-3C); реальные SMTP credentials/endpoint не проверены (GAP-3B) — sandbox-процедура готова (rollout-plan ЧАСТЬ 6 G6.6) |
 | N1 writer (S7) | ✅ CLOSED (без изменений) | gateway production, 0 doubles |
 
 **НЕ overstate:** ND1 фиксирует контракты (model B, 057, provider Protocol,
 lifecycle, retry, events, flags, legacy routing). Реализация — ND2 (миграция
 057 + runtime), ND3 (provider adapters/test), ND4 (runtime wiring/E2E), ND5
-(observability + health + gate). Production-провайдер остаётся OPEN: только
-stub, seam `not_wired` активен, флаги default off (см. tracker §ND5).
+(observability + health + gate). Production-провайдер: adapter реализован
+(GAP-3A CLOSED — GAP3a `09d9541` + GAP3b `a5c4652` + GAP3c `ff57201`, §16), НО
+controlled validation (GAP-3B — реальный SMTP endpoint + credentials) и
+enablement (GAP-3C) PENDING: seam `not_wired` активен до валидации, флаги
+default off (см. tracker §ND5, rollout-plan ЧАСТЬ 6).
 
 ---
 
@@ -683,3 +690,101 @@ stub, seam `not_wired` активен, флаги default off (см. tracker §N
 *Документ создан 2026-08-07 (B5 ND1a). Base commit: `f3fd3b4` (P6d).*
 *Predecessors: B5 freeze (N1–N5), s7-notification.md (D1–D7, §12), implementation-plan.md (§14/§15/§17).*
 *Следующий checkpoint: ND2 (миграция 057 + runtime).*
+
+---
+
+## 16. SMTP production provider (GAP-3) — adapter reference
+
+> Закрытие «provider production OPEN» (ND1 §6/A4) **по реализации** — GAP-3A
+> (GAP3a `09d9541` adapter + GAP3b `a5c4652` composition/health/metrics +
+> GAP3c `ff57201` integration tests/sandbox tool, 2026-08-09). Полная gate-
+> оценка, STG-09 Go/No-Go и sandbox-процедура — rollout-plan ЧАСТЬ 6
+> (G6.1–G6.8). **Controlled validation (GAP-3B) и enablement (GAP-3C) —
+> PENDING.**
+
+### 16.1 Адаптер
+
+- `SMTPNotificationProvider` (`backend/infrastructure/automation/smtp_notification_provider.py`,
+  `PROVIDER_TYPE="smtp"`) — production-реализация frozen `NotificationProvider`
+  Protocol (§5): единственная граница `ProviderResult`; channel allowlist
+  (`email` only, иначе explicit permanent `unsupported_channel` — никогда silent
+  drop); recipient/envelope hygiene (`validate_smtp_recipient` — non-empty,
+  header-injection guard, approved email form; subject CR/LF normalized);
+  connection lifecycle — ОДНО соединение на attempt (открыто в `send`, закрыто
+  в `finally` даже при failure; никакого пула, никакого соединения внутри
+  DB-транзакции), все SMTP-операции bounded socket-таймаутами + общий
+  wall-clock guard (`connection_timeout + 4×send_timeout`).
+- `is_production_ready` — **capability-маркер** (config valid ∧ TLS secure ∧
+  sender/credentials достаточны) — отличает production-адаптер от NON-PRODUCTION
+  stub БЕЗ class-name checks; `health_metadata()` (duck-typed, ND5 health
+  builder) экспонирует ТОЛЬКО `provider_type`/`production_ready`/`tls_mode`.
+- Wiring (GAP3b): `NOTIFICATION_PROVIDER` — BOUNDED enum `stub`|`smtp` (unknown →
+  `stub` fail-safe, никогда production); `build_smtp_provider_from_settings` в
+  `runtime_composition.py` — SMTP wire-ится только при `smtp` + валидный
+  `SMTP_*`; `StubNotificationProvider` НИКОГДА не wire-ится; любой
+  `NOTIFICATION_DELIVERY_*` флаг без production-провайдера →
+  `delivery_gate_blocked=True` (health `provider_configured=false`, лог
+  `notification_delivery_configuration_error`).
+
+### 16.2 Конфигурация (SMTP_*, config.py:111–132)
+
+`SMTP_HOST` (пустой = not configured → gate blocked) · `SMTP_PORT` (587) ·
+`SMTP_USERNAME`/`SMTP_PASSWORD` (both or neither; password **SECRET**) ·
+`SMTP_FROM_ADDRESS` (required при конфигурации) · `SMTP_FROM_DISPLAY_NAME` ·
+`SMTP_TLS_MODE` (`starttls`|`implicit_tls`|`insecure_explicit_dev_only`) ·
+`SMTP_CONNECTION_TIMEOUT_SECONDS` (10.0) · `SMTP_SEND_TIMEOUT_SECONDS` (30.0) ·
+`SMTP_EHLO_HOSTNAME` · `SMTP_MESSAGE_ID_DOMAIN` (default: host если валидный
+RFC-домен, иначе `localhost`) · `SMTP_ALLOW_INSECURE_DEV_ONLY` (False; plaintext
+никогда production-ready).
+
+**TLS policy (GAP3a §4):** STARTTLS или implicit TLS, ОБА с верификацией
+сертификата (`ssl.create_default_context()` → CERT_REQUIRED + hostname check);
+глобальная верификация никогда не отключается; plaintext требует явный
+`allow_insecure_dev_only=True` (dev/test only) и никогда `is_production_ready`.
+
+**Secret requirements (GAP3a §3):** `password` — `repr=False` (dataclass),
+исключён из `log_safe()` и `health_metadata()`; SMTP URL с credentials никогда
+не строится/логируется; `log_safe()` — host/port/tls_mode/from_address/
+`auth_configured` (bool — только наличие auth)/таймауты/message_id_domain/
+`production_ready` (bool); логи — только `%s`-positional (S6 regression guard);
+health/metrics/events — без host/username/password/from_address/raw error text
+(I28, §9).
+
+### 16.3 Retry classification (GAP3a §9 → §8.3)
+
+2xx → accepted + **sent** (sync accept+send; `delivered` НЕ ставится — §12.2);
+421/429/450/451/452/прочие 4xx → **retryable** (transient_dependency /
+rate_limited); 550/551/553 → **permanent** `invalid_destination`
+(recipient_rejected); прочие 5xx → **permanent** `permanent_dependency_rejection`
+(smtp_5xx); unexpected → permanent. Исключения: timeout/connection_refused/DNS/
+SSL/ServerDisconnected/ConnectError/OSError → retryable; **SMTPAuthenticationError
+→ PERMANENT `auth_failed`** (config — «never retry invalid credentials forever»);
+SMTPHeloError/SMTPNotSupportedError → permanent (config); RecipientsRefused/
+SenderRefused/DataError/ResponseException → по коду. Unknown → retryable fallback
+(никогда poison на неожиданном). Полная таблица — rollout-plan ЧАСТЬ 6 G6.4.
+
+### 16.4 Message-ID / idempotency / uncertainty window
+
+- **Message-ID** (`build_message_id`, GAP3a §10): `notification-{notification_id}@{domain}`
+  — детерминированный RFC Message-ID; в envelope `<…>` (RFC 5322 §3.6.5); bare id
+  = стабильный `provider_message_id` (attempt-строка, safe). **Тот же retry →
+  тот же Message-ID** (mailbox-level dedup-friendly); другая notification →
+  другой; доп. `X-Notification-Id`. **Миграция 058 НЕ нужна** (Message-ID
+  детерминирован от существующего notification id — DB head остаётся 057).
+- **Idempotency key** (§1.5/§5): `provider_idempotency_key` детерминирован от
+  notification id — повторный вызов той же попытки → тот же ключ.
+- **Uncertainty window** (ND3 §5): provider accepted (250) → worker crash → ack
+  не закоммичен → recovery re-claim → retry той же попытки (тот же Message-ID)
+  **может доставить дубликат**. SMTP не имеет provider-side idempotency →
+  честная гарантия **at-least-once**, exactly-once НЕ заявляется (§1.5, C4.2).
+  Stop на `sent`/accepted; `delivered` НЕ фейкается (§12.2/A5). До enablement
+  (GAP-3C) команда обязана понимать unknown-outcome семантику (C12 gate 4, C4.2).
+
+### 16.5 Sandbox validation (GAP-3B процедура)
+
+`backend/scripts/validate_smtp_delivery.py` (admin CLI, GAP3c): sanitized config
+report (`log_safe()`) → connect/EHLO/STARTTLS/AUTH probe (без почты,
+`probe_connection()`) → опционально ONE test email (`--to`). Exit: **0** ok /
+**2** config invalid or not configured / **3** probe failed / **4** send rejected.
+Delivery runtime НЕ конструируется (никаких claim/ack/ledger-строк); публичного
+HTTP-эндпоинта нет. Детали — rollout-plan ЧАСТЬ 6 G6.6.
