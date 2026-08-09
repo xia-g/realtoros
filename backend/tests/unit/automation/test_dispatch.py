@@ -570,6 +570,9 @@ _AUTOMATION_MODULES = (
     "backend/infrastructure/automation/notification_providers.py",
     "backend/infrastructure/automation/repositories/notification_delivery_repository.py",
     "backend/models/notification_delivery_attempt.py",
+    # GAP4a: the public health aggregation module (aggregator + report) — same
+    # %s positional-only rule.
+    "backend/services/automation/health.py",
 )
 
 

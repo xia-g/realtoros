@@ -535,6 +535,36 @@ async def lifespan(app: FastAPI):
                 pass
             app.state.automation_runtime_session = None
 
+    # ── B5 GAP4a: automation health aggregation (endpoint /health/automation) ──
+    # ONE aggregator over the GAP-1 runtime + the GAP2a readiness model — never
+    # a second runtime, never a second metrics stack. Wired even when the
+    # runtime wiring failed (runtime=None → sections report disabled + a
+    # sanitized error code; the endpoint still answers, GAP4a §6).
+    app.state.automation_health = None
+    try:
+        # Defensive: ``consumer_readiness`` is built inside the event-publisher
+        # try-block above; if that block failed early, fall back to a fresh
+        # model from settings (pure flag computation, no env side effects).
+        try:
+            readiness_model = consumer_readiness
+        except UnboundLocalError:
+            from backend.services.automation.readiness import (
+                AutomationRuntimeReadiness,
+            )
+
+            readiness_model = AutomationRuntimeReadiness.from_settings(settings)
+
+        from backend.services.automation.health import AutomationHealthAggregator
+
+        app.state.automation_health = AutomationHealthAggregator(
+            runtime=app.state.automation_runtime,
+            readiness=readiness_model,
+        )
+        logger.info("automation_health_aggregator_wired")
+    except Exception as e:
+        logger.warning("automation_health_wiring_failed", error=str(e))
+        app.state.automation_health = None
+
     # ── Knowledge Runtime Bootstrap ────────────────────────────
     try:
         from infrastructure.knowledge_persistence.postgresql_knowledge_revision_repository import (
