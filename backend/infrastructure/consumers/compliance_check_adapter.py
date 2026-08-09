@@ -51,7 +51,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Callable, Protocol, cast, runtime_checkable
+from typing import Awaitable, Callable, Protocol, runtime_checkable
 from uuid import UUID
 
 from backend.core.integration_event import IntegrationEvent
@@ -304,6 +304,21 @@ class ComplianceCheckB5Adapter:
 # ---------------------------------------------------------------------------
 
 
+class _SessionBoundTaskOrgResolver:
+    """Session-bound cross-org job_key resolver (ID5 UNIQUE(job_key) guard).
+
+    The frozen ``TaskOrgResolver`` protocol is called by the adapter as a
+    METHOD (``resolver.task_org_by_job_key(...)``) — a bare closure would not
+    expose the attribute, so the session closure is wrapped here.
+    """
+
+    def __init__(self, resolver: Callable[[str], Awaitable[UUID | None]]) -> None:
+        self._resolver = resolver
+
+    async def task_org_by_job_key(self, job_key: str) -> UUID | None:
+        return await self._resolver(job_key)
+
+
 def build_compliance_check_b5_adapter(
     session,
     *,
@@ -361,7 +376,7 @@ def build_compliance_check_b5_adapter(
     return ComplianceCheckB5Adapter(
         task_orchestrator=orchestrator,
         audit_writer=audit_writer,
-        task_org_resolver=cast(TaskOrgResolver, _task_org_by_job_key),
+        task_org_resolver=_SessionBoundTaskOrgResolver(_task_org_by_job_key),
     )
 
 

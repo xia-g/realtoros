@@ -72,7 +72,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
-from typing import Callable, Protocol, cast, runtime_checkable
+from typing import Awaitable, Callable, Protocol, runtime_checkable
 from uuid import UUID
 
 from backend.core.integration_event import IntegrationEvent
@@ -394,6 +394,40 @@ class CheckpointReminderB5Adapter:
 # ---------------------------------------------------------------------------
 
 
+class _SessionBoundRecipientResolver:
+    """Session-bound recipient resolver (N3 — never hardcoded).
+
+    The frozen ``RecipientResolver`` protocol is called by the adapter as a
+    METHOD (``resolver.resolve_recipient(...)``) — a bare closure would not
+    expose the attribute, so the session closure is wrapped here.
+    """
+
+    def __init__(
+        self, resolver: Callable[..., Awaitable[UUID | None]]
+    ) -> None:
+        self._resolver = resolver
+
+    async def resolve_recipient(
+        self, *, deal_id: UUID, organization_id: UUID
+    ) -> UUID | None:
+        return await self._resolver(deal_id=deal_id, organization_id=organization_id)
+
+
+class _SessionBoundReminderOrgResolver:
+    """Session-bound cross-org job_key resolver (ID5 UNIQUE(job_key) guard).
+
+    The frozen ``ReminderOrgResolver`` protocol is called by the adapter as a
+    METHOD (``resolver.reminder_org_by_job_key(...)``) — a bare closure would
+    not expose the attribute, so the session closure is wrapped here.
+    """
+
+    def __init__(self, resolver: Callable[[str], Awaitable[UUID | None]]) -> None:
+        self._resolver = resolver
+
+    async def reminder_org_by_job_key(self, job_key: str) -> UUID | None:
+        return await self._resolver(job_key)
+
+
 def build_checkpoint_reminder_b5_adapter(
     session,
     *,
@@ -456,9 +490,9 @@ def build_checkpoint_reminder_b5_adapter(
 
     return CheckpointReminderB5Adapter(
         reminder_service=composition.reminder_service,
-        recipient_resolver=cast(RecipientResolver, _resolve_recipient),
+        recipient_resolver=_SessionBoundRecipientResolver(_resolve_recipient),
         audit_writer=audit_writer,
-        reminder_org_resolver=cast(ReminderOrgResolver, _reminder_org_by_job_key),
+        reminder_org_resolver=_SessionBoundReminderOrgResolver(_reminder_org_by_job_key),
     )
 
 

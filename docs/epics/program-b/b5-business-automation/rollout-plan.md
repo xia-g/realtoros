@@ -5,7 +5,8 @@
 > **Scope (part 1):** C0 readiness audit · C1 dependency DAG · C2 rollout stages (STG-00..10).
 > **Scope (part 2, этот документ):** C3 safety gates · C4 rollback design · C5 legacy coexistence · C6 scheduler rollout · C7 execution rollout.
 > **Часть 3 (C8–C18: DLQ-операции, runbooks, alerting, provider enablement, API rollout, membership swap) — вне scope.**
-> **Дата:** 2026-08-09 (part 1) / 2026-08-09 (part 2)
+> **Часть 4 (GAP-2 closure, этот коммит):** consumer runtime readiness policy — dependency matrix, fail-closed routing (BLOCKED → legacy), explicit queue-only (`AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED`), startup validation (`EnablementReport`), stage mapping STG-00..08, rollback behavior. GAP-2 CLOSED (GAP2a `b9f5a20` + GAP2b).
+> **Дата:** 2026-08-09 (part 1/2) / 2026-08-09 (part 3) / 2026-08-09 (part 4)
 >
 > Опорные документы: `implementation-plan.md` §15 (flag matrix), §16 (test strategy), §17 (operational readiness);
 > `implementation-tracker.md` §G8 (readiness A/B/C); `p6-sla-audit.md` §11 (P6c legacy retirement);
@@ -16,10 +17,10 @@
 
 ## C0 — Production readiness audit
 
-### C0.1 Инвентарь feature flags — **фактическое число: 21** (20 bool + 1 string)
+### C0.1 Инвентарь feature flags — **фактическое число: 22** (21 bool + 1 string)
 
-**Проверено по `backend/config.py:79–104` на HEAD `cccb246`.** Из 20 булевых флагов **19 default OFF, 1 default ON** (`AUTOMATION_SCHEDULER_RECONCILIATION_ENABLED=True`), плюс 1 enum-строка (`AUTOMATION_ASSIGNMENT_STRATEGY="deal_scoped"`).
-**Расхождение с tracker §G8:** там указано «17 runtime-флагов default OFF» — число устарело; фактически 21 setting (этот документ — источник истины).
+**Проверено по `backend/config.py` на HEAD `b9f5a20` (после GAP2a).** Из 21 булевого флага **20 default OFF, 1 default ON** (`AUTOMATION_SCHEDULER_RECONCILIATION_ENABLED=True`), плюс 1 enum-строка (`AUTOMATION_ASSIGNMENT_STRATEGY="deal_scoped"`). Флаг №22 (`AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED`, default OFF) добавлен GAP2a (`b9f5a20`) — явный контроль write-only стадии наблюдения (C8.2 Шаг A, ЧАСТЬ 4).
+**Расхождение с tracker §G8:** там указано «17 runtime-флагов default OFF» — число устарело; до GAP2a фактически 21 setting (20 bool + 1 string), после GAP2a — 22 (21 bool + 1 string) (этот документ — источник истины).
 
 Обозначения: **reader(s)** = production-код, читающий флаг (проверено grep-аудитом, без тестов); **capability** = что включает; **removal** = условие удаления (из config.py комментариев / plan §15); **indep** = можно ли включать изолированно от других флагов.
 
@@ -40,12 +41,13 @@
 | 13 | `NOTIFICATION_DELIVERY_RECOVERY_ENABLED` | `False` | `automation.notification-recovery` — expired-claim recovery + re-claim | те же | delivery (11) | `notification_recovered_total`, stale-claim gauge | OFF → expired claims ждут ручного вмешательства | вместе с delivery | ❌ неразделим с (11) |
 | 14 | `AUTOMATION_ASSIGNMENT_STRATEGY` | `"deal_scoped"` | `automation.assignment-strategy` — провайдер назначений C vs B (ADR-054 membership) | `assignment_service.py` (**0 production callers** — адаптеры строят `TaskOrchestratorService` без `assignment_service`; единственный prod `AssignmentService()` — legacy `autonomous_services`) | — | `assignment_fallback_system`, `role_pool_unscoped` | переключение провайдера без кода | G6: membership в проде → default `membership` | ✅ (но переключение бессмысленно до wiring assign_* callers) |
 | 15 | `AUTOMATION_DLQ_REPLAY_ENABLED` | `False` | `automation.dlq-replay` — DLQ resolve RETRY API (P9) | **нет** (0 production readers; API не реализован — P9 backlog) | API P9 (не реализован) | — | OFF → DLQ только читается | G7 | ✅ (включать нечего) |
-| 16 | `AUTOMATION_EXECUTION_ENABLED` | `False` | `automation.execution` — S6 `execute_claimed_work` (handler run + row mutation) | `system_schedules.py` matrix, `composition.py` → `ExecutionFeatureFlags` (через consumer adapters; **в main.py передаётся False**) | — | `job_*` counters, `execution_due_count` | OFF → `DISABLED` result, no handler call | G4; execution loop operational | ✅ (без dispatch цикла инертен) |
+| 16 | `AUTOMATION_EXECUTION_ENABLED` | `False` | `automation.execution` — S6 `execute_claimed_work` (handler run + row mutation) | `system_schedules.py` matrix, `composition.py` → `ExecutionFeatureFlags` (через consumer adapters; **GAP2a**: реальное значение передаётся через `ConsumerRuntimePolicy`) | — | `job_*` counters, `execution_due_count` | OFF → `DISABLED` result, no handler call | G4; execution loop operational | ✅ (без dispatch цикла инертен) |
 | 17 | `AUTOMATION_CLAIMING_ENABLED` | `False` | `automation.claiming` — S6 `claim_due` (SKIP LOCKED) | те же | — | `claimed_total`, `claim_latency` | OFF → explicit empty batch | G4 | ✅ (без dispatch цикла инертен) |
 | 18 | `AUTOMATION_RECOVERY_ENABLED` | `False` | `automation.recovery` — S8 expired-claim recovery + DLQ writer | `system_schedules.py` matrix, `recovery_service.py`, `composition.py` | — | `recovered_total`, `dead_lettered_total`, `stale_claim_count`, `dead_letter_backlog` | OFF → recovery никогда не мутирует строки; DLQ writer при этом живёт под execution (poison ack не глотается) | G7 | ✅ (без recovery цикла инертен) |
-| 19 | `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` | `False` | `automation.consumer.sla-breach` — S8a: `sla.breached` → B5 runtime (idempotent ESCALATION task + durable attempt) | `main.py:167` (consumer `b5_enabled=`), consumer class docstring | execution stack (16,17,18) — для исполнения attempt; notification-requests (10) — для escalation-нотификации; **wiring caveat**: в main.py адаптер строится без execution-флагов → ON = write-only (task+attempt создаются, execution OFF) | task/attempt/audit логи, `automation_jobs_total` | OFF → legacy notification path (M3 coexistence), без schema rollback | G6 (consumers migrated) | ✅ (сам по себе безопасен: durable writes, ничего не исполняется) |
+| 19 | `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` | `False` | `automation.consumer.sla-breach` — S8a: `sla.breached` → B5 runtime (idempotent ESCALATION task + durable attempt) | `main.py:167` (consumer `b5_enabled=`), consumer class docstring | execution stack (16,17,18) — для исполнения attempt; notification-requests (10) — для escalation-нотификации; **GAP-2 CLOSED**: флаги передаются через `ConsumerRuntimePolicy` — ON без chain → BLOCKED (legacy) или QUEUE_ONLY (явный, GAP2a) | task/attempt/audit логи, `automation_jobs_total` | OFF → legacy notification path (M3 coexistence), без schema rollback | G6 (consumers migrated) | ✅ (сам по себе безопасен: durable writes, ничего не исполняется) |
 | 20 | `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED` | `False` | `automation.consumer.compliance-check` — S8b: `compliance.check_failed` → B5 runtime (COMPLIANCE_REVIEW task, CREATE_TASK only, **без notification**) | `main.py:181`, consumer docstring | execution stack (16,17,18) | те же | OFF → legacy path | G6 | ✅ |
-| 21 | `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` | `False` | `automation.consumer.checkpoint-reminder` — S8c: `checkpoint.completed` → B5 runtime (STAGE_ENTRY reminder → S3 → S7 notification request; recipient per-deal N3) | `main.py:196`, consumer docstring | execution stack (16,17,18) + **notification-requests (10)** — send_reminder пишет NotificationRequest через gateway | те же + reminder метрики | OFF → legacy path | G6 | ✅ (write-only безопасен; но send потребует (10)) |
+| 21 | `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` | `False` | `automation.consumer.checkpoint-reminder` — S8c: `checkpoint.completed` → B5 runtime (STAGE_ENTRY reminder → S3 → S7 notification request; recipient per-deal N3) | `main.py:196`, consumer docstring | execution stack (16,17,18) + **notification-requests (10)** — send_reminder пишет NotificationRequest через gateway | те же + reminder метрики | OFF → legacy path | G6 | ✅ (queue-only безопасен — явный; но send потребует (10)) |
+| 22 | `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED` | `False` | `automation.consumer.queue-only` — GAP2a: явный write-only стадии наблюдения (C8.2 Шаг A): consumer-флаг ON без полной chain → B5 path персистит durable work, execution OFF; default OFF = fail-closed (BLOCKED → legacy) | `readiness.py` (`from_settings`), `main.py` (policy wiring) | глобальный переключатель для всех 3 consumer'ов (НЕ per-consumer) | `automation_consumer_queue_only_total_<consumer>`, startup summary (`automation_consumer_readiness`) | OFF → BLOCKED (consumer остаётся на legacy) | после GAP-2 rollout (Шаг B) | ✅ (явный, не per-consumer) |
 
 **План §15 vs конфиг — расхождения (зафиксированы):**
 - Plan §15 `automation.api` — **флага `AUTOMATION_API_ENABLED` в config.py НЕТ**; API `/api/v1/automation/*` (P9) не реализован — backlog. Эта часть rollout'а API не включает.
@@ -60,11 +62,11 @@
 | **Migrations** | head **057** (единственный): 049–052 automation schema, 054 org members, 055 execution lifecycle, 056 notification request fields, 057 notification delivery | цепочка 056→057 подтверждена; 047 merge, 048 document intake |
 | **Scheduler bootstrap** | В проде стартует legacy APScheduler (`core/scheduler.py` → `main.py:357`); **B5 `AutomationSchedulerRuntime` wire-ится (GAP1a)**: `build_production_automation_runtime` → `acquire()` в lifespan (no-op при флагах OFF), `release()` при shutdown — lifecycle callers в `runtime_composition.py` + `main.py` | S5 runtime конструктивен, протестирован (unit + GAP1b lifecycle, 20 тестов) и подключён к lifespan; флаги 2–6 инертны, пока OFF (defaults) |
 | **Leader election** | `LeaderElection` + `PostgresAdvisoryLock` (`postgres_lock.py`) реализованы; **0 production wiring** | в составе конструктивного runtime |
-| **Execution worker** | `AutomationExecutionService` + `ExecutionDispatchLoop`/`ExpiredClaimRecoveryLoop` реализованы; **0 production wiring** (только через consumer adapter composition при `b5_enabled`, с флагами False) | попытка создаётся durable (`create_attempt` не flag-gated), но claim/execute gated |
+| **Execution worker** | `AutomationExecutionService` + `ExecutionDispatchLoop`/`ExpiredClaimRecoveryLoop` реализованы; запуск — флагами STG-03 (dispatch loop в составе `ProductionAutomationRuntime`, GAP1a); consumer adapter composition получает реальные флаги через `ConsumerRuntimePolicy` (GAP2a) | попытка создаётся durable (`create_attempt` не flag-gated), но claim/execute gated флагами |
 | **Recovery / DLQ writer** | `AutomationRecoveryService` — sole writer `automation_dead_letters`; встроен в composition; активируется флагом (18) | recovery цикл (S5c/S8) в проде не запущен |
 | **SLA scan** | `build_sla_overdue_scan_handler` + `build_sla_scan_schedule_stack` + `bootstrap_sla_scan_schedule` реализованы (P6b); **lifecycle caller (GAP1a)**: bootstrap вызывается в `main.py` lifespan (idempotent, dependency-matrix gated — при неполной 7-hard-dep матрице row остаётся INACTIVE, `blocked=True`); canonical row `sla_overdue_scan` миграциями НЕ сидится | до полной матрицы row неактивна (никакого «scan enabled but never fires») |
-| **Consumer paths** | 3 B5 consumer'а wired в `main.py` (флаг-gated single-active-path M3): `sla_breach`, `compliance_check`, `checkpoint_reminder`; legacy пути нетронуты при OFF | **wiring caveat**: `b5_runtime_builder=lambda session: build_*_adapter(session, system_user_id=…)` — execution/claiming/recovery/notification-requests флаги НЕ передаются (default False) → consumer ON = durable write-only |
-| **Notification request writer** | Production `SQLAlchemyNotificationGateway` (S7 N1, flush-only, same-tx) в composition; `enabled=notification_requests_enabled` — в main.py не передаётся → **False** → gateway raises `NotificationRequestsDisabled` (EXPLICIT disabled mode, не silent drop) | включение (10) необходимо до исполнения reminder/escalation work |
+| **Consumer paths** | 3 B5 consumer'а wired в `main.py` (флаг-gated single-active-path M3): `sla_breach`, `compliance_check`, `checkpoint_reminder`; legacy пути нетронуты при OFF | **GAP-2 CLOSED (GAP2a `b9f5a20` + GAP2b, этот коммит)**: каждый consumer и его builder получают immutable `ConsumerRuntimePolicy` (readiness.py) — builder'ы строятся с РЕАЛЬНЫМИ execution/claiming/recovery/notification-requests флагами; ON + полная chain → B5 READY; ON + missing chain + `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED=1` → B5 QUEUE_ONLY (явная write-only стадия); ON + missing chain + queue-only OFF → **BLOCKED → consumer остаётся на legacy** (fail-closed, никогда silent write-only) |
+| **Notification request writer** | Production `SQLAlchemyNotificationGateway` (S7 N1, flush-only, same-tx) в composition; `enabled=notification_requests_enabled` передаётся через `ConsumerRuntimePolicy` (GAP2a) — при (10)=OFF gateway raises `NotificationRequestsDisabled` (EXPLICIT disabled mode, не silent drop) | включение (10) необходимо до исполнения reminder/escalation work |
 | **Delivery runtime** | `build_notification_delivery_runtime` (ND4) реализован; **lifecycle caller (GAP1a)**: ND4 delivery stack wire-ится в composition, `acquire()` в lifespan при delivery-флагах; provider registry/contact reader НЕ wire-атся (stub никогда не подключается) → любой `NOTIFICATION_DELIVERY_*` флаг без production-провайдера = `delivery_gate_blocked=True` + delivery OFF; `not_wired` seam (health `provider_configured=false`, runtime `unsupported_channel`) | доставка в проде не запущена (флаги OFF, defaults); строки копятся PENDING |
 | **Provider adapter** | **ТОЛЬКО `StubNotificationProvider`** (non-production, deterministic fake, `provider_type="stub"`); production adapter **OPEN** (класс B enablement, G8-переклассификация) | «доставка проверена» (G6/G7 removal) недостижимо без production-провайдера |
 | **systemd / deploy** | `deploy/realtoros-api.service`: uvicorn `--workers 1`, port 8090, `EnvironmentFile=.env`, `PYTHONPATH` (root + accounting_binding), `Restart=always`; `deploy/restart.sh`: build frontend → restart OCR/API/frontend → nginx reload → health checks (`:8090/health`, `:3000`, OCR `:8001`); nginx присутствует | **1 worker** — leader election между процессами не актуальна, но механика multi-worker уже тестирована (G4) |
@@ -77,7 +79,7 @@
 ### C0.3 Ключевые находки (gaps)
 
 1. **GAP-1 — S5/S6/ND4 runtime не wire-ился в production — ЗАКРЫТ (GAP1a `a0bf183` + GAP1b, этот коммит).** `build_production_automation_runtime` (`backend/infrastructure/automation/runtime_composition.py`) wire-ится в `main.py` lifespan: idempotent SLA scan bootstrap (dependency-matrix gated) → `scheduler_runtime.acquire()` (no-op при OFF) → ND4 delivery runtime `acquire()` (без production-провайдера → `delivery_gate_blocked`); `release()` при shutdown. Lifecycle-покрытие: `test_gap1_runtime_composition.py` (20 тестов, 7 классов). Флаги 2–6, 11–13, 7 по-прежнему **инертны, пока OFF** (defaults), но wiring-код-задача перед STG-01/03/04/08/09 больше не требуется.
-2. **GAP-2 — consumer adapter'ы не пробрасывают execution-флаги.** `main.py` строит B5-адаптеры без execution/claiming/recovery/notification-requests → при включении consumer-флага (19–21) работает write-only режим (task+attempt создаются durable, не исполняются). Это безопасно, но «полный B5 loop» требует явной передачи флагов в builder при enablement execution-слоя.
+2. **GAP-2 — consumer adapter'ы не пробрасывали execution-флаги — ЗАКРЫТ (GAP2a `b9f5a20` + GAP2b, этот коммит).** `readiness.py` (GAP2a): `AutomationRuntimeReadiness` строит per-consumer immutable `ConsumerRuntimePolicy`; `main.py` передаёт политику consumer'у И builder'у — builder получает реальные execution/claiming/recovery/notification-requests флаги (никаких silent defaults). Fail-closed routing: ON + chain → READY; ON + missing chain + `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED` → QUEUE_ONLY (явная write-only стадия, C8.2 Шаг A); ON + missing chain + queue-only OFF → BLOCKED (consumer остаётся на legacy — никогда silent write-only). Стартовый `EnablementReport` + bounded metrics. Покрытие: `test_gap2_consumer_readiness.py` (43 теста, GAP2b). Подробности — ЧАСТЬ 4.
 3. **GAP-3 — production provider adapter отсутствует** (только stub) → ND delivery stage (STG-09) заблокирован до класс-B enablement.
 4. **GAP-4 — нет публичного automation health + нет Prometheus-экспорта** → наблюдение стадий через логи, DB-запросы и существующие health-эндпоинты; `/api/v1/automation/health` — prerequisite для операционных стадий (P9).
 5. **GAP-5 — 0 production callers у AssignmentService** (assign_*); `AUTOMATION_ASSIGNMENT_STRATEGY=membership` не имеет эффекта до wiring (G6-runtime caveat).
@@ -243,11 +245,11 @@ FOUNDATION (migrations 049–057, config, event publisher, APScheduler, systemd)
 |------|-----------|
 | **Capability** | S8a: `sla.breached` → B5 runtime: idempotent ESCALATION task (frozen policy) + durable S6 attempt (ID2/ID5); single-active-path M3 (legacy path OFF для этого consumer'а) |
 | **Flag(s)** | `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED=1` |
-| **Prerequisites** | STG-03 (исполнение attempts), STG-02 (E9: escalation → NotificationRequest), STG-04 (recovery/DLQ как страховка); **GAP-2 note**: до передачи execution-флагов в builder работает write-only (attempts копятся) — принять решение: (а) наблюдать write-only, затем (б) пробросить флаги и наблюдать исполнение |
+| **Prerequisites** | STG-03 (исполнение attempts), STG-02 (E9: escalation → NotificationRequest), STG-04 (recovery/DLQ как страховка); **GAP-2 CLOSED (GAP2a+GAP2b)**: флаги пробрасываются автоматически — ON + полная chain → READY; ON + missing chain + `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED=1` → QUEUE_ONLY (явная write-only стадия, Шаг A); ON + missing chain + queue-only OFF → BLOCKED (consumer остаётся на legacy — fail-closed) |
 | **Enable action** | выставить флаг → рестарт → спровоцировать (или дождаться) `sla.breached` событие |
 | **Observation window** | 72 ч (реальные события + искусственный тест-событие при согласовании) |
 | **Metrics to watch** | `automation_jobs_total{job_type=escalation}`, task/attempt логи, `task_created`/`job_succeeded`; `notification_requests_created_total` (после проброса флагов); дубль-проверка: 1 событие → 1 attempt (UNIQUE(job_key, attempt)) |
-| **Expected behavior** | `sla.breached` → ESCALATION task + attempt; при write-only: attempt PENDING; при полном стеке: claim → execute → EscalationService.trigger → NotificationRequest (PENDING, без доставки) + outbox `escalation.triggered` |
+| **Expected behavior** | `sla.breached` → ESCALATION task + attempt; при QUEUE_ONLY (явная write-only стадия): attempt PENDING; при полном стеке (READY): claim → execute → EscalationService.trigger → NotificationRequest (PENDING, без доставки) + outbox `escalation.triggered` |
 | **Success criteria** | 0 дублей (idempotency, N4); org isolation (org-less deal → skip+audit); escalation достигает NotificationRequest; 0 `permanently_failed` |
 | **Abort criteria** | дубли-задачи; cross-org violations; рост `permanently_failed`/DLQ; ошибки recipient resolution |
 | **Rollback action** | флаг → 0 → рестарт → этот consumer возвращается на legacy notification path (без schema rollback) |
@@ -262,7 +264,7 @@ FOUNDATION (migrations 049–057, config, event publisher, APScheduler, systemd)
 |------|-----------|
 | **Capability** | S8b: `compliance.check_failed` → B5 runtime: COMPLIANCE_REVIEW task (CREATE_TASK only, **без notification**); single-active-path M3 |
 | **Flag(s)** | `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED=1` |
-| **Prerequisites** | STG-03 (+ STG-02 не критичен — notification не пишется, но включён ранее); GAP-2 note как в STG-05 |
+| **Prerequisites** | STG-03 (+ STG-02 не критичен — notification не пишется, но включён ранее); **GAP-2 CLOSED**: compliance — immediate path (CREATE_TASK), runtime deps НЕТ → флаг ON достаточен для READY (матрица пустая) |
 | **Enable action** | выставить флаг → рестарт → дождаться/спровоцировать `compliance.check_failed` |
 | **Observation window** | 72 ч |
 | **Metrics to watch** | `automation_jobs_total{job_type=compliance_review}`, task-логи; дубль-проверка; org isolation |
@@ -281,7 +283,7 @@ FOUNDATION (migrations 049–057, config, event publisher, APScheduler, systemd)
 |------|-----------|
 | **Capability** | S8c: `checkpoint.completed` → B5 runtime: STAGE_ENTRY reminder (ADVANCE_READY_HINT only, NO CREATE_TASK) → S3 `send_reminder` → S7 NotificationRequest (recipient per-deal N3, никогда hardcoded); single-active-path M3 |
 | **Flag(s)** | `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED=1` |
-| **Prerequisites** | STG-02 (E13: send_reminder пишет NotificationRequest — **hard**), STG-03, STG-04 |
+| **Prerequisites** | STG-02 (E13: send_reminder пишет NotificationRequest — **hard**), STG-03, STG-04; **GAP-2 CLOSED**: как STG-05 — READY при полной chain, QUEUE_ONLY при явном queue-only, иначе BLOCKED → legacy |
 | **Enable action** | выставить флаг → рестарт → дождаться/спровоцировать `checkpoint.completed` |
 | **Observation window** | 72 ч |
 | **Metrics to watch** | reminder-логи (`reminder_sent`, `reminder_cancelled_stale`), `notification_requests_created_total`, `notification_requests_pending`; recipient-resolution логи (N3); suppression (obsolete reminder → CANCELLED) |
@@ -496,12 +498,12 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 | Stage | Expected throughput | Claim latency | Recovery behavior | Retry behavior | DLQ behavior |
 |-------|--------------------|---------------|-------------------|----------------|--------------|
 | **STG-03 (пустая система, execution ON, consumers OFF)** | **0** claims / 0 executions — ожидание по состоянию системы (due-work нет; это валидация здоровья цикла, не нагрузки) | n/a (нет claims); измерить длительность цикла (10 с cadence) и DB-нагрузку на цикл — **calibrate** | 0 recoveries (stale=0); цикл идёт каждые 30 с | 0 retries | пуст (контракт) |
-| **STG-05a (sla_breach, write-only — GAP-2 до проброса execution-флагов)** | attempts создаются durable, НЕ исполняются; темп = event rate `sla.breached` из legacy-логов — **calibrate** (первый реальный baseline event-rate) | n/a (claims 0 — execution OFF) | n/a | n/a | пуст (ничего не исполняется) |
+| **STG-05a (sla_breach, write-only стадия — ЯВНАЯ: `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED=1`)** | consumer ON + queue-only → B5 QUEUE_ONLY: attempts создаются durable, НЕ исполняются (execution OFF); темп = event rate `sla.breached` из legacy-логов — **calibrate** (первый реальный baseline event-rate) | n/a (claims 0 — execution OFF) | n/a | n/a | пуст (ничего не исполняется) |
 | **STG-05b (sla_breach, полный стек)** | per-cycle bound: ≤ batch 50 claims/цикл (10 с); фактический темп = event rate (из STG-05a baseline) — **calibrate** | lease-горизонт 120 с; claim→execute в одном цикле при здоровом handler'е; `claim_latency` baseline — **calibrate** | expired claim (crash/долгий handler) → attempt+1 с R1 backoff (1/5/15) или ABANDONED+DLQ после max 3; recovery никогда не запускает handler inline | retryable classification (allowlist R1) → attempt+1 `next_attempt_at=+60/300/900 с`; classification вне allowlist (R2) → permanent → DLQ | poison-ack/permanent → `automation_dead_letters` PENDING_REVIEW (в той же tx, ID7 UNIQUE(job_key)); healthy escalation: ожидание ≈ 0 — **calibrate** реальный уровень |
 | **STG-06 (compliance_check)** | CREATE_TASK only — deferred S6 work НЕТ → нагрузка на execution ≈ 0 (только task creation в consumer-пути); темп = event rate `compliance.check_failed` — **calibrate** | n/a (нет S6 attempts) | n/a | n/a | пуст (нет исполняемой работы) |
 | **STG-07 (checkpoint_reminder)** | STAGE_ENTRY reminder + send-работа появляется через **24 ч** (v1 send_at anchor); темп = event rate `checkpoint.completed`, send-волна = reminder send_at maturity — **calibrate** | claims появляются по мере maturity send_at; lease 120 с | как STG-05b; suppression (obsolete reminder → CANCELLED) сокращает send-работу | как STG-05b (default policy 1/5/15, max 3); `InvalidLifecycleTransition` (send на CANCELLED) → `obsolete()` terminal — НЕ retry | как STG-05b; ожидание ≈ 0 при здоровом recipient/org |
 
-**Порядок включения исполняемой работы (low-risk → higher-risk):** (1) STG-03 — пустой цикл (non-destructive validation); (2) write-only наблюдение каждого consumer'а (STG-05a — side-effect-free: attempts копятся PENDING); (3) полный execution на compliance (STG-06 — наименьший side-effect: CREATE_TASK, без notification) → sla_breach (STG-05b — escalation → NotificationRequest) → checkpoint (STG-07 — reminder → NotificationRequest через 24 ч). Такой порядок даёт: сначала 0 сайд-эффектов, затем task-only, затем notification-writing work — каждая ступень добавляет ровно один класс внешних эффектов. (Порядок стадий в C2 сохранён: 05 → 06 → 07; это уточнение риск-профиля внутри execution-слоя, не перестановка.)
+**Порядок включения исполняемой работы (low-risk → higher-risk):** (1) STG-03 — пустой цикл (non-destructive validation); (2) write-only наблюдение каждого consumer'а (STG-05a — side-effect-free: attempts копятся PENDING; теперь ЯВНАЯ стадия — `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED=1`, GAP2a); (3) полный execution на compliance (STG-06 — наименьший side-effect: CREATE_TASK, без notification) → sla_breach (STG-05b — escalation → NotificationRequest) → checkpoint (STG-07 — reminder → NotificationRequest через 24 ч). Такой порядок даёт: сначала 0 сайд-эффектов, затем task-only, затем notification-writing work — каждая ступень добавляет ровно один класс внешних эффектов. (Порядок стадий в C2 сохранён: 05 → 06 → 07; это уточнение риск-профиля внутри execution-слоя, не перестановка.)
 
 **Инварианты execution-слоя (проверяются на каждой стадии):**
 - claiming и execution **неразделимы** для цикла (`ExecutionDispatchLoop.enabled = claiming ∧ execution`); dispatch-флаг без них не запускает цикл (skip-причина).
@@ -549,21 +551,24 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 | **compliance_check** (S8b) | `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED` | `compliance.check_failed` / `check_passed` — `ComplianceService._emit_compliance_event` (compliance_service.py:360); org nullable ✅ | org resolve → idempotent COMPLIANCE_REVIEW task (S1, HIGH) — **CREATE_TASK only, БЕЗ notification**; `check_passed` → NO_ACTION (legacy-контракт сохранён) | payload org explicit; org-less → `compliance_check_b5_skip_no_org`; cross-org → `compliance_check_b5_skip_org_mismatch` | не публикует (S8d test 7); N4 N/A (на пути нет notification) | BaseConsumer dedup + task job_key `task:COMPLIANCE_REVIEW:{deal}:{target}:{event_id}` (ID1) + `create_task` → existing id (ID5) | флаг OFF → legacy для новых событий; созданные COMPLIANCE_REVIEW задачи остаются (deferred S6 work НЕТ — drain тривиален) |
 | **checkpoint_reminder** (S8c) | `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` | `checkpoint.completed` — `CheckpointService._emit_checkpoint_event` (checkpoint_service.py:278); org nullable ✅ | org resolve + recipient resolve (N3, per-deal `RecipientResolver` — `deals.created_by`, никогда hardcoded) → idempotent STAGE_ENTRY reminder (S3, PENDING, send_at = now + 24 h, v1 anchor) → позже `ReminderExecutionHandler.send_reminder` (CAS PENDING→SENT) → NotificationRequest + `reminder.sent` outbox (dedup `reminder:send:{reminder_id}`); obsolete-reminder suppression (CANCELLED) | payload org explicit; org-less → `checkpoint_reminder_b5_skip_no_org`; cross-org → `_skip_org_mismatch`; unresolvable recipient → `_skip_no_recipient` (N3) | не публикует (S8d test 7); `reminder.sent` вне publisher `EVENT_TYPES` | BaseConsumer dedup + reminder job_key `checkpoint:{checkpoint_id}:1:v1` (ID1) + `schedule_reminder` → existing id (ID5) + send dedup N4 + suppression CAS | флаг OFF → legacy для новых событий; PENDING reminders доигрываются (drain: send через 24 h или suppression) |
 
-### C8.2 Wiring prerequisite (обязательный enable action для полного loop — GAP-2, находка C0)
+### C8.2 Runtime readiness policy — GAP-2 CLOSED (GAP2a `b9f5a20` + GAP2b, этот коммит)
 
-**Адаптеры в `main.py:164–201` строятся БЕЗ execution/claiming/recovery/notification-requests флагов:**
+**Прежнее состояние (находка C0):** адаптеры в `main.py` строились БЕЗ execution/claiming/recovery/notification-requests флагов → consumer ON = **silent write-only** (durable rows, ничего не исполняется; send-пути упали бы в `NotificationRequestsDisabled`).
 
-```python
-b5_runtime_builder=lambda session: build_sla_breach_b5_adapter(session, system_user_id=UUID(settings.SYSTEM_USER_ID))
-```
+**Текущее состояние (readiness.py + `main.py:161–292`):** каждый consumer и его builder получают ОДИН immutable `ConsumerRuntimePolicy` (никаких env-чтений внутри consumer'ов). Fail-closed правило:
 
-→ внутренняя composition для адаптера получает `ExecutionFeatureFlags` / `RecoveryFeatureFlags` / `notification_requests_enabled` **со значениями по умолчанию (False)**. Следствие: при включении consumer-флага (19–21) работает **write-only режим** — task/attempt/reminder создаются durable, но НЕ исполняются (claim/execute OFF), а send-пути (escalation → gateway, reminder → gateway) при исполнении упали бы в `NotificationRequestsDisabled`.
+| Consumer flag | Execution chain (8 deps) | `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED` | Routing | Builder flags | Смысл |
+|---------------|--------------------------|:----------------------------------------:|---------|---------------|-------|
+| OFF (default) | — | — | **legacy** | False | M3 legacy-путь, без изменений |
+| ON | полная | — | **b5 / READY** | реальные (True) | полный loop: event → task → claim → execute → NotificationRequest |
+| ON | missing | **True** | **b5 / QUEUE_ONLY** | реальные (цепь выключена флагами) | явная write-only стадия наблюдения (Шаг A): durable work пишется, исполнения нет |
+| ON | missing | **False (default)** | **BLOCKED** | effective_b5=False | fail-closed: consumer ОСТАЁТСЯ на legacy; никогда silent write-only, никогда silent drop |
 
-**Enable action каждого consumer-этапа поэтому состоит из двух шагов (задокументировано в C2 как «GAP-2 note»):**
-1. **Шаг A — write-only наблюдение** (флаг consumer ON, execution-флаги НЕ проброшены): проверить durable-создание task/attempt/reminder, idempotency 1:1, org-isolation skips. Сайд-эффектов нет (ничего не исполняется).
-2. **Шаг B — проброс execution-флагов** (код-задача вне этой docs-only части): при enablement execution-слоя (STG-03) передать `AUTOMATION_EXECUTION_ENABLED`/`AUTOMATION_CLAIMING_ENABLED`/`AUTOMATION_RECOVERY_ENABLED`/`AUTOMATION_NOTIFICATION_REQUESTS_ENABLED` в builder'ы адаптеров (или строить адаптеры поверх `build_automation_composition` с реальными флагами). Только после этого consumer-стадия наблюдает полный loop (event → task → claim → execute → NotificationRequest).
+**Enable action каждого consumer-этапа (два шага, оба теперь чисто флаговые — код-задача НЕ нужна):**
+1. **Шаг A — write-only наблюдение** = consumer-флаг + `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED=1` → QUEUE_ONLY (bounded metric `automation_consumer_queue_only_total_<consumer>`, startup summary с missing envs/codes).
+2. **Шаг B — полный стек** = execution-цепь (STG-01/03/04 + `AUTOMATION_NOTIFICATION_REQUESTS_ENABLED`) → READY автоматически (policy отдаёт builder'у реальные флаги).
 
-**Фиксация в enable action:** каждый rollout consumer-стадии обязан содержать явный чек-лист «какие флаги проброшены в builder» (write-only vs полный стек) — без этого наблюдение STG-05b/07 невалидно.
+**Фиксация в enable action:** consumer-стадия обязана указывать целевое readiness (`QUEUE_ONLY` vs `READY`) — стартовый лог `automation_consumer_readiness consumer=… routing=… readiness=… missing=… codes=…` показывает фактическое состояние; `BLOCKED` в логе = конфигурационная ошибка (consumer молча остался на legacy — наблюдение стадии невалидно).
 
 ### C8.3 Legacy path status после успешного rollout
 
@@ -735,14 +740,14 @@ b5_runtime_builder=lambda session: build_sla_breach_b5_adapter(session, system_u
 | **STG-02** | Notification requests writer (S7 N1) | `AUTOMATION_NOTIFICATION_REQUESTS_ENABLED` | STG-00 (056); hard edge E4/E13 (до исполнения reminder/escalation work) | низкий (писать некому в окне) | 24–48 ч; `notification_requests_*` | 0 `NotificationRequestsDisabled`; counters ≈ 0 | всплеск failures (validation/org) | флаг → 0 (EXPLICIT disabled) | **READY** |
 | **STG-03** | Execution & dispatch (S5c/S6) | `AUTOMATION_SCHEDULER_DISPATCH_ENABLED`, `AUTOMATION_CLAIMING_ENABLED`, `AUTOMATION_EXECUTION_ENABLED` (неразделимы) | STG-01, STG-02; **wiring done (GAP1a/GAP1b)** — dispatch loop в составе `ProductionAutomationRuntime` | средний | 48–72 ч; `dispatch_cycles_total`, claim-метрики | 0 claims при 0 due-work; 0 dispatch_failures; conflicts=0 | dispatch-failures; спонтанные claims | `AUTOMATION_EXECUTION_ENABLED=0` (+dispatch, claiming) | **READY** |
 | **STG-04** | Recovery & DLQ writer (S8) | `AUTOMATION_SCHEDULER_RECOVERY_ENABLED`, `AUTOMATION_RECOVERY_ENABLED` (неразделимы) | STG-03; **wiring done (GAP1a/GAP1b)** — recovery loop в составе `ProductionAutomationRuntime` | низкий (пустая система) | 24–48 ч; `recovery_cycles_total`, DLQ | 0 recovery_failures; stale=0; DLQ пуст | dead_lettered рост без due-work | `AUTOMATION_RECOVERY_ENABLED=0` (+recovery-cycle) | **READY** |
-| **STG-05** | Consumer sla_breach (S8a) | `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` | STG-03, STG-02, STG-04; **GAP-2**: write-only (Шаг A) → проброс execution-флагов (Шаг B, код) | средний (первый реальный due-work; escalation → NotificationRequest) | 72 ч; jobs/job_type=escalation, idempotency 1:1, org skips | 0 дублей; escalation → NotificationRequest; 0 permanent; org isolation | дубли; cross-org; permanent/DLQ рост | флаг → 0 (legacy для новых событий; drain existing) | **READY** (после GAP-2 wiring для полного loop) |
-| **STG-06** | Consumer compliance_check (S8b) | `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED` | STG-03; GAP-2 note (как STG-05) | низкий (CREATE_TASK only, без notification) | 72 ч; task-логи, idempotency | 0 дублей; task с корректным org; 0 notification-строк от этого consumer | дубли; payload-org нарушения | флаг → 0 | **READY** |
-| **STG-07** | Consumer checkpoint_reminder (S8c) | `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` | STG-02 (hard E13), STG-03, STG-04; GAP-2 note | средний (reminder → NotificationRequest через 24 h; recipient N3) | 72 ч; reminder-логи, recipient resolution, suppression | reminder + NotificationRequest; 0 дублей; 0 hardcoded recipient; suppression работает | дубли-reminders; hardcoded recipient (I28); failures | флаг → 0 | **READY** |
+| **STG-05** | Consumer sla_breach (S8a) | `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` (+ `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED` для Шага A) | STG-03, STG-02, STG-04; **GAP-2 CLOSED** — Шаг A = queue-only флаг, Шаг B = execution-цепь (policy отдаёт реальные флаги) | средний (первый реальный due-work; escalation → NotificationRequest) | 72 ч; jobs/job_type=escalation, idempotency 1:1, org skips | 0 дублей; escalation → NotificationRequest; 0 permanent; org isolation | дубли; cross-org; permanent/DLQ рост | флаг → 0 (legacy для новых событий; drain existing) | **READY** |
+| **STG-06** | Consumer compliance_check (S8b) | `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED` | STG-03; **GAP-2 CLOSED** — immediate path, runtime deps НЕТ (флаг ON → READY) | низкий (CREATE_TASK only, без notification) | 72 ч; task-логи, idempotency | 0 дублей; task с корректным org; 0 notification-строк от этого consumer | дубли; payload-org нарушения | флаг → 0 | **READY** |
+| **STG-07** | Consumer checkpoint_reminder (S8c) | `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` (+ queue-only для Шага A) | STG-02 (hard E13), STG-03, STG-04; **GAP-2 CLOSED** (как STG-05) | средний (reminder → NotificationRequest через 24 h; recipient N3) | 72 ч; reminder-логи, recipient resolution, suppression | reminder + NotificationRequest; 0 дублей; 0 hardcoded recipient; suppression работает | дубли-reminders; hardcoded recipient (I28); failures | флаг → 0 | **READY** |
 | **STG-08** | SLA scan (P6b) | `AUTOMATION_SLA_SCAN_ENABLED` (+ matrix 2,3,4,16,17,18; full_b5_loop=19) | STG-01/03/04, STG-05; **wiring done (GAP1a/GAP1b)** — bootstrap в lifespan ДО acquire (idempotent, matrix-gated); legacy checker OFF | средний (первый scan baseline; R5 closure) | 72 ч (≥ 4 цикла); backlog, breach volume, scan duration | row ACTIVE; backlog сходится; 0 dual-scan; полный контур breach→NotificationRequest | bootstrap-отказ (row INACTIVE); dual-scan; scan-failures | `AUTOMATION_SLA_SCAN_ENABLED=0` (R5 риск возвращается — документировано) | **READY** |
 | **STG-09** | Notification delivery (ND1–ND5) | `NOTIFICATION_DELIVERY_ENABLED`, `_CLAIMING_ENABLED`, `_RECOVERY_ENABLED` (неразделимы) | STG-02, STG-01; **wiring done (GAP1a/GAP1b)** — ND4 stack в composition, `gate_blocked` без провайдера; **C11 gate (production provider adapter)**; ND4 6-hard-dep matrix | **высокий** (внешний side effect; uncertainty; неотзываемость sent) | 72 h+ после снятия блокеров; `notification_claimed_total` и др. ND5 | provider_configured=true; 0 not_wired; sent ≥ attempted − failed; 0 дубль-send; backlog_age снижается | not_wired; permanent growth; дубли-отправки | 3 флага → 0 (claiming первым) | **REQUIRES PROVIDER** (GAP-3; C11 gate) |
 | **STG-10** | Optional ops & API (P9) | `AUTOMATION_DLQ_REPLAY_ENABLED` (reserved), `AUTOMATION_ASSIGNMENT_STRATEGY=membership`, API-флаг (нет в config) | STG-05..08; auth-стабильность (E8); assign_* callers wiring (GAP-5) | операционный | — | — | — | — | **DEFERRED** (API-подмножество: **REQUIRES AUTH** — `get_current_user` stub, P9) |
 
-**Итог:** **9 READY** (STG-00..08 — GAP-1 wiring выполнен (GAP1a/GAP1b); GAP-2 остаётся код-пререквизитом полного loop STG-05/06/07) · **1 REQUIRES PROVIDER** (STG-09, GAP-3) · **1 DEFERRED** (STG-10, API-часть REQUIRES AUTH) · **0 BLOCKED** (блокеры не «вечные» — это задокументированные prerequisites/гейты).
+**Итог:** **9 READY** (STG-00..08 — GAP-1 wiring выполнен (GAP1a/GAP1b); GAP-2 ЗАКРЫТ (GAP2a `b9f5a20` + GAP2b — policy отдаёт реальные флаги, fail-closed BLOCKED→legacy, явный queue-only)) · **1 REQUIRES PROVIDER** (STG-09, GAP-3) · **1 DEFERRED** (STG-10, API-часть REQUIRES AUTH) · **0 BLOCKED** (блокеры не «вечные» — это задокументированные prerequisites/гейты).
 
 ---
 
@@ -774,6 +779,7 @@ b5_runtime_builder=lambda session: build_sla_breach_b5_adapter(session, system_u
 | Rollback tested | ✅ | per-consumer флаг OFF → legacy (S8a–S8c rollback tests); C4.1 таблица; drain semantics |
 | No recursion | ✅ | S8d test 7: B5 outbox `EVENT_*` вне publisher `EVENT_TYPES`; consumers не публикуют |
 | Idempotency proven | ✅ | idempotency matrix s8 §12.3 (ID1/ID2/ID3/ID5/N4) + unit |
+| Readiness policy (GAP-2) | ✅ | GAP2a `b9f5a20` (readiness.py + main.py policy wiring) + GAP2b (этот коммит): `test_gap2_consumer_readiness.py` 43 теста green — dependency matrix, fail-closed BLOCKED→legacy, explicit QUEUE_ONLY, EnablementReport, builder flag passthrough |
 
 ### Notifications
 | Check | Статус | Evidence |
@@ -815,23 +821,24 @@ b5_runtime_builder=lambda session: build_sla_breach_b5_adapter(session, system_u
 | **C15** | Operational runbook: 13 процедур (R-1..R-13), Detect→Contain→Recover→Verify→Escalate | часть 3 |
 | **C16** | Final rollout matrix: 11 стадий, статусы READY/BLOCKED/DEFERRED/REQUIRES PROVIDER/REQUIRES AUTH | часть 3 |
 | **C17** | Go/No-Go checklist: Architecture / Runtime / Consumers / Notifications / Operations | часть 3 |
+| **ЧАСТЬ 4** | GAP-2 closure: consumer dependency matrix, readiness policy (fail-closed / queue-only), EnablementReport startup validation, stage mapping STG-00..08, rollback behavior; GAP-3/GAP-4 остаются open | часть 4 |
 
 ### Финальный вердикт
 
-**План: ✅ READY (docs-only принят).** 21-флаговый инвентарь, DAG, 11 стадий, 16 safety gates, rollback-дизайн, coexistence-модель, runbook, матрица и go/no-go — задокументированы с evidence-ссылками; commits `27122c4` (часть 1), `2028fa1` (часть 2), `8204689` (часть 3), `a0bf183` (GAP1a wiring), GAP1b — этот коммит (lifecycle-тесты + актуализация GAP-1).
+**План: ✅ READY (docs-only принят).** 22-флаговый инвентарь, DAG, 11 стадий, 16 safety gates, rollback-дизайн, coexistence-модель, runbook, матрица и go/no-go — задокументированы с evidence-ссылками; commits `27122c4` (часть 1), `2028fa1` (часть 2), `8204689` (часть 3), `a0bf183` (GAP1a wiring), GAP1b (lifecycle-тесты), `b9f5a20` (GAP2a readiness model), GAP2b — этот коммит (readiness-тесты + adapter fix + ЧАСТЬ 4).
 
 **Enablement: ⚠️ УСЛОВНЫЙ GO для STG-00..08** — при выполнении оставшихся код-пререквизитов перед соответствующими стадиями:
 1. **GAP-1 wiring — ВЫПОЛНЕН (GAP1a `a0bf183` + GAP1b, этот коммит):** `build_production_automation_runtime` (`runtime_composition.py`) wire-ится в `main.py` lifespan — SLA scan bootstrap ДО `acquire()`, scheduler `acquire()`/`release()`, ND4 delivery stack (`delivery_gate_blocked` без production-провайдера); lifecycle-покрытие `test_gap1_runtime_composition.py` (20 тестов, 7 классов). Код-задача перед STG-01/03/04/08/09 больше не требуется;
-2. **GAP-2** (проброс execution/claiming/recovery/notification-requests флагов в consumer adapter builders) — перед полным loop STG-05b/07;
-3. **GAP-4** (наблюдение через логи/SQL до P9; C14 checklist как временный dashboard).
+2. **GAP-2 — ВЫПОЛНЕН (GAP2a `b9f5a20` + GAP2b, этот коммит):** consumer readiness policy (readiness.py) + real-flag passthrough в builder'ы + fail-closed routing (BLOCKED→legacy) + явный queue-only (Шаг A) + стартовый `EnablementReport`; код-пререквизит для STG-05/06/07 больше не требуется — Шаг A = флаг `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED`, Шаг B = execution-цепь;
+3. **GAP-4 — ОСТАЁТСЯ OPEN** (наблюдение через логи/SQL до P9; C14 checklist как временный dashboard).
 
 **NO-GO для полной доставки (STG-09):** production provider adapter отсутствует (**REQUIRES PROVIDER**, GAP-3, C11 gate) — до класс-B enablement delivery не включается; `StubNotificationProvider` остаётся NON-PRODUCTION и в composition НЕ wire-ится (любой delivery-флаг без провайдера → `delivery_gate_blocked`).
 
-**Запись по этому коммиту (GAP1b):** все defaults остаются **disabled** (прод на флагах OFF; `.env` без `AUTOMATION_*` — **ни одна стадия этим коммитом не включена**); enablement по-прежнему **PENDING**; production provider adapter **OPEN** (GAP-3 — гейт STG-09); **GAP-2 — следующий шаг** (проброс execution-флагов в consumer builders); **GAP-4 pending** (observability до P9).
+**Запись по этому коммиту (GAP2b):** все defaults остаются **disabled** (прод на флагах OFF; `.env` без `AUTOMATION_*` — **ни одна стадия этим коммитом не включена**); enablement по-прежнему **PENDING**; **GAP-2 ЗАКРЫТ** (GAP2a `b9f5a20` + GAP2b — readiness policy, fail-closed, queue-only, EnablementReport, 43 теста); **GAP-3 — ОСТАЁТСЯ OPEN** (production provider adapter — гейт STG-09, REQUIRES PROVIDER); **GAP-4 — ОСТАЁТСЯ OPEN** (observability до P9: нет Prometheus-экспорта и `/api/v1/automation/health`).
 
 **DEFERRED:** API/auth (STG-10, `get_current_user` stub → **REQUIRES AUTH**), DLQ resolve API, membership swap (GAP-5: 0 `assign_*` production callers). API/auth НЕ является prerequisite для internal automated execution (репозиторий не доказывает зависимость — C13).
 
-**Следующие шаги (вне этой docs-only части):** GAP-2 (проброс execution-флагов в consumer builders), назначение on-call ownership, затем прохождение стадий STG-00 → STG-08 с evidence-гейтами C2/C3; STG-09 — после C11 gate (GAP-3); STG-10 — отдельный P9-трек.
+**Следующие шаги (вне этой docs-only части):** назначение on-call ownership, затем прохождение стадий STG-00 → STG-08 с evidence-гейтами C2/C3 (consumer-стадии: Шаг A = `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED=1`, Шаг B = execution-цепь); STG-09 — после C11 gate (GAP-3, OPEN); STG-10 — отдельный P9-трек (GAP-4, OPEN).
 
 ---
 
@@ -840,3 +847,96 @@ b5_runtime_builder=lambda session: build_sla_breach_b5_adapter(session, system_u
 ### F. Scope guard (часть 3)
 
 Включение флагов, provider adapter, API/auth, изменения кода, изменения ADR, часть 4 (post-rollout: удаление legacy-путей, `5055acf6`-констант, removal-условия G6/G7, membership swap wiring) — НЕ входят в эту часть.
+
+---
+
+# ЧАСТЬ 4 — GAP-2 closure: consumer runtime readiness policy (GAP2a `b9f5a20` + GAP2b — этот коммит)
+
+> **HEAD:** GAP2b (этот коммит, после `b9f5a20` GAP2a) · **Ветка:** `feature/b5-business-automation` · **DB head:** `057` (без изменений)
+> **Scope (часть 4):** закрытие GAP-2 (C0.3 #2, C8.2) — consumer dependency matrix, runtime readiness policy (fail-closed + explicit queue-only), startup validation (`EnablementReport`), stage mapping STG-00..08, rollback behavior. **GAP-3 / GAP-4 остаются OPEN** (запись — G4.7).
+> **Часть 4 — docs-only:** включение флагов, provider adapter, API/auth, изменения ADR НЕ выполняются (scope guard, приложение G). Исключение — GAP2b adapter bug fix в составе этого коммита (см. G4.1).
+>
+> Источники фактов: `backend/services/automation/readiness.py` (GAP2a: `AutomationRuntimeFlags`, `ConsumerDependency` matrix, `ConsumerRuntimeStatus`/`ConsumerRuntimePolicy`, `EnablementReport`, `validate_automation_enablement`, `record_startup_metrics`), `backend/main.py:161–292` (GAP2a wiring: policy → consumer AND builder, startup readiness summary, warning-логи), `backend/config.py:105` (`AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED`, default False), `compliance_check_adapter.py` / `checkpoint_reminder_adapter.py` (GAP2b: session-bound resolvers), `test_gap2_consumer_readiness.py` (GAP2b: 43 теста).
+
+## G4.1 Статус GAP-2: CLOSED (GAP2a + GAP2b)
+
+| Коммит | Содержание |
+|--------|-----------|
+| **GAP2a** `b9f5a20` | `readiness.py` — модель readiness (dependency matrix, fail-closed policy, queue-only control, `EnablementReport`); `main.py` — wiring: policy → consumer AND builder (реальные флаги); `config.py` — `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED` (default False) |
+| **GAP2b** (этот коммит) | 43 теста `test_gap2_consumer_readiness.py` (builder passthrough · routing sla_breach/compliance/checkpoint · startup validation · 3 integration e2e: полный loop ИСПОЛНЯЕТСЯ (не write-only), rollback → legacy, compliance immediate); bug fix в адаптерах — `_SessionBoundTaskOrgResolver` / `_SessionBoundRecipientResolver` / `_SessionBoundReminderOrgResolver` вместо bare closures (frozen Protocol вызывает резолверы как методы — bare closure не экспонирует атрибут) |
+
+**Verdict:** GAP-2 **CLOSED**. Код-пререквизит «проброс execution-флагов в builder'ы» больше не существует — policy делает это автоматически; write-only стадия — явный флаг, а не молчаливое поведение.
+
+## G4.2 Consumer dependency matrix (источник: readiness.py `_CONSUMER_DEPENDENCIES`)
+
+| Consumer | Required chain (missing → не READY) | Обоснование (hard edges) |
+|----------|-------------------------------------|--------------------------|
+| **sla_breach** (S8a) | 8 deps: `AUTOMATION_SCHEDULER_ENABLED` · `AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED` · `AUTOMATION_SCHEDULER_DISPATCH_ENABLED` · `AUTOMATION_CLAIMING_ENABLED` · `AUTOMATION_EXECUTION_ENABLED` · `AUTOMATION_SCHEDULER_RECOVERY_ENABLED` · `AUTOMATION_RECOVERY_ENABLED` · `AUTOMATION_NOTIFICATION_REQUESTS_ENABLED` | durable ESCALATION attempt → S6 execution (S5c dispatch loop — единственный claim→execute драйвер, E2/E8); escalation send пишет NotificationRequest в той же tx (E4/E9 hard); recovery — страховка (E3) |
+| **compliance_check** (S8b) | **нет** (пустая матрица) | CREATE_TASK only — задача И ЕСТЬ результат; синхронный immediate path, без deferred S6 work, без notification (C1 «Не форсировано») |
+| **checkpoint_reminder** (S8c) | 8 deps (тот же `_FULL_LOOP_CHAIN`) | STAGE_ENTRY reminder пишется синхронно (write capability = consumer flag), НО send через 24 h (S3 → S7) требует полной execution-цепи + S7 writer (E13 hard) |
+
+Bounded коды (логи/метрики): `SCHEDULER` · `LEADER_ELECTION` · `EXECUTION_DISPATCH` · `CLAIMING` · `EXECUTION` · `RECOVERY_DISPATCH` · `RECOVERY` · `NOTIFICATION_REQUESTS`.
+
+## G4.3 Runtime readiness policy (fail-closed — никогда silent write-only)
+
+| Consumer flag | Execution chain | `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED` | Routing | Builder flags | Наблюдение |
+|---------------|-----------------|:----------------------------------------:|---------|---------------|------------|
+| OFF (default) | — | — | **legacy** | False | — |
+| ON | полная | — | **b5 / READY** | реальные (True) | `automation_consumer_routing_mode_<c>=1` |
+| ON | missing | **True** | **b5 / QUEUE_ONLY** | реальные (цепь выключена) | `automation_consumer_queue_only_total_<c>`, missing envs/codes в логе |
+| ON | missing | **False (default)** | **BLOCKED** | effective_b5=False | `automation_consumer_routing_mode_<c>=2`, `automation_consumer_runtime_blocked_total_<c>`; consumer ОСТАЁТСЯ на legacy |
+
+- **Fail-closed:** ON + missing chain + queue-only OFF → BLOCKED: B5 НЕ включается, consumer остаётся на legacy-пути (M3 coexistence/rollback), события НЕ теряются (legacy обрабатывает). Никогда silent write-only, никогда silent drop.
+- **Explicit queue-only:** ON + missing chain + queue-only ON → B5 QUEUE_ONLY: write-only стадия наблюдения (C8.2 Шаг A) — durable work пишется, исполнения нет; missing deps отчётливо в стартовом логе.
+- **Builder passthrough:** policy несёт реальные `execution_enabled`/`claiming_enabled`/`recovery_enabled`/`notification_requests_enabled` — адаптер composition строится с фактическими флагами (GAP-2 fix), никаких silent defaults.
+- **Один глобальный переключатель queue-only** (НЕ per-consumer, config.py:105): write-only наблюдение всех трёх consumer'ов управляется одним флагом.
+
+## G4.4 Startup validation — EnablementReport (GAP2a §7, non-fatal)
+
+`validate_automation_enablement(settings)` вызывается в composition root (`main.py:276`): per-consumer status + cross-cutting warning-классификации. **Non-fatal by design** — safe disabled defaults никогда не становятся startup-ошибками; BLOCKED-комбинации наблюдаемы, а не фатальны.
+
+| code | severity | classification | Смысл |
+|------|:--------:|----------------|-------|
+| `scheduler_without_execution` | info | valid | STG-01: scheduler ON, execution OFF — валидная scheduler-only стадия |
+| `requests_without_delivery` | info | valid_queue_only | STG-02: S7 writer ON, delivery OFF — запросы копятся PENDING (C10.2) |
+| `sla_scan_without_b5_consumer` | info | valid | scan ON, B5 consumer OFF → события идут legacy (full_b5_loop=False), не silent drop |
+| `execution_without_claiming` | warning | blocked | STG-03 флаги неразделимы (`ExecutionDispatchLoop.enabled = claiming ∧ execution`) — цикл disabled |
+| `execution_without_recovery` | warning | warning_degraded | expired claims копятся до ручного вмешательства; DLQ writer живёт под execution |
+| `delivery_without_provider` | warning | blocked | delivery-флаг ON без production-провайдера → `delivery_gate_blocked` (GAP-3) |
+
+Startup-лог: `automation_consumer_readiness consumer=%s routing=%s readiness=%s b5_effective=%s missing=%s codes=%s` + `automation_enablement_<code> severity=%s classification=%s detail=%s` (%s-positional only — S6 regression guard, никаких произвольных kwargs/секретов). Метрики: bounded per-consumer gauge (0 legacy / 1 b5 / 2 blocked) + counters blocked/queue_only; org ids отсутствуют (I28).
+
+## G4.5 Stage mapping (STG-00..08)
+
+| Stage | Readiness видит | Механика |
+|-------|-----------------|----------|
+| STG-00 (baseline) | все legacy, пустой report | defaults OFF; validator не ругается |
+| STG-01 (scheduler stack) | info `scheduler_without_execution` | валидная scheduler-only стадия; 0 blocked consumers |
+| STG-02 (S7 writer) | info `requests_without_delivery` | запросы копятся PENDING |
+| STG-03 (execution & dispatch) | (consumers OFF) | execution без claiming → warning blocked; без recovery → warning degraded |
+| STG-04 (recovery) | — | recovery-флаги входят в consumer-матрицу (deps `RECOVERY`/`RECOVERY_DISPATCH`) |
+| STG-05 (sla_breach) | Шаг A: QUEUE_ONLY (queue-only ON) → Шаг B: READY (полная chain) | 8 deps матрицы |
+| STG-06 (compliance_check) | READY сразу (пустая матрица) | immediate path, флаг ON достаточен |
+| STG-07 (checkpoint_reminder) | Шаг A: QUEUE_ONLY → Шаг B: READY | 8 deps матрицы |
+| STG-08 (SLA scan) | info `sla_scan_without_b5_consumer` (если 19 OFF) | full_b5_loop = 19 ON → контур до NotificationRequest |
+
+## G4.6 Rollback behavior
+
+- **Consumer rollback (STG-05/06/07):** consumer-флаг → 0 → рестарт → policy отдаёт `effective_b5_enabled=False` → routing **legacy** для новых событий (M3); durable B5-работы доигрываются execution-стеком (drain, C4.1). Тот же механизм, что и раньше — теперь с явным логом `routing=legacy`.
+- **Отмена Шага A (queue-only → blocked):** `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED=0` при неполной chain → BLOCKED: consumer возвращается на legacy; durable-строки Шага A остаются evidence (чистка — отдельная операционная задача).
+- **Rollback НЕ требует schema rollback** (I31 forward-only; флаги бинарные, читаются при старте; рестарт = `sudo systemctl restart realtoros-api` / `deploy/restart.sh`).
+- Инвариант: **никакая комбинация флагов не даёт silent write-only или silent drop** — либо legacy (OFF/BLOCKED), либо явный QUEUE_ONLY (метрика + лог), либо READY (полный loop).
+
+## G4.7 Открытые GAP (запись — остаются OPEN)
+
+- **GAP-3 — OPEN:** production provider adapter отсутствует (только `StubNotificationProvider`, явно NON-PRODUCTION, `not_wired` seam) → STG-09 **REQUIRES PROVIDER** (C11 gate); delivery-флаг без провайдера → `delivery_without_provider` warning + `delivery_gate_blocked` (GAP1a composition).
+- **GAP-4 — OPEN:** нет Prometheus-экспорта и `/api/v1/automation/health` → наблюдение стадий через логи/DB/in-memory metrics (C14 checklist как временный dashboard); counters сбрасываются при рестарте worker'а.
+- **GAP-5 / GAP-6** (assignment wiring — 0 `assign_*` production callers; vestigial флаги 9/15) — без изменений (C0.3 #5/#6).
+
+---
+
+## Приложения (часть 4)
+
+### G. Scope guard (часть 4)
+
+Включение флагов, provider adapter, API/auth, изменения ADR, часть 5 (post-rollout: удаление legacy-путей, `5055acf6`-констант, removal-условия G6/G7, membership swap wiring) — НЕ входят в эту часть. GAP2b adapter bug fix (`_SessionBound*` resolvers) — исключение: входит в этот коммит как необходимая часть закрытия GAP-2.
