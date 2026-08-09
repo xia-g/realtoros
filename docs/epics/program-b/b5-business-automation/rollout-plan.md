@@ -522,3 +522,319 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 ### E. Scope guard (часть 2)
 
 Включение флагов, provider adapter, API/auth, изменения кода, изменения ADR, часть 3 (C8–C18: DLQ-операции и runbooks, alerting, provider enablement, API rollout, membership swap) — НЕ входят в эту часть.
+
+---
+
+# ЧАСТЬ 3 — C8–C18 (дополнение на HEAD `2028fa1`)
+
+> **HEAD:** `2028fa1` (part 2 commit) · **DB head:** `057` · **Ветка:** `feature/b5-business-automation`
+> **Scope (часть 3):** C8 consumer rollout · C9 SLA rollout · C10 notification-request rollout · C11 provider production adapter (gate, НЕ реализация) · C12 production notification delivery (rollout gate only) · C13 API/Auth · C14 observability baseline · C15 operational runbook · C16 final rollout matrix · C17 Go/No-Go checklist · C18 deliverables summary.
+> **Часть 3 — docs-only:** включение флагов, provider adapter, API/auth, изменения кода и ADR НЕ выполняются (scope guard, приложение F).
+>
+> Источники фактов: `config.py:84–104` (21 флаг), `main.py:164–201` (consumer wiring, GAP-2: адаптеры строятся без execution/claiming/recovery/notification-requests флагов), `sla_breach_adapter.py` / `compliance_check_adapter.py` / `checkpoint_reminder_adapter.py` (S8a–S8c: org resolve I17, frozen keys ID1, recipient N3), `sla/scan.py` + `infrastructure/automation/sla_scan.py` (P6a: batch 500 / max 10, keyset `(due_date, sla_id)`, per-SLA COMMIT, `automation_skip_no_org`), `system_schedules.py` (P6b: canonical row `sla_overdue_scan`, 900 s, 7-hard-dep matrix, `full_b5_loop`), `notification_gateway.py` (S7 N1: org-namespaced dedup N4, SAVEPOINT race-guard, `NotificationRequestsDisabled`), `notification_delivery_service.py` (ND2/ND3: claim/ack/recovery, `not_wired`, retry 1/5/15 max 3, `DeliveryFailureClassification` §8.3, provenance-routing §11), `notification_delivery_runtime.py` (ND4: 6-hard-dep matrix, dispatch lease 300 s, bounded loops), `notification_providers.py` (ND3: `StubNotificationProvider` — NON-PRODUCTION, детерминированный; `StubProviderSimulatedCrash` = accepted-then-crash uncertainty window), `observability.py` (ND5: `NotificationDeliveryHealthSnapshot` — `provider_configured`, `not_wired`; org-less агрегаты, I28), `api/dependencies.py:35–47` (`get_current_user` — **stub**: «Currently returns a stub. Will integrate with JWT in a future sprint»), `api/routes/` (**0 automation-модулей** — `/api/v1/automation/*` не зарегистрирован), `s8-consumer-audit.md` (M3, idempotency matrix §12.3, org payload §12.4, hardcoded recipient §12.5, G6 split §12.8), `p6-sla-audit.md` (R5, I19, dual-scan guard §11.2, P6d gate verdict), `nd1-delivery-audit.md` (A1–A10, §5 provider contract, §8 retry classification, §12 cancellation/receipts).
+>
+> **Дисциплина цифр (продолжение части 2):** все пороги — кодовые константы или frozen-контракты (scan batch 500 / max 10 batches; cadence 900 s; dispatch 10 s / recovery 30 s / reconcile 30 s; execution lease 120 s; delivery lease 300 s (ND4 default); delivery retry 60/300/900 × max 3; heartbeat < 120 s; max detection delay ≈ 900 + 10 s; delivery retryable allowlist = S6 5-классный набор, delivery-specific классы permanent by construction). Всё без baseline — **«calibrate during first controlled stage»**.
+
+---
+
+## C8 — Consumer rollout (STG-05/06/07 → production)
+
+### C8.1 Per-consumer rollout (3 независимых single-active-path переключателя, M3)
+
+Каждый consumer включается **отдельно** (свой флаг, своё окно наблюдения, независимый rollback). Относительный порядок произволен (C1 «Не форсировано»); риск-профиль уточнён в C7: compliance (task-only) → sla_breach (escalation → NotificationRequest) → checkpoint (reminder → NotificationRequest через 24 h).
+
+| Consumer | Flag (env) | Event source (verified) | B5 path (ON) | Verify event source | Recursion guard | Duplicate protection | Rollback |
+|----------|------------|--------------------------|--------------|---------------------|-----------------|----------------------|----------|
+| **sla_breach** (S8a) | `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` | `sla.breached` — `SLAService._emit_sla_breached` (sla_service.py:243); payload `organization_id` nullable ✅ (s8 §5 — producer change НЕ нужен) | org resolve (I17) → idempotent ESCALATION task (S1, HIGH) + durable S6 attempt → `EscalationExecutionHandler` → `EscalationService.trigger_escalation` → NotificationRequest (S7 N1) + `escalation.triggered` outbox, одна tx | payload org explicit; org-less → skip+audit (`sla_breach_b5_skip_no_org`); cross-org mismatch → skip+audit; **adapter НЕ пересчитывает SLA-дедлайны (I24 — payload read-only)** | B5 outbox `EVENT_*` НЕ в publisher `EVENT_TYPES` (S8d test 7); consumer никогда не публикует; scan→`sla.breached` — единственное разрешённое ребро | BaseConsumer dedup + job_key `escalation:{deal}:{stage}:1:{event_id}` / `task:ESCALATION:{deal}:{stage}:{event_id}` (ID1) + `UNIQUE(job_key, attempt)` (ID2) + ID3 SUCCESS-check + N4 (trigger job_key = dedup_key) | флаг OFF → legacy для новых событий; durable B5 escalation-попытки доигрываются (drain, C4.1); событие уже marked processed → legacy не дублирует |
+| **compliance_check** (S8b) | `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED` | `compliance.check_failed` / `check_passed` — `ComplianceService._emit_compliance_event` (compliance_service.py:360); org nullable ✅ | org resolve → idempotent COMPLIANCE_REVIEW task (S1, HIGH) — **CREATE_TASK only, БЕЗ notification**; `check_passed` → NO_ACTION (legacy-контракт сохранён) | payload org explicit; org-less → `compliance_check_b5_skip_no_org`; cross-org → `compliance_check_b5_skip_org_mismatch` | не публикует (S8d test 7); N4 N/A (на пути нет notification) | BaseConsumer dedup + task job_key `task:COMPLIANCE_REVIEW:{deal}:{target}:{event_id}` (ID1) + `create_task` → existing id (ID5) | флаг OFF → legacy для новых событий; созданные COMPLIANCE_REVIEW задачи остаются (deferred S6 work НЕТ — drain тривиален) |
+| **checkpoint_reminder** (S8c) | `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` | `checkpoint.completed` — `CheckpointService._emit_checkpoint_event` (checkpoint_service.py:278); org nullable ✅ | org resolve + recipient resolve (N3, per-deal `RecipientResolver` — `deals.created_by`, никогда hardcoded) → idempotent STAGE_ENTRY reminder (S3, PENDING, send_at = now + 24 h, v1 anchor) → позже `ReminderExecutionHandler.send_reminder` (CAS PENDING→SENT) → NotificationRequest + `reminder.sent` outbox (dedup `reminder:send:{reminder_id}`); obsolete-reminder suppression (CANCELLED) | payload org explicit; org-less → `checkpoint_reminder_b5_skip_no_org`; cross-org → `_skip_org_mismatch`; unresolvable recipient → `_skip_no_recipient` (N3) | не публикует (S8d test 7); `reminder.sent` вне publisher `EVENT_TYPES` | BaseConsumer dedup + reminder job_key `checkpoint:{checkpoint_id}:1:v1` (ID1) + `schedule_reminder` → existing id (ID5) + send dedup N4 + suppression CAS | флаг OFF → legacy для новых событий; PENDING reminders доигрываются (drain: send через 24 h или suppression) |
+
+### C8.2 Wiring prerequisite (обязательный enable action для полного loop — GAP-2, находка C0)
+
+**Адаптеры в `main.py:164–201` строятся БЕЗ execution/claiming/recovery/notification-requests флагов:**
+
+```python
+b5_runtime_builder=lambda session: build_sla_breach_b5_adapter(session, system_user_id=UUID(settings.SYSTEM_USER_ID))
+```
+
+→ внутренняя composition для адаптера получает `ExecutionFeatureFlags` / `RecoveryFeatureFlags` / `notification_requests_enabled` **со значениями по умолчанию (False)**. Следствие: при включении consumer-флага (19–21) работает **write-only режим** — task/attempt/reminder создаются durable, но НЕ исполняются (claim/execute OFF), а send-пути (escalation → gateway, reminder → gateway) при исполнении упали бы в `NotificationRequestsDisabled`.
+
+**Enable action каждого consumer-этапа поэтому состоит из двух шагов (задокументировано в C2 как «GAP-2 note»):**
+1. **Шаг A — write-only наблюдение** (флаг consumer ON, execution-флаги НЕ проброшены): проверить durable-создание task/attempt/reminder, idempotency 1:1, org-isolation skips. Сайд-эффектов нет (ничего не исполняется).
+2. **Шаг B — проброс execution-флагов** (код-задача вне этой docs-only части): при enablement execution-слоя (STG-03) передать `AUTOMATION_EXECUTION_ENABLED`/`AUTOMATION_CLAIMING_ENABLED`/`AUTOMATION_RECOVERY_ENABLED`/`AUTOMATION_NOTIFICATION_REQUESTS_ENABLED` в builder'ы адаптеров (или строить адаптеры поверх `build_automation_composition` с реальными флагами). Только после этого consumer-стадия наблюдает полный loop (event → task → claim → execute → NotificationRequest).
+
+**Фиксация в enable action:** каждый rollout consumer-стадии обязан содержать явный чек-лист «какие флаги проброшены в builder» (write-only vs полный стек) — без этого наблюдение STG-05b/07 невалидно.
+
+### C8.3 Legacy path status после успешного rollout
+
+| Аспект | Статус после rollout (флаг ON, стадия зелёная) |
+|--------|------------------------------------------------|
+| **Legacy-код в дереве** | Остаётся (M3 coexistence — оба пути в кодовой базе, production исполняет ровно один). Legacy-классы (`SLABreachConsumer`/`ComplianceCheckConsumer`/`CheckpointReminderConsumer`) остаются зарегистрированными в publisher (main.py:256–270) и **активны для событий только при флаге OFF** |
+| **Legacy-писатели** | При флаге ON для этого consumer'а legacy-путь **не вызывается** (single-active-path); hardcoded `5055acf6` в legacy-классах остаётся в дереве, но не исполняется для новых событий этого consumer'а |
+| **Durable B5-объекты** | Продолжают исполняться execution-стеком (STG-03/04) — consumer-флаг управляет только СОЗДАНИЕМ новых attempts |
+| **Event-level dedup** | `consumer_processed_events` общий для обоих путей: событие, обработанное B5, marked processed → legacy не переобработает (нет дубль-нотификации) |
+| **Rollback** | Флаг OFF → legacy путь возобновляется для новых событий; без schema rollback; B5-строки остаются (evidence) |
+| **Удаление legacy-кода** | НЕ входит в этот план (G6 removal-условие: все 3 consumer'а мигрированы + полный rollout). Отдельная пост-rollout задача — чистка legacy-путей и `5055acf6`-констант после стабилизации (s8 §12.5: global removal NOT claimed) |
+
+---
+
+## C9 — SLA rollout (STG-08 → production)
+
+### C9.1 Pre-activation verification (перед `AUTOMATION_SLA_SCAN_ENABLED=1`)
+
+| # | Проверка | Контракт (код/фrozen) | Как проверить |
+|---|----------|------------------------|---------------|
+| 1 | **deal_slas canonical** | `deal_slas` — единственный источник правды дедлайнов; владелец — `SLAService` (единственный writer: `get_active_sla`/`check_overdue`/`emit_breach`); scan читает через read-only порт `SLAOverdueCandidateReader` (I24 — automation НИКОГДА не пишет `deal_slas`) | SQL: `deal_slas` статусы/`due_date` согласованы с reactive-путём; grep: 0 automation-записей в deal_slas |
+| 2 | **I19 semantics** | Breach anchor = **exclusive next-day UTC boundary**: `now_utc >= next_day_start_utc(due_date)` (inclusive) — `SlaDeadline` (deadline.py), единая реализация; reader: `due_date < :before`, `before = now_utc.date()`; никакого дублированного date-math в сервисах | unit `test_deadline.py` (boundary inclusive/exclusive, leap day, naive rejection); scan-лог первого цикла |
+| 3 | **Bounded scan** | Один execution = **batch 500 × max 10 batches** (`SCAN_BATCH_SIZE_DEFAULT`/`SCAN_MAX_BATCHES_DEFAULT`) — bounded; backlog остаётся следующему скану | `sla_scan_completed` counters (batches/scanned); длительность execution < 900 s окна |
+| 4 | **Keyset** | Детерминированный keyset `(due_date ASC, sla_id ASC)`, portable cursor `(due_date, sla_id)` — без OFFSET drift, стабилен между execution | SQL-план; отсутствие пропусков/дублей между страницами (unit) |
+| 5 | **Org-less skip + audit** | Org per-candidate резолвится ЯВНО через `DealGateway.get_deal` (I17, никогда через `deals.organization_id`); org-less deal → **skip + audit** `automation_skip_no_org` (frozen, plan §11.2), reason `org_less_deal`; missing deal → `sla_scan_skip_no_deal`; scan work сам system-wide (O6, `work.organization_id=None`; org-scoped work → `ORGANIZATION_MISMATCH`) | Логи `automation_skip_no_org`; 0 automation-строк с org для scan-работы |
+| 6 | **Deterministic idempotency** | Статус-CAS: `emit_breach WHERE status IN (pending,active,warning) → breached` — **at most once per SLA lifetime**; occurrence key `sla:breach:{deal_id}:{sla_type}:{deadline}` — **deadline в ключе** (изменённый дедлайн = новый semantic occurrence); per-SLA COMMIT (mid-scan failure не теряет emitted breaches) | Повторный scan → 0 повторных эмиссий; deadline change → новый occurrence key (unit); 1 SLA → ≤ 1 `sla.breached` |
+| 7 | **Legacy checker disabled/guarded** | `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` остаётся **OFF** (retired, P6c); dual-scan guard `legacy_sla_checker_registration_enabled = legacy ∧ ¬scan` — **никакая комбинация флагов не даёт dual scanning** (truth table, 13 тестов); при scan ON legacy регистрация НЕ выполняется | Лог `legacy_sla_checker_not_registered_deprecated_retired legacy=False scan=True`; scheduler registry пуст от `sla-overdue-checker` |
+| 8 | **Dependency matrix** | Bootstrap активирует canonical row `sla_overdue_scan` только при 7 hard deps ON (2,3,4,16,17,18,7): `evaluate_sla_scan_dependencies.ok=True`; иначе row INACTIVE (никакого «scan enabled but never fires» — R5 не возвращается); `full_b5_loop` доп. требует (19) | Лог `sla_scan_schedule_bootstrapped activated=True`; row ACTIVE в `automation_schedules`; при неполной матрице — `blocked=True + missing_dependencies` |
+| 9 | **Wiring (GAP-1)** | `bootstrap_sla_scan_schedule` + `build_sla_scan_schedule_stack` вызваны в `lifespan` ДО `acquire()` (код-задача, вне docs-only); handler injected через `handler_instances` | `import main` OK; bootstrap-лог на старте; 0 `internal_job_registration_failed` |
+
+### C9.2 Post-activation measurement (после `=1`, окно ≥ 72 ч / ≥ 4 scan-цикла)
+
+| Метрика | Источник | Ожидание / baseline |
+|---------|----------|---------------------|
+| **Scan duration** | `sla_scan_completed` (batches/scanned/skips), execution `succeeded` latency | длительность execution < 900 s окна; при пустом долге — секунды; **calibrate** первый controlled scan |
+| **Overdue detection lag** | время между `due_date` breach-границей и эмиссией; контракт max ≈ **900 s (cadence) + 10 s (dispatch)** | превышение контракта = missed окна → G-11; lag фактический — **calibrate** |
+| **Breach event volume** | `sla.breached` эмиссии за цикл (status-CAS: ≤ 1 per SLA), `automation_overdue_backlog` gauge | backlog сходится за ≥ 2 цикла (контракт G-11); темп breach — **calibrate** (первый реальный scan baseline) |
+| **Execution latency** | claim→execute→ack (`claim_latency`, `execution_duration`) | lease-горизонт 120 s; handler-время — **calibrate** |
+| **Consumer task creation** | `automation_jobs_total{job_type=escalation}` (при full_b5_loop), task/attempt строки | 1 breach → 1 ESCALATION task + 1 attempt (1:1, ID5/N4); 0 дублей |
+| **DLQ** | `dead_lettered_total`, `dead_letter_backlog`, `automation_dead_letters` | 0 при здоровом контуре; любая строка на scan-стадии → investigate (G-4) |
+| **Org-less skips** | `automation_skip_no_org`, `sla_scan_skip_no_deal` счётчики | ожидаемы только для genuinely org-less/missing deals; доля — **calibrate** |
+
+**Rollback:** `AUTOMATION_SLA_SCAN_ENABLED=0` → рестарт → row CAS-deactivated (INACTIVE), scan-циклы остановлены, реактивная детекция (риск R5 возвращается — документировано); legacy checker штатно НЕ включать.
+
+---
+
+## C10 — Notification request rollout (STG-02 → production)
+
+### C10.1 Verification checklist (перед/в окне `AUTOMATION_NOTIFICATION_REQUESTS_ENABLED=1`)
+
+| # | Аспект | Контракт (код/фrozen) | Verify |
+|---|--------|------------------------|--------|
+| 1 | **org_id mandatory** | Каждый NotificationRequest несёт org scope (I5/I17); gateway пишет org-namespaced `dedup_key`; `organization_id` — колонка 052; org-less/mismatch → skip+audit или `NoEligibleCandidate` — никогда org-less notification-работа | SQL: `notifications.organization_id` у B5-строк; 0 строк с org-less automation-запросами |
+| 2 | **Dedup** | N4: org-namespaced `dedup_key` + partial UNIQUE (056) + lookup-first + **SAVEPOINT race-guard** (`SQLAlchemyNotificationGateway`) | 1 dedup_key → 1 строка (unit, real gateway SQLite: same key → same row id); `_deduplicated_total` растёт только при повторных запросах |
+| 3 | **Resolved recipient** | `user_id` резолвится **при создании запроса** (N3, S7 §5), НЕ при доставке; S3/S4 передают разрешённый `user_id`; `NULL` допустим (escalation без получателя — строка персистится, worker не доставляет, audit `invalid_recipient`); `SYSTEM_USER_ID` **отвергается** gateway (`InvalidActorIdentity`, I28/ADR-054 §2.9) | 0 строк с `user_id = 5055acf6…` на B5-пути (grep-аудит); recipient-resolution логи (N3) |
+| 4 | **Atomicity** | Gateway — **flush-only, same-tx** (S7 N1): запрос + outbox `notification.requested.v1` в tx CALLER'а; gateway никогда не коммитит сам; при откате tx запрос не персистится | Откат теста → 0 строк; `notification.requested.v1` в той же tx |
+| 5 | **Cancellation** | CAS `requested/retryable_failed → cancelled` (та же tx, что аудит/событие); **`sent` нельзя unsent**; cancelled — терминальный (никогда не deliverable без нового request); отмена не отменяет уже отправленное (v1: provider-level cancel вне scope) | unit (cancellation CAS, sent guard); операционная проверка на реальной строке |
+| 6 | **No hardcoded recipient** | I28: на B5-пути recipient всегда resolved (per-deal `RecipientResolver` для checkpoint; escalation — trigger-семантика); `5055acf6` grep на B5-пути = **0** | grep-аудит в каждой стадии (G-14) |
+| 7 | **EXPLICIT disabled mode** | OFF → gateway raises `NotificationRequestsDisabled` (не silent drop); счётчики `notification_requests_*` не растут | 0 `NotificationRequestsDisabled` в логах при ON; при OFF — disabled-логи |
+
+### C10.2 Request generation отдельно от provider delivery
+
+- **STG-02 (request writer) и STG-09 (delivery worker) независимы по флагам** (ND1 §10): `AUTOMATION_NOTIFICATION_REQUESTS_ENABLED` ≠ `NOTIFICATION_DELIVERY_*`. Запросы генерируются и **безопасно аккумулируются PENDING** при delivery OFF (due-index partial не трогает legacy; S7 §13.2 health показывает backlog).
+- Rollout request-генерации (STG-02, затем escalation/reminder send-пути в STG-05b/07) **НЕ блокируется** delivery-стадией: запросы копятся до включения delivery (STG-09, REQUIRES PROVIDER).
+- Проверка на STG-02: счётчики `notification_requests_created_total` ≈ 0 в окне (execution/consumers OFF — писать некому); 0 failures; pending ≈ 0.
+
+---
+
+## C11 — Provider production adapter — ⛔ follow-up gate (НЕ реализовать в этой части)
+
+> Статус: **production delivery gate OPEN (G6/G7)**. В репозитории существует ТОЛЬКО `StubNotificationProvider` (ND3) — явно NON-PRODUCTION (модуль `notification_providers.py`, `provider_type="stub"`, docstring «NOT PRODUCTION CODE — test/dev adapter only»). Production-провайдер подключается **конфигурацией, НЕ кодом runtime** (ND1 §6/A4).
+
+**`StubNotificationProvider` MUST remain explicitly NON-PRODUCTION:** никогда не wire'ить в production; `not_wired` seam (`provider_configured=false` в health, runtime `not_wired`/`unsupported_channel` результаты) — гарантия отсутствия fake-readiness (ND1 §13, «не фейкать доставку»).
+
+Отдельный follow-up gate (класс-B enablement, G8-переклассификация) — **каждый пункт — обязательное условие до STG-09**:
+
+| # | Пункт gate | Требование |
+|---|-----------|------------|
+| 1 | **Real provider** | Выбран production-провайдер (email/SMS/push), удовлетворяющий `NotificationProvider` Protocol (`send(message, context) -> ProviderResult`); provider-специфичные response-объекты НЕ покидают адаптер (A3) |
+| 2 | **Credentials/config** | Креды — через секрет-менеджмент (.env/secret store), НЕ в коде; config.py НЕ содержит SMTP/mail-настроек сегодня — добавить по конвенции settings |
+| 3 | **Sandbox validation** | Тестовый sandbox провайдера: send → accept → (retry) → permanent, до production-трафика |
+| 4 | **Timeout behavior** | `timeout` класс (retryable) — connect/send timeout; `notification_provider_request_duration` histogram; таймауты не роняют цикл |
+| 5 | **Retry policy** | Delivery retry — Notification domain (НЕ S6): max 3, backoff 60→300→900 (×5, cap 900), deterministic jitter (seed = notification_id); retryable allowlist = S6 5-классный набор; delivery-specific классы permanent by construction (ND1 §8.3/§8.4) |
+| 6 | **Uncertainty handling** | accepted-then-crash окно (ND3 §5): провайдер принял, ack потерян → unknown-outcome retryable; повтор использует **тот же** `provider_idempotency_key` → провайдерский dedup (нет дубль-send); без подтверждённой provider-идемпотентности delivery включать НЕБЕЗОПАСНО (C4.2) |
+| 7 | **Idempotency** | `provider_idempotency_key = {notification_id}:{attempt_number}` (детерминированный, часть `ProviderMessage`, ND1 §5); request-level dedup N4 остаётся |
+| 8 | **Failure classification** | `DeliveryFailureClassification` §8.3: timeout/transient_dependency/rate_limited/transient_database/concurrency_conflict → retry; invalid_destination/missing_contact/unsupported_channel/template_missing/permanent_dependency_rejection/policy_specific → permanent; unknown → permanent (R1 poison rule) |
+| 9 | **Observability** | ND5 метрики: `notification_provider_request_duration`, `provider_configured` в health; audit `notification_provider_accepted`; НЕ логировать raw destination/тело (privacy, план §11.2) |
+| 10 | **Secret management** | Провайдерские секреты не попадают в логи/метрики/events; `ProviderMessage` НЕ содержит raw-секретов (ND1 §5) |
+| 11 | **Rollback strategy** | 3 delivery-флага → 0 → рестарт → строки копятся PENDING; claim-first-rollback (`NOTIFICATION_DELIVERY_CLAIMING_ENABLED=0` останавливает НОВЫЕ отправки, in-flight завершаются — ack не гейтится, ND2); sent-строки не откатываются |
+
+---
+
+## C12 — Production notification delivery — rollout gate only (НЕ enable)
+
+> Эта секция определяет **gate включения** STG-09; сам enablement (флаги + wiring) НЕ выполняется (GAP-3 блокирует: production-провайдера нет). Gate arm'ится после прохождения C11.
+
+| # | Gate item | Критерий прохождения |
+|---|-----------|----------------------|
+| 1 | **Provider adapter accepted** | C11 gate пройден полностью; production-адаптер подключён конфигурацией; `provider_configured=true` в `NotificationDeliveryHealthSnapshot` (ND5) |
+| 2 | **Delivery E2E** | request → claim → provider send → ack `sent` (стоп на sent/accepted — async receipts недоступны, A5); retry → permanent; recovery re-claim после lease expiry (delivery lease 300 s, ND4 default); e2e на sandbox провайдере |
+| 3 | **No unexpected duplicate sends** | provider idempotency key подтверждён у провайдера; 0 dual-send (claim CAS + provenance-routing §11: legacy-строки worker не берёт, worker-строки внешний агент не видит); `notification_claim_conflict_total=0` при 1 worker |
+| 4 | **Uncertainty understood** | accepted-then-crash сценарий отработан: retry с тем же ключом → provider dedup (stub-симуляция как образец); команда понимает unknown-outcome семантику |
+| 5 | **Cancellation behavior** | CAS `requested/retryable_failed → cancelled`; sent не unsent; cancelled терминальный; отмена не отзывает отправленное (v1) |
+| 6 | **Permanent failure handling** | `permanently_failed` — терминальный в `notifications` (НЕ S6 DLQ, ND1 A6); audit + `notification.permanently_failed.v1`; операторский разбор по failure_classification |
+| 7 | **DLQ/recovery** | Delivery-«DLQ» = `permanently_failed` + stale-claim recovery (`recovered_total`); `stale_claim_count=0` в покое; recovery никогда не запускает provider inline |
+| 8 | **Provider health monitoring** | `notification_delivery_due_count`, `notification_backlog_age`, `stale_claim_count`, `last_success_at`/`last_failure_at` наблюдаются; любой `not_wired` = hard stop (G-7/G-8) |
+
+**Enable action (после gate):** wiring `build_notification_delivery_runtime` в production (GAP-1, код-задача) + 3 флага (`NOTIFICATION_DELIVERY_ENABLED`, `_CLAIMING_ENABLED`, `_RECOVERY_ENABLED`) — неразделимы (ND4 6-hard-dep matrix: scheduler + leader + reconciliation + delivery + claiming + recovery) → рестарт → наблюдение `notification_claimed_total`. **Rollback:** 3 флага → 0 (claiming первым).
+
+---
+
+## C13 — API/Auth (P9 — отдельный трек, НЕ prerequisite для internal execution)
+
+| # | Факт (verified) | Следствие для rollout |
+|---|-----------------|------------------------|
+| 1 | **`get_current_user` — STUB** (`api/dependencies.py:35–47`): «Currently returns a stub. Will integrate with JWT in a future sprint»; `HTTPBearer(auto_error=False)`; user_id из request-context middleware | Никакой API-эндпоинт не может считаться auth-protected сегодня; trusted actor/org context отсутствует |
+| 2 | **Mutation APIs gated** | API-мутации, которые появятся в P9 (DLQ resolve RETRY, cancellation API, system-jobs), обязаны требовать trusted actor/org контекст ДО enablement — отдельный пункт P9-трека |
+| 3 | **Public operational APIs not production-ready** | `/api/v1/automation/health` (plan §17.3) НЕ зарегистрирован (grep api/routes: 0 automation-модулей); `AUTOMATION_DLQ_REPLAY_ENABLED` — vestigial (0 readers, API не реализован); операторский доступ — SQL/логи (GAP-4) |
+| 4 | **НЕ делать API/auth prerequisite для internal automated execution** | Репозиторий НЕ доказывает зависимость: runtime (scheduler/execution/consumers/scan) — внутренний, DB-driven, без внешней API-поверхности; включение STG-00..08 не требует API/auth. Единственные API-зависимости — операционные (health, DLQ resolve) и они покрываются SQL/логами до P9 |
+| 5 | **Membership swap** | `AUTOMATION_ASSIGNMENT_STRATEGY=membership` (ADR-054) — бессмыслен до wiring `assign_*` production callers (GAP-5: 0 callers) — DEFERRED (STG-10) |
+
+---
+
+## C14 — Observability baseline (dashboard/checklist, GAP-4-aware)
+
+> GAP-4: **нет Prometheus-экспорта и нет `/api/v1/automation/health`** — `AutomationMetrics` (in-memory, stdlib) + логи + SQL. Dashboard — операторский чек-лист поверх этих источников; метрики сбрасываются при рестарте worker'а. **НЕТ org ID как high-cardinality label** (I28 test-guard, ND1 §9.3: labels — channel/provider/outcome ТОЛЬКО; org-less агрегаты).
+
+| Подсистема | Что смотреть (metric/лог/SQL) | Порог/контракт |
+|------------|-------------------------------|----------------|
+| **Scheduler** | leader: `scheduler_leader` gauge, `leadership_acquired_total`/`leadership_lost_total`, `election_failures_total`; lag: `automation_scheduler_last_tick` (heartbeat); occurrences: `schedule_occurrences_persisted_total`; dispatch errors: `dispatch_failures_total`, `recovery_cycles_total`/`recovery_failures_total` | heartbeat < 120 s (G5); 1 leader (1 worker); `leadership_lost_total=0`; dispatch/recovery failures = 0 (G-9/G-10) |
+| **Execution** | claims: `claimed_total`, `claim_conflict_total`, `claim_latency`; successes: `succeeded_total`; failures: `retryable_failed_total`, `permanently_failed_total`; retries: attempt ≤ 3 per job_key (R1), `next_attempt_at`; recovery: `recovered_total`, `stale_claim_count`; DLQ: `dead_lettered_total`, `dead_letter_backlog`, `automation_dead_letters` | attempt ≤ 3 — контракт; stale_claim=0 в покое; любой permanent на здоровой стадии → G-1; DLQ-рост → G-4 |
+| **SLA** | scan duration: `sla_scan_completed` (batches/scanned/emitted/skips); lag: время breach-граница → эмиссия (max ≈ 900+10 s); breach count: `sla.breached` эмиссии/цикл (status-CAS ≤ 1 per SLA); org-less skips: `automation_skip_no_org`, `sla_scan_skip_no_deal` | backlog сходится за ≥ 2 цикла (G-11); skip-доля — calibrate; dual-scan = 0 (лог `legacy_sla_checker_not_registered_deprecated_retired`) |
+| **Automation (consumers)** | tasks: `automation_jobs_total{job_type=escalation/compliance_review}`, task-логи; reminders: `reminder_sent`/`reminder_cancelled_stale`, `notification_requests_created_total`; escalations: `escalation.triggered` outbox | 1:1 событие→строка (ID5/N4); 0 дублей (G-5); 0 hardcoded recipient (G-14); 0 cross-org строк (G-13) |
+| **Notifications (requests + delivery)** | requests: `notification_requests_created_total`/`_deduplicated_total`/`_failures_total`, `notification_requests_pending`; attempts: `notification_claimed_total`, `notification_attempted_total`; sent: `notification_sent_total`; retry: `notification_retry_total`; permanent: `notification_permanent_failure_total`; uncertainty: accepted-then-crash → unknown-outcome retryable (audit `notification_provider_accepted` + provider result); due/backlog: `notification_delivery_due_count`, `notification_backlog_age`; health: `provider_configured`, `not_wired` | `not_wired` = hard stop (G-7/G-8); permanent failure без config-причины → stop; created/dedup ratio — calibrate |
+| **Infra** | `/health`, `/health/ready`, `/health/metrics` (outbox backlog), `/version`; `db_connection_state` | outbox backlog baseline (STG-00); DB errors ≥ 2 цикла → G-15 |
+
+---
+
+## C15 — Operational runbook
+
+> Формат каждой процедуры: **Detect → Contain → Roll back/Recover → Verify → Escalate**. Общие инструменты: `journalctl -u realtoros-api`, SQL к automation-таблицам, in-memory metrics, `sudo systemctl restart realtoros-api` / `deploy/restart.sh` (флаги — env, читаются при старте; rollback = флаг → 0 → рестарт).
+
+| # | Процедура | Detect | Contain | Roll back / Recover | Verify | Escalate |
+|---|-----------|--------|---------|---------------------|--------|----------|
+| R-1 | **Enable stage** | Стандартная процедура включения стадии (C2): wiring → флаг → рестарт → проверка стартовых логов | НЕ включать следующую стадию до evidence | при аномалии старта: флаг → 0 → рестарт (C4.1) | стартовые логи (`scheduler_started`, `sla_scan_schedule_bootstrapped`, gateway enabled), health OK | on-call: если рестарт не вернул baseline за 15 мин |
+| R-2 | **Verify stage** | Observation window: метрики/логи/SQL-снимки по C14 | фиксировать evidence; не двигаться дальше | n/a (стадия работает) | success criteria стадии (C2) | при нарушении любого hard stop (C3) → R-3 |
+| R-3 | **Rollback stage** | По abort criteria (C2) / safety gate (C3) | зафиксировать evidence (лог-выгрузка, SQL); остановить rollout (дальнейшие стадии НЕ включать) | флаг(и) → 0 → рестарт; порядок полного rollback сверху вниз (C4); drain existing (C4.1) | post-rollback verification (C4.1: legacy path, frozen counters, scheduler state) | root-cause разбор до повторного входа (STG-00-эквивалентное окно) |
+| R-4 | **Scheduler unhealthy** | heartbeat `automation_scheduler_last_tick` stale > 120 s; `tick_*` отсутствуют; `reconciliation_failures_total > 0` устойчиво (G-9) | пометить стадию degraded; наблюдение продолжается | рестарт worker'а → I21a restore (idempotent); если повторяется: проверить reconcile loop/DB-доступ | `scheduler_leader=1`, heartbeat < 120 s, reconcile-логи идут | infra-инцидент (DB, lock contention) → DBA |
+| R-5 | **Leader stuck** | `scheduler_leader` gauge ≠ 1; `leadership_lost_total > 0`; churn (G-10) | не запускать ручной dispatch/recovery | рестарт → release()+re-acquire; проверить `PostgresAdvisoryLock` session/connection, lock timeout | ровно 1 effective leader; `leadership_lost_total=0` после стабилизации | multi-worker (>1 leader) — hard stop, investigate lock |
+| R-6 | **Execution backlog** | `execution_due_count` / due-work растёт; claims не убывают; `claim_latency` вне lease-горизонта (120 s) | ограничить вход: временно consumer-флаг(и) → 0 (остановить НОВЫЕ attempts) | дать циклу догнать (batch 50/10 s); проверить handler-долготу (долгий handler → lease expiry → recovery); при ядовитой работе — разбор DLQ | backlog убывает; `stale_claim_count=0`; 0 `permanently_failed` | если backlog не убывает 2+ цикла → root-cause handler |
+| R-7 | **Recovery storm** | `recovered_total` всплеск; `stale_claim_count > 0` устойчиво (≥ 2 recovery-цикла) | не перезапускать циклы до разбора | проверить lease/CAS: recovery re-claim'ит только expired (CAS `status IN (CLAIMED,RUNNING) AND lease expired`); вручную разобрать stale CLAIMED/RUNNING (claim_token, worker_id) | `stale_claim_count=0`; recovery-лог без failures | если storm повторяется — lease/clock проблема |
+| R-8 | **DLQ spike** | `dead_lettered_total` рост; `automation_dead_letters` строки (G-4); **дубликат job_key в DLQ — hard stop** (ID7) | заморозить следующую стадию; НЕ перезапускать циклы | разобрать `last_error`/`last_error_type`; resolve вручную (SQL/логи — API P9 не реализован); починить root cause (payload/classification) | DLQ пуст/заморожен; ретраи не плодят новые строки | если poison-ack повторяется — execution handler bug |
+| R-9 | **Notification failure** | `notification_requests_failures_total` рост; `NotificationRequestsDisabled` в логах (при ON); permanent failures (G-6/G-7) | проверить конфигурацию gateway/org; остановить send-пути (consumer → 0 при необходимости) | при disabled-ошибке: проверить флаг (10); при permanent: разобрать failure_classification (invalid_destination/missing_contact/template_missing — config, не retry) | счётчики стабильны; 0 новых failures; pending норма | template/recipient data-ошибки → владелец данных |
+| R-10 | **Provider outage** | delivery: `notification_retry_total` рост, `notification_provider_request_duration` аномалии; provider 5xx/timeout (G-8) | `NOTIFICATION_DELIVERY_CLAIMING_ENABLED=0` (остановить НОВЫЕ claim'ы; in-flight завершаются) | дать retry-политике отработать (1/5/15 × max 3) → `retryable_failed` → next_attempt_at; после восстановления провайдера — claiming ON | retry-цикл сходится; `permanently_failed` не растёт (иначе — 4xx reject, разбор) | provider incident → vendor support |
+| R-11 | **SLA scan anomaly** | `automation_overdue_backlog` НЕ убывает ≥ 2 цикла; scan-failures; `malformed_skipped > 0` (G-11) | не форсить bootstrap (row INACTIVE при `ok=False` — так и оставить) | проверить кандидатов (keyset, `due_date < before`), emitter CAS (status guard), batch 500×10; при bootstrap-отказе: проверить 7-hard-dep матрицу | backlog сходится; scan-циклы каждые 15 мин; 0 dual-scan | если row INACTIVE при полной матрице — wiring (GAP-1) |
+| R-12 | **Consumer duplicate detection** | 1 событие → ≠ 1 строка (тот же job_key, другой id); `*_skip_org_mismatch` рост (G-5, G-13) | stop: не включать другие consumer-стадии | проверить job_key construction (event_id immutable), BaseConsumer dedup, UNIQUE backstop; grep-аудит | 1:1 восстановлен; 0 дублей при replay | если дубль при UNIQUE — ключ-коллизия, root-cause |
+| R-13 | **Cross-org isolation incident** | любая строка работы с org ≠ org события (обход skip+audit) — **hard stop** (G-13) | немедленный stop rollout; изолировать строки | проверить org resolve (payload explicit, I17; НИКОГДА через `deals.organization_id`), org-коллизии job_key; пометить строки для ручного разбора | 0 cross-org строк; skip-счётчики объяснимы | security-инцидент → владелец org-данных |
+
+---
+
+## C16 — Final rollout matrix
+
+> Статусы: **READY** (стадия спланирована, включаема после указанных prerequisites/wiring) · **BLOCKED** · **DEFERRED** · **REQUIRES PROVIDER** · **REQUIRES AUTH**. Prerequisites в скобках — код-задачи вне этой docs-only части (GAP-1/GAP-2 wiring).
+
+| Stage | Capability | Flag(s) | Prerequisites | Risk | Observation | Success criteria | Abort criteria | Rollback | **Status** |
+|-------|-----------|---------|---------------|:----:|-------------|------------------|----------------|----------|:----------:|
+| **STG-00** | Baseline & foundation (persistence) | `AUTOMATION_PERSISTENCE_ENABLED` | DB head 057; import OK; systemd green | низкий (декларативен, 0 readers) | 24–48 ч; `/health*`, логи startup | 24 ч без ERROR; tables exist/empty | ошибки миграций; ERROR рост | флаг → 0 (инертен) | **READY** |
+| **STG-01** | Scheduler stack (tick + leader + reconcile) | `AUTOMATION_SCHEDULER_ENABLED`, `_LEADER_ELECTION_ENABLED`, `_RECONCILIATION_ENABLED` (неразделимы) | STG-00; **GAP-1 wiring** `AutomationSchedulerRuntime.acquire()` в lifespan (код) | средний (runtime впервые в проде) | 48–72 ч; heartbeat, leader gauge, reconcile-логи | heartbeat < 120 s; 1 leader; 0 reconciliation_failures; restart-test | heartbeat stale; leadership churn; DB-lock | 3 флага → 0 → рестарт | **READY** (после GAP-1 wiring) |
+| **STG-02** | Notification requests writer (S7 N1) | `AUTOMATION_NOTIFICATION_REQUESTS_ENABLED` | STG-00 (056); hard edge E4/E13 (до исполнения reminder/escalation work) | низкий (писать некому в окне) | 24–48 ч; `notification_requests_*` | 0 `NotificationRequestsDisabled`; counters ≈ 0 | всплеск failures (validation/org) | флаг → 0 (EXPLICIT disabled) | **READY** |
+| **STG-03** | Execution & dispatch (S5c/S6) | `AUTOMATION_SCHEDULER_DISPATCH_ENABLED`, `AUTOMATION_CLAIMING_ENABLED`, `AUTOMATION_EXECUTION_ENABLED` (неразделимы) | STG-01, STG-02; **GAP-1 wiring** dispatch loop (код) | средний | 48–72 ч; `dispatch_cycles_total`, claim-метрики | 0 claims при 0 due-work; 0 dispatch_failures; conflicts=0 | dispatch-failures; спонтанные claims | `AUTOMATION_EXECUTION_ENABLED=0` (+dispatch, claiming) | **READY** (после GAP-1 wiring) |
+| **STG-04** | Recovery & DLQ writer (S8) | `AUTOMATION_SCHEDULER_RECOVERY_ENABLED`, `AUTOMATION_RECOVERY_ENABLED` (неразделимы) | STG-03; wiring recovery loop (GAP-1) | низкий (пустая система) | 24–48 ч; `recovery_cycles_total`, DLQ | 0 recovery_failures; stale=0; DLQ пуст | dead_lettered рост без due-work | `AUTOMATION_RECOVERY_ENABLED=0` (+recovery-cycle) | **READY** (после GAP-1 wiring) |
+| **STG-05** | Consumer sla_breach (S8a) | `AUTOMATION_CONSUMER_SLA_BREACH_ENABLED` | STG-03, STG-02, STG-04; **GAP-2**: write-only (Шаг A) → проброс execution-флагов (Шаг B, код) | средний (первый реальный due-work; escalation → NotificationRequest) | 72 ч; jobs/job_type=escalation, idempotency 1:1, org skips | 0 дублей; escalation → NotificationRequest; 0 permanent; org isolation | дубли; cross-org; permanent/DLQ рост | флаг → 0 (legacy для новых событий; drain existing) | **READY** (после GAP-2 wiring для полного loop) |
+| **STG-06** | Consumer compliance_check (S8b) | `AUTOMATION_CONSUMER_COMPLIANCE_CHECK_ENABLED` | STG-03; GAP-2 note (как STG-05) | низкий (CREATE_TASK only, без notification) | 72 ч; task-логи, idempotency | 0 дублей; task с корректным org; 0 notification-строк от этого consumer | дубли; payload-org нарушения | флаг → 0 | **READY** |
+| **STG-07** | Consumer checkpoint_reminder (S8c) | `AUTOMATION_CONSUMER_CHECKPOINT_REMINDER_ENABLED` | STG-02 (hard E13), STG-03, STG-04; GAP-2 note | средний (reminder → NotificationRequest через 24 h; recipient N3) | 72 ч; reminder-логи, recipient resolution, suppression | reminder + NotificationRequest; 0 дублей; 0 hardcoded recipient; suppression работает | дубли-reminders; hardcoded recipient (I28); failures | флаг → 0 | **READY** |
+| **STG-08** | SLA scan (P6b) | `AUTOMATION_SLA_SCAN_ENABLED` (+ matrix 2,3,4,16,17,18; full_b5_loop=19) | STG-01/03/04, STG-05; **GAP-1 wiring** bootstrap ДО acquire (код); legacy checker OFF | средний (первый scan baseline; R5 closure) | 72 ч (≥ 4 цикла); backlog, breach volume, scan duration | row ACTIVE; backlog сходится; 0 dual-scan; полный контур breach→NotificationRequest | bootstrap-отказ (row INACTIVE); dual-scan; scan-failures | `AUTOMATION_SLA_SCAN_ENABLED=0` (R5 риск возвращается — документировано) | **READY** (после GAP-1 wiring) |
+| **STG-09** | Notification delivery (ND1–ND5) | `NOTIFICATION_DELIVERY_ENABLED`, `_CLAIMING_ENABLED`, `_RECOVERY_ENABLED` (неразделимы) | STG-02, STG-01; GAP-1 wiring runtime; **C11 gate (production provider adapter)**; ND4 6-hard-dep matrix | **высокий** (внешний side effect; uncertainty; неотзываемость sent) | 72 h+ после снятия блокеров; `notification_claimed_total` и др. ND5 | provider_configured=true; 0 not_wired; sent ≥ attempted − failed; 0 дубль-send; backlog_age снижается | not_wired; permanent growth; дубли-отправки | 3 флага → 0 (claiming первым) | **REQUIRES PROVIDER** (GAP-3; C11 gate) |
+| **STG-10** | Optional ops & API (P9) | `AUTOMATION_DLQ_REPLAY_ENABLED` (reserved), `AUTOMATION_ASSIGNMENT_STRATEGY=membership`, API-флаг (нет в config) | STG-05..08; auth-стабильность (E8); assign_* callers wiring (GAP-5) | операционный | — | — | — | — | **DEFERRED** (API-подмножество: **REQUIRES AUTH** — `get_current_user` stub, P9) |
+
+**Итог:** **9 READY** (STG-00..08 — все требуют задокументированных wiring-пререквизитов GAP-1/GAP-2 как код-задач) · **1 REQUIRES PROVIDER** (STG-09, GAP-3) · **1 DEFERRED** (STG-10, API-часть REQUIRES AUTH) · **0 BLOCKED** (блокеры не «вечные» — это задокументированные prerequisites/гейты).
+
+---
+
+## C17 — Go/No-Go checklist
+
+> Легенда: ✅ готово (evidence) · ⚠️ условно (prerequisite/код-задача или наблюдение вне prod) · ⛔ не готово. Вердикт — в C18.
+
+### Architecture
+| Check | Статус | Evidence |
+|-------|:------:|----------|
+| ADR-043 Accepted | ✅ | `docs/adr/ADR-043-automation-bounded-context.md` — status: Accepted (2026-07-31) |
+| ADR-054 Accepted | ✅ | `docs/adr/ADR-054-organization-membership.md` — status: Accepted (2026-08-05, reviewed 2026-08-08) |
+| Gate G8 Closed | ✅ | C0 appendix B: G8 ✅ CLOSED (ADR-043 Accepted; readiness A: COMPLETE, B: COMPLETE with provider deferred, C: PENDING) |
+
+### Runtime
+| Check | Статус | Evidence |
+|-------|:------:|----------|
+| DB head 057 | ✅ | alembic head 057 (single head); миграции 049–057 цепочкой |
+| Scheduler healthy | ✅ (impl) / ⚠️ (prod wiring) | runtime конструктивен, unit/integration green (G4); **GAP-1**: 0 production callers — wiring-код-задача до STG-01 |
+| Execution healthy | ✅ (impl) / ⚠️ (prod wiring) | S6 claim→execute→ack, ID3, CAS; **GAP-1** wiring до STG-03 |
+| Recovery tested | ✅ | S8 expired-claim recovery + DLQ writer; crash-tests G4; `test_*_recovery*` green |
+| DLQ operational | ✅ (механика) / ⚠️ (ops) | `automation_dead_letters` + `AutomationRecoveryService`; resolve API P9 НЕ реализован — операторский разбор SQL/логами (GAP-4) |
+| Observability active | ⚠️ | in-memory `AutomationMetrics` + логи + SQL; **GAP-4**: Prometheus-экспорт и `/api/v1/automation/health` отсутствуют — наблюдение стадий через логи/DB (C14 checklist) |
+
+### Consumers
+| Check | Статус | Evidence |
+|-------|:------:|----------|
+| Coexistence green | ✅ | M3 fleet `test_consumers_coexistence.py` (18 тестов) + S8a–S8c (841→917→1040 passed); single-active-path доказан |
+| Rollback tested | ✅ | per-consumer флаг OFF → legacy (S8a–S8c rollback tests); C4.1 таблица; drain semantics |
+| No recursion | ✅ | S8d test 7: B5 outbox `EVENT_*` вне publisher `EVENT_TYPES`; consumers не публикуют |
+| Idempotency proven | ✅ | idempotency matrix s8 §12.3 (ID1/ID2/ID3/ID5/N4) + unit |
+
+### Notifications
+| Check | Статус | Evidence |
+|-------|:------:|----------|
+| Request runtime healthy | ✅ | `SQLAlchemyNotificationGateway` production, 0 test doubles (S7c); org-namespaced dedup N4; disabled mode EXPLICIT |
+| Provider status explicit | ✅ (stub только) | `StubNotificationProvider` — явно NON-PRODUCTION; `not_wired` seam; `provider_configured=false` — **production delivery НЕ готова** (STG-09 REQUIRES PROVIDER) |
+| Cancellation/uncertainty semantics documented | ✅ | ND1 §12 (cancellation), ND3 §5 (accepted-then-crash), C12 gate items |
+
+### Operations
+| Check | Статус | Evidence |
+|-------|:------:|----------|
+| Runbook ready | ✅ | C15 (13 процедур, Detect→Contain→Roll back/Recover→Verify→Escalate) |
+| On-call ownership | ⚠️ | не назначен в этом документе — операционная ответственность (кто эскалирует R-1..R-13) назначается владельцем сервиса ДО первой стадии |
+| Rollback verified | ✅ (дизайн) / ⚠️ (прод-прогон) | C4 (rollback design + «Rollback НЕ безопасен»); прод-прогон rollback — часть каждой стадии (R-3) |
+
+---
+
+## C18 — Deliverables summary (индекс разделов + финальный вердикт)
+
+### Индекс rollout-плана (части 1–3)
+
+| Раздел | Содержание | Где |
+|--------|-----------|-----|
+| **C0** | Readiness audit: 21 флаг (19 OFF / 1 ON / 1 string), reader map, окружение, 7 GAP | часть 1 |
+| **C1** | Dependency DAG: 7 слоёв, 13 рёбер (E1–E13), отклонение E4 (S7 writer до execution) | часть 1 |
+| **C2** | Rollout stages STG-00..10 (полные шаблоны стадий) | часть 1 |
+| **C3** | 16 safety gates (G-1..G-16), hard stop правила | часть 2 |
+| **C4** | Rollback design: per-stage таблица, «Rollback НЕ безопасен» (irreversible send, uncertainty, schema, events) | часть 2 |
+| **C5** | Legacy coexistence M3: single-active-path, 4-й legacy путь (dual-scan guard) | часть 2 |
+| **C6** | Scheduler rollout S-1..S-6 + verification-инварианты | часть 2 |
+| **C7** | Execution rollout: риск-профиль STG-05a/05b/06/07, инварианты | часть 2 |
+| **C8** | Consumer rollout: per-consumer чек-лист, wiring prerequisite GAP-2, legacy status | часть 3 |
+| **C9** | SLA rollout: pre-activation verification (9 пунктов), post-activation measurement | часть 3 |
+| **C10** | Notification request rollout: 7-пунктный checklist, request-генерация отдельно от delivery | часть 3 |
+| **C11** | Provider production adapter: follow-up gate (11 пунктов), stub NON-PRODUCTION | часть 3 |
+| **C12** | Production notification delivery: rollout gate only (8 gate items), НЕ enable | часть 3 |
+| **C13** | API/Auth: `get_current_user` stub, НЕ prerequisite для internal execution | часть 3 |
+| **C14** | Observability baseline: dashboard/checklist по 6 подсистемам, org-less labels | часть 3 |
+| **C15** | Operational runbook: 13 процедур (R-1..R-13), Detect→Contain→Recover→Verify→Escalate | часть 3 |
+| **C16** | Final rollout matrix: 11 стадий, статусы READY/BLOCKED/DEFERRED/REQUIRES PROVIDER/REQUIRES AUTH | часть 3 |
+| **C17** | Go/No-Go checklist: Architecture / Runtime / Consumers / Notifications / Operations | часть 3 |
+
+### Финальный вердикт
+
+**План: ✅ READY (docs-only принят).** 21-флаговый инвентарь, DAG, 11 стадий, 16 safety gates, rollback-дизайн, coexistence-модель, runbook, матрица и go/no-go — задокументированы с evidence-ссылками; commits `27122c4` (часть 1), `2028fa1` (часть 2), часть 3 — этот коммит.
+
+**Enablement: ⚠️ УСЛОВНЫЙ GO для STG-00..08** — при обязательном выполнении код-пререквизитов перед соответствующими стадиями:
+1. **GAP-1 wiring** (scheduler runtime `acquire()`, dispatch/recovery loops, SLA scan bootstrap ДО acquire, delivery runtime) — код-задачи перед STG-01/03/04/08/09;
+2. **GAP-2** (проброс execution/claiming/recovery/notification-requests флагов в consumer adapter builders) — перед полным loop STG-05b/07;
+3. **GAP-4** (наблюдение через логи/SQL до P9; C14 checklist как временный dashboard).
+
+**NO-GO для полной доставки (STG-09):** production provider adapter отсутствует (**REQUIRES PROVIDER**, GAP-3, C11 gate) — до класс-B enablement delivery не включается; `StubNotificationProvider` остаётся NON-PRODUCTION.
+
+**DEFERRED:** API/auth (STG-10, `get_current_user` stub → **REQUIRES AUTH**), DLQ resolve API, membership swap (GAP-5: 0 `assign_*` production callers). API/auth НЕ является prerequisite для internal automated execution (репозиторий не доказывает зависимость — C13).
+
+**Следующие шаги (вне этой docs-only части):** выполнение wiring-пререквизитов (GAP-1/GAP-2), назначение on-call ownership, затем прохождение стадий STG-00 → STG-08 с evidence-гейтами C2/C3; STG-09 — после C11 gate; STG-10 — отдельный P9-трек.
+
+---
+
+## Приложения (часть 3)
+
+### F. Scope guard (часть 3)
+
+Включение флагов, provider adapter, API/auth, изменения кода, изменения ADR, часть 4 (post-rollout: удаление legacy-путей, `5055acf6`-констант, removal-условия G6/G7, membership swap wiring) — НЕ входят в эту часть.
