@@ -6,7 +6,8 @@
 > **Scope (part 2, этот документ):** C3 safety gates · C4 rollback design · C5 legacy coexistence · C6 scheduler rollout · C7 execution rollout.
 > **Часть 3 (C8–C18: DLQ-операции, runbooks, alerting, provider enablement, API rollout, membership swap) — вне scope.**
 > **Часть 4 (GAP-2 closure, этот коммит):** consumer runtime readiness policy — dependency matrix, fail-closed routing (BLOCKED → legacy), explicit queue-only (`AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED`), startup validation (`EnablementReport`), stage mapping STG-00..08, rollback behavior. GAP-2 CLOSED (GAP2a `b9f5a20` + GAP2b).
-> **Дата:** 2026-08-09 (part 1/2) / 2026-08-09 (part 3) / 2026-08-09 (part 4)
+> **Часть 5 (GAP-4 closure, этот коммит):** публичный automation health `GET /health/automation` (GAP4a `c5e1eb5`), Prometheus-экспорт `GET /metrics` (GAP4b `f7693b0`), операционные процедуры + алерт-маппинг (GAP4c). GAP-4 CLOSED (после acceptance); GAP-3 остаётся OPEN.
+> **Дата:** 2026-08-09 (part 1/2) / 2026-08-09 (part 3) / 2026-08-09 (part 4) / 2026-08-09 (part 5)
 >
 > Опорные документы: `implementation-plan.md` §15 (flag matrix), §16 (test strategy), §17 (operational readiness);
 > `implementation-tracker.md` §G8 (readiness A/B/C); `p6-sla-audit.md` §11 (P6c legacy retirement);
@@ -70,8 +71,8 @@
 | **Delivery runtime** | `build_notification_delivery_runtime` (ND4) реализован; **lifecycle caller (GAP1a)**: ND4 delivery stack wire-ится в composition, `acquire()` в lifespan при delivery-флагах; provider registry/contact reader НЕ wire-атся (stub никогда не подключается) → любой `NOTIFICATION_DELIVERY_*` флаг без production-провайдера = `delivery_gate_blocked=True` + delivery OFF; `not_wired` seam (health `provider_configured=false`, runtime `unsupported_channel`) | доставка в проде не запущена (флаги OFF, defaults); строки копятся PENDING |
 | **Provider adapter** | **ТОЛЬКО `StubNotificationProvider`** (non-production, deterministic fake, `provider_type="stub"`); production adapter **OPEN** (класс B enablement, G8-переклассификация) | «доставка проверена» (G6/G7 removal) недостижимо без production-провайдера |
 | **systemd / deploy** | `deploy/realtoros-api.service`: uvicorn `--workers 1`, port 8090, `EnvironmentFile=.env`, `PYTHONPATH` (root + accounting_binding), `Restart=always`; `deploy/restart.sh`: build frontend → restart OCR/API/frontend → nginx reload → health checks (`:8090/health`, `:3000`, OCR `:8001`); nginx присутствует | **1 worker** — leader election между процессами не актуальна, но механика multi-worker уже тестирована (G4) |
-| **Health checks** | `/health`, `/health/live`, `/health/ready`, `/health/metrics` (outbox backlog), `/version`. **НЕТ `/api/v1/automation/health`** (plan §17.3 контракт определён, endpoint P9 не зарегистрирован) | операционный heartbeat-мониторинг B5 недоступен публично |
-| **Metrics** | `AutomationMetrics` — **in-memory aggregator** (stdlib, mirror accounting collector); НЕ Prometheus-экспорт, НЕ публичный endpoint; counters/gauges из plan §17.2 (включая ND5 delivery metrics: `notification_claimed_total`, `notification_sent_total`, `notification_delivery_due_count`, `notification_backlog_age`, …) | внешний сбор (Prometheus) отсутствует — наблюдение через логи/DB-запросы |
+| **Health checks** | `/health`, `/health/live`, `/health/ready`, `/health/metrics` (outbox backlog), `/version`, **`GET /health/automation` (GAP4a `c5e1eb5`)** — единый org-less automation health report (plan §17.3 контракт; реализован на health-роутере без `/api/v1` префикса — отклонение задокументировано в ЧАСТЬ 5 G5.2) | операционный heartbeat-мониторинг B5 публичен с GAP-4 (ЧАСТЬ 5) |
+| **Metrics** | `AutomationMetrics` — **in-memory aggregator** (stdlib, mirror accounting collector); **Prometheus-экспорт `GET /metrics` (GAP4b `f7693b0`)** — канонический text exposition 0.0.4, cardinality guard (`ALLOWED_LABELS` пуст, `FORBIDDEN_METRIC_TOKENS`), counters/gauges/durations из plan §17.2 (включая ND5 delivery metrics: `notification_claimed_total`, `notification_sent_total`, `notification_delivery_due_count`, `notification_backlog_age`, …) | внешний сбор (Prometheus) активен с GAP-4 (ЧАСТЬ 5 G5.3) |
 | **Logs** | structlog; event-инвентарь plan §17.1 (`task_created`, `job_*`, `claim_*`, `tick_*`, `dead_letter_*`, …); `StructlogAuditWriter` в composition | |
 | **DLQ / recovery tooling** | `automation_dead_letters` + `AutomationRecoveryService` (resolve RETRY/IGNORE механика реализована на уровне сервиса); **API resolve RETRY НЕ зарегистрирован** (флаг 15 reserved); `admin_events.py` — Stream D event DLQ (другой домен, не automation) | операторский DLQ-разбор — SQL/логи до P9 |
 | **Env (deploy)** | `.env` НЕ содержит ни одного `AUTOMATION_*` override → прод бежит на defaults: 19 OFF, reconcile ON (инертен), `deal_scoped` | |
@@ -81,7 +82,7 @@
 1. **GAP-1 — S5/S6/ND4 runtime не wire-ился в production — ЗАКРЫТ (GAP1a `a0bf183` + GAP1b, этот коммит).** `build_production_automation_runtime` (`backend/infrastructure/automation/runtime_composition.py`) wire-ится в `main.py` lifespan: idempotent SLA scan bootstrap (dependency-matrix gated) → `scheduler_runtime.acquire()` (no-op при OFF) → ND4 delivery runtime `acquire()` (без production-провайдера → `delivery_gate_blocked`); `release()` при shutdown. Lifecycle-покрытие: `test_gap1_runtime_composition.py` (20 тестов, 7 классов). Флаги 2–6, 11–13, 7 по-прежнему **инертны, пока OFF** (defaults), но wiring-код-задача перед STG-01/03/04/08/09 больше не требуется.
 2. **GAP-2 — consumer adapter'ы не пробрасывали execution-флаги — ЗАКРЫТ (GAP2a `b9f5a20` + GAP2b, этот коммит).** `readiness.py` (GAP2a): `AutomationRuntimeReadiness` строит per-consumer immutable `ConsumerRuntimePolicy`; `main.py` передаёт политику consumer'у И builder'у — builder получает реальные execution/claiming/recovery/notification-requests флаги (никаких silent defaults). Fail-closed routing: ON + chain → READY; ON + missing chain + `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED` → QUEUE_ONLY (явная write-only стадия, C8.2 Шаг A); ON + missing chain + queue-only OFF → BLOCKED (consumer остаётся на legacy — никогда silent write-only). Стартовый `EnablementReport` + bounded metrics. Покрытие: `test_gap2_consumer_readiness.py` (43 теста, GAP2b). Подробности — ЧАСТЬ 4.
 3. **GAP-3 — production provider adapter отсутствует** (только stub) → ND delivery stage (STG-09) заблокирован до класс-B enablement.
-4. **GAP-4 — нет публичного automation health + нет Prometheus-экспорта** → наблюдение стадий через логи, DB-запросы и существующие health-эндпоинты; `/api/v1/automation/health` — prerequisite для операционных стадий (P9).
+4. **GAP-4 — нет публичного automation health + нет Prometheus-экспорта — ЗАКРЫТ (GAP4a `c5e1eb5` + GAP4b `f7693b0` + GAP4c, этот коммит).** `GET /health/automation` (единый org-less report) и `GET /metrics` (Prometheus) зарегистрированы на health-роутере; наблюдение стадий — health-контракт + метрики (ЧАСТЬ 5, G5.2/G5.3/G5.6).
 5. **GAP-5 — 0 production callers у AssignmentService** (assign_*); `AUTOMATION_ASSIGNMENT_STRATEGY=membership` не имеет эффекта до wiring (G6-runtime caveat).
 6. **GAP-6 — vestigial флаги** (9, 15): кодом не читаются; включать нечего — задокументированы как reserved.
 7. **Расхождение счётчика:** tracker §G8 «17 runtime-флагов» устарел → фактически 21 setting (19 OFF / 1 ON / 1 string).
@@ -138,7 +139,7 @@ FOUNDATION (migrations 049–057, config, event publisher, APScheduler, systemd)
 
 Флаги — **бинарные env-переменные, читаемые при старте** (`pydantic-settings`). **Процентный rollout (% трафика) НЕ поддерживается** — не изобретаем. Прогрессивность обеспечивается: (а) per-consumer флагами (по одному consumer'у, M3 coexistence), (б) послойным enablement (foundation → runtime → consumers), (в) стадийными окнами наблюдения и evidence-гейтами. `AUTOMATION_LEGACY_SLA_CHECKER_ENABLED` — rollback-only, в штатном rollout не включается.
 
-**Сквозные prerequisites (все стадии):** head миграций = 057 (`alembic upgrade head` ДО рестарта, S6); `.env` без конфликтов; рестарт через `sudo systemctl restart realtoros-api` (или `deploy/restart.sh`); сбор наблюдения — логи (`journalctl -u realtoros-api`), SQL-запросы к automation-таблицам, существующие health-эндпоинты (GAP-4: `/api/v1/automation/health` и Prometheus отсутствуют).
+**Сквозные prerequisites (все стадии):** head миграций = 057 (`alembic upgrade head` ДО рестарта, S6); `.env` без конфликтов; рестарт через `sudo systemctl restart realtoros-api` (или `deploy/restart.sh`); сбор наблюдения — логи (`journalctl -u realtoros-api`), SQL-запросы к automation-таблицам, **`GET /health/automation` + `GET /metrics` (GAP-4 ЗАКРЫТ — ЧАСТЬ 5; health-контракт G5.2, каталог метрик G5.3)**.
 
 **Легенда полей:** Stage ID · Capability · Flag(s) · Prerequisites · Enable action · Observation window · Metrics to watch · Expected behavior · Success criteria · Abort criteria · Rollback action · Post-rollback verification · Evidence required before next stage.
 
@@ -385,7 +386,7 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 
 ## C3 — Safety gates (hard stop conditions)
 
-Общий механизм: каждый gate — это **условие hard stop** стадии (при срабатывании: зафиксировать evidence, НЕ продолжать rollout, выполнить rollback по C4, разобрать DLQ/логи, вернуться в rollout только после root-cause). Наблюдение — логи (`journalctl -u realtoros-api`), SQL к automation-таблицам, in-memory `AutomationMetrics` counters/gauges (GAP-4: Prometheus и `/api/v1/automation/health` отсутствуют — все наблюдения через логи/DB; counters сбрасываются при рестарте worker'а).
+Общий механизм: каждый gate — это **условие hard stop** стадии (при срабатывании: зафиксировать evidence, НЕ продолжать rollout, выполнить rollback по C4, разобрать DLQ/логи, вернуться в rollout только после root-cause). Наблюдение — логи (`journalctl -u realtoros-api`), SQL к automation-таблицам, in-memory `AutomationMetrics` counters/gauges, **`GET /health/automation` + `GET /metrics` (GAP-4 ЗАКРЫТ — ЧАСТЬ 5: операционные сигналы в C15.1 A-1..A-8; counters сбрасываются при рестарте worker'а)**.
 
 | # | Gate | Measurement source | Stop rule (threshold / qualitative) | Action | Baseline |
 |---|------|--------------------|------------------------------------|--------|:--------:|
@@ -686,7 +687,7 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 |---|-----------------|------------------------|
 | 1 | **`get_current_user` — STUB** (`api/dependencies.py:35–47`): «Currently returns a stub. Will integrate with JWT in a future sprint»; `HTTPBearer(auto_error=False)`; user_id из request-context middleware | Никакой API-эндпоинт не может считаться auth-protected сегодня; trusted actor/org context отсутствует |
 | 2 | **Mutation APIs gated** | API-мутации, которые появятся в P9 (DLQ resolve RETRY, cancellation API, system-jobs), обязаны требовать trusted actor/org контекст ДО enablement — отдельный пункт P9-трека |
-| 3 | **Public operational APIs not production-ready** | `/api/v1/automation/health` (plan §17.3) НЕ зарегистрирован (grep api/routes: 0 automation-модулей); `AUTOMATION_DLQ_REPLAY_ENABLED` — vestigial (0 readers, API не реализован); операторский доступ — SQL/логи (GAP-4) |
+| 3 | **Public operational APIs not production-ready** | automation health реализован как `GET /health/automation` на health-роутере (GAP4a `c5e1eb5` — конвенция существующих health-роутов, НЕ `/api/v1/automation/health`); `AUTOMATION_DLQ_REPLAY_ENABLED` — vestigial (0 readers, resolve API не реализован); операторский DLQ-доступ — SQL/логи до P9 |
 | 4 | **НЕ делать API/auth prerequisite для internal automated execution** | Репозиторий НЕ доказывает зависимость: runtime (scheduler/execution/consumers/scan) — внутренний, DB-driven, без внешней API-поверхности; включение STG-00..08 не требует API/auth. Единственные API-зависимости — операционные (health, DLQ resolve) и они покрываются SQL/логами до P9 |
 | 5 | **Membership swap** | `AUTOMATION_ASSIGNMENT_STRATEGY=membership` (ADR-054) — бессмыслен до wiring `assign_*` production callers (GAP-5: 0 callers) — DEFERRED (STG-10) |
 
@@ -694,7 +695,7 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 
 ## C14 — Observability baseline (dashboard/checklist, GAP-4-aware)
 
-> GAP-4: **нет Prometheus-экспорта и нет `/api/v1/automation/health`** — `AutomationMetrics` (in-memory, stdlib) + логи + SQL. Dashboard — операторский чек-лист поверх этих источников; метрики сбрасываются при рестарте worker'а. **НЕТ org ID как high-cardinality label** (I28 test-guard, ND1 §9.3: labels — channel/provider/outcome ТОЛЬКО; org-less агрегаты).
+> GAP-4 **ЗАКРЫТ** (ЧАСТЬ 5): `GET /health/automation` (GAP4a `c5e1eb5`) + `GET /metrics` (GAP4b `f7693b0`, Prometheus) зарегистрированы; таблица ниже — операторский чек-лист поверх in-memory `AutomationMetrics` + логи + SQL (историческая запись: до GAP-4 внешнего сбора не было; метрики сбрасываются при рестарте worker'а). **НЕТ org ID как high-cardinality label** (I28 test-guard, ND1 §9.3: labels — channel/provider/outcome ТОЛЬКО; org-less агрегаты; GAP4b `ALLOWED_LABELS` пуст).
 
 | Подсистема | Что смотреть (metric/лог/SQL) | Порог/контракт |
 |------------|-------------------------------|----------------|
@@ -709,7 +710,7 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 
 ## C15 — Operational runbook
 
-> Формат каждой процедуры: **Detect → Contain → Roll back/Recover → Verify → Escalate**. Общие инструменты: `journalctl -u realtoros-api`, SQL к automation-таблицам, in-memory metrics, `sudo systemctl restart realtoros-api` / `deploy/restart.sh` (флаги — env, читаются при старте; rollback = флаг → 0 → рестарт).
+> Формат каждой процедуры: **Detect → Contain → Roll back/Recover → Verify → Escalate**. Общие инструменты: `journalctl -u realtoros-api`, SQL к automation-таблицам, in-memory metrics, **`GET /health/automation` (GAP4a) + `GET /metrics` (GAP4b, Prometheus)** — операционные сигналы и алерт-маппинг в R-14/R-15 + C15.1 (ЧАСТЬ 5), `sudo systemctl restart realtoros-api` / `deploy/restart.sh` (флаги — env, читаются при старте; rollback = флаг → 0 → рестарт).
 
 | # | Процедура | Detect | Contain | Roll back / Recover | Verify | Escalate |
 |---|-----------|--------|---------|---------------------|--------|----------|
@@ -726,6 +727,23 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 | R-11 | **SLA scan anomaly** | `automation_overdue_backlog` НЕ убывает ≥ 2 цикла; scan-failures; `malformed_skipped > 0` (G-11) | не форсить bootstrap (row INACTIVE при `ok=False` — так и оставить) | проверить кандидатов (keyset, `due_date < before`), emitter CAS (status guard), batch 500×10; при bootstrap-отказе: проверить 7-hard-dep матрицу | backlog сходится; scan-циклы каждые 15 мин; 0 dual-scan | если row INACTIVE при полной матрице — wiring (GAP-1) |
 | R-12 | **Consumer duplicate detection** | 1 событие → ≠ 1 строка (тот же job_key, другой id); `*_skip_org_mismatch` рост (G-5, G-13) | stop: не включать другие consumer-стадии | проверить job_key construction (event_id immutable), BaseConsumer dedup, UNIQUE backstop; grep-аудит | 1:1 восстановлен; 0 дублей при replay | если дубль при UNIQUE — ключ-коллизия, root-cause |
 | R-13 | **Cross-org isolation incident** | любая строка работы с org ≠ org события (обход skip+audit) — **hard stop** (G-13) | немедленный stop rollout; изолировать строки | проверить org resolve (payload explicit, I17; НИКОГДА через `deals.organization_id`), org-коллизии job_key; пометить строки для ручного разбора | 0 cross-org строк; skip-счётчики объяснимы | security-инцидент → владелец org-данных |
+| R-14 | **Automation health endpoint anomaly** (GAP4a) | `GET /health/automation` → `status=blocked` (HTTP **503**) или неожиданный `degraded`; новые sanitized codes в `errors` (`SCHEDULER_HEALTH_UNAVAILABLE`, `EXECUTION_HEALTH_UNAVAILABLE`, `REQUESTS_HEALTH_UNAVAILABLE`, `DELIVERY_HEALTH_UNAVAILABLE`, `AUTOMATION_RUNTIME_NOT_WIRED`, `DELIVERY_GATE_BLOCKED`, `DELIVERY_STACK_NOT_WIRED`); `readiness.warnings` с severity=warning | зафиксировать payload; сопоставить с C3 gate; 503 = enabled runtime unusable — НЕ включать следующую стадию | 503: проверить `readiness.reason` (`blocked_components=…`) → hard dep по C4.1 (rollback стадии) или починить dep; sanitized code → проверить соответствующий builder (лог `automation_health_*_unavailable`), рестарт; `DELIVERY_GATE_BLOCKED` → delivery-флаги без провайдера (GAP-3) | повторный GET → ожидаемый статус (healthy/degraded/disabled, 200); `errors` пуст; статусы секций соответствуют включённым флагам (G5.2) | 503 не снимается рестартом → runtime wiring (GAP-1) / infra (DB) |
+| R-15 | **Prometheus scrape anomaly** (GAP4b) | `GET /metrics` → пустая exposition (unwired exporter), 500/404, `CardinalityViolation` (fail-loud), дубли семейств (collision), label-измерения в data lines | не игнорировать пустую exposition — это сигнал unwired exporter; зафиксировать тело ответа | unwired → проверить lifespan-wiring (`app.state.automation_metrics_exporter`), рестарт; cardinality violation / collision — код-уровень (metric name с forbidden token или `_total`-коллизия) → откат коммита-источника | scrape содержит ожидаемые семейства (G5.3); 0 `{` в data lines (ALLOWED_LABELS пуст); content-type `text/plain; version=0.0.4; charset=utf-8` | код-уровень (новая метрика с id-токеном) → автор коммита |
+
+### C15.1 Alert mapping (docs-only — Alertmanager/Grafana НЕ provision'ятся)
+
+> Только документация маппинга «сигнал → условие → действие»: инфраструктура алертинга (Alertmanager/Grafana/PagerDuty) НЕ настраивается в этой части и НЕ является prerequisite стадий. Пороги — кодовые контракты (колонка «Condition»); всё без контракта — **«calibrate during first controlled stage»** (C3/D). Источники сигнала: `GET /health/automation` (поля payload — G5.2) и `GET /metrics` (семейства — G5.3).
+
+| # | Alert | Signal (health payload / metrics family) | Condition (alert) | Sev | Action |
+|---|-------|------------------------------------------|-------------------|:---:|--------|
+| A-1 | **Stale claims > threshold** | `execution.stale_claim_count` / `stale_claim_count` gauge | > 0 устойчиво ≥ 2 recovery-цикла (30 с) — recovery не сходится (G-2) | high | R-7 (recovery storm) |
+| A-2 | **No scheduler leader** | `scheduler.is_leader=false` + `leadership_state` / `scheduler_leader=0` gauge | `scheduler_enabled` ∧ leader gauge = 0 (1 worker: обязан быть 1; G-10) | critical | R-5 (leader stuck) |
+| A-3 | **Oldest due too old** | `execution.oldest_due_age_seconds` / `backlog_age` gauge | > lease-горизонт **120 s** (контракт) — execution не сходится | high | R-6 (execution backlog) |
+| A-4 | **DLQ growth** | `execution.dead_letter_backlog` / `dead_lettered_total`, `dead_letter_backlog` | любая DLQ-строка в STG-03/04 (пустая система — контракт); рост без причины на consumer-стадиях; **дубликат job_key (ID7) — hard stop** | critical | R-8 (DLQ spike) |
+| A-5 | **SLA scan not successful** | `sla.status/schedule_active/matrix_ok/last_success_at` / `sla_scan_occurrences_persisted_total`, audit `sla_scan_completed` | `last_success_at` stale > cadence 900 s + dispatch 10 s (контракт); counter не растёт; `matrix_ok=false` при полной матрице | high | R-11 (SLA scan anomaly) |
+| A-6 | **Consumer blocked while flag ON** | `consumers.blocked_count>0` + items `routing/readiness` / `automation_consumer_routing_mode_<c>=2` gauge | consumer-флаг ON ∧ routing=blocked (конфигурационная ошибка — consumer молча на legacy, GAP2a fail-closed) | high | R-1 (enable stage: проверить EnablementReport/цепь; Шаг A = queue-only) |
+| A-7 | **Delivery backlog growth** | `notifications.delivery.due_count/oldest_pending_age_seconds` / `notification_delivery_due_count`, `notification_backlog_age` | delivery enabled ∧ backlog_age растёт / не сходится (STG-09, после C11 gate) | high | R-10 (provider outage) / R-9 |
+| A-8 | **Provider permanent failure spike** | `notifications.delivery.last_failure_at` / `notification_permanent_failure_total`, `notification_provider_request_duration` | permanent failure без config-причины (G-7); `provider_configured=false` при delivery-флагах ON = gate-blocked (GAP-3) | critical | R-9 → C11/C12 gate |
 
 ---
 
@@ -769,8 +787,8 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 | Scheduler healthy | ✅ (impl) / ✅ (prod wiring) | runtime конструктивен, unit/integration green (G4); **GAP-1 закрыт (GAP1a+GAP1b)**: `acquire()`/`release()` в lifespan через `runtime_composition.py`; lifecycle 20 тестов green; acquire() no-op при OFF |
 | Execution healthy | ✅ (impl) / ✅ (prod wiring) | S6 claim→execute→ack, ID3, CAS; dispatch/recovery loops в составе `ProductionAutomationRuntime` (GAP1a); запуск — флагами STG-03 |
 | Recovery tested | ✅ | S8 expired-claim recovery + DLQ writer; crash-tests G4; `test_*_recovery*` green |
-| DLQ operational | ✅ (механика) / ⚠️ (ops) | `automation_dead_letters` + `AutomationRecoveryService`; resolve API P9 НЕ реализован — операторский разбор SQL/логами (GAP-4) |
-| Observability active | ⚠️ | in-memory `AutomationMetrics` + логи + SQL; **GAP-4**: Prometheus-экспорт и `/api/v1/automation/health` отсутствуют — наблюдение стадий через логи/DB (C14 checklist) |
+| DLQ operational | ✅ (механика) / ⚠️ (ops) | `automation_dead_letters` + `AutomationRecoveryService`; resolve API P9 НЕ реализован — операторский разбор SQL/логами (resolve API — P9 backlog) |
+| Observability active | ✅ | `GET /health/automation` (GAP4a `c5e1eb5`) + `GET /metrics` Prometheus (GAP4b `f7693b0`); GAP-4 **CLOSED** (ЧАСТЬ 5); in-memory `AutomationMetrics` + логи + SQL как доп. источники (C14 checklist) |
 
 ### Consumers
 | Check | Статус | Evidence |
@@ -791,8 +809,8 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 ### Operations
 | Check | Статус | Evidence |
 |-------|:------:|----------|
-| Runbook ready | ✅ | C15 (13 процедур, Detect→Contain→Roll back/Recover→Verify→Escalate) |
-| On-call ownership | ⚠️ | не назначен в этом документе — операционная ответственность (кто эскалирует R-1..R-13) назначается владельцем сервиса ДО первой стадии |
+| Runbook ready | ✅ | C15 (15 процедур R-1..R-15 + алерт-маппинг A-1..A-8, Detect→Contain→Roll back/Recover→Verify→Escalate) |
+| On-call ownership | ⚠️ | не назначен в этом документе — операционная ответственность (кто эскалирует R-1..R-15) назначается владельцем сервиса ДО первой стадии |
 | Rollback verified | ✅ (дизайн) / ⚠️ (прод-прогон) | C4 (rollback design + «Rollback НЕ безопасен»); прод-прогон rollback — часть каждой стадии (R-3) |
 
 ---
@@ -825,20 +843,20 @@ G0 ✅ · G0-B ✅ (membership runtime; 0 prod callers) · G1 ✅ (миграц�
 
 ### Финальный вердикт
 
-**План: ✅ READY (docs-only принят).** 22-флаговый инвентарь, DAG, 11 стадий, 16 safety gates, rollback-дизайн, coexistence-модель, runbook, матрица и go/no-go — задокументированы с evidence-ссылками; commits `27122c4` (часть 1), `2028fa1` (часть 2), `8204689` (часть 3), `a0bf183` (GAP1a wiring), GAP1b (lifecycle-тесты), `b9f5a20` (GAP2a readiness model), GAP2b — этот коммит (readiness-тесты + adapter fix + ЧАСТЬ 4).
+**План: ✅ READY (docs-only принят).** 22-флаговый инвентарь, DAG, 11 стадий, 16 safety gates, rollback-дизайн, coexistence-модель, runbook, матрица и go/no-go — задокументированы с evidence-ссылками; commits `27122c4` (часть 1), `2028fa1` (часть 2), `8204689` (часть 3), `a0bf183` (GAP1a wiring), GAP1b (lifecycle-тесты), `b9f5a20` (GAP2a readiness model), GAP2b (readiness-тесты + adapter fix + ЧАСТЬ 4), `c5e1eb5` (GAP4a health), `f7693b0` (GAP4b Prometheus), GAP4c — этот коммит (ЧАСТЬ 5).
 
 **Enablement: ⚠️ УСЛОВНЫЙ GO для STG-00..08** — при выполнении оставшихся код-пререквизитов перед соответствующими стадиями:
 1. **GAP-1 wiring — ВЫПОЛНЕН (GAP1a `a0bf183` + GAP1b, этот коммит):** `build_production_automation_runtime` (`runtime_composition.py`) wire-ится в `main.py` lifespan — SLA scan bootstrap ДО `acquire()`, scheduler `acquire()`/`release()`, ND4 delivery stack (`delivery_gate_blocked` без production-провайдера); lifecycle-покрытие `test_gap1_runtime_composition.py` (20 тестов, 7 классов). Код-задача перед STG-01/03/04/08/09 больше не требуется;
 2. **GAP-2 — ВЫПОЛНЕН (GAP2a `b9f5a20` + GAP2b, этот коммит):** consumer readiness policy (readiness.py) + real-flag passthrough в builder'ы + fail-closed routing (BLOCKED→legacy) + явный queue-only (Шаг A) + стартовый `EnablementReport`; код-пререквизит для STG-05/06/07 больше не требуется — Шаг A = флаг `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED`, Шаг B = execution-цепь;
-3. **GAP-4 — ОСТАЁТСЯ OPEN** (наблюдение через логи/SQL до P9; C14 checklist как временный dashboard).
+3. **GAP-4 — ЗАКРЫТ (GAP4a `c5e1eb5` + GAP4b `f7693b0` + GAP4c, этот коммит):** `GET /health/automation` + `GET /metrics` (Prometheus) активны; контракт, каталог метрик, scope-семантика, stage evidence — ЧАСТЬ 5.
 
 **NO-GO для полной доставки (STG-09):** production provider adapter отсутствует (**REQUIRES PROVIDER**, GAP-3, C11 gate) — до класс-B enablement delivery не включается; `StubNotificationProvider` остаётся NON-PRODUCTION и в composition НЕ wire-ится (любой delivery-флаг без провайдера → `delivery_gate_blocked`).
 
-**Запись по этому коммиту (GAP2b):** все defaults остаются **disabled** (прод на флагах OFF; `.env` без `AUTOMATION_*` — **ни одна стадия этим коммитом не включена**); enablement по-прежнему **PENDING**; **GAP-2 ЗАКРЫТ** (GAP2a `b9f5a20` + GAP2b — readiness policy, fail-closed, queue-only, EnablementReport, 43 теста); **GAP-3 — ОСТАЁТСЯ OPEN** (production provider adapter — гейт STG-09, REQUIRES PROVIDER); **GAP-4 — ОСТАЁТСЯ OPEN** (observability до P9: нет Prometheus-экспорта и `/api/v1/automation/health`).
+**Запись по этому коммиту (GAP2b):** все defaults остаются **disabled** (прод на флагах OFF; `.env` без `AUTOMATION_*` — **ни одна стадия этим коммитом не включена**); enablement по-прежнему **PENDING**; **GAP-2 ЗАКРЫТ** (GAP2a `b9f5a20` + GAP2b — readiness policy, fail-closed, queue-only, EnablementReport, 43 теста); **GAP-3 — ОСТАЁТСЯ OPEN** (production provider adapter — гейт STG-09, REQUIRES PROVIDER); **GAP-4 — ОСТАЁТСЯ OPEN на момент части 4** (закрыт позже: GAP4a `c5e1eb5` + GAP4b `f7693b0` + GAP4c — ЧАСТЬ 5).
 
 **DEFERRED:** API/auth (STG-10, `get_current_user` stub → **REQUIRES AUTH**), DLQ resolve API, membership swap (GAP-5: 0 `assign_*` production callers). API/auth НЕ является prerequisite для internal automated execution (репозиторий не доказывает зависимость — C13).
 
-**Следующие шаги (вне этой docs-only части):** назначение on-call ownership, затем прохождение стадий STG-00 → STG-08 с evidence-гейтами C2/C3 (consumer-стадии: Шаг A = `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED=1`, Шаг B = execution-цепь); STG-09 — после C11 gate (GAP-3, OPEN); STG-10 — отдельный P9-трек (GAP-4, OPEN).
+**Следующие шаги (вне этой docs-only части):** назначение on-call ownership, затем прохождение стадий STG-00 → STG-08 с evidence-гейтами C2/C3 + G5.6 (health/metrics evidence per stage; consumer-стадии: Шаг A = `AUTOMATION_CONSUMER_QUEUE_ONLY_ENABLED=1`, Шаг B = execution-цепь); STG-09 — после C11 gate (GAP-3, OPEN); STG-10 — отдельный P9-трек (DLQ resolve API, API/auth).
 
 ---
 
@@ -930,7 +948,7 @@ Startup-лог: `automation_consumer_readiness consumer=%s routing=%s readiness=
 ## G4.7 Открытые GAP (запись — остаются OPEN)
 
 - **GAP-3 — OPEN:** production provider adapter отсутствует (только `StubNotificationProvider`, явно NON-PRODUCTION, `not_wired` seam) → STG-09 **REQUIRES PROVIDER** (C11 gate); delivery-флаг без провайдера → `delivery_without_provider` warning + `delivery_gate_blocked` (GAP1a composition).
-- **GAP-4 — OPEN:** нет Prometheus-экспорта и `/api/v1/automation/health` → наблюдение стадий через логи/DB/in-memory metrics (C14 checklist как временный dashboard); counters сбрасываются при рестарте worker'а.
+- **GAP-4 — ЗАКРЫТ ПОЗЖЕ (GAP4a `c5e1eb5` + GAP4b `f7693b0` + GAP4c — ЧАСТЬ 5):** `GET /health/automation` + `GET /metrics` (Prometheus) зарегистрированы. Запись на момент части 4: нет Prometheus-экспорта и `/api/v1/automation/health` → наблюдение стадий через логи/DB/in-memory metrics (C14 checklist как временный dashboard); counters сбрасываются при рестарте worker'а.
 - **GAP-5 / GAP-6** (assignment wiring — 0 `assign_*` production callers; vestigial флаги 9/15) — без изменений (C0.3 #5/#6).
 
 ---
@@ -939,4 +957,137 @@ Startup-лог: `automation_consumer_readiness consumer=%s routing=%s readiness=
 
 ### G. Scope guard (часть 4)
 
-Включение флагов, provider adapter, API/auth, изменения ADR, часть 5 (post-rollout: удаление legacy-путей, `5055acf6`-констант, removal-условия G6/G7, membership swap wiring) — НЕ входят в эту часть. GAP2b adapter bug fix (`_SessionBound*` resolvers) — исключение: входит в этот коммит как необходимая часть закрытия GAP-2.
+Включение флагов, provider adapter, API/auth, изменения ADR, часть 6 (post-rollout: удаление legacy-путей, `5055acf6`-констант, removal-условия G6/G7, membership swap wiring) — НЕ входят в эту часть. GAP2b adapter bug fix (`_SessionBound*` resolvers) — исключение: входит в этот коммит как необходимая часть закрытия GAP-2.
+
+---
+
+# ЧАСТЬ 5 — GAP-4 closure: automation health endpoint + Prometheus export (GAP4a `c5e1eb5` + GAP4b `f7693b0` + GAP4c — этот коммит)
+
+> **HEAD:** GAP4c (этот коммит; после `c5e1eb5` GAP4a и `f7693b0` GAP4b) · **Ветка:** `feature/b5-business-automation` · **DB head:** `057` (без изменений)
+> **Scope (часть 5):** закрытие GAP-4 (C0.3 #4, C14) — контракт публичного automation health `GET /health/automation` (GAP4a), каталог Prometheus-метрик `GET /metrics` (GAP4b), scope-семантика local vs cluster, security constraints, stage GO evidence (STG-00..08 + STG-09/GAP-3), операционные процедуры R-14/R-15 и алерт-маппинг A-1..A-8 (GAP4c, этот коммит). **GAP-3 остаётся OPEN** (запись — G5.8).
+> **Часть 5 — docs-only:** включение флагов, provider adapter, API/auth, изменения ADR, Alertmanager/Grafana provisioning НЕ выполняются (scope guard, приложение H). Исключения — код-части GAP4a (health.py + route + wiring) и GAP4b (metrics_export.py + route + wiring) в составе соответствующих коммитов.
+>
+> Источники фактов: `backend/services/automation/health.py` (GAP4a: `AutomationHealthStatus` taxonomy, section views, `AutomationHealthAggregator`, `_SCOPE`, sanitized error codes, статусные правила секций), `backend/api/routes/health.py` (routes `GET /health/automation` + `GET /metrics`, HTTP-семантика, backstop `AUTOMATION_HEALTH_NOT_WIRED` / empty exposition), `backend/infrastructure/automation/metrics_export.py` (GAP4b: `ALLOWED_LABELS` пуст, `FORBIDDEN_METRIC_TOKENS`, sanitize `audit.<event>` → `audit_<event>`, collector/merging, `PROMETHEUS_CONTENT_TYPE`), `backend/services/automation/observability.py` (S7c/ND5 metric-name constants + health builders, gauge-mirror), `backend/main.py:545–620` (wiring aggregator + exporter на `app.state` в lifespan, defensive), `test_gap4a_health_aggregation.py` (30 тестов), `test_prometheus_export.py` (22 теста).
+
+## G5.1 Статус GAP-4: CLOSED (GAP4a + GAP4b + GAP4c)
+
+| Коммит | Содержание |
+|--------|-----------|
+| **GAP4a** `c5e1eb5` | `backend/services/automation/health.py` — единый `AutomationHealthAggregator` (duck-typed поверх GAP-1 runtime + GAP2a `AutomationRuntimeReadiness`, НЕ второй runtime/стек); статусная таксономия `healthy/degraded/blocked/disabled` (internal `unknown` → `degraded`); section views (scheduler/execution/consumers/sla/notifications); `_SCOPE` local_process vs cluster_db; sanitized error codes; per-section try/except; `asyncio.Lock` для DB-секций. Route `GET /health/automation` (health-роутер) + wiring в lifespan (`app.state.automation_health`, defensive fallback). 30 тестов `test_gap4a_health_aggregation.py` (включая no-leak: builders poisoned org-ids/secrets/DB URLs → 0 утечек; AST %s-logging guard) |
+| **GAP4b** `f7693b0` | `backend/infrastructure/automation/metrics_export.py` — канонический Prometheus-экспорт `GET /metrics` (text exposition 0.0.4, `PROMETHEUS_CONTENT_TYPE`); cardinality guard: `ALLOWED_LABELS` **пуст** (0 label-измерений), `FORBIDDEN_METRIC_TOKENS` (org/user/task/deal/execution/notification ids, correlation_id, email, address) → `CardinalityViolation` fail-loud; merging: counters SUM, gauges last-wins, durations concatenated; `_total`-коллизия fail-loud; sanitize `audit.<event>` → `audit_<event>`. Wiring в lifespan (`app.state.automation_metrics_exporter`; unwired → валидная пустая exposition). 22 теста `test_prometheus_export.py` (включая AST guard на 11 metric-recording модулях + inventory-константы) |
+| **GAP4c** (этот коммит) | ЧАСТЬ 5: контракт health endpoint (G5.2), каталог метрик (G5.3), scope-семантика (G5.4), security constraints (G5.5), stage GO evidence STG-00..08 + STG-09/GAP-3 (G5.6), runbook R-14/R-15 + алерт-маппинг A-1..A-8 в C15/C15.1 (G5.7); in-place sweep устаревших «GAP-4 OPEN» claims по всему документу |
+
+**Verdict:** GAP-4 **CLOSED** (после acceptance). Наблюдение стадий — публичный health-контракт + Prometheus; логи/SQL остаются доп. источниками (C14).
+
+## G5.2 Health endpoint contract — `GET /health/automation`
+
+- **Route:** `GET /health/automation` — зарегистрирован на health-роутере (`backend/api/routes/health.py`), тот же **публичный access policy**, что и остальные health-роуты (internal network model, GAP4a §9). **Отклонение от plan §17.3:** контракт называл `/api/v1/automation/health` (P9-префикс); реализация следует конвенции существующих health-роутов (без `/api/v1`) — зафиксировано здесь и в C13.
+- **Payload (стабильная схема, `AutomationHealthReport.to_dict`):**
+
+| Поле | Тип | Смысл |
+|------|-----|-------|
+| `status` | enum | top-level: `healthy` / `degraded` / `blocked` / `disabled` (internal `unknown` → `degraded`) |
+| `generated_at` | ISO-8601 | время сборки отчёта |
+| `worker_id` | string\|null | worker процесса (local) |
+| `automation.enabled` | bool | любой из 12 enabling-флагов ON (`_ENABLING_FLAGS`) |
+| `automation.configured` | dict[str,bool] | 16 bounded флагов (`_CONFIGURED_FLAGS`) |
+| `scheduler` | object | `status, enabled, leader_election_enabled, runtime_started, leadership_state, is_leader, lock_healthy, registered_jobs, last_reconciliation_at, last_dispatch_at, last_recovery_at, errors` |
+| `execution` | object | `status, enabled, claiming_enabled, recovery_enabled, due_count, oldest_due_age_seconds, stale_claim_count, dead_letter_backlog, errors` |
+| `consumers` | object | `status, items[{consumer, routing, readiness, effective_b5_enabled, missing_dependencies}], blocked_count, queue_only_count, errors` |
+| `sla` | object | `status, enabled, schedule_active, matrix_ok, missing_dependencies, full_b5_loop, occurrences_persisted_total, last_success_at, errors` |
+| `notifications.requests` | object | `status, enabled, pending_count, oldest_request_age_seconds, errors` |
+| `notifications.delivery` | object | `status, enabled, gate_blocked, provider_configured, matrix_ok, missing_dependencies, runtime_started, is_leader, due_count, stale_claim_count, oldest_pending_age_seconds, last_success_at, last_failure_at, last_dispatch_at, last_recovery_at, errors` |
+| `readiness` | object | `overall, core_api: "independent", reason, warnings[{code,severity,classification,detail}]` |
+| `scope` | object | `local_process: [...]`, `cluster_db: [...]` (G5.4) |
+| `errors` | list[str] | bounded sanitized codes (уникальные) |
+
+- **Status semantics (top-level И per-component, один enum):**
+  - `healthy` — enabled + функционирует;
+  - `degraded` — enabled, но backlog-давление / stale claims / DLQ / снапшот секции недоступен (`unknown` → `degraded`);
+  - `blocked` — enabled, но HARD dependency отсутствует (runtime unusable);
+  - `disabled` — intentionally off (safe default). **Никогда unhealthy:** disabled-компонент не деградирует top-level и не валит liveness.
+- **Aggregation rule:** top-level = `disabled`, когда все 12 enabling-флагов OFF; иначе worst-статус среди non-disabled секций (`blocked > degraded > healthy`); disabled никогда не побеждает (`_max_status`).
+- **HTTP semantics (GAP4a §5):** **200** для `healthy` / `degraded` / `disabled` (intentionally-disabled флаги никогда не дают 503); **503 ТОЛЬКО для `blocked`** (enabled runtime unusable). Backstop: агрегатор не wired → информационный 200 `{status: degraded, errors: [AUTOMATION_HEALTH_NOT_WIRED]}`.
+- **Per-section status rules (конкретика из health.py):**
+  - **scheduler:** flag OFF → disabled; ON без leader election → **blocked**; ON + not started / lock unhealthy → degraded; **follower → healthy** (multi-process, НЕ unhealthy); иначе healthy.
+  - **execution:** claiming↔execution неразделимая пара с одной стороны → **blocked** (включая claiming без execution = silent write-only, GAP-2); stale claims / DLQ backlog → degraded; **due queue сама по себе → healthy** (нормальная работа).
+  - **consumers:** все legacy → disabled; любой blocked → blocked; queue-only → degraded; иначе healthy (GAP2a fail-closed: ON + missing chain + queue-only OFF = blocked → consumer на legacy).
+  - **sla:** flag OFF → disabled; ON + матрица НЕ ok → **blocked** (row INACTIVE — «scan enabled but never fires» невозможно, R5 не возвращается); иначе healthy.
+  - **notifications.requests:** flag OFF → disabled; иначе healthy (backlog — degraded только при сбое снапшота).
+  - **notifications.delivery:** gate blocked (флаги ON без провайдера) → **blocked** с `gate_blocked=true, provider_configured=false`; флаги OFF → disabled; provider не configured → blocked; stale claims → degraded; иначе healthy.
+- **Failure isolation (GAP4a §6):** каждая секция — свой try/except; упавшая секция деградирует ТОЛЬКО себя (status `degraded` + bounded code). Коды: `SCHEDULER_HEALTH_UNAVAILABLE` · `EXECUTION_HEALTH_UNAVAILABLE` · `REQUESTS_HEALTH_UNAVAILABLE` · `DELIVERY_HEALTH_UNAVAILABLE` · `AUTOMATION_RUNTIME_NOT_WIRED` · `DELIVERY_GATE_BLOCKED` · `DELIVERY_STACK_NOT_WIRED`. **Текст исключений НЕ сериализуется** (может нести sensitive values; реальная ошибка — server-side лог `automation_health_*_unavailable`).
+- **Cost:** endpoint никогда не запускает дорогие сканы per request; DB-секции — те же bounded COUNT/таймстамп-запросы внутренних health builder'ов, только при включённых флагах; полностью disabled деплоймент = **0 DB-работы**; DB-запросы сериализованы под одним `asyncio.Lock` (shared automation session).
+
+## G5.3 Metrics catalog — `GET /metrics` (Prometheus, GAP4b)
+
+- **Exposition:** классический Prometheus text format (`text/plain; version=0.0.4; charset=utf-8`); одна family на внутреннее имя; counters **SUM** по источникам, gauges — last-source-wins, duration-сэмплы конкатенируются; counter-семейства канонизируются в `_total`-суффикс (prometheus_client) — коллизия после экспозиции = fail-loud `CardinalityViolation`.
+- **Cardinality guard (HARD, plan §11.2 / GAP4b §3):** `ALLOWED_LABELS` **пуст** — экспортёр НЕ эмитит ни одного label (0 `{` в data lines). Единственный оставшийся вектор — имя метрики: каждое имя валидируется против `FORBIDDEN_METRIC_TOKENS` (`organization_id`, `user_id`, `task_id`, `deal_id`, `execution_id`, `notification_id`, `correlation_id`, `email`, `address`) — нарушение = `CardinalityViolation` (fail loud, никогда silent export tenant id). AST-тесты доказывают: 11 metric-recording модулей не могут ввести такой name; inventory-константы `observability.py` guarded.
+- **Sanitization:** единственное невалидное имя — dotted `audit.<event>` (StructlogAuditWriter) → `audit_<event>` (например `audit.sla_scan_completed` → `audit_sla_scan_completed`).
+- **Каталог экспортируемых семейств (по доменам; c = counter, g = gauge, d = duration):**
+
+| Домен | Семейства |
+|-------|-----------|
+| **Scheduler** (scheduler.py / dispatch.py) | `scheduler_leader` (g) · `db_connection_state` (g) · `registered_jobs` (g) · `last_success_timestamp` (g, unix-ts последнего успешного dispatch/recovery-цикла) · `leadership_acquired_total` (c) · `leadership_lost_total` (c) · `election_failures_total` (c) · `reconciliation_total` (c) · `reconciliation_failures_total` (c) · `dispatch_cycles_total` (c) · `dispatch_failures_total` (c) · `recovery_cycles_total` (c) · `recovery_failures_total` (c) · `schedule_occurrences_persisted_total` (c) |
+| **Execution** (execution_service.py) | `claimed_total` (c) · `started_total` (c) · `succeeded_total` (c) · `retryable_failed_total` (c) · `permanently_failed_total` (c) · `claim_conflict_total` (c) · `execution_duration` (d) · `claim_latency` (d) |
+| **Execution health mirrors** (AutomationHealthBuilder → gauges) | `execution_due_count` (g) · `stale_claim_count` (g) · `dead_letter_backlog` (g) · `backlog_age` (g) |
+| **Recovery** (recovery_service.py) | `recovered_total` (c) · `dead_lettered_total` (c) |
+| **SLA scan** (system_schedules.py / audit writer) | `sla_scan_occurrences_persisted_total` (c) · `audit_*` (c; `audit.sla_scan_completed`, `audit.sla_breach_escalated`, … — dotted → underscore) |
+| **Consumers** (readiness.py, GAP2a) | `automation_consumer_routing_mode_<consumer>` (g; 0 legacy / 1 b5 / 2 blocked) · `automation_consumer_runtime_blocked_total_<consumer>` (c) · `automation_consumer_queue_only_total_<consumer>` (c) |
+| **Notification requests** (gateway, S7c) | `notification_requests_created_total` (c) · `notification_requests_deduplicated_total` (c) · `notification_request_failures_total` (c) · `notification_requests_pending` (g) · `notification_request_age` (g) |
+| **Notification delivery** (ND5 + delivery runtime) | `notification_claimed_total` (c) · `notification_attempted_total` (c) · `notification_sent_total` (c) · `notification_retry_total` (c) · `notification_permanent_failure_total` (c) · `notification_recovered_total` (c) · `notification_claim_conflict_total` (c) · `notification_delivery_due_count` (g) · `notification_backlog_age` (g) · `notification_provider_request_duration` (d) · `notification_delivery_leader` (g) · `notification_delivery_leadership_acquired_total` (c) · `notification_delivery_leadership_lost_total` (c) · `notification_delivery_dispatch_cycles_total` (c) · `notification_delivery_recovery_cycles_total` (c) · `notification_delivery_dispatch_failures_total` (c) · `notification_delivery_recovery_failures_total` (c) |
+
+> Примечание: `automation_jobs_total{job_type=…}` (plan §17.2) НЕ экспортируется — записи в коде нет (только комментарий в модели); при появлении recording-сайта семейство появится автоматически (exporter — read-only view над in-memory registry). Планируемые labels (channel/provider/outcome) — только через расширение `ALLOWED_LABELS` + обновление AST-guard тестов (GAP4b §3).
+
+## G5.4 Status semantics — local process vs cluster (scope)
+
+| scope | Поля payload | Смысл |
+|-------|--------------|-------|
+| `local_process` | `worker_id` · `scheduler.runtime_started` · `scheduler.leadership_state` · `scheduler.is_leader` · `scheduler.lock_healthy` · `scheduler.last_*` · `delivery.runtime_started` · `delivery.is_leader` · `delivery.last_*` | состояние ЛОКАЛЬНОГО процесса (каждый API-процесс репортит своё); follower → healthy follower state |
+| `cluster_db` | `execution.due_count` · `execution.stale_claim_count` · `execution.dead_letter_backlog` · `execution.oldest_due_age_seconds` · `requests.pending_count` · `requests.oldest_request_age_seconds` · `delivery.due_count` · `delivery.stale_claim_count` · `delivery.oldest_pending_age_seconds` | DB-глобальные gauge'и — одинаковы во всех репликах; **НЕ суммировать** при агрегации по репликам |
+
+- **Multi-process:** каждый API-процесс репортит свой локальный scheduler/delivery runtime; follower'ы — healthy (не-leader состояние нормально, никогда не degraded — GAP4a §8). DB-derived значения могут повторяться per replica — документировано через `scope` (summed gauges не интерпретировать как кластерную сумму).
+- **Metrics-эквивалент:** `scheduler_leader` / `notification_delivery_leader` — локальные gauge'и процесса; `execution_due_count` / `stale_claim_count` / `dead_letter_backlog` / `backlog_age` / `notification_delivery_due_count` / `notification_backlog_age` — кластерные (зеркалятся health builder'ами из тех же bounded COUNT-запросов).
+
+## G5.5 Security constraints
+
+- **Org-less by construction (I28):** payload — counts, booleans, ISO-таймстампы и bounded коды; **NO org/user ids, NO recipient addresses, NO task/notification ids, NO payloads, NO provider credentials, NO DB URLs** (health.py docstring + no-leak тест: builders poisoned org-ids/secrets/DB URLs → 0 утечек в response).
+- **Metrics:** `ALLOWED_LABELS` пуст (0 label-измерений); forbidden tokens в именах → fail-loud; exception text никогда не попадает в exposition/health payload.
+- **Access policy:** сохранена существующая публичная политика health-роутов (internal network model) — auth-редизайн НЕ входил в GAP-4 (C13: `get_current_user` stub не трогается).
+
+## G5.6 Stage GO evidence — health/metrics per stage (STG-00..08 + STG-09/GAP-3)
+
+> Evidence-гейт перед GO каждой стадии: health-поля (`GET /health/automation`) + метрики (`GET /metrics`). Пороги — кодовые контракты; без baseline — «calibrate during first controlled stage».
+
+| Stage | Health evidence (`GET /health/automation`) | Metrics evidence (`GET /metrics`) |
+|-------|--------------------------------------------|-----------------------------------|
+| **STG-00** (baseline) | 200 `status=disabled`, `automation.enabled=false`; `errors` пуст; все секции `disabled` | scrape OK: валидная exposition, 0 label-измерений; семейства присутствуют (нули/пусто) |
+| **STG-01** (scheduler stack) | `scheduler.status=healthy`, `is_leader=true`, `runtime_started=true`, `lock_healthy=true`, `leadership_state` нормальный, `registered_jobs>0`, `last_reconciliation_at` свежий (heartbeat) | `scheduler_leader=1`, `leadership_acquired_total=1`, `leadership_lost_total=0`, `reconciliation_failures_total=0`, `dispatch_failures_total=0`; `last_success_timestamp` обновляется |
+| **STG-02** (S7 writer) | `notifications.requests.status=healthy`, `enabled=true`; `pending_count≈0` | `notification_requests_created_total/deduplicated/failures` ≈ 0; `notification_requests_pending≈0` |
+| **STG-03** (execution & dispatch) | `execution.status=healthy`: `due_count=0`, `stale_claim_count=0`, `dead_letter_backlog=0`, `oldest_due_age_seconds=null` | `claimed_total=0` при 0 due-work, `claim_conflict_total=0`, `dispatch_failures_total=0`, `execution_duration`/`claim_latency` без аномалий |
+| **STG-04** (recovery & DLQ) | `execution.stale_claim_count=0`, `dead_letter_backlog=0` в покое | `recovered_total=0`, `dead_lettered_total=0`, `recovery_failures_total=0`; DLQ-семейства нулевые |
+| **STG-05/06/07** (consumers) | `consumers.status` соответствует цели: `blocked_count=0`; Шаг A → `queue_only_count>0` (routing `queue_only`), Шаг B → items `readiness=ready`/`routing=b5`, `effective_b5_enabled=true` | `automation_consumer_routing_mode_<c>=1` (b5) или =2 (blocked — ошибка, A-6); blocked/queue_only counters соответствуют шагу; task/job-счётчики растут на события |
+| **STG-08** (SLA scan) | `sla.status=healthy`, `schedule_active=true`, `matrix_ok=true`, `full_b5_loop` (при 19 ON), `last_success_at` свежий | `sla_scan_occurrences_persisted_total` растёт per-цикл; audit `sla_scan_completed` растёт; `last_success_timestamp` обновляется (≤ cadence 900 s + dispatch 10 s, A-5) |
+| **STG-09** (delivery, GAP-3 — дополнительно после C11 gate) | `notifications.delivery.provider_configured=true`, `gate_blocked=false`, `matrix_ok=true`, `status=healthy` | `notification_delivery_due_count`/`notification_backlog_age` **снижаются**; `notification_permanent_failure_total` плоский (только config-причины); `notification_provider_request_duration` в норме; `notification_claimed/sent` растут; `notification_delivery_leader=1` |
+
+## G5.7 Runbook additions (C15/C15.1 — процедуры и алерт-маппинг)
+
+- **R-14 (Automation health endpoint anomaly)** и **R-15 (Prometheus scrape anomaly)** добавлены в C15 — полные процедуры Detect → Contain → Roll back/Recover → Verify → Escalate (G5.2/G5.3 как справочник полей/семейств).
+- **C15.1 Alert mapping A-1..A-8** (docs-only; **Alertmanager/Grafana НЕ provision'ятся** — только документация маппинга «сигнал → условие → действие»): A-1 stale claims > threshold → R-7 · A-2 no scheduler leader → R-5 · A-3 oldest due too old (> lease 120 s) → R-6 · A-4 DLQ growth (ID7 дубликат = hard stop) → R-8 · A-5 SLA scan not successful (last_success_at stale > 900+10 s) → R-11 · A-6 consumer blocked while flag ON → R-1 · A-7 delivery backlog growth → R-10/R-9 · A-8 provider permanent failure spike → R-9/C11-C12 gate. Пороги — кодовые контракты; остальное calibrate (C3/D).
+
+## G5.8 GAP record (после acceptance этой части)
+
+- **GAP-1 — CLOSED** (GAP1a `a0bf183` + GAP1b): runtime wiring в lifespan (C0.3 #1).
+- **GAP-2 — CLOSED** (GAP2a `b9f5a20` + GAP2b): consumer readiness policy, fail-closed, queue-only (ЧАСТЬ 4).
+- **GAP-4 — CLOSED (после acceptance):** GAP4a `c5e1eb5` (health endpoint) + GAP4b `f7693b0` (Prometheus) + GAP4c (этот коммит, docs/runbook).
+- **GAP-3 — ОСТАЁТСЯ OPEN:** production provider adapter отсутствует (только `StubNotificationProvider`, явно NON-PRODUCTION, `not_wired` seam) → STG-09 **REQUIRES PROVIDER** (C11 gate); delivery-флаг без провайдера → `delivery_without_provider` warning + health `notifications.delivery` `blocked`/`DELIVERY_GATE_BLOCKED` (A-8).
+- **GAP-5 / GAP-6** (assignment wiring — 0 `assign_*` production callers; vestigial флаги 9/15) — без изменений (C0.3 #5/#6).
+
+**Ни одна стадия этим коммитом не включена:** прод остаётся на defaults (все automation-флаги OFF); health/metrics активны как наблюдаемость (STG-00-эквивалентный baseline), но runtime-стадии по-прежнему требуют явного enablement по C2 + evidence-гейтам G5.6.
+
+---
+
+## Приложения (часть 5)
+
+### H. Scope guard (часть 5)
+
+Включение флагов, provider adapter, API/auth, изменения ADR, Alertmanager/Grafana/PagerDuty provisioning, часть 6 (post-rollout: удаление legacy-путей, `5055acf6`-констант, removal-условия G6/G7, membership swap wiring) — НЕ входят в эту часть. GAP4a/GAP4b код-части (health.py, metrics_export.py, routes, wiring) — исключение: входят в состав соответствующих коммитов как необходимое закрытие GAP-4.
