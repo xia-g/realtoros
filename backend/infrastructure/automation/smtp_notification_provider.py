@@ -687,6 +687,53 @@ class SMTPNotificationProvider:
             provider_message_id=message_id,
         )
 
+    # -- sandbox validation (GAP3c — admin tooling, NO mail sent) ---- #
+
+    async def probe_connection(self) -> dict[str, Any]:
+        """Connect + EHLO + STARTTLS + AUTH probe — NO message is sent.
+
+        Admin/sandbox validation (GAP3c): proves the SMTP endpoint is
+        reachable, the transport security (TLS policy) works and the
+        configured credentials are accepted, WITHOUT sending any mail.
+        Mirrors the ``send`` connection lifecycle (one connection, bounded
+        by the same timeouts, closed in ``finally`` even on failure).
+
+        The result is SANITIZED by construction: ``ok`` + ``auth_checked``
+        on success; on failure only the bounded ``error_code`` /
+        ``error_summary`` (fixed strings from ``classify_smtp_exception``)
+        — never the exception text, never the host/username/credentials,
+        never the recipient or message content.
+        """
+
+        def _probe_sync() -> dict[str, Any]:
+            client = self._new_client()
+            try:
+                client.ehlo(self._config.ehlo_hostname or "")
+                if self._config.effective_tls_mode is SMTPTLSMode.STARTTLS:
+                    client.starttls(context=self._tls_context())
+                    _set_socket_timeout(client, self._config.send_timeout_seconds)
+                    client.ehlo(self._config.ehlo_hostname or "")
+                if self._config.username is not None:
+                    client.login(self._config.username, self._config.password or "")
+                return {"ok": True, "auth_checked": self._config.username is not None}
+            except Exception as exc:  # noqa: BLE001 — translated, never raised
+                _retryable, _classification, code, summary = classify_smtp_exception(
+                    exc
+                )
+                return {"ok": False, "error_code": code, "error_summary": summary}
+            finally:
+                try:
+                    client.close()
+                except Exception:  # noqa: BLE001 — close is best-effort
+                    pass
+
+        overall_timeout = (
+            self._config.connection_timeout_seconds + 2 * self._config.send_timeout_seconds
+        )
+        return await asyncio.wait_for(
+            asyncio.to_thread(_probe_sync), timeout=overall_timeout
+        )
+
     # -- internals --------------------------------------------------- #
 
     def _build_email_message(self, message: ProviderMessage, subject: str) -> EmailMessage:
