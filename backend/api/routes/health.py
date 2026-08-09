@@ -108,6 +108,46 @@ async def automation_health(request: Request):
     return _json_response(payload, status_code)
 
 
+@router.get("/metrics")
+async def prometheus_metrics(request: Request):
+    """B5 GAP4b: canonical Prometheus exposition of the automation metrics.
+
+    Reuses the EXISTING in-memory ``AutomationMetrics`` aggregators (the
+    GAP-1 composition metrics + the GAP2a consumer metrics) via the
+    ``PrometheusAutomationExporter`` wired in the production lifespan — no
+    second metrics stack, no duplicate counters (GAP4b §2). This is the ONLY
+    Prometheus endpoint: ``/health/metrics`` stays the Stream D outbox JSON
+    view (different contract, different format) and is NOT a scrape target.
+
+    Cardinality (GAP4b §3): the exporter emits NO labels; every exported name
+    is validated against the forbidden-token list (org/user/task/deal/
+    execution/notification ids, addresses) — a violation fails the scrape
+    loudly instead of leaking a tenant id.
+
+    Content type is the canonical Prometheus text exposition
+    (``text/plain; version=0.0.4; charset=utf-8``). Security follows the
+    existing deployment model (same public access policy as the other
+    operational health routes — no auth redesign, GAP4b §4).
+    """
+    exporter = getattr(request.app.state, "automation_metrics_exporter", None)
+    if exporter is None:
+        # Not wired (startup wiring failed): still answer a valid, empty
+        # exposition — a scrape target must never 500/404 on boot races.
+        return _prometheus_response(b"")
+    return _prometheus_response(exporter.generate())
+
+
+def _prometheus_response(body: bytes):
+    """Canonical Prometheus text exposition response (content type pinned)."""
+    from fastapi.responses import Response
+
+    return Response(
+        content=body,
+        media_type="text/plain; version=0.0.4",
+        headers={"Content-Type": "text/plain; version=0.0.4; charset=utf-8"},
+    )
+
+
 def _json_response(payload: dict, status_code: int):
     """Small helper to keep the endpoint return-annotation friendly."""
     from fastapi.responses import JSONResponse

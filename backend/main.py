@@ -59,6 +59,11 @@ async def lifespan(app: FastAPI):
     # ── Startup ────────────────────────────────────────────────
     logger = get_logger("app")
 
+    # Pre-declared so the GAP2a consumer metrics + the GAP4b Prometheus
+    # exporter below can reference it safely when the event-publisher block
+    # fails before the assignment (falls back to None → runtime metrics only).
+    consumer_metrics = None
+
     # Re-attach structlog StreamHandler after uvicorn's logging init
     # (Stream D Phase 3: uvicorn may have displaced our handler)
     reattach_logging_handler()
@@ -564,6 +569,42 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("automation_health_wiring_failed", error=str(e))
         app.state.automation_health = None
+
+    # ── B5 GAP4b: Prometheus export (canonical GET /metrics) ───────────
+    # ONE exporter over the EXISTING in-memory AutomationMetrics instances
+    # (the GAP-1 composition metrics + the GAP2a consumer metrics) — no
+    # duplicate counters, no second metrics stack (GAP4b §2). Wired
+    # defensively, exactly like the health aggregator: never raises into the
+    # lifespan; an unwired exporter makes /metrics answer an empty (but
+    # valid) exposition so a scrape target never 500s on boot races.
+    app.state.automation_metrics_exporter = None
+    try:
+        metric_sources = []
+        # ``consumer_metrics`` (GAP2a) is pre-declared above and set inside
+        # the event-publisher try-block; it stays None when that block failed
+        # early → the exporter falls back to the runtime metrics alone.
+        if consumer_metrics is not None:
+            metric_sources.append(consumer_metrics)
+        runtime_metrics = getattr(
+            getattr(app.state, "automation_runtime", None), "metrics", None
+        )
+        if runtime_metrics is not None:
+            metric_sources.append(runtime_metrics)
+
+        from backend.infrastructure.automation.metrics_export import (
+            PrometheusAutomationExporter,
+        )
+
+        app.state.automation_metrics_exporter = PrometheusAutomationExporter(
+            *metric_sources
+        )
+        logger.info(
+            "automation_prometheus_exporter_wired sources=%s",
+            len(metric_sources),
+        )
+    except Exception as e:
+        logger.warning("automation_prometheus_wiring_failed", error=str(e))
+        app.state.automation_metrics_exporter = None
 
     # ── Knowledge Runtime Bootstrap ────────────────────────────
     try:

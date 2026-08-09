@@ -144,6 +144,16 @@ class AutomationMetrics:
             "max": round(max(samples), 4),
         }
 
+    def duration_samples(self, name: str) -> list[float]:
+        """Raw duration samples for one metric (GAP4b Prometheus summary).
+
+        The Prometheus exporter needs the exact sample sum for a summary
+        family (``duration_stats`` only carries the rounded average); the
+        snapshot contract is unchanged — this is an additive read.
+        """
+        with self._lock:
+            return list(self._durations.get(name, ()))
+
     def snapshot(self) -> dict[str, Any]:
         """Full in-memory snapshot (internal observability, NOT a public API)."""
         with self._lock:
