@@ -359,6 +359,91 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("apscheduler_start_failed", error=str(e))
 
+    # ── B5 GAP1a: production automation runtime composition ──────────
+    # Constructs the S5c AutomationSchedulerRuntime + ND4
+    # NotificationDeliveryRuntime with production dependencies, reusing the
+    # composition factories (runtime_composition.py — no runtime internals
+    # re-implemented here). Startup order: core DB deps → composition deps →
+    # scheduler runtime start (if enabled) → delivery runtime start (if
+    # enabled). Both runtimes are CONSTRUCTED but never START unless their
+    # flags are on: acquire() with disabled flags is a documented no-op
+    # (rollback = disable the flag, plan §15). Provider safety (GAP1a §4):
+    # the NON-PRODUCTION StubNotificationProvider is never wired — the
+    # delivery domain is forced into an explicitly disabled state whenever
+    # the environment enables a delivery flag without a production provider.
+    app.state.automation_runtime = None
+    app.state.automation_runtime_session = None
+    try:
+        from backend.database import async_session_factory
+        from backend.infrastructure.automation.runtime_composition import (
+            ProductionAutomationConfig,
+            build_production_automation_runtime,
+        )
+
+        automation_config = ProductionAutomationConfig.from_settings(settings)
+        automation_session = async_session_factory()
+        app.state.automation_runtime_session = automation_session
+        automation_runtime = build_production_automation_runtime(
+            automation_session, config=automation_config
+        )
+        app.state.automation_runtime = automation_runtime
+
+        # P6b: idempotent SLA scan canonical-row bootstrap (dependency-matrix
+        # gated — activates the row only when the full S5/S6 matrix is on).
+        # Non-fatal: a transient DB failure must not block the runtime wiring.
+        if automation_runtime.sla_scan is not None:
+            try:
+                bootstrap = await automation_runtime.sla_scan.bootstrap()
+                logger.info(
+                    "sla_scan_schedule_bootstrap",
+                    created=bootstrap.created,
+                    activated=bootstrap.activated,
+                    deactivated=bootstrap.deactivated,
+                    unchanged=bootstrap.unchanged,
+                    blocked=bootstrap.blocked,
+                    is_active=bootstrap.is_active,
+                )
+            except Exception as e:
+                logger.warning("sla_scan_schedule_bootstrap_failed", error=str(e))
+
+        # Scheduler runtime start — no-op when scheduler/election flags OFF.
+        await automation_runtime.scheduler_runtime.acquire()
+        scheduler_health = automation_runtime.scheduler_runtime.health_snapshot()
+        logger.info(
+            "automation_scheduler_runtime_configured",
+            scheduler_enabled=scheduler_health.scheduler_enabled,
+            leader_election_enabled=scheduler_health.leader_election_enabled,
+            execution_dispatch_enabled=scheduler_health.execution_dispatch_enabled,
+            recovery_dispatch_enabled=scheduler_health.recovery_dispatch_enabled,
+            runtime_started=scheduler_health.runtime_started,
+            worker_id=automation_runtime.scheduler_runtime.worker_id.value,
+        )
+
+        # Delivery runtime start — no-op when the scheduler/election flags are
+        # OFF; provider-safety forced-disabled state is reflected in health.
+        if automation_runtime.delivery_stack is not None:
+            await automation_runtime.delivery_stack.runtime.acquire()
+            delivery_runtime = automation_runtime.delivery_stack.runtime
+            logger.info(
+                "automation_delivery_runtime_configured",
+                delivery_enabled=delivery_runtime.flags.delivery_enabled,
+                claiming_enabled=delivery_runtime.flags.claiming_enabled,
+                recovery_enabled=delivery_runtime.flags.recovery_enabled,
+                matrix_ok=delivery_runtime.matrix.ok,
+                gate_blocked=automation_runtime.delivery_gate_blocked,
+                runtime_started=delivery_runtime.started,
+                worker_id=delivery_runtime.worker_id.value,
+            )
+    except Exception as e:
+        logger.warning("automation_runtime_wiring_failed", error=str(e))
+        app.state.automation_runtime = None
+        if app.state.automation_runtime_session is not None:
+            try:
+                await app.state.automation_runtime_session.close()
+            except Exception:
+                pass
+            app.state.automation_runtime_session = None
+
     # ── Knowledge Runtime Bootstrap ────────────────────────────
     try:
         from infrastructure.knowledge_persistence.postgresql_knowledge_revision_repository import (
@@ -400,6 +485,31 @@ async def lifespan(app: FastAPI):
 
     # ── Shutdown ───────────────────────────────────────────────
     logger.info("application_stopping")
+
+    # ── Shutdown: B5 automation runtimes (reverse of startup, idempotent) ──
+    # Delivery first, then the scheduler (both share the leader election; the
+    # scheduler release stops it). Tolerates never-started runtimes and
+    # partial failures — each release is isolated.
+    automation_runtime = getattr(app.state, "automation_runtime", None)
+    if automation_runtime is not None:
+        if automation_runtime.delivery_stack is not None:
+            try:
+                await automation_runtime.delivery_stack.runtime.release()
+                logger.info("automation_delivery_runtime_stopped")
+            except Exception as e:
+                logger.warning("automation_delivery_runtime_stop_failed", error=str(e))
+        try:
+            await automation_runtime.scheduler_runtime.release()
+            logger.info("automation_scheduler_runtime_stopped")
+        except Exception as e:
+            logger.warning("automation_scheduler_runtime_stop_failed", error=str(e))
+    automation_session = getattr(app.state, "automation_runtime_session", None)
+    if automation_session is not None:
+        try:
+            await automation_session.close()
+            logger.info("automation_runtime_session_closed")
+        except Exception as e:
+            logger.warning("automation_runtime_session_close_failed", error=str(e))
 
     # Stop APScheduler (B5 Phase 1)
     try:
