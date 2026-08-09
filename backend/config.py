@@ -107,5 +107,28 @@ class Settings(BaseSettings):
     # ── Automation worker identity (B5 GAP1a) ─────────────────────────
     AUTOMATION_WORKER_INSTANCE: str = ""  # ops-policy instance label for the automation WorkerId (e.g. "prod-a", "staging-b"); empty → "default". Never a security identity — claim/audit/log attribution only.
 
+    # ── SMTP email provider (B5 GAP3a) ────────────────────────────────
+    # Production email delivery (SMTPNotificationProvider). All values come
+    # from the environment; SMTP_PASSWORD is a SECRET — never logged, excluded
+    # from repr/log_safe/health/metrics (no SMTP URL with credentials is ever
+    # built). Empty SMTP_HOST = provider NOT configured (the email channel
+    # stays unsupported and the delivery gate stays blocked until composition
+    # wires it — GAP-1 policy). TLS: STARTTLS or implicit TLS, both with
+    # certificate verification; plaintext (insecure_explicit_dev_only) requires
+    # the explicit SMTP_ALLOW_INSECURE_DEV_ONLY=True dev/test override and is
+    # never production-ready.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""                     # optional; must be paired with SMTP_PASSWORD
+    SMTP_PASSWORD: str = ""                     # SECRET — never logged
+    SMTP_FROM_ADDRESS: str = ""                 # required when SMTP is configured
+    SMTP_FROM_DISPLAY_NAME: str = ""
+    SMTP_TLS_MODE: str = "starttls"             # starttls | implicit_tls | insecure_explicit_dev_only
+    SMTP_CONNECTION_TIMEOUT_SECONDS: float = 10.0
+    SMTP_SEND_TIMEOUT_SECONDS: float = 30.0
+    SMTP_EHLO_HOSTNAME: str = ""
+    SMTP_MESSAGE_ID_DOMAIN: str = ""            # default: SMTP host when a valid RFC domain, else localhost
+    SMTP_ALLOW_INSECURE_DEV_ONLY: bool = False  # dev/test plaintext override — NEVER in production
+
 
 settings = Settings()
