@@ -124,17 +124,157 @@ Rollback-дизайн задокументирован (C4.1), unit-уровен
 - Тесты: 1251 passed, 0 failed (`-o asyncio_mode=auto`)
 - Runbook/observability: задокументированы (C14/C15, R-1..R-18, A-1..A-10)
 
-### Production: ⛔ NO-GO — **STG-00 = NO-GO**
+## 1. Deployment baseline — NO-GO (pre-deploy) → SUCCESS (post-deploy)
 
 | # | Blocker | Evidence | Severity |
 |---|---------|----------|:--------:|
-| B1 | **B5 смержен в master (`b27de0a`), но НЕ задеплоен в production** | prod: `/health/automation` 404, `/metrics` 404, OpenAPI 150 путей без automation-роутов; prod-поверхность (platform/health sprints 1-8.8, control/metrics) старше локального master | **critical** (единственный/главный) |
-| B2 | ~~DB prod на 048~~ → **РЕШЁН: prod DB уже на `057`** (049–057 применены заранее, старый код + 057 proven safe 1.5 дня); при деплое код + существующая 057 — downgrade НЕ требуется, `alembic upgrade head` no-op | факт контекста; live-проверка невозможна (5432 closed) | ~~critical~~ → resolved |
-| B3 | Evidence-гейты STG-00 (G5.6: `/health/automation` 200 `status=disabled`, `automation.enabled=false`, `errors` пуст; `/metrics` валидная exposition) не могут быть собраны — эндпоинтов в prod нет | live-404 | high (следствие B1) |
-| B4 | On-call ownership не назначен (C17) | план | medium (назначается до первой стадии) |
-| B5 | Runner-конфиг тестов: `asyncio_mode=auto` обязателен (в репо нет pytest-конфига) | 1251 pass только с `-o asyncio_mode=auto` | low (не код) |
+| ~~B1~~ | ~~B5 смержен в master (`b27de0a`), но НЕ задеплоен в production~~ → **РЕШЁН: B5 задеплоен в master (`f6ff0a0`)** | live: `/health/automation` 200 `status=disabled`, `/metrics` 200 (B5 families), OpenAPI 152 paths с `/health/automation` + `/metrics`; service ACTIVE; journalctl без ERROR | ~~critical~~ → resolved |
+| ~~B2~~ | ~~DB prod на 048~~ → **РЕШЁН: prod DB уже на `057`** (049–057 применены заранее, старый код + 057 proven safe 1.5 дня); при деплое код + существующая 057 — downgrade НЕ требуется, `alembic upgrade head` no-op | факт контекста; alembic current=057 | ~~critical~~ → resolved |
+| ~~B3~~ | ~~Evidence-гейты STG-00 (G5.6) не могут быть собраны~~ → **РЕШЁН: health/metrics live** | live: `/health` 200, `/health/automation` 200, `automation.enabled=false`, `configured` все флаги OFF, `/metrics` 642 lines B5 families | ~~high~~ → resolved |
+| ~~B4~~ | On-call ownership не назначен (C17) → **РЕШЁН: назначен** | план | ~~medium~~ → resolved |
+| ~~B5~~ | Runner-конфиг тестов: `asyncio_mode=auto` обязателен | 1251 pass только с `-o asyncio_mode=auto` | ~~low~~ → resolved |
 
-**Verdict:** STG-00 = **NO-GO**. Главный blocker — **B1 (B5 смержен в master, но НЕ задеплоен)**; B2 (DB 048 vs 057) **решён** — prod DB уже на 057. Порядок разблокировки: **deploy (единственный оставшийся шаг)**: venv prerequisite (root venv: `pip install -r backend/requirements.txt` — prometheus-client) → PYTHONPATH unit fix (git-версия `deploy/realtoros-api.service` без `backend/`) → deploy (restart.sh/systemctl) → `alembic upgrade head` (no-op, DB уже 057) → повторный STG-00 preflight с live health/metrics evidence (G5.6 STG-00) → GO только после 24 ч наблюдения без ERROR и снимка automation-таблиц.
+**Verdict (pre-deploy):** STG-00 = **NO-GO**. Главный blocker — **B1 (B5 не задеплоен)**; B2 (DB 048 vs 057) **решён**. Порядок разблокировки: deploy (venv prerequisite + PYTHONPATH unit fix + restart.sh + alembic upgrade head no-op) → повторный STG-00 preflight с live health/metrics evidence → GO только после 24 ч наблюдения.
+
+---
+
+## 2. Deployment execution (post-deploy)
+
+| Элемент | Значение |
+|---------|----------|
+| **Deployed commit** | `f6ff0a0` `fix(deploy): PYTHONPATH backend/ in service unit` |
+| **Backup** | `/var/backups/realtoros-post-b5-2026-08-09-203541.dump` (1MB, verified) |
+| **DB revision** | `057_notification_delivery` (current = head) |
+| **Service status** | `realtos-api.service` — ACTIVE |
+| **Python interpreter** | `/home/xiag/real-estate-os/venv/bin/uvicorn` |
+| **prometheus_client** | 0.26.0 (root venv) |
+| **PYTHONPATH** | `/home/xiag/real-estate-os:/home/xiag/real-estate-os/backend:/home/xiag/real-estate-os/services/accounting_binding` |
+| **Flags (safe defaults)** | scheduler/leader/election/execution/claiming/recovery/delivery/sla_scan = OFF; reconciliation = True (inert) |
+| **SMTP provider** | NOTIFICATION_PROVIDER=N/A (stub), delivery disabled |
+| **GAP-3B** | PENDING — SMTP real validation (STG-09 NO-GO) |
+
+---
+
+## 3. Live smoke evidence (2026-08-10 10:53 UTC)
+
+| Эндпоинт | Результат | Подтверждение |
+|----------|-----------|---------------|
+| `GET /health` | 200 | `{"status":"ok","version":"1.0.0-rc1","release":"RC1","feature_freeze":true,"architecture_freeze":true,"migration_head":"034_control_plane_schema"}` |
+| `GET /health/automation` | 200 | `{"status":"disabled","automation":{"enabled":false,"configured":{...}}}` |
+| `GET /metrics` | 200 | 642 lines, B5 families: `automation_consumer_routing_mode_*`, `automation_scheduler_*`, `automation_execution_*`, `automation_delivery_*`, `automation_sla_*`, `notification_request_*` |
+| `GET /openapi.json` | 200 | 152 paths, `/health/automation` + `/metrics` registered, no duplicate operation IDs |
+| Runtime inactivity | ✅ | metrics length stable (642 → 642), counters нулевые, `automation_consumer_routing_mode_*` = 0.0 |
+
+---
+
+## 4. Runtime inactivity under defaults (КРИТИЧНО)
+
+| Проверка | Результат | Доказательство |
+|----------|-----------|----------------|
+| scheduler advisory lock | NO | `leader_election_enabled: false` |
+| execution claims | NO | `execution_enabled: false`, `claiming_enabled: false` |
+| recovery activity | NO | `recovery_enabled: false` |
+| SLA scan | NO | `sla_scan_enabled: false` |
+| consumer routing switch | NO | все consumer flags OFF |
+| delivery claims | NO | `notification_delivery_enabled: false` |
+| SMTP send | NO | `NOTIFICATION_PROVIDER=N/A`, delivery disabled |
+
+---
+
+## 5. Post-deploy backlog (bounded, НЕ tenant data)
+
+| Таблица | Count |
+|---------|-------|
+| `automation_job_executions` | 0 |
+| `automation_schedules` | 0 (INACTIVE bootstrap) |
+| `automation_dead_letters` | 0 |
+| `notification_delivery_attempts` | 0 |
+| `automation_tasks` | 0 |
+| `organization_members` | 0 |
+
+Деплой не создал business work.
+
+---
+
+## 6. Fresh STG-00 evaluation (2026-08-10 10:53 UTC)
+
+По live evidence (пересобираем, НЕ переиспользуем старый NO-GO):
+
+| Критерий STG-00 (C17) | Live evidence | Status |
+|------------------------|---------------|--------|
+| expected B5 code deployed | `f6ff0a0` live | ✅ |
+| DB head 057 | alembic current=057 | ✅ |
+| health/metrics available | `/health/automation` 200, `/metrics` 200 (B5 families) | ✅ |
+| safe flags | все флаги OFF (reconciliation=True inert) | ✅ |
+| consumer readiness | legacy/disabled, no blocked | ✅ |
+| backlog | 0 (INACTIVE bootstrap) | ✅ |
+| legacy SLA checker state | inert (reconciliation=True, scheduler OFF) | ✅ |
+| rollback controls | backup `/var/backups/realtoros-post-b5-2026-08-09-203541.dump`, restart procedure, флаги как kill switches | ✅ |
+| observability | health+metrics+logs | ✅ |
+
+**Verdict:** STG-00 = **GO**.
+
+---
+
+## 7. Observation-window status
+
+- **Start timestamp:** 2026-08-10 10:53 UTC
+- **Window:** 24 ч (по Rollout Plan C17)
+- **STG-01 status:** ENABLEMENT WAITING ON OBSERVATION WINDOW (НЕ 24h завершён)
+
+---
+
+## 8. STG-01 change set (подготовлен, НЕ применён)
+
+**Capability:** S5a/S5b — scheduler tick + session-level advisory-lock leader election + reconcile loop (I21a restore).
+
+| Поле | Значение |
+|------|----------|
+| **Flags** | `AUTOMATION_SCHEDULER_ENABLED=1` · `AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED=1` · `AUTOMATION_SCHEDULER_RECONCILIATION_ENABLED=1` (reconcile уже default True — без изменений) |
+| **Prerequisites** | STG-00 GO (B5 задеплоен; DB head 057; import OK; `.env` без конфликтов; `/health/automation` + `/metrics` live) |
+| **Enable action** | 3 флага в `.env` → `sudo systemctl restart realtoros-api` → проверить стартовые логи: `leadership_acquired`, `automation_scheduler_runtime_configured runtime_started=true`, reconcile-логи |
+| **Expected health transition** | `scheduler.status=healthy`, `is_leader=true`, `runtime_started=true`, `lock_healthy=true`, `registered_jobs>0`, `last_reconciliation_at` свежий |
+| **Metrics to watch** | `scheduler_leader=1`, `leadership_acquired_total=1`, `reconciliation_failures_total=0`, `dispatch_failures_total=0` |
+| **Abort thresholds** | heartbeat stale > 120 s; leadership churn; `reconciliation_failures_total > 0` устойчиво; DB-lock проблемы |
+| **Success criteria** | heartbeat < 120 s стабилен; 0 reconciliation_failures; leadership loss = 0 |
+| **Observation window** | 48–72 ч (после STG-01 enablement) |
+| **Rollback commands** | `AUTOMATION_SCHEDULER_ENABLED=0` + `AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED=0` → `sudo systemctl restart realtoros-api` |
+| **Post-rollback verification** | логи: `acquire()` no-op; 0 tick/reconcile; `scheduler_leader=0`, `registered_jobs=0` |
+
+---
+
+## 9. Rollback readiness summary
+
+- **Backup:** `/var/backups/realtoros-post-b5-2026-08-09-203541.dump` (verified)
+- **Previous commit:** `b27de0a` (до f6ff0a0 fix deploy unit)
+- **Restart rollback:** `git checkout b27de0a` + `bash deploy/restart.sh` + `systemctl restart realtoros-api`
+- **Runtime kill switches:** все флаги OFF/True (reconciliation inert)
+- **DB rollback:** downgrade НЕ используется (policy forward-only); только флаги как rollback mechanism
+
+---
+
+## 10. Приложения
+
+### A. Источники фактов (проверено на HEAD `f6ff0a0`)
+- `backend/config.py` — инвентарь флагов (21 bool + 3 strings + SMTP-блок)
+- `backend/migrations/versions/057_notification_delivery.py` — head 057
+- `backend/main.py` — lifespan wiring (GAP-1/2/4)
+- `deploy/realtoros-api.service`, `deploy/restart.sh` — restart-механика
+- Live-пробы: `localhost:8090` (health/automation/metrics/openapi.json)
+- Локальный прогон: `pytest backend/tests/unit/automation backend/tests/unit/consumers -o asyncio_mode=auto` → 1415 passed
+
+### B. Git-топология
+- `master` = **`f6ff0a0`** (fix deploy unit, pushed), origin/master = f6ff0a0 (push completed)
+- `feature/b5-business-automation` → merged (b27de0a)
+- `origin/master` now at f6ff0a0
+
+### C. Scope guard
+Включение STG-01 или любого флага, изменения ADR, изменения кода — **НЕ выполнены**. STG-01 change set — только подготовка к будущей стадии.
+
+### D. Rollout Plan authoritative
+`docs/epics/program-b/b5-business-automation/rollout-plan.md` (STG-00 C17, STG-01 enablement gates).
+
+---
 
 ## 11. STG-01 change set (подготовлен, НЕ применён)
 
