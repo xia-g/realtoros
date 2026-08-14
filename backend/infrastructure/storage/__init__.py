@@ -14,9 +14,13 @@ This package holds *implementations* of the application ``ObjectStoragePort``
 
 S3-02 introduces ``LocalStorageAdapter`` only — a legacy read adapter with
 fail-closed path security (allowlisted roots, traversal + symlink-escape
-blocked). The S3 adapter (S3-03) and any factory live in later phases.
+blocked). S3-03 introduces ``S3StorageAdapter`` (private-only generic S3/boto3).
+Neither adapter is wired into any running route/handler — they are dormant
+primitives discovered only by unit tests and, eventually, a future DI
+composition root. ZERO production runtime behavior change.
 """
 
 from backend.infrastructure.storage.local import LocalStorageAdapter
+from backend.infrastructure.storage.s3 import S3StorageAdapter
 
-__all__ = ["LocalStorageAdapter"]
+__all__ = ["LocalStorageAdapter", "S3StorageAdapter"]
