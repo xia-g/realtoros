@@ -66,6 +66,17 @@ class Document:
     checksum: str = ""
     original_filename: str = ""
 
+    # ── Additive S3 / canonical storage columns (FD-01, S3-04) ──────────
+    # Split-column canonical storage identity. All nullable / optional — the
+    # legacy storage_uri above remains the canonical identity for pre-S3
+    # (local) rows. These are NEVER the domain entity's storage logic (FD-09);
+    # they are data carried by the document for persistence only.
+    storage_provider: str | None = None      # 'local' | 's3' (None = legacy)
+    storage_bucket: str | None = None        # bucket name for s3, None for local
+    storage_key: str | None = None           # object key for s3, None for local
+    storage_version_id: str | None = None    # S3 versioning handle (nullable)
+    checksum_sha256: str | None = None       # SHA-256 of object bytes (FD-01)
+
     # Product metadata (before analysis)
     metadata: dict = field(default_factory=dict)
 
@@ -227,18 +238,25 @@ class DocumentRepository:
                         document_id, organization_id, uploaded_by, uploaded_at,
                         status, pipeline_stage,
                         storage_uri, mime_type, page_count, size_bytes, checksum, original_filename,
+                        storage_provider, storage_bucket, storage_key, storage_version_id, checksum_sha256,
                         metadata, profile,
                         created_at, updated_at
                     ) VALUES (
                         %s, %s, %s, %s,
                         %s, %s,
                         %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s,
                         %s, %s,
                         %s, %s
                     )
                     ON CONFLICT (document_id) DO UPDATE SET
                         status = EXCLUDED.status,
                         pipeline_stage = EXCLUDED.pipeline_stage,
+                        storage_provider = EXCLUDED.storage_provider,
+                        storage_bucket = EXCLUDED.storage_bucket,
+                        storage_key = EXCLUDED.storage_key,
+                        storage_version_id = EXCLUDED.storage_version_id,
+                        checksum_sha256 = EXCLUDED.checksum_sha256,
                         metadata = EXCLUDED.metadata,
                         profile = EXCLUDED.profile,
                         updated_at = NOW()
@@ -247,6 +265,8 @@ class DocumentRepository:
                     doc.status, doc.pipeline_stage,
                     doc.storage_uri, doc.mime_type, doc.page_count,
                     doc.size_bytes, doc.checksum, doc.original_filename,
+                    doc.storage_provider, doc.storage_bucket, doc.storage_key,
+                    doc.storage_version_id, doc.checksum_sha256,
                     psycopg2.extras.Json(doc.metadata),
                     psycopg2.extras.Json(doc.profile),
                     doc.uploaded_at, doc.updated_at or doc.uploaded_at,
@@ -289,6 +309,11 @@ class DocumentRepository:
             size_bytes=int(row.get("size_bytes", 0)),
             checksum=str(row.get("checksum", "")),
             original_filename=str(row.get("original_filename", "")),
+            storage_provider=row.get("storage_provider"),
+            storage_bucket=row.get("storage_bucket"),
+            storage_key=row.get("storage_key"),
+            storage_version_id=row.get("storage_version_id"),
+            checksum_sha256=row.get("checksum_sha256"),
             metadata=row.get("metadata") or {},
             profile=row.get("profile") or {},
             created_at=row.get("created_at"),
@@ -321,6 +346,11 @@ class DocumentRepository:
                 size_bytes=int(r.get("size_bytes", 0)),
                 checksum=str(r.get("checksum", "")),
                 original_filename=str(r.get("original_filename", "")),
+                storage_provider=r.get("storage_provider"),
+                storage_bucket=r.get("storage_bucket"),
+                storage_key=r.get("storage_key"),
+                storage_version_id=r.get("storage_version_id"),
+                checksum_sha256=r.get("checksum_sha256"),
                 metadata=r.get("metadata") or {},
                 profile=r.get("profile") or {},
                 created_at=r.get("created_at"),

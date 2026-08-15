@@ -108,6 +108,52 @@ class Settings(BaseSettings):
     # ── Automation worker identity (B5 GAP1a) ─────────────────────────
     AUTOMATION_WORKER_INSTANCE: str = ""  # ops-policy instance label for the automation WorkerId (e.g. "prod-a", "staging-b"); empty → "default". Never a security identity — claim/audit/log attribution only.
 
+    # ── S3 storage (S3-04+; Freeze FD-10) ───────────────────────────
+    # Exactly three feature flags govern storage behavior. All defaults are
+    # SAFE: local backend, S3 writes OFF, legacy read fallback ON. The
+    # production transition path is (s3,0,1) → (s3,1,1) → (s3,1,0) (FD-10).
+    # STORAGE_S3_WRITES_ENABLED defaults to False → zero runtime change vs the
+    # legacy local-write upload path.
+    STORAGE_BACKEND: str = "local"                 # 'local' | 's3' (FD-10)
+    STORAGE_S3_WRITES_ENABLED: bool = False        # 0|1 (FD-10, FD-06)
+    STORAGE_LEGACY_READ_FALLBACK_ENABLED: bool = True  # 0|1 (FD-10)
+
+    # S3 connection settings — empty by default; supplied via env in real
+    # deploys. The app startup probe (FD-06) only runs when
+    # STORAGE_S3_WRITES_ENABLED=True. Defaults point at a localhost MinIO for
+    # dev/test convenience but are NEVER used at runtime unless explicitly set
+    # AND S3 writes are enabled.
+    STORAGE_S3_ENDPOINT: str = "http://127.0.0.1:9000"
+    STORAGE_S3_BUCKET: str = "realtoros-private"
+    STORAGE_S3_REGION: str = "us-east-1"
+    STORAGE_S3_ACCESS_KEY: str = ""
+    STORAGE_S3_SECRET_KEY: str = ""                # SECRET — never logged
+    STORAGE_S3_CONNECT_TIMEOUT: int = 5
+    STORAGE_S3_READ_TIMEOUT: int = 30
+    STORAGE_S3_MAX_ATTEMPTS: int = 3
+
+    def validate_storage_config(self) -> None:
+        """Fail-closed config validation (FD-06, FD-10).
+
+        Raises ValueError on contradictory storage configuration:
+        - STORAGE_BACKEND must be 'local' or 's3'.
+        - S3 writes may NOT be enabled while the backend is 'local'
+          (contradictory config → fail-closed).
+        This is called from the app startup probe path; it is deliberately a
+        hard error and does not fall back to local.
+        """
+        if self.STORAGE_BACKEND not in ("local", "s3"):
+            raise ValueError(
+                f"STORAGE_BACKEND must be 'local' or 's3', got "
+                f"{self.STORAGE_BACKEND!r}"
+            )
+        if self.STORAGE_S3_WRITES_ENABLED and self.STORAGE_BACKEND != "s3":
+            raise ValueError(
+                "Contradictory storage config: STORAGE_S3_WRITES_ENABLED=True "
+                "but STORAGE_BACKEND is not 's3'. S3 writes require "
+                "STORAGE_BACKEND='s3' (fail-closed, FD-06)."
+            )
+
     # ── SMTP email provider (B5 GAP3a) ────────────────────────────────
     # Production email delivery (SMTPNotificationProvider). All values come
     # from the environment; SMTP_PASSWORD is a SECRET — never logged, excluded

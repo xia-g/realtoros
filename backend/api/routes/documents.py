@@ -23,6 +23,7 @@ from backend.services.document_lifecycle import (
     VALID_TRANSITIONS,
 )
 from backend.core.integration_event import EventAdapter
+from backend.application.storage.reference import StorageReference
 
 router = APIRouter()
 
@@ -131,27 +132,89 @@ async def upload_document(
     checksum = hashlib.sha256(content).hexdigest()
     mime = file.content_type or "application/octet-stream"
 
-    ext = os.path.splitext(file.filename or "unnamed")[1] or ""
-    storage_path = os.path.join(UPLOAD_DIR, f"{doc_id}{ext}")
-    with open(storage_path, "wb") as f:
-        f.write(content)
+    org_id = organization_id or ""
 
-    doc = Document(
-        document_id=doc_id,
-        organization_id=organization_id,
-        uploaded_by=str(uuid.UUID(int=0)),
-        uploaded_at=datetime.now(timezone.utc),
-        status="UPLOADED",
-        pipeline_stage="intake",
-        storage_uri=storage_path,
-        mime_type=mime,
-        page_count=0,
-        size_bytes=len(content),
-        checksum=checksum,
-        original_filename=file.filename or "unnamed",
-        metadata={},
-        profile={},
+    # ── S3 write-path integration (S3-04, FD-02/FD-03/FD-05/FD-07) ──────────
+    # S3 writes are gated behind STORAGE_S3_WRITES_ENABLED (default False).
+    # When OFF (the default) the behavior is byte-for-byte the legacy local
+    # write — zero runtime change.
+    s3_writes = (
+        settings.STORAGE_BACKEND == "s3"
+        and settings.STORAGE_S3_WRITES_ENABLED
     )
+
+    if s3_writes:
+        # Deterministic key (FD-02): organizations/{org_id}/documents/{doc_id}/original
+        key = f"organizations/{org_id}/documents/{doc_id}/original"
+        ref = StorageReference.from_s3(
+            bucket=settings.STORAGE_S3_BUCKET,
+            key=key,
+            checksum_sha256=checksum,
+            size_bytes=len(content),
+            mime_type=mime,
+        )
+        # Build the adapter only when needed (fail-closed startup already
+        # verified S3 reachability + permissions — see infrastructure/storage/service.py).
+        from backend.infrastructure.storage.service import build_storage_adapter
+
+        adapter = build_storage_adapter(settings)
+        # FD-03 order: S3 PUT → (checksum verify inside adapter) → DB COMMIT.
+        # An S3 failure surfaces as UploadFailed/StorageUnavailable and is NOT
+        # downgraded to a local write (FD-05). On DB failure after a successful
+        # put the object is an ORPHAN CANDIDATE (reconciled out-of-band, NOT a
+        # 2PC rollback here).
+        try:
+            put_ref = await adapter.put(ref, content, org_id)
+        except Exception:
+            # No local fallback (FD-05). Re-raise so the request fails cleanly.
+            raise
+
+        doc = Document(
+            document_id=doc_id,
+            organization_id=org_id,
+            uploaded_by=str(uuid.UUID(int=0)),
+            uploaded_at=datetime.now(timezone.utc),
+            status="UPLOADED",
+            pipeline_stage="intake",
+            # FD-01: storage_uri is LEGACY-ONLY. For a new S3 object it is NOT
+            # canonical and must not be an s3:// URI. Leave it empty (NULL).
+            storage_uri="",
+            storage_provider="s3",
+            storage_bucket=put_ref.bucket,
+            storage_key=put_ref.key,
+            storage_version_id=put_ref.version_id,
+            checksum_sha256=put_ref.checksum_sha256 or checksum,
+            mime_type=mime,
+            page_count=0,
+            size_bytes=len(content),
+            checksum=checksum,
+            original_filename=file.filename or "unnamed",
+            metadata={},
+            profile={},
+        )
+    else:
+        # ── Legacy / default local write-path (unchanged behavior) ──────────
+        ext = os.path.splitext(file.filename or "unnamed")[1] or ""
+        storage_path = os.path.join(UPLOAD_DIR, f"{doc_id}{ext}")
+        with open(storage_path, "wb") as f:
+            f.write(content)
+
+        doc = Document(
+            document_id=doc_id,
+            organization_id=org_id,
+            uploaded_by=str(uuid.UUID(int=0)),
+            uploaded_at=datetime.now(timezone.utc),
+            status="UPLOADED",
+            pipeline_stage="intake",
+            storage_uri=storage_path,
+            mime_type=mime,
+            page_count=0,
+            size_bytes=len(content),
+            checksum=checksum,
+            original_filename=file.filename or "unnamed",
+            metadata={},
+            profile={},
+        )
 
     repo = _get_repo()
     repo.save(doc)

@@ -77,6 +77,27 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("database_unavailable", error=db_result.get("error"))
 
+    # ── S3 storage fail-closed startup probe (S3-04, FD-06) ──────────
+    # Runs ONLY when STORAGE_S3_WRITES_ENABLED is True. On failure it raises
+    # and aborts application startup — there is NO fallback to local storage
+    # (FD-05/FD-06). When writes are off (the default) this is a no-op and
+    # startup is unaffected. Contradictory config (writes ON + backend != 's3')
+    # also fails closed.
+    try:
+        from backend.infrastructure.storage.service import probe_storage
+
+        await probe_storage(settings)
+        if settings.STORAGE_S3_WRITES_ENABLED and settings.STORAGE_BACKEND == "s3":
+            logger.info(
+                "storage_probe_ok",
+                backend=settings.STORAGE_BACKEND,
+                bucket=settings.STORAGE_S3_BUCKET,
+            )
+    except RuntimeError as e:
+        # Fail-closed: do NOT swallow. Re-raise to abort startup.
+        logger.error("storage_startup_probe_failed", error=str(e))
+        raise
+
     # Register domain event handlers (single point, P8 fix)
     from backend.core.event_registry import ensure_event_registry
     ensure_event_registry()
