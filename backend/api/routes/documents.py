@@ -9,10 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
 
+import structlog
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 
 from backend.config import settings
@@ -28,6 +30,9 @@ from backend.application.storage.reference import StorageReference
 from backend.infrastructure.storage.metrics import storage_metrics
 
 router = APIRouter()
+
+# P2 (D6): module-scoped structlog logger for structured storage_op events.
+logger = structlog.get_logger(__name__)
 
 UPLOAD_DIR = os.path.join(settings.DATA_DIR, "uploads") if hasattr(settings, "DATA_DIR") else "/tmp/realtoros-uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -225,10 +230,36 @@ async def upload_document(
         # storage_put_total + latency at the storage boundary — no double
         # count). The legacy local path is untouched and uncounted: writes OFF
         # ⇒ storage_* stay 0, which is expected and diagnostic.
+        # P2 (D6): structured storage_op events for the S3 write-path stages.
+        # Org-scoped key_prefix ONLY — never a document id.
+        key_prefix = f"organizations/{org_id}/documents/..."
         start = time.perf_counter()
-        repo.save(doc)
+        try:
+            repo.save(doc)
+        except Exception:
+            logger.error(
+                "storage_op",
+                outcome="db_write",
+                key_prefix=key_prefix,
+                duration_ms=round((time.perf_counter() - start) * 1000, 2),
+                error_type=type(sys.exc_info()[1]).__name__,
+            )
+            raise
+        db_write_ms = (time.perf_counter() - start) * 1000
         storage_metrics.record_db_write(time.perf_counter() - start)
+        logger.info(
+            "storage_op",
+            outcome="db_write",
+            key_prefix=key_prefix,
+            duration_ms=round(db_write_ms, 2),
+        )
         storage_metrics.record_pipeline_complete()
+        logger.info(
+            "storage_op",
+            outcome="pipeline_complete",
+            key_prefix=key_prefix,
+            duration_ms=round(db_write_ms, 2),
+        )
     else:
         repo.save(doc)
 

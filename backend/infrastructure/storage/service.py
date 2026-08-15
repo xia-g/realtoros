@@ -35,7 +35,10 @@ Fail-closed startup (``probe_storage``):
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
+
+import structlog
 
 from backend.application.storage.errors import (
     StorageError,
@@ -44,6 +47,9 @@ from backend.application.storage.errors import (
 from backend.application.storage.reference import StorageReference
 from backend.config import Settings
 from backend.infrastructure.storage.metrics import storage_metrics
+
+# P2 (D6): module-scoped structlog logger for structured storage_op events.
+logger = structlog.get_logger(__name__)
 
 
 def build_storage_adapter(settings: Settings):
@@ -132,11 +138,19 @@ async def probe_storage(settings: Settings) -> None:
         settings.validate_storage_config()
     except ValueError as exc:
         storage_metrics.record_probe_failure()
+        logger.error(
+            "storage_op",
+            operation="probe",
+            outcome="failure",
+            error_type="ValueError",
+            key_prefix="",
+        )
         raise RuntimeError(f"Storage config validation failed: {exc}") from exc
 
     if not settings.STORAGE_S3_WRITES_ENABLED:
         # Safe modes: local backend, or read-only staging (s3 backend, writes
-        # off). No probe required — strict no-op, NO probe metric incremented.
+        # off). No probe required — strict no-op, NO probe metric incremented
+        # and NO storage_op event emitted (the probe did not run).
         return
 
     # Writes enabled -> the backend is guaranteed 's3' by validate_storage_config.
@@ -168,6 +182,10 @@ async def probe_storage(settings: Settings) -> None:
         mime_type="application/octet-stream",
     )
 
+    # P2 (D6): the overall probe round-trip is timed from here; the individual
+    # adapter calls (put/get_to_temp/delete) emit their own storage_op events.
+    start = time.perf_counter()
+
     try:
         put_ref = await adapter.put(ref, payload, probe_org)
         got = await adapter.get_to_temp(put_ref, probe_org)
@@ -184,12 +202,28 @@ async def probe_storage(settings: Settings) -> None:
         await adapter.delete(put_ref, probe_org)
     except StorageError as exc:
         storage_metrics.record_probe_failure()
+        logger.error(
+            "storage_op",
+            operation="probe",
+            outcome="failure",
+            duration_ms=round((time.perf_counter() - start) * 1000, 2),
+            key_prefix=f"organizations/{probe_org}/documents/...",
+            error_type=type(exc).__name__,
+        )
         raise RuntimeError(
             f"S3 storage startup probe FAILED (writes enabled): {exc}. "
             f"Application startup aborted — no fallback to local storage (FD-06)."
         ) from exc
     except Exception as exc:  # noqa: BLE001 — fail-closed must catch anything
         storage_metrics.record_probe_failure()
+        logger.error(
+            "storage_op",
+            operation="probe",
+            outcome="failure",
+            duration_ms=round((time.perf_counter() - start) * 1000, 2),
+            key_prefix=f"organizations/{probe_org}/documents/...",
+            error_type=type(exc).__name__,
+        )
         raise RuntimeError(
             f"S3 storage startup probe FAILED unexpectedly (writes enabled): "
             f"{type(exc).__name__}: {exc}. Application startup aborted — no "
@@ -198,6 +232,13 @@ async def probe_storage(settings: Settings) -> None:
 
     # Probe completed without raising -> success.
     storage_metrics.record_probe_success()
+    logger.info(
+        "storage_op",
+        operation="probe",
+        outcome="success",
+        duration_ms=round((time.perf_counter() - start) * 1000, 2),
+        key_prefix=f"organizations/{probe_org}/documents/...",
+    )
 
 
 def _sha256(data: bytes) -> str:

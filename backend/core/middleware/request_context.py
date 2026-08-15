@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 import uuid
 
+import structlog
 from starlette.datastructures import Headers
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
@@ -45,6 +46,15 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         )
         set_request_context(ctx)
 
+        # P2 (D6): expose request ids to structlog contextvars so every log
+        # event emitted during request handling automatically carries them
+        # (merged by the merge_contextvars processor). Bound AFTER the
+        # ContextVar is set, so both stay in lockstep.
+        structlog.contextvars.bind_contextvars(
+            request_id=request_id,
+            correlation_id=correlation_id,
+        )
+
         start_time = time.time()
 
         try:
@@ -52,6 +62,12 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         except Exception:
             reset_request_context()
             raise
+        finally:
+            # P2 (D6): always unbind — covers BOTH the success path and the
+            # exception path — so request ids never leak into log events of
+            # unrelated requests or background tasks. request_completed below
+            # still carries the ids via its explicit kwargs.
+            structlog.contextvars.unbind_contextvars("request_id", "correlation_id")
 
         elapsed_ms = (time.time() - start_time) * 1000
 
