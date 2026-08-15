@@ -24,9 +24,10 @@ DEPLOYMENT POSTURE (P3b acceptance, user-mandated)
   decisions to the structured audit log. ``deleted_total`` is never
   incremented in dry-run.
 * Hard delete is DISABLED. The gated delete path exists so its semantics are
-  concrete and testable, but it is dead by configuration in P3b (P3c will
-  enable and test it against real MinIO). A ``ValueError`` is raised if
-  ``hard_delete_enabled=True`` is combined with ``dry_run=True``
+  concrete and testable, but it is dead by configuration in P3b/P3c (P3c
+  proves DRY-RUN zero mutation and the version-aware semantics against real
+  MinIO + PostgreSQL; a later slice enables hard delete). A ``ValueError`` is
+  raised if ``hard_delete_enabled=True`` is combined with ``dry_run=True``
   (contradictory safe defaults — fail-closed).
 
 FAIL-CLOSED CLASSIFICATION (never classify from unknown state)
@@ -73,15 +74,18 @@ bounded scan: repeated runs over the same S3+DB state yield identical
 classifications, and a crash mid-run leaves nothing to clean up — the next
 run simply re-scans.
 
-VERSION-AWARE DELETE SEMANTICS (documented; NOT executed in P3b)
-----------------------------------------------------------------
-When hard delete is enabled (P3c), the reconciler calls
+VERSION-AWARE DELETE SEMANTICS (documented; NOT executed in P3b/P3c)
+--------------------------------------------------------------------
+When hard delete is enabled (a later slice — NOT P3c, which stays DRY-RUN
+ONLY; the P3c integration tests prove the dry-run half of this contract
+against real MinIO), the reconciler calls
 ``ObjectStoragePort.delete`` — the raw ``delete_object`` primitive. Under a
 versioned bucket this places a DELETE MARKER on the current version and does
 NOT destroy historical versions; a full physical purge of an orphan would
 require ``list_object_versions`` + ``delete_objects`` with ``VersionId`` per
 version, which is NOT implemented here (retention is FD-11's concern). P3b
-only documents this semantics — the delete path is disabled.
+documents this semantics and P3c tests it (dry-run) against real MinIO — the
+delete path is disabled.
 
 CLI ENTRY POINT
 ---------------
@@ -296,7 +300,7 @@ class DocumentIntakeChecker:
         self,
         dsn: str,
         *,
-        connect_timeout: float = 5.0,
+        connect_timeout: int = 5,
         statement_timeout_ms: int = 10_000,
     ) -> None:
         self._dsn = dsn  # SECRET-bearing — never logged, never repr'd
@@ -316,7 +320,7 @@ class DocumentIntakeChecker:
 
             conn = psycopg2.connect(
                 self._dsn,
-                connect_timeout=self._connect_timeout,
+                connect_timeout=int(self._connect_timeout),
                 options=f"-c statement_timeout={self._statement_timeout_ms}",
             )
             try:
@@ -740,12 +744,12 @@ class OrphanReconciler:
         False and the P3b CLI does not expose it; no delete call can be issued
         in a P3b deployment (dry-run proves zero mutation).
 
-        Semantics when enabled (P3c): ``ObjectStoragePort.delete`` is the raw
-        ``delete_object`` primitive — under a versioned bucket it removes the
-        CURRENT version and places a DELETE MARKER; historical versions are
-        NOT destroyed. A full physical purge of an orphan would require
-        ``list_object_versions`` + ``delete_objects`` with ``VersionId`` per
-        version — NOT implemented here (FD-11 retention owns that decision).
+        Semantics when enabled (later slice — NOT P3c): ``ObjectStoragePort.delete``
+        is the raw ``delete_object`` primitive — under a versioned bucket it
+        removes the CURRENT version and places a DELETE MARKER; historical
+        versions are NOT destroyed. A full physical purge of an orphan would
+        require ``list_object_versions`` + ``delete_objects`` with ``VersionId``
+        per version — NOT implemented here (FD-11 retention owns that decision).
         """
         if self._bucket is None:
             raise ReconcilerError(
