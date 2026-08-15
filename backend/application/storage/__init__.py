@@ -22,11 +22,15 @@ from backend.application.storage.errors import (
     UploadFailed,
 )
 from backend.application.storage.port import ObjectStoragePort
-from backend.application.storage.reference import StorageReference
+from backend.application.storage.reference import (
+    StorageObjectSummary,
+    StorageReference,
+)
 
 __all__ = [
-    # Value object
+    # Value objects
     "StorageReference",
+    "StorageObjectSummary",
     # Port
     "ObjectStoragePort",
     # Errors

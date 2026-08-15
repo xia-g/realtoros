@@ -122,6 +122,7 @@ import asyncio
 import hashlib
 import os
 import tempfile
+from collections.abc import AsyncIterator
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -147,7 +148,10 @@ from backend.application.storage.errors import (
     StorageUnavailable,
     UploadFailed,
 )
-from backend.application.storage.reference import StorageReference
+from backend.application.storage.reference import (
+    StorageObjectSummary,
+    StorageReference,
+)
 
 __all__ = ["S3StorageAdapter"]
 
@@ -171,6 +175,10 @@ _META_CHECKSUM_SHA256 = "checksum-sha256"
 _DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024  # 8 MiB
 
 _TENANT_PREFIX_TEMPLATE = "organizations/{org_id}/documents/"
+
+# Bounded listing: default page size for ListObjectsV2 MaxKeys (S3 service
+# default is 1000; pages are fetched lazily — never the whole bucket).
+_DEFAULT_LIST_PAGE_SIZE = 1000
 
 
 def _sha256_of_bytes(data: bytes) -> str:
@@ -314,11 +322,21 @@ class S3StorageAdapter:
                     f"S3 {operation} denied (access/permission) for key={key!r}"
                 )
             if code in ("NoSuchKey", "NoSuchBucket", "404", "NoSuchVersion") or status == 404:
+                # A missing scan target (bucket/prefix) is an environment /
+                # availability problem for list, not a per-object miss.
+                if operation == "list":
+                    return StorageUnavailable(
+                        f"S3 list failed: bucket or prefix unavailable (code={code})"
+                    )
                 return ObjectNotFound(f"S3 object not found for key={key!r}")
             # Other client errors: classify by operation.
             if operation in ("put", "delete"):
                 return UploadFailed(
                     f"S3 {operation} failed for key={key!r} (code={code})", key=key
+                )
+            if operation == "list":
+                return StorageUnavailable(
+                    f"S3 list failed for prefix={key!r} (code={code})"
                 )
             return ObjectNotFound(f"S3 object not found for key={key!r} (code={code})")
         if isinstance(exc, BotoCoreError):
@@ -544,3 +562,90 @@ class S3StorageAdapter:
             # A missing object delete is still an error (fail-closed), not a
             # silent success.
             raise translated
+
+    # ── bounded / paginated / streamed listing (P3a, FD-04 reconciler) ────
+
+    async def list_objects(
+        self,
+        org_id: str,
+        *,
+        prefix: Optional[str] = None,
+        page_size: int = _DEFAULT_LIST_PAGE_SIZE,
+    ) -> AsyncIterator[list[StorageObjectSummary]]:
+        """Stream a bounded, page-by-page listing of one tenant's objects.
+
+        Implements ``ObjectStoragePort.list_objects`` via S3 ``ListObjectsV2``
+        with ``MaxKeys=page_size`` and ``ContinuationToken`` pagination. The
+        scan is hard-confined to the tenant namespace
+        ``organizations/{org_id}/documents/`` (FD-02/FD-07): the prefix is
+        DERIVED from the trusted ``org_id`` — it can never come from user
+        payload, and an optional extra ``prefix`` is appended AFTER the tenant
+        prefix so it cannot escape the namespace.
+
+        Memory bound: one page at a time (at most ``page_size`` summaries).
+        Pages are fetched lazily inside the async generator — the next
+        ``ListObjectsV2`` call happens only when the consumer advances the
+        iterator, and the continuation token from the previous response is
+        threaded into the next call. The whole bucket is never materialized.
+
+        ``ListObjectsV2`` does not return user metadata — ``metadata`` is
+        ``None`` on every summary (per-object HEAD metadata is a later slice,
+        P3b). ``version_id`` is included only when the response carries it.
+
+        An empty tenant namespace yields no pages. Any listing failure
+        (network / access denied / backend error) raises
+        ``StorageUnavailable`` from the iterator; no botocore exception
+        escapes the port.
+        """
+        if not org_id:
+            raise InvalidStorageReference(
+                "list_objects requires a non-empty org_id",
+                reason="missing_org_id",
+            )
+        if page_size < 1:
+            raise InvalidStorageReference(
+                f"page_size must be >= 1, got {page_size}",
+                reason="invalid_page_size",
+            )
+
+        # FD-02 tenant namespace — prefix derived from trusted org_id only.
+        tenant_prefix = _TENANT_PREFIX_TEMPLATE.format(org_id=org_id)
+        full_prefix = f"{tenant_prefix}{prefix or ''}"
+
+        continuation_token: Optional[str] = None
+        while True:
+            def _fetch_page(token: Optional[str]) -> dict:
+                kwargs: dict[str, Any] = {
+                    "Bucket": self._bucket,
+                    "Prefix": full_prefix,
+                    "MaxKeys": int(page_size),
+                }
+                if token:
+                    kwargs["ContinuationToken"] = token
+                return self._client.list_objects_v2(**kwargs)
+
+            try:
+                resp = await asyncio.to_thread(_fetch_page, continuation_token)
+            except (ClientError, BotoCoreError, ConnectTimeoutError,
+                    EndpointConnectionError, ReadTimeoutError) as exc:
+                raise self._translate_error(exc, operation="list", key=full_prefix)
+
+            contents = resp.get("Contents") or []
+            page = [
+                StorageObjectSummary(
+                    key=item["Key"],
+                    size_bytes=int(item.get("Size", 0)),
+                    last_modified=item.get("LastModified"),
+                    version_id=item.get("VersionId"),
+                )
+                for item in contents
+            ]
+            if page:
+                yield page
+
+            if not resp.get("IsTruncated"):
+                break
+            continuation_token = resp.get("NextContinuationToken")
+            if not continuation_token:
+                # Truncated but no token: stop rather than loop forever.
+                break

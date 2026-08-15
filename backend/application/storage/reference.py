@@ -27,7 +27,8 @@ This is a pure value object: 0 I/O, 0 framework deps, 0 credentials.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from datetime import datetime
+from typing import Any, Optional
 
 from backend.application.storage.errors import InvalidStorageReference
 
@@ -147,3 +148,39 @@ class StorageReference:
     @property
     def is_local(self) -> bool:
         return self.provider == "local"
+
+
+@dataclass(frozen=True)
+class StorageObjectSummary:
+    """One entry of a bounded object listing (P3a, FD-04 reconciler input).
+
+    Provider-neutral record produced by ``ObjectStoragePort.list_objects``.
+    Unlike ``StorageReference`` it describes an *observed* object (its key,
+    size, last-modified time and — when the backend exposes it — a version id);
+    it is not a write target and carries no credentials.
+
+    ``metadata`` is the backend's user-metadata dict when the listing path can
+    provide it cheaply (e.g. S3 ``head_object``), else ``None``. P3a listing
+    (``ListObjectsV2``) does NOT return metadata — the S3 adapter leaves it
+    ``None``; populating it via per-object HEAD is a later slice (P3b).
+
+    Invariants: ``key`` is required and non-empty; ``size_bytes`` >= 0.
+    """
+
+    key: str
+    size_bytes: int = 0
+    last_modified: Optional[datetime] = None
+    version_id: Optional[str] = None
+    metadata: Optional[dict[str, Any]] = None
+
+    def __post_init__(self) -> None:
+        if not self.key:
+            raise InvalidStorageReference(
+                "object summary requires a non-empty key",
+                reason="missing_key",
+            )
+        if self.size_bytes < 0:
+            raise InvalidStorageReference(
+                f"size_bytes must be >= 0, got {self.size_bytes}",
+                reason="negative_size",
+            )

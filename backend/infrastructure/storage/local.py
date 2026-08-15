@@ -75,6 +75,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -85,7 +86,10 @@ from backend.application.storage.errors import (
     StorageUnavailable,
     UploadFailed,
 )
-from backend.application.storage.reference import StorageReference
+from backend.application.storage.reference import (
+    StorageObjectSummary,
+    StorageReference,
+)
 
 __all__ = ["LocalStorageAdapter"]
 
@@ -374,6 +378,56 @@ class LocalStorageAdapter:
             raise StorageUnavailable(
                 f"cannot delete legacy file {ref.legacy_uri!r}: {exc}"
             ) from exc
+
+    async def list_objects(
+        self,
+        org_id: str,
+        *,
+        prefix: Optional[str] = None,
+        page_size: int = 1000,
+    ) -> AsyncIterator[list[StorageObjectSummary]]:
+        """Implement the port's listing contract by FAILING CLOSED.
+
+        Decision (P3a): the local provider does NOT support list_objects —
+        this method raises ``StorageUnavailable`` with an explicit "list not
+        supported for local provider" message.
+
+        WHY (rationale, documented per P3a spec):
+        * The FD-02 tenant namespace ``organizations/{org_id}/documents/`` is
+          an S3-keying concept. Legacy local storage is a FLAT uploads
+          directory (``DATA_DIR/uploads`` + ``/tmp/realtoros-uploads``) with
+          no tenant-prefix directory layout, so a local "tenant-prefix scan"
+          would have no meaningful mapping and would silently return nothing.
+        * For the FD-04 orphan reconciler, a silent empty result would be
+          DANGEROUS: it would read as "tenant has no objects" and could drive
+          wrong orphan/delete decisions. A loud, in-hierarchy error is the
+          fail-closed behavior, mirroring how this adapter refuses writes
+          when disabled (FD-05).
+        * The reconciler scans the CANONICAL store (S3). Local remains a
+          legacy read-only adapter; if it is ever wired to a list consumer,
+          that is a wiring bug that must fail loudly, not degrade silently.
+
+        Argument validation mirrors the S3 adapter (empty ``org_id`` or
+        ``page_size < 1`` -> ``InvalidStorageReference``) so the contract is
+        deterministic across backends; the unsupported-operation error is
+        always ``StorageUnavailable``.
+        """
+        if not org_id:
+            raise InvalidStorageReference(
+                "list_objects requires a non-empty org_id",
+                reason="missing_org_id",
+            )
+        if page_size < 1:
+            raise InvalidStorageReference(
+                f"page_size must be >= 1, got {page_size}",
+                reason="invalid_page_size",
+            )
+        raise StorageUnavailable(
+            "list not supported for local provider: legacy flat layout has "
+            "no tenant-prefix namespace (organizations/{org_id}/documents/); "
+            "use S3StorageAdapter for listing (FD-04 reconciler scans the "
+            "canonical S3 store).",
+        )
 
     async def put(
         self,

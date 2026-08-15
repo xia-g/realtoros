@@ -21,10 +21,14 @@ Raised exceptions (declared by the implementer, not enforced here):
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Optional, Protocol, runtime_checkable
 
-from backend.application.storage.reference import StorageReference
+from backend.application.storage.reference import (
+    StorageObjectSummary,
+    StorageReference,
+)
 
 
 @runtime_checkable
@@ -71,5 +75,40 @@ class ObjectStoragePort(Protocol):
         document deletion sets an eligibility timestamp and a cleanup worker
         hard-deletes only after the retention window elapses. This method does
         not consult retention state.
+        """
+        ...
+
+    async def list_objects(
+        self,
+        org_id: str,
+        *,
+        prefix: Optional[str] = None,
+        page_size: int = 1000,
+    ) -> AsyncIterator[list[StorageObjectSummary]]:
+        """Stream a BOUNDED, paginated listing of objects for one tenant.
+
+        Used by the FD-04 orphan reconciler. Hard requirements:
+
+        * NEVER loads the whole bucket (or whole tenant namespace) into memory.
+          The returned async iterator yields one *page* at a time — each page
+          holds at most ``page_size`` records — and pages are fetched lazily
+          (the next page is fetched only when the consumer advances the
+          iterator). Memory use is bounded by one page.
+        * The scan is confined to the tenant namespace: implementations derive
+          the tenant prefix ``organizations/{org_id}/documents/`` from the
+          trusted ``org_id`` (FD-02, FD-07 — never taken from user payload).
+          ``prefix`` is an OPTIONAL extra sub-prefix appended AFTER the tenant
+          prefix (e.g. ``artifacts/``); it can never escape the tenant
+          namespace.
+        * ``page_size`` bounds each page (S3 ``MaxKeys``); default 1000.
+        * Each record is a ``StorageObjectSummary`` (key, size_bytes,
+          last_modified, version_id, metadata). P3a listing carries only what
+          the backend's list API returns (S3 ``ListObjectsV2`` has no object
+          metadata); ``metadata`` is ``None`` until a later slice (P3b).
+
+        An empty namespace yields an empty stream (no pages). Listing failures
+        (network / access denied / backend error) raise ``StorageUnavailable``
+        from the iterator; an empty/invalid ``org_id`` or ``page_size < 1``
+        raises ``InvalidStorageReference``.
         """
         ...
