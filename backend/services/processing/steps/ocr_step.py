@@ -7,13 +7,17 @@ from datetime import datetime
 
 from backend.services.processing.models import PipelineRun, PipelineStep, OCRResult, QualityResult
 from backend.services.processing.storage import PipelineRepository
+from backend.application.storage.resolver import resolve_storage_reference_with_fallback
+from backend.application.storage.errors import InvalidStorageReference, StorageUnavailable
+from backend.infrastructure.storage.service import build_storage_adapter
+from backend.config import settings
 
 # Quality thresholds
 CONFIDENCE_GOOD = 0.90
 CONFIDENCE_REVIEW = 0.70
 
 
-def execute_ocr_step(
+async def execute_ocr_step(
     pipeline: PipelineRun,
     step: PipelineStep,
     repo: PipelineRepository,
@@ -32,20 +36,40 @@ def execute_ocr_step(
     """
     # Get document
     from backend.services.document_lifecycle import DocumentRepository
-    from backend.config import settings
-
+    
     doc_repo = DocumentRepository(dsn=settings.DATABASE_SYNC_URL)
     doc = doc_repo.get(pipeline.document_id)
     if doc is None:
         return False, f"Document not found: {pipeline.document_id}"
 
-    storage_path = doc.storage_uri
-    if not storage_path or not os.path.exists(storage_path):
-        return False, f"File not found: {storage_path}"
-
-    # Call OCRNode — async job API
+    # Resolve storage reference and get storage adapter
     try:
-        with open(storage_path, "rb") as f:
+        storage_ref = resolve_storage_reference_with_fallback(
+            doc, 
+            legacy_fallback_enabled=settings.STORAGE_LEGACY_READ_FALLBACK_ENABLED
+        )
+    except InvalidStorageReference as e:
+        return False, f"Invalid storage reference: {e}"
+
+    # Build storage adapter using existing S3-04 factory
+    try:
+        storage = build_storage_adapter(settings)
+    except Exception as e:
+        return False, f"Storage adapter initialization failed: {e}"
+
+    # Get document to temp file using storage abstraction
+    try:
+        temp_path = await storage.get_to_temp(storage_ref, doc.organization_id)
+    except StorageUnavailable as e:
+        return False, f"Storage unavailable: {e}"
+    except InvalidStorageReference as e:
+        return False, f"Invalid storage reference: {e}"
+    except Exception as e:
+        return False, f"Storage operation failed: {e}"
+
+    # Call OCRNode — async job API using temp file
+    try:
+        with open(temp_path, "rb") as f:
             files = {"file": (doc.original_filename or "document.pdf", f, doc.mime_type or "application/pdf")}
             data = {"lang": "rus+eng"}
             # Submit job
@@ -96,6 +120,12 @@ def execute_ocr_step(
             return False, f"OCR job {job_id} did not complete after {max_polls * 3}s"
     except Exception as e:
         return False, f"OCRNode call failed: {e}"
+    finally:
+        # Always clean up temp file (success, error, timeout, or cancellation)
+        try:
+            temp_path.unlink()
+        except OSError:
+            pass
 
     raw_text = ocr_data.get("text") or ocr_data.get("raw_text", "")
     # Handle confidence: can be float or dict from OCRNode
