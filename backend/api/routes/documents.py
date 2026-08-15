@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -24,6 +25,7 @@ from backend.services.document_lifecycle import (
 )
 from backend.core.integration_event import EventAdapter
 from backend.application.storage.reference import StorageReference
+from backend.infrastructure.storage.metrics import storage_metrics
 
 router = APIRouter()
 
@@ -217,7 +219,18 @@ async def upload_document(
         )
 
     repo = _get_repo()
-    repo.save(doc)
+    if s3_writes:
+        # P1 metrics (S3-07C D1/D3): the S3 write path counts the DB commit
+        # and the completed pipeline (the adapter.put already counted
+        # storage_put_total + latency at the storage boundary — no double
+        # count). The legacy local path is untouched and uncounted: writes OFF
+        # ⇒ storage_* stay 0, which is expected and diagnostic.
+        start = time.perf_counter()
+        repo.save(doc)
+        storage_metrics.record_db_write(time.perf_counter() - start)
+        storage_metrics.record_pipeline_complete()
+    else:
+        repo.save(doc)
 
     return _serialize_doc(doc)
 

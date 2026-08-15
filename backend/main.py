@@ -611,6 +611,13 @@ async def lifespan(app: FastAPI):
         )
         if runtime_metrics is not None:
             metric_sources.append(runtime_metrics)
+        # P1 (S3-07C D7): the storage source exports the label-less
+        # storage_* families on the live /metrics (all zeros while writes are
+        # OFF — expected and diagnostic). Pure in-memory aggregator, always
+        # available; appending it cannot raise.
+        from backend.infrastructure.storage.metrics import storage_metrics
+
+        metric_sources.append(storage_metrics)
 
         from backend.infrastructure.automation.metrics_export import (
             PrometheusAutomationExporter,

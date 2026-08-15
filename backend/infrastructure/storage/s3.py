@@ -122,6 +122,7 @@ import asyncio
 import hashlib
 import os
 import tempfile
+import time
 from collections.abc import AsyncIterator
 from io import BytesIO
 from pathlib import Path
@@ -145,6 +146,7 @@ from backend.application.storage.errors import (
     IntegrityError,
     InvalidStorageReference,
     ObjectNotFound,
+    StorageError,
     StorageUnavailable,
     UploadFailed,
 )
@@ -152,6 +154,7 @@ from backend.application.storage.reference import (
     StorageObjectSummary,
     StorageReference,
 )
+from backend.infrastructure.storage.metrics import StorageMetrics, storage_metrics
 
 __all__ = ["S3StorageAdapter"]
 
@@ -229,6 +232,7 @@ class S3StorageAdapter:
         connect_timeout: Optional[int] = None,
         read_timeout: Optional[int] = None,
         max_attempts: Optional[int] = None,
+        metrics: Optional[StorageMetrics] = None,
     ) -> None:
         self._endpoint_url = endpoint_url or _coerce_config_value(config, "endpoint_url", None)
         self._bucket = bucket or _coerce_config_value(config, "bucket", None)
@@ -244,6 +248,9 @@ class S3StorageAdapter:
         self._max_attempts = max_attempts or _coerce_config_value(
             config, "max_attempts", _DEFAULT_MAX_ATTEMPTS
         )
+        # StorageMetrics aggregator (P1, S3-07C): the process-wide singleton
+        # by default; tests inject a fresh instance to assert on counters.
+        self._metrics = metrics if metrics is not None else storage_metrics
 
         if not self._bucket:
             raise InvalidStorageReference(
@@ -332,7 +339,11 @@ class S3StorageAdapter:
             # Other client errors: classify by operation.
             if operation in ("put", "delete"):
                 return UploadFailed(
-                    f"S3 {operation} failed for key={key!r} (code={code})", key=key
+                    f"S3 {operation} failed for key={key!r} (code={code})",
+                    key=key,
+                    # Transient backend write failure — an app-level retry may
+                    # succeed (P1 retryable classification, decision (б)).
+                    retryable=True,
                 )
             if operation == "list":
                 return StorageUnavailable(
@@ -375,6 +386,9 @@ class S3StorageAdapter:
         """
         self._validate_reference(ref, org_id)
 
+        # P1 metrics: operation timing starts after validation.
+        start = time.perf_counter()
+
         # Compute SHA-256 locally (streaming for file-like, in-memory for bytes).
         if isinstance(content, (bytes, bytearray, memoryview)):
             data = bytes(content)
@@ -397,10 +411,16 @@ class S3StorageAdapter:
             head = self._head_object_sync(ref.key)
         except ObjectNotFound:
             head = None
+        except StorageError as exc:
+            # A failed head probe (403 / network / backend) is a put-path
+            # failure — count it, never swallow it.
+            self._metrics.record_error(exc)
+            raise
         if head is not None:
             stored = (head.get("Metadata", {}) or {}).get(_META_CHECKSUM_SHA256)
             if stored == checksum:
                 # Same content already stored — idempotent no-op success.
+                self._metrics.record_put(time.perf_counter() - start)
                 return StorageReference(
                     provider="s3",
                     bucket=self._bucket,
@@ -410,12 +430,15 @@ class S3StorageAdapter:
                     size_bytes=int(head.get("ContentLength", 0)),
                     mime_type=head.get("ContentType"),
                 )
-            raise UploadFailed(
+            err = UploadFailed(
                 f"refusing to overwrite {ref.key!r} with differing content "
                 "(deterministic-key overwrite protection)",
                 ref=ref,
                 key=ref.key,
+                retryable=False,  # content differs — a retry cannot succeed
             )
+            self._metrics.record_error(err)
+            raise err
 
         # Build provider-safe metadata (no credentials, no PII beyond org/doc id).
         s3_metadata: dict[str, str] = {}
@@ -458,7 +481,9 @@ class S3StorageAdapter:
             await asyncio.to_thread(_upload)
         except (ClientError, BotoCoreError, ConnectTimeoutError, EndpointConnectionError,
                 ReadTimeoutError) as exc:
-            raise self._translate_error(exc, operation="put", key=ref.key)
+            translated = self._translate_error(exc, operation="put", key=ref.key)
+            self._metrics.record_error(translated)
+            raise translated
         finally:
             # Close our own BytesIO; do not close caller-owned streams.
             if isinstance(body, BytesIO):
@@ -466,6 +491,7 @@ class S3StorageAdapter:
 
         # Return the persisted reference (no version id from upload_fileobj;
         # a subsequent HEAD would yield it, but checksum/size are known).
+        self._metrics.record_put(time.perf_counter() - start)
         return StorageReference(
             provider="s3",
             bucket=self._bucket,
@@ -484,6 +510,9 @@ class S3StorageAdapter:
         ``IntegrityError``. A partial temp file is removed on any failure.
         """
         self._validate_reference(ref, org_id)
+
+        # P1 metrics: operation timing starts after validation.
+        start = time.perf_counter()
 
         fd, tmp_path = tempfile.mkstemp(prefix="realtoros-s3-", dir=None)
         os.chmod(tmp_path, 0o600)
@@ -506,7 +535,10 @@ class S3StorageAdapter:
                 os.unlink(tmp_path)
             except OSError:
                 pass
-            raise self._translate_error(exc, operation="get", key=ref.key)
+            translated = self._translate_error(exc, operation="get", key=ref.key)
+            # Read-path failure: count + latency + type-specific counter.
+            self._metrics.record_read_failure(time.perf_counter() - start, translated)
+            raise translated
         except BaseException:
             try:
                 os.unlink(tmp_path)
@@ -519,11 +551,15 @@ class S3StorageAdapter:
                 os.unlink(tmp_path)
             except OSError:
                 pass
-            raise IntegrityError(
+            err = IntegrityError(
                 f"checksum mismatch for s3 key {ref.key!r}: "
                 f"expected {ref.checksum_sha256}, got {actual}"
             )
+            # Read-path failure: count + latency + checksum/integrity counters.
+            self._metrics.record_read_failure(time.perf_counter() - start, err)
+            raise err
 
+        self._metrics.record_get(time.perf_counter() - start)
         return Path(tmp_path)
 
     async def exists(self, ref: StorageReference, org_id: str) -> bool:
@@ -535,12 +571,22 @@ class S3StorageAdapter:
         """
         self._validate_reference(ref, org_id)
         try:
-            self._head_object_sync(ref.key)
-        except ObjectNotFound:
-            return False
+            try:
+                self._head_object_sync(ref.key)
+            except ObjectNotFound:
+                # A genuine 404 is a normal miss (False), NOT an error — no
+                # metric is incremented (P1).
+                return False
         except (ClientError, BotoCoreError, ConnectTimeoutError, EndpointConnectionError,
                 ReadTimeoutError) as exc:
-            raise self._translate_error(exc, operation="head", key=ref.key)
+            translated = self._translate_error(exc, operation="head", key=ref.key)
+            self._metrics.record_error(translated)
+            raise translated
+        except StorageError as exc:
+            # Translated failure escaping the head probe (403 / network):
+            # never reported as a miss — count and re-raise (fail-closed).
+            self._metrics.record_error(exc)
+            raise
         return True
 
     async def delete(self, ref: StorageReference, org_id: str) -> None:
@@ -561,6 +607,7 @@ class S3StorageAdapter:
             translated = self._translate_error(exc, operation="delete", key=ref.key)
             # A missing object delete is still an error (fail-closed), not a
             # silent success.
+            self._metrics.record_error(translated)
             raise translated
 
     # ── bounded / paginated / streamed listing (P3a, FD-04 reconciler) ────
