@@ -78,6 +78,29 @@ class ObjectStoragePort(Protocol):
         """
         ...
 
+    async def head_object(self, key: str, org_id: str) -> StorageObjectSummary:
+        """Fetch one observed object's metadata (HEAD) — FD-04 reconciler input (P3b).
+
+        ``key`` is an object key previously observed by ``list_objects``. The
+        implementation validates the key against the tenant namespace
+        ``organizations/{org_id}/documents/`` (FD-07) and resolves its own
+        configured bucket — the caller stays provider/bucket-agnostic.
+
+        Returns a ``StorageObjectSummary`` carrying the backend's user
+        metadata (``document-id`` / ``organization-id`` / ``checksum-sha256``
+        under S3's ``x-amz-meta-*`` keys), size, last-modified and version id.
+
+        Errors (fail-closed, never downgraded to a miss):
+        * genuinely missing object -> ``ObjectNotFound``
+        * permission / availability / network -> ``StorageUnavailable``
+        * empty ``org_id`` / ``key`` / tenant-prefix mismatch ->
+          ``InvalidStorageReference``
+
+        The local provider does not implement HEAD: it raises
+        ``StorageUnavailable`` ("head not supported for local provider").
+        """
+        ...
+
     async def list_objects(
         self,
         org_id: str,

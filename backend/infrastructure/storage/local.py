@@ -429,6 +429,38 @@ class LocalStorageAdapter:
             "canonical S3 store).",
         )
 
+    async def head_object(self, key: str, org_id: str) -> StorageObjectSummary:
+        """Implement the port's HEAD contract by FAILING CLOSED (P3b).
+
+        Decision (P3b): the local provider does NOT support per-object HEAD
+        metadata — legacy local files carry no ``x-amz-meta-*`` user metadata
+        and there is no tenant namespace to validate against. This method
+        raises ``StorageUnavailable`` with an explicit "head not supported for
+        local provider" message, mirroring ``list_objects``.
+
+        WHY: the FD-04 orphan reconciler classifies ONLY from the canonical S3
+        store (deterministic FD-02 keys + upload metadata). A local object can
+        never be an orphan candidate — silently returning empty metadata would
+        look like "invalid metadata" and could mask a real provider mix-up.
+        Failing closed keeps the contract deterministic across backends.
+        """
+        if not org_id:
+            raise InvalidStorageReference(
+                "head_object requires a non-empty org_id",
+                reason="missing_org_id",
+            )
+        if not key:
+            raise InvalidStorageReference(
+                "head_object requires a non-empty key",
+                reason="missing_key",
+            )
+        raise StorageUnavailable(
+            "head not supported for local provider: legacy flat layout has "
+            "no tenant-prefix namespace and no object user metadata; use "
+            "S3StorageAdapter for HEAD (FD-04 reconciler scans the canonical "
+            "S3 store).",
+        )
+
     async def put(
         self,
         ref: StorageReference,

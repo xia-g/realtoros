@@ -565,6 +565,53 @@ class S3StorageAdapter:
 
     # ── bounded / paginated / streamed listing (P3a, FD-04 reconciler) ────
 
+    async def head_object(self, key: str, org_id: str) -> StorageObjectSummary:
+        """HEAD one observed key's metadata (P3b, FD-04 reconciler input).
+
+        Implements ``ObjectStoragePort.head_object`` via S3 ``head_object``.
+        The key is validated against the trusted tenant namespace
+        ``organizations/{org_id}/documents/`` (FD-02/FD-07) before any call;
+        the bucket is always the adapter's configured private bucket, so the
+        caller never needs to know it.
+
+        Returns a ``StorageObjectSummary`` with ``metadata`` populated from the
+        S3 user metadata (``x-amz-meta-document-id`` /
+        ``x-amz-meta-organization-id`` / ``x-amz-meta-checksum-sha256`` — the
+        provider-safe keys written on upload), plus size, last-modified and
+        version id.
+
+        Errors: a genuine 404 raises ``ObjectNotFound``; 403 / network /
+        backend errors raise ``StorageUnavailable`` — a permission or
+        availability problem is NEVER reported as a miss (fail-closed, the
+        reconciler must not classify from an unknown storage state).
+        """
+        if not org_id:
+            raise InvalidStorageReference(
+                "head_object requires a non-empty org_id",
+                reason="missing_org_id",
+            )
+        if not key:
+            raise InvalidStorageReference(
+                "head_object requires a non-empty key",
+                reason="missing_key",
+            )
+        if not key.startswith(_TENANT_PREFIX_TEMPLATE.format(org_id=org_id)):
+            raise InvalidStorageReference(
+                f"key {key!r} does not match trusted tenant prefix "
+                f"'organizations/{org_id}/documents/'",
+                reason="tenant_prefix_mismatch",
+            )
+
+        head = await asyncio.to_thread(self._head_object_sync, key)
+        metadata = head.get("Metadata") or {}
+        return StorageObjectSummary(
+            key=key,
+            size_bytes=int(head.get("ContentLength", 0)),
+            last_modified=head.get("LastModified"),
+            version_id=head.get("VersionId"),
+            metadata=dict(metadata) if metadata else None,
+        )
+
     async def list_objects(
         self,
         org_id: str,
