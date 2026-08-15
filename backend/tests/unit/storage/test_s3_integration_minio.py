@@ -16,9 +16,12 @@ Environment:
                           default because it requires a specifically configured
                           second principal.
 
-Every test uses an isolated prefix ``integration-tests/{run_id}/...`` and cleans
-up its own objects (including versioning delete-markers) on teardown. It does
-NOT delete the bucket, modify bucket policy, or call any admin API.
+Every test uses an isolated org namespace ``integration-tests-{run_id}`` so the
+object key starts with ``organizations/integration-tests-{run_id}/documents/``
+— this satisfies the tenant-prefix invariant (FD-07) while keeping objects
+isolated per test run. Tests clean up their own objects (including versioning
+delete-markers) on teardown. They do NOT delete the bucket, modify bucket
+policy, or call any admin API.
 """
 
 from __future__ import annotations
@@ -48,16 +51,29 @@ pytestmark = pytest.mark.asyncio
 _SKIP_REASON = (
     "MinIO integration tests skipped: set TEST_MINIO_ENDPOINT, "
     "TEST_MINIO_ACCESS_KEY and TEST_MINIO_SECRET_KEY to run against a real "
-    "local MinIO. MinIO is not present on this host (per S3-03 scope)."
+    "local MinIO."
 )
-
-_ORG = "org-integration"
-_DOC = "doc-integration"
-_PREFIX_TPL = f"organizations/{_ORG}/documents/{_DOC}"
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(
     not (_ENDPOINT and _ACCESS_KEY and _SECRET_KEY), reason=_SKIP_REASON
 )]
+
+_DOC = "doc-integration"
+
+
+def _org(run_id: str) -> str:
+    # Per-run isolated org namespace — satisfies the tenant-prefix invariant
+    # (key must start with organizations/{org}/documents/) while keeping
+    # objects isolated per test run.
+    return f"integration-tests-{run_id}"
+
+
+def _ref(run_id: str, name: str, checksum: str | None = None):
+    org = _org(run_id)
+    key = f"organizations/{org}/documents/{_DOC}/{name}"
+    return StorageReference.from_s3(
+        bucket=_BUCKET, key=key, checksum_sha256=checksum
+    )
 
 
 @pytest.fixture
@@ -66,7 +82,7 @@ def run_id() -> str:
 
 
 @pytest.fixture
-async def adapter(run_id):
+def adapter(run_id):
     from backend.infrastructure.storage.s3 import S3StorageAdapter
 
     adp = S3StorageAdapter(
@@ -85,20 +101,15 @@ async def adapter(run_id):
     # Teardown: best-effort delete of any objects under the isolated prefix.
     try:
         client = adp._client  # noqa: SLF001 — integration harness cleanup only
+        org = _org(run_id)
+        prefix = f"organizations/{org}/"
         paginator = client.get_paginator("list_objects_v2")
-        for page in paginator.paginate(Bucket=_BUCKET, Prefix=f"integration-tests/{run_id}/"):
+        for page in paginator.paginate(Bucket=_BUCKET, Prefix=prefix):
             for obj in page.get("Contents", []):
                 client.delete_object(Bucket=_BUCKET, Key=obj["Key"])
     except Exception:
         # Cleanup is best-effort; do not fail the suite on teardown errors.
         pass
-
-
-def _ref(run_id: str, name: str, checksum: str | None = None):
-    key = f"integration-tests/{run_id}/{_PREFIX_TPL}/{name}"
-    return StorageReference.from_s3(
-        bucket=_BUCKET, key=key, checksum_sha256=checksum
-    )
 
 
 # ── happy path ────────────────────────────────────────────────────────────
@@ -110,22 +121,23 @@ async def test_put_head_get_delete_roundtrip(adapter, run_id):
     content = b"integration payload " + os.urandom(16)
     checksum = hashlib.sha256(content).hexdigest()
     ref = _ref(run_id, "original", checksum)
+    org = _org(run_id)
 
-    put_ref = await adapter.put(ref, content, _ORG)
+    put_ref = await adapter.put(ref, content, org)
     assert put_ref.provider == "s3"
     assert put_ref.checksum_sha256 == checksum
-    assert await adapter.exists(ref, _ORG) is True
+    assert await adapter.exists(ref, org) is True
 
-    tmp = await adapter.get_to_temp(ref, _ORG)
+    tmp = await adapter.get_to_temp(ref, org)
     try:
         assert tmp.read_bytes() == content
     finally:
         tmp.unlink()
 
-    await adapter.delete(ref, _ORG)
-    assert await adapter.exists(ref, _ORG) is False
+    await adapter.delete(ref, org)
+    assert await adapter.exists(ref, org) is False
     with pytest.raises(ObjectNotFound):
-        await adapter.get_to_temp(ref, _ORG)
+        await adapter.get_to_temp(ref, org)
 
 
 async def test_idempotent_same_content(adapter, run_id):
@@ -134,12 +146,13 @@ async def test_idempotent_same_content(adapter, run_id):
     content = b"idempotent integration " + os.urandom(8)
     checksum = hashlib.sha256(content).hexdigest()
     ref = _ref(run_id, "idem", checksum)
+    org = _org(run_id)
 
-    first = await adapter.put(ref, content, _ORG)
-    second = await adapter.put(ref, content, _ORG)
+    first = await adapter.put(ref, content, org)
+    second = await adapter.put(ref, content, org)
     assert first.checksum_sha256 == second.checksum_sha256
     # Only one object should exist.
-    assert await adapter.exists(ref, _ORG) is True
+    assert await adapter.exists(ref, org) is True
 
 
 async def test_refuses_overwrite_different_content(adapter, run_id):
@@ -148,10 +161,11 @@ async def test_refuses_overwrite_different_content(adapter, run_id):
     content_a = b"version A " + os.urandom(8)
     content_b = b"version B " + os.urandom(8)
     ref = _ref(run_id, "overwrite", hashlib.sha256(content_a).hexdigest())
-    await adapter.put(ref, content_a, _ORG)
+    org = _org(run_id)
+    await adapter.put(ref, content_a, org)
     ref_b = _ref(run_id, "overwrite", hashlib.sha256(content_b).hexdigest())
     with pytest.raises(UploadFailed):
-        await adapter.put(ref_b, content_b, _ORG)
+        await adapter.put(ref_b, content_b, org)
 
 
 # ── negative permission tests (opt-in) ────────────────────────────────────
@@ -161,6 +175,7 @@ async def test_refuses_overwrite_different_content(adapter, run_id):
 async def test_bad_bucket_rejected(adapter, run_id):
     # A ref pointing at a different bucket must be rejected by the adapter
     # (bucket-enforcement invariant) without any network call succeeding.
+    org = _org(run_id)
     ref = StorageReference.from_s3(bucket="not-the-configured-bucket", key="x/y")
     with pytest.raises(InvalidStorageReference):
-        await adapter.put(ref, b"x", _ORG)
+        await adapter.put(ref, b"x", org)
