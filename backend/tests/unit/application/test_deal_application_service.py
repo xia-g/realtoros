@@ -698,3 +698,25 @@ class TestPublicDocumentResolutionUsesChecksum:
         assert session.params[0] == {"hash": "abc123"}
         assert update_sql.startswith("UPDATE public.document_intake")
         assert session.params[1] == {"deal_id": deal_id, "doc_id": "pub-doc-123"}
+
+
+class TestDocumentRequirementModel:
+    def test_model_exposes_deleted_at(self):
+        """Regression: DocumentRequirement must expose deleted_at.
+
+        The column exists in the DB since migration 016 and
+        deal_application_service._create_document_packages filters on
+        DocumentRequirement.deleted_at.is_(None) — a missing ORM attribute
+        raises AttributeError at runtime (HTTP 500 on promote-to-deal).
+        """
+        from backend.models.document_requirement import DocumentRequirement
+
+        req = DocumentRequirement(
+            id=uuid.uuid4(),
+            deal_type="purchase",
+            document_type="dkp",
+            label="ДКП",
+            is_required=True,
+            sort_order=1,
+        )
+        assert req.deleted_at is None
