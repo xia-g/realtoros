@@ -573,7 +573,8 @@ class DealApplicationService:
     async def _read_document_intake(self, document_id: str) -> dict | None:
         """Read document intake from accounting.document_intake (cross-schema).
 
-        Fallback: if not found by id, look up by file_hash via public.document_intake.
+        Fallback: if not found by id, look up by checksum via public.document_intake,
+        then match accounting.document_intake by file_hash (= checksum).
         """
         row = await self._session.execute(
             text(
@@ -623,13 +624,13 @@ class DealApplicationService:
         return dict(result) if result else None
 
     async def _resolve_public_document_id(self, intake: dict) -> str | None:
-        """Resolve the public.document_intake document_id from file_hash."""
+        """Resolve the public.document_intake document_id from checksum."""
         file_hash = intake.get("file_hash")
         if not file_hash:
             return None
         row = await self._session.execute(
             text(
-                "SELECT document_id FROM public.document_intake WHERE file_hash = :hash"
+                "SELECT document_id FROM public.document_intake WHERE checksum = :hash"
             ),
             {"hash": file_hash},
         )
@@ -783,7 +784,7 @@ class DealApplicationService:
 
         result = await self._session.execute(
             text(
-                "SELECT document_id FROM public.document_intake WHERE file_hash = :hash"
+                "SELECT document_id FROM public.document_intake WHERE checksum = :hash"
             ),
             {"hash": file_hash},
         )

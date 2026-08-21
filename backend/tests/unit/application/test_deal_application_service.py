@@ -6,6 +6,7 @@ All tests use mocked SQLAlchemy session; no real DB connection needed.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -345,7 +346,7 @@ class TestPromoteToDeal:
                 r = MagicMock()
                 r.mappings.return_value.first.return_value = {"id": str(uuid.uuid4())}
                 return r
-            elif "SELECT document_id FROM public.document_intake WHERE file_hash" in sql:
+            elif "SELECT document_id FROM public.document_intake WHERE checksum" in sql:
                 r = MagicMock()
                 r.mappings.return_value.first.return_value = {
                     "document_id": str(uuid.uuid4())
@@ -500,7 +501,7 @@ class TestPromoteToDeal:
                 r = MagicMock()
                 r.mappings.return_value.first.return_value = existing_deal_row
                 return r
-            elif "SELECT document_id FROM public.document_intake WHERE file_hash" in sql:
+            elif "SELECT document_id FROM public.document_intake WHERE checksum" in sql:
                 r = MagicMock()
                 r.mappings.return_value.first.return_value = {
                     "document_id": str(uuid.uuid4())
@@ -619,3 +620,81 @@ class TestParseProfile:
 
     def test_parse_bad_json(self):
         assert DealApplicationService._parse_profile("{bad") == {}
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Regression: public.document_intake resolves by checksum (NOT file_hash)
+# ═══════════════════════════════════════════════════════════════════
+#
+# public.document_intake has no `file_hash` column — it is `checksum`
+# (see migrations 040/048 and the production schema). These tests pin the
+# SQL so a schema mismatch can never regress silently.
+
+
+class _RecordingSession:
+    """Fake async session that records every SQL statement and its params."""
+
+    def __init__(self, scalar_result="pub-doc-123"):
+        self.statements: list[str] = []
+        self.params: list[dict] = []
+        self._scalar_result = scalar_result
+
+    async def execute(self, statement, params=None):
+        self.statements.append(str(statement))
+        self.params.append(params or {})
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = self._scalar_result
+        result.mappings.return_value.first.return_value = {
+            "document_id": self._scalar_result
+        }
+        return result
+
+
+class TestPublicDocumentResolutionUsesChecksum:
+    def test_resolve_public_document_id_queries_checksum_not_file_hash(self):
+        """_resolve_public_document_id must SELECT ... WHERE checksum."""
+        session = _RecordingSession()
+        service = DealApplicationService(session)  # type: ignore[arg-type]
+
+        result = asyncio.run(
+            service._resolve_public_document_id({"file_hash": "abc123"})
+        )
+
+        assert result == "pub-doc-123"
+        assert len(session.statements) == 1
+        sql = session.statements[0]
+        assert "public.document_intake" in sql
+        assert "checksum" in sql
+        assert "file_hash" not in sql
+        assert sql == (
+            "SELECT document_id FROM public.document_intake WHERE checksum = :hash"
+        )
+        assert session.params[0] == {"hash": "abc123"}
+
+    def test_resolve_and_update_public_document_queries_checksum_not_file_hash(
+        self,
+    ):
+        """_resolve_and_update_public_document must SELECT by checksum and
+        UPDATE public.document_intake with the resolved document_id."""
+        session = _RecordingSession()
+        service = DealApplicationService(session)  # type: ignore[arg-type]
+        deal_id = str(uuid.uuid4())
+
+        public_doc_id = asyncio.run(
+            service._resolve_and_update_public_document(
+                {"file_hash": "abc123"}, deal_id
+            )
+        )
+
+        assert public_doc_id == "pub-doc-123"
+        assert len(session.statements) == 2
+        select_sql, update_sql = session.statements
+        assert "public.document_intake" in select_sql
+        assert "checksum" in select_sql
+        assert "file_hash" not in select_sql
+        assert select_sql == (
+            "SELECT document_id FROM public.document_intake WHERE checksum = :hash"
+        )
+        assert session.params[0] == {"hash": "abc123"}
+        assert update_sql.startswith("UPDATE public.document_intake")
+        assert session.params[1] == {"deal_id": deal_id, "doc_id": "pub-doc-123"}
