@@ -1,6 +1,7 @@
 """Pipeline orchestrator — coordinates step execution."""
 from __future__ import annotations
 
+import inspect
 import uuid
 from datetime import datetime, timezone
 from typing import Callable
@@ -45,9 +46,9 @@ class PipelineOrchestrator:
 
         return pipeline
 
-    def run_pipeline(self, pipeline_id: str,
-                     step_executors: dict[str, Callable],
-                     ) -> PipelineRun:
+    async def run_pipeline(self, pipeline_id: str,
+                           step_executors: dict[str, Callable],
+                           ) -> PipelineRun:
         """Execute all pipeline steps sequentially.
 
         Args:
@@ -81,7 +82,10 @@ class PipelineOrchestrator:
             self._repo.update_step_status(step.step_id, "RUNNING")
 
             try:
-                success, result_or_error = step_exec(pipeline, step, self._repo)
+                if inspect.iscoroutinefunction(step_exec):
+                    success, result_or_error = await step_exec(pipeline, step, self._repo)
+                else:
+                    success, result_or_error = step_exec(pipeline, step, self._repo)
 
                 if success:
                     step_result = result_or_error

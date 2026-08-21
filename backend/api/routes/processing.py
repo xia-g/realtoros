@@ -81,7 +81,7 @@ async def start_pipeline(document_id: str, request: Request):
 
     result = None
     try:
-        result = orch.run_pipeline(pipeline.pipeline_id, step_executors)
+        result = await orch.run_pipeline(pipeline.pipeline_id, step_executors)
 
         # Update document status based on pipeline result
         if result.status == "COMPLETED":
