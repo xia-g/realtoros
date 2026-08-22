@@ -317,3 +317,49 @@ class TestAPI:
         with open("backend/migrations/versions/020_add_deal_operations.py") as f:
             c = f.read()
         assert c.count("playbooks (") >= 5
+
+
+# ── SLA exposure (production router remediation, 2026-08-22) ──
+
+class TestSLAExposure:
+    """Regression: POST /api/v1/sla/{deal_id}/create exposed via production router.
+
+    The sprint6b router declares its own prefix=/api/v1 and was never mounted
+    (INTEGRATION BUG). The minimal fix re-exposes ONLY the SLA-create path
+    (backend/api/routes/sla.py) reusing the existing thin-adapter handler.
+    """
+
+    def test_sla_create_route_available(self):
+        from backend.api.routes.sla import router
+        paths = {r.path: (getattr(r, "methods", None) or set()) for r in router.routes}
+        assert "/sla/{deal_id}/create" in paths, "SLA-create path not on sla router"
+        assert "POST" in paths["/sla/{deal_id}/create"]
+
+    def test_sla_create_route_in_production_openapi(self):
+        from backend.main import create_app
+        app = create_app()
+        spec = app.openapi()
+        path = "/api/v1/sla/{deal_id}/create"
+        assert path in spec["paths"], f"{path} not in production OpenAPI"
+        assert "post" in spec["paths"][path]
+        op = spec["paths"][path]["post"]
+        params = {(pp["name"], pp["in"]) for pp in op.get("parameters", [])}
+        assert ("deal_id", "path") in params
+        assert ("stage_key", "query") in params
+        assert ("sla_days", "query") in params
+
+    def test_sla_create_handler_contract(self):
+        from backend.api.routes.sprint6b import create_deal_sla
+        # Thin adapter: deal_id + optional stage_key/sla_days → SLA dict.
+        r = asyncio.run(create_deal_sla(UUID(int=1), "lead", 0, None))
+        assert r["deal_id"] == str(UUID(int=1))
+        assert r["stage_key"] == "lead"
+        assert r["status"] == "pending"
+
+    def test_sla_create_service_due_date_today(self):
+        from datetime import date
+        from backend.services.deal_operations_services import SLAService
+        svc = SLAService()
+        r = asyncio.run(svc.create_sla(UUID(int=1), "lead", 0))
+        assert r["due_date"] == date.today().isoformat()
+        assert r["status"] == "pending"

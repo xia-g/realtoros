@@ -34,6 +34,7 @@ from backend.api.routes.organizations_v2 import router as org_v2_router
 from backend.api.routes.deal_workflow import router as deal_workflow_router
 from backend.api.routes.deal_documents import router as deal_documents_router
 from backend.api.routes.search import router as search_router
+from backend.api.routes.sla import router as sla_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -71,3 +72,4 @@ api_router.include_router(org_v2_router, prefix="", tags=["Organizations"])
 api_router.include_router(deal_workflow_router, prefix="", tags=["Deal Workflow"])
 api_router.include_router(deal_documents_router, prefix="", tags=["Deal Documents"])
 api_router.include_router(search_router, prefix="", tags=["Search"])
+api_router.include_router(sla_router, prefix="", tags=["Deal SLA"])
