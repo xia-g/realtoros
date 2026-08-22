@@ -345,3 +345,89 @@ class TestSprint5Contracts:
         result = json.loads(get_next_actions("00000000-0000-0000-0000-000000000001"))
         assert "next_actions" in result
         assert len(result["next_actions"]) > 0
+
+
+# ── Workflow-start exposure (production router remediation, 2026-08-22) ──
+
+
+class TestWorkflowStartExposure:
+    """Regression: POST /api/v1/deals/{deal_id}/workflow/start exposed via production router.
+
+    The sprint5 workflow_router declares its own prefix=/api/v1/deals/{deal_id}/workflow
+    and was never mounted (INTEGRATION BUG — same class as sprint6b, commit e5a111f).
+    The minimal fix re-exposes ONLY the workflow-start path
+    (backend/api/routes/deal_workflow_start.py) reusing the existing thin-adapter
+    handler unchanged. The rest of sprint5.workflow_router (GET "" / POST /advance)
+    is NOT re-exposed — those paths collide with the registered deal_workflow_router.
+    """
+
+    def test_workflow_start_route_available(self):
+        from backend.api.routes.deal_workflow_start import router
+
+        paths = {r.path: (getattr(r, "methods", None) or set()) for r in router.routes}
+        assert "/deals/{deal_id}/workflow/start" in paths, "workflow-start path not on deal_workflow_start router"
+        assert "POST" in paths["/deals/{deal_id}/workflow/start"]
+
+    def test_workflow_start_route_in_production_openapi(self):
+        from backend.main import create_app
+
+        app = create_app()
+        spec = app.openapi()
+        path = "/api/v1/deals/{deal_id}/workflow/start"
+        assert path in spec["paths"], f"{path} not in production OpenAPI"
+        assert "post" in spec["paths"][path]
+
+    def test_workflow_start_no_collision_with_deal_workflow_router(self):
+        """deal_workflow_router paths (GET "" / POST /advance) stay intact and the
+        start path is NOT duplicated on them."""
+        from backend.api.routes.deal_workflow import router as dw_router
+        from backend.api.routes.deal_workflow_start import router as start_router
+
+        dw_paths = {r.path for r in dw_router.routes}
+        start_paths = {r.path for r in start_router.routes}
+        assert "/deals/{deal_id}/workflow" in dw_paths
+        assert "/deals/{deal_id}/workflow/advance" in dw_paths
+        assert "/deals/{deal_id}/workflow/start" not in dw_paths
+        assert len(start_paths) == 1, "deal_workflow_start router must expose exactly ONE path"
+
+    def test_start_workflow_creates_active_lead_workflow(self):
+        """Behavior: WorkflowService.start_workflow creates a LEAD/active workflow
+        (unit-style, no DB — MockSession records the flush)."""
+        import asyncio
+        from backend.services.workflow_service import WorkflowService
+
+        class FlushingMockSession(MockSession):
+            """Simulates SQLAlchemy applying Python-side column defaults on flush
+            (status/id are column defaults applied at INSERT time)."""
+
+            async def flush(self):
+                for obj in self.added:
+                    for col in obj.__table__.columns:
+                        if col.default is not None and getattr(obj, col.name) is None:
+                            arg = col.default.arg
+                            if callable(arg):
+                                try:
+                                    val = arg()
+                                except TypeError:
+                                    val = arg(None)  # context-aware default (wrapped uuid4)
+                            else:
+                                val = arg  # scalar default (e.g. "active")
+                            setattr(obj, col.name, val)
+
+        svc = WorkflowService(FlushingMockSession())
+        wf = asyncio.run(svc.start_workflow(UUID(int=1)))
+        assert wf.deal_id == UUID(int=1)
+        assert wf.workflow_type == "SALE_APARTMENT"
+        assert wf.current_stage == "LEAD"
+        assert wf.status == "active"
+        assert wf.id is not None
+
+    def test_start_workflow_custom_type(self):
+        """Behavior: workflow_type is honored (default + explicit)."""
+        import asyncio
+        from backend.services.workflow_service import WorkflowService
+
+        svc = WorkflowService(MockSession())
+        wf = asyncio.run(svc.start_workflow(UUID(int=2), "COMMERCIAL_LEASE"))
+        assert wf.workflow_type == "COMMERCIAL_LEASE"
+        assert wf.current_stage == "LEAD"
