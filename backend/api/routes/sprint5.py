@@ -29,6 +29,7 @@ regulation_router = APIRouter(prefix="/api/v1/regulations", tags=["regulations"]
 
 class StartWorkflowRequest(BaseModel):
     workflow_type: str = "SALE_APARTMENT"
+    playbook_code: Optional[str] = None
 
 
 class AdvanceWorkflowRequest(BaseModel):

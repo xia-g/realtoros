@@ -125,12 +125,75 @@ class PlaybookRepository:
         if workflow is None:
             return None
 
+        
+
+        # Step 1b: try persisted playbook_id first (new behavior)
+        if workflow.playbook_id is not None:
+            from backend.models.deal_playbook import DealPlaybook
+            from sqlalchemy import select
+            stmt = select(DealPlaybook).where(DealPlaybook.id == workflow.playbook_id)
+            result = await self.session.execute(stmt)
+            playbook_row = result.scalar_one_or_none()
+            if playbook_row and playbook_row.is_active:
+                # Playbook found via persisted ID — use it directly,
+                # skip deal_type re-selection
+                from backend.models.deal_playbook import DealPlaybook as DBModel
+                playbook = DBModel(
+                    id=playbook_row.id,
+                    code=playbook_row.code,
+                    deal_type=playbook_row.deal_type,
+                    version=playbook_row.version,
+                    is_active=playbook_row.is_active,
+                )
+                # Load stages and SLA as normal, return this playbook
+                stage_rows = await self._get_stages(playbook.id)
+                playbook.stage_map = {}
+                for sr in stage_rows:
+                    playbook.stage_map[sr.key] = sr
+                sla_rows = await self._get_slas(deal_id)
+                sla_by_stage: dict[str, SLA] = {
+                    r.stage_key: SLA(
+                        deal_id=UUID(str(r.deal_id)),
+                        stage_key=r.stage_key,
+                        due_date=r.due_date,
+                        status=r.status,
+                        progress=r.progress,
+                    )
+                    for r in sla_rows
+                }
+                playbook.sla = sla_by_stage
+                return playbook
+            # If playbook not active, fall through to legacy behavior below
+
         deal_type = workflow.workflow_type
 
-        # Step 2: load playbook definition
-        playbook_row = await self._get_playbook_row(deal_type)
-        if playbook_row is None:
-            return None
+        # Step 2: resolve playbook — prioritize persisted ID already handled above.
+        # Fallback: check how many active playbooks exist for this deal_type.
+        # If multiple active candidates → controlled ambiguity error, not arbitrary selection.
+        from sqlalchemy import select, func
+        stmt = select(DealPlaybook).where(
+            DealPlaybook.deal_type == deal_type,
+            DealPlaybook.is_active.is_(True),
+        )
+        count_result = await self.session.execute(stmt)
+        active_count = count_result.scalar_one_or_none()
+
+        if active_count is None:
+            # No active playbooks for this deal_type — legacy workflow, no playbook
+            playbook_row = None
+        elif active_count == 1:
+            # Exactly one active playbook — use it
+            playbook_row = await self._get_playbook_row(deal_type)
+        else:
+            # Multiple active playbooks — ambiguity error, not arbitrary selection
+            logger.warning(
+                "multiple_active_playbooks",
+                deal_type=deal_type,
+                count=active_count,
+                workflow_id=str(workflow.id),
+            )
+            # Return None to trigger controlled error upstream (4xx, not 500)
+            playbook_row = None
 
         # Step 3: load stages with checkpoints
         stage_rows = await self._get_stages(playbook_row.id)

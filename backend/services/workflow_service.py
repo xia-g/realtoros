@@ -30,10 +30,29 @@ class WorkflowService:
     def __init__(self, session):
         self.session = session
 
-    async def start_workflow(self, deal_id: UUID, workflow_type: str = "SALE_APARTMENT", user_id: UUID | None = None) -> DealWorkflow:
-        wf = DealWorkflow(deal_id=deal_id, workflow_type=workflow_type, current_stage="LEAD", created_by=user_id)
+    async def start_workflow(self, deal_id: UUID, workflow_type: str = "SALE_APARTMENT", playbook_code: str | None = None, user_id: UUID | None = None) -> DealWorkflow:
+        wf = DealWorkflow(deal_id=deal_id, workflow_type=workflow_type, current_stage="LEAD", created_by=user_id, playbook_id=None)
         self.session.add(wf)
         await self.session.flush()
+
+        # Resolve playbook if code provided
+        if playbook_code:
+            from backend.models.deal_playbook import DealPlaybook
+            from sqlalchemy import select
+            stmt = select(DealPlaybook).where(
+                DealPlaybook.code == playbook_code,
+                DealPlaybook.is_active.is_(True)
+            )
+            result = await self.session.execute(stmt)
+            playbook = result.scalar_one_or_none()
+            if playbook:
+                wf.playbook_id = playbook.id
+                logger.info("playbook_resolved", workflow_id=str(wf.id), playbook_id=str(playbook.id), code=playbook_code)
+            else:
+                logger.warning("playbook_not_found", code=playbook_code, workflow_id=str(wf.id))
+        else:
+            logger.info("playbook_not_specified", workflow_id=str(wf.id))
+
         logger.info("workflow_started", deal_id=str(deal_id), workflow_id=str(wf.id))
         return wf
 

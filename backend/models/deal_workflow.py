@@ -20,6 +20,7 @@ from uuid import UUID
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.sql.sqltypes import UUID
 
 from backend.models.base import Base, TimestampMixin, UUIDMixin
 
@@ -29,6 +30,11 @@ class DealWorkflow(UUIDMixin, TimestampMixin, Base):
 
     deal_id: Mapped[UUID] = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), nullable=False, index=True)
     workflow_type: Mapped[str] = mapped_column(String(50), nullable=False, default="SALE_APARTMENT")
+    playbook_id: Mapped[UUID | None] = mapped_column(
+    UUID(),
+    ForeignKey("deal_playbooks.id", ondelete="SET NULL"),
+    nullable=True,
+)
     current_stage: Mapped[str] = mapped_column(String(50), nullable=False, default="LEAD")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
