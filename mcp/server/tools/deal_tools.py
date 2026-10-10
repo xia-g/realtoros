@@ -4,23 +4,58 @@ Provides:
 - check_deal_completeness: assess a deal against its checklist + document requirements
 - validate_document_package: check which required docs are missing
 - get_regulation: search regulations by query and trust level
+- check_deal_status: check overall deal status (compliance + risk)
+- get_next_actions: recommended next actions from compliance gaps + risk
+- check_deal_risks: assess deal risks (ownership, minors, mortgage, restrictions)
+- get_regulation_updates: recent regulation updates from official sources
+
+All session-backed tools open a single short-lived AsyncSession per call via
+_run_with_compliance(); no session is created at import time.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from uuid import UUID
 
+from backend.database import async_session_factory, engine
+from backend.models.deal import Deal
 from backend.services.compliance_service import ComplianceService
 from backend.services.regulation_service import RegulationService
 from backend.services.risk_assessment_service import RiskAssessmentService
-from backend.services.workflow_service import WorkflowService
 from backend.services.regulation_sync_service import RegulationSyncService
 
-_compliance = ComplianceService()
+# Session-independent services can be module-level singletons.
 _regulation_svc = RegulationService()
 _risk_svc = RiskAssessmentService()
 _reg_sync = RegulationSyncService()
+
+
+def _run_with_compliance(async_coro_func):
+    """Run an async coroutine function with a fresh ComplianceService bound to a
+    short-lived session.
+
+    ``async_coro_func`` must be an ``async def`` taking the service as its first
+    argument. A new AsyncSession is created per call and closed afterwards; no
+    global session is created and no session-dependent service is instantiated
+    at import time.
+    """
+    async def _inner():
+        try:
+            async with async_session_factory() as session:
+                service = ComplianceService(session)
+                return await async_coro_func(service)
+        finally:
+            # Each call runs in its own short-lived event loop (asyncio.run).
+            # Dispose the shared engine afterwards so pooled connections bound
+            # to this loop are not reused from a later, different loop.
+            await engine.dispose()
+
+    return asyncio.run(_inner())
+
+
+# ─── Deal Governance tools (P5.5) ─────────────────────────
 
 
 def check_deal_completeness(
@@ -31,46 +66,119 @@ def check_deal_completeness(
 ) -> str:
     """Check a deal's compliance completeness.
 
+    Loads the persisted deal, reads its document requirements via the canonical
+    ComplianceService, and reports a completeness score plus the specific
+    missing required document types.
+
     Args:
-        deal_id: UUID of the deal
-        deal_type: SALE_APARTMENT, MORTGAGE, or RENT
-        completed_checkpoints: list of completed checkpoint keys
-        uploaded_documents: list of uploaded document types
+        deal_id: UUID of the deal.
+        deal_type: SALE_APARTMENT, MORTGAGE, or RENT (informational; actual
+            type is read from the persisted deal).
+        completed_checkpoints: accepted for backwards compatibility; the actual
+            checkpoint state is read from the database.
+        uploaded_documents: accepted for backwards compatibility; the actual
+            document state is read from the database.
 
     Returns:
-        JSON string with compliance score, missing items, stage summary
+        JSON string: {compliance_score, missing_items, stage_summary} or
+        {"error": ...} for invalid/unknown deals.
     """
-    import asyncio
+    try:
+        deal_uuid = UUID(str(deal_id))
+    except (ValueError, TypeError, AttributeError):
+        return json.dumps({"error": "Invalid deal_id format"}, ensure_ascii=False, indent=2)
 
-    result = asyncio.run(
-        _compliance.check_deal_completeness(
-            deal_id=UUID(deal_id),
-            deal_type=deal_type,
-            completed_checkpoints=completed_checkpoints or [],
-            uploaded_documents=uploaded_documents or [],
+    async def _inner(svc: ComplianceService):
+        deal = await svc.session.get(Deal, deal_uuid)
+        if deal is None:
+            return {"error": "Deal not found"}
+
+        reqs = await svc.required_documents(deal)
+        missing = [r.document_type for r in reqs if r.required and not r.uploaded]
+        total_required = sum(1 for r in reqs if r.required)
+        uploaded_valid = sum(1 for r in reqs if r.required and r.uploaded)
+        compliance_score = (
+            int((uploaded_valid / total_required) * 100) if total_required > 0 else 100
         )
-    )
+        return {
+            "compliance_score": compliance_score,
+            "missing_items": missing,
+            "stage_summary": {
+                "status": deal.status,
+                "lifecycle_stage": getattr(deal, "lifecycle_stage", None),
+            },
+        }
+
+    result = _run_with_compliance(_inner)
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
 def validate_document_package(deal_type: str, uploaded_documents: list[str]) -> str:
     """Validate a document package for a deal type.
 
+    Compares the supplied list of document types against the canonical
+    document_requirements table for the given deal type (plus the global "any"
+    requirements).
+
     Args:
-        deal_type: SALE_APARTMENT, MORTGAGE, or RENT
-        uploaded_documents: list of uploaded document types
+        deal_type: SALE_APARTMENT, MORTGAGE, or RENT.
+        uploaded_documents: list of uploaded document types.
 
     Returns:
-        JSON with completeness %, missing required docs, missing recommended docs
+        JSON: {completeness, missing_required, missing_recommended}.
     """
-    import asyncio
+    async def _inner(svc: ComplianceService):
+        from sqlalchemy import text
 
-    result = asyncio.run(
-        _compliance.validate_document_package(
-            deal_type=deal_type,
-            uploaded=uploaded_documents,
+        rows = await svc.session.execute(
+            text(
+                """
+                SELECT dr.document_type, dr.is_required
+                FROM document_requirements dr
+                WHERE dr.deal_type = :deal_type OR dr.deal_type = 'any'
+                ORDER BY dr.sort_order
+                """
+            ),
+            {"deal_type": deal_type},
         )
-    )
+        reqs = [
+            {"document_type": row["document_type"], "is_required": row["is_required"]}
+            for row in rows.mappings().all()
+        ]
+
+        if not reqs:
+            return {
+                "error": (
+                    f"No document requirements defined for deal_type "
+                    f"'{deal_type}'"
+                ),
+                "deal_type": deal_type,
+            }
+
+        uploaded_set = set(uploaded_documents or [])
+
+        missing_required: list[str] = []
+        missing_recommended: list[str] = []
+        for req in reqs:
+            if req["document_type"] in uploaded_set:
+                continue
+            if req["is_required"]:
+                missing_required.append(req["document_type"])
+            else:
+                missing_recommended.append(req["document_type"])
+
+        total_required = sum(1 for r in reqs if r["is_required"])
+        uploaded_required = total_required - len(missing_required)
+        completeness = (
+            int((uploaded_required / total_required) * 100) if total_required > 0 else 100
+        )
+        return {
+            "completeness": completeness,
+            "missing_required": missing_required,
+            "missing_recommended": missing_recommended,
+        }
+
+    result = _run_with_compliance(_inner)
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
@@ -85,8 +193,6 @@ def get_regulation(query: str, min_trust: str = "COMMUNITY", limit: int = 5) -> 
     Returns:
         JSON list of matching regulations
     """
-    import asyncio
-
     results = asyncio.run(
         _regulation_svc.search_regulations(query=query, min_trust=min_trust, limit=limit)
     )
@@ -97,37 +203,78 @@ def get_regulation(query: str, min_trust: str = "COMMUNITY", limit: int = 5) -> 
 
 
 def check_deal_status(deal_id: str, deal_type: str = "SALE_APARTMENT") -> str:
-    """Check overall deal status: workflow stage + compliance + risk."""
-    import asyncio
+    """Check overall deal status: workflow stage + compliance + risk.
 
-    completeness = asyncio.run(
-        _compliance.check_deal_completeness(
-            deal_id=UUID(deal_id) if deal_id else UUID(int=0),
-            deal_type=deal_type,
+    Returns:
+        JSON: {compliance: {score, missing_items, stage_summary}, risk: {level, score, reasons}}.
+    """
+    try:
+        deal_uuid = UUID(str(deal_id))
+    except (ValueError, TypeError, AttributeError):
+        return json.dumps({"error": "Invalid deal_id format"}, ensure_ascii=False, indent=2)
+
+    async def _inner(svc: ComplianceService):
+        deal = await svc.session.get(Deal, deal_uuid)
+        if deal is None:
+            return {"error": "Deal not found"}
+
+        reqs = await svc.required_documents(deal)
+        missing = [r.document_type for r in reqs if r.required and not r.uploaded]
+        total_required = sum(1 for r in reqs if r.required)
+        uploaded_valid = sum(1 for r in reqs if r.required and r.uploaded)
+        compliance_score = (
+            int((uploaded_valid / total_required) * 100) if total_required > 0 else 100
         )
-    )
 
-    risk = asyncio.run(
-        _risk_svc.evaluate_deal(
-            deal_id=UUID(deal_id) if deal_id else UUID(int=0),
-        )
-    )
+        risk_dict = await _risk_svc.evaluate_deal(deal_uuid)
+        return {
+            "compliance": {
+                "score": compliance_score,
+                "missing_items": missing,
+                "stage_summary": {
+                    "status": deal.status,
+                    "lifecycle_stage": getattr(deal, "lifecycle_stage", None),
+                },
+            },
+            "risk": {
+                "level": risk_dict.get("risk_level", "LOW"),
+                "score": risk_dict.get("risk_score", 0),
+                "reasons": risk_dict.get("reasons", []),
+            },
+        }
 
-    return json.dumps({
-        "compliance": completeness,
-        "risk": risk,
-    }, ensure_ascii=False, indent=2)
+    result = _run_with_compliance(_inner)
+    return json.dumps(result, ensure_ascii=False, indent=2)
 
 
 def check_deal_risks(deal_id: str) -> str:
-    """Assess deal risks: ownership, minors, mortgage, restrictions."""
-    import asyncio
+    """Assess deal risks: ownership, minors, mortgage, restrictions.
 
-    result = asyncio.run(
-        _risk_svc.evaluate_deal(
-            deal_id=UUID(deal_id) if deal_id else UUID(int=0),
-        )
-    )
+    Rejects malformed identifiers and verifies the deal exists before
+    assessing risk.
+
+    Returns:
+        JSON: {deal_id, risk_level, risk_score, reasons, recommendations}.
+    """
+    try:
+        deal_uuid = UUID(str(deal_id))
+    except (ValueError, TypeError, AttributeError):
+        return json.dumps({"error": "Invalid deal_id format"}, ensure_ascii=False, indent=2)
+
+    async def _inner(svc: ComplianceService):
+        deal = await svc.session.get(Deal, deal_uuid)
+        if deal is None:
+            return {"error": "Deal not found"}
+        risk_dict = await _risk_svc.evaluate_deal(deal_uuid)
+        return {
+            "deal_id": str(deal_uuid),
+            "risk_level": risk_dict.get("risk_level", "LOW"),
+            "risk_score": risk_dict.get("risk_score", 0),
+            "reasons": risk_dict.get("reasons", []),
+            "recommendations": risk_dict.get("recommendations", []),
+        }
+
+    result = _run_with_compliance(_inner)
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
@@ -138,59 +285,59 @@ def get_regulation_updates(source: str = "", since_days: int = 7) -> str:
         source: Росреестр, ФНС, Минфин, Правительство РФ, Госдума
         since_days: look back period in days
     """
-    import asyncio
+    async def _inner():
+        sources = [source] if source else RegulationSyncService.SOURCES
+        results = []
+        for s in sources:
+            results.append(await _reg_sync.fetch_updates(s))
+        return {"updates": results, "since_days": since_days}
 
-    sources = [source] if source else RegulationSyncService.SOURCES
-    results = []
-    for s in sources:
-        r = asyncio.run(_reg_sync.fetch_updates(s))
-        results.append(r)
-    return json.dumps({"updates": results, "since_days": since_days}, ensure_ascii=False, indent=2)
+    result = asyncio.run(_inner())
+    return json.dumps(result, ensure_ascii=False, indent=2)
 
 
 def get_next_actions(deal_id: str, deal_type: str = "SALE_APARTMENT") -> str:
     """Get recommended next actions for a deal based on compliance gaps.
 
-    Args:
-        deal_id: UUID of the deal
-        deal_type: SALE_APARTMENT, MORTGAGE, or RENT
+    Returns:
+        JSON: {deal_id, compliance_score, risk_level, missing_items,
+        next_actions, estimated_completion_days}.
     """
-    import asyncio
+    try:
+        deal_uuid = UUID(str(deal_id))
+    except (ValueError, TypeError, AttributeError):
+        return json.dumps({"error": "Invalid deal_id format"}, ensure_ascii=False, indent=2)
 
-    completeness = asyncio.run(
-        _compliance.check_deal_completeness(
-            deal_id=UUID(deal_id) if deal_id else UUID(int=0),
-            deal_type=deal_type,
+    async def _inner(svc: ComplianceService):
+        deal = await svc.session.get(Deal, deal_uuid)
+        if deal is None:
+            return {"error": "Deal not found"}
+
+        reqs = await svc.required_documents(deal)
+        missing = [r.document_type for r in reqs if r.required and not r.uploaded]
+        total_required = sum(1 for r in reqs if r.required)
+        uploaded_valid = sum(1 for r in reqs if r.required and r.uploaded)
+        compliance_score = (
+            int((uploaded_valid / total_required) * 100) if total_required > 0 else 100
         )
-    )
 
-    report = asyncio.run(
-        _compliance.generate_compliance_report(
-            deal_id=UUID(deal_id) if deal_id else UUID(int=0),
-            deal_type=deal_type,
-        )
-    )
+        risk_dict = await _risk_svc.evaluate_deal(deal_uuid)
+        risk_level = risk_dict.get("risk_level", "LOW")
 
-    risk = asyncio.run(
-        _risk_svc.evaluate_deal(
-            deal_id=UUID(deal_id) if deal_id else UUID(int=0),
-        )
-    )
+        next_actions = [f"Загрузить {doc_type}" for doc_type in missing]
+        if risk_level in ("HIGH", "CRITICAL"):
+            next_actions.insert(0, f"Требуется юр. проверка ({risk_level})")
 
-    missing = completeness.get("missing_items", [])
-    next_actions = []
-    for item in missing:
-        next_actions.append(f"Загрузить {item['label']}")
-    if risk.get("risk_level") in ("HIGH", "CRITICAL"):
-        next_actions.insert(0, f"Требуется юр. проверка ({risk.get('risk_level')})")
+        estimated_days = max(len(missing), 1) + (3 if risk_level == "HIGH" else 1)
 
-    estimated_days = max(len(missing), 1) + (3 if risk.get("risk_level") == "HIGH" else 1)
+        return {
+            "deal_id": str(deal_uuid),
+            "compliance_score": compliance_score,
+            "risk_level": risk_level,
+            "missing_items": missing,
+            "next_actions": next_actions,
+            "estimated_completion_days": estimated_days,
+        }
 
-    return json.dumps({
-        "deal_id": deal_id,
-        "compliance_score": completeness.get("compliance_score", 0),
-        "risk_level": risk.get("risk_level", "LOW"),
-        "missing_items": [i.get("label") for i in missing],
-        "next_actions": next_actions,
-        "estimated_completion_days": estimated_days,
-    }, ensure_ascii=False, indent=2)
+    result = _run_with_compliance(_inner)
+    return json.dumps(result, ensure_ascii=False, indent=2)

@@ -201,7 +201,10 @@ def domain_context(domain: str) -> str:
     """Load domain-specific documentation bundle.
 
     Args:
-        domain: One of 'accounting', 'crm', 'deal', 'knowledge', 'auth'
+        domain: A documentation domain under ``docs/`` (e.g. 'accounting',
+            'crm'). Any domain directory that exists under ``docs/`` is
+            discoverable; domains with no documentation return an explicit
+            unknown-domain error.
 
     Returns:
         JSON dict of all relevant docs for the domain.
@@ -210,6 +213,8 @@ def domain_context(domain: str) -> str:
     from ..memory import read_doc
     from ..memory import DOCS_DIR
 
+    # Explicit ordering for domains with a curated doc set. Any domain not
+    # listed here is discovered from its directory on disk (see below).
     DOMAIN_MAP = {
         "accounting": [
             "accounting/architecture.md",
@@ -247,7 +252,19 @@ def domain_context(domain: str) -> str:
         ],
     }
 
-    files = DOMAIN_MAP.get(domain, [])
+    files = list(DOMAIN_MAP.get(domain, []))
+
+    # Directory-driven discovery: if the domain has its own docs directory,
+    # include any top-level .md files that are not already curated above.
+    # This is what makes 'crm' (and any future documented domain) resolvable
+    # without a hand-maintained allowlist.
+    domain_dir = DOCS_DIR / domain
+    if domain_dir.is_dir():
+        for f in sorted(domain_dir.glob("*.md")):
+            rel = str(f.relative_to(DOCS_DIR))
+            if rel not in files:
+                files.append(rel)
+
     if not files:
         return json.dumps({"error": f"Unknown domain: {domain}"})
 

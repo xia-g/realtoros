@@ -1,6 +1,6 @@
 from fastmcp import FastMCP
 
-from tools.project_tools import (
+from .tools.project_tools import (
     get_vision,
     get_architecture,
     get_entities,
@@ -8,7 +8,7 @@ from tools.project_tools import (
     get_project_status,
     get_development_rules,
     get_all_skills,
-    project_context,
+    project_context as _project_context_impl,
     search_project_docs,
     domain_context as _domain_context,
     create_task as _create_task,
@@ -17,7 +17,7 @@ from tools.project_tools import (
     update_project_status as _update_project_status,
 )
 
-from tools.deal_tools import (
+from .tools.deal_tools import (
     check_deal_completeness as _check_deal_completeness,
     validate_document_package as _validate_document_package,
     get_regulation as _get_regulation,
@@ -73,7 +73,7 @@ def all_skills():
 
 @mcp.tool
 def project_context():
-    return project_context()
+    return _project_context_impl()
 
 
 @mcp.tool
