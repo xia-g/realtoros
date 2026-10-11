@@ -108,6 +108,17 @@ class Settings(BaseSettings):
     # ── Automation worker identity (B5 GAP1a) ─────────────────────────
     AUTOMATION_WORKER_INSTANCE: str = ""  # ops-policy instance label for the automation WorkerId (e.g. "prod-a", "staging-b"); empty → "default". Never a security identity — claim/audit/log attribution only.
 
+    # ── Event publisher / consumer backbone (R-D1 inertness) ──────────
+    # Master gate for the background event-publisher task (outbox poller that
+    # drives ALL registered consumers, incl. the legacy SLA-breach writer).
+    # Default False = fail-closed inert: the lifespan does NOT start the
+    # publisher, so no event is consumed and no consumer-driven DB write occurs.
+    # Out-of-band from manual API traffic — FastAPI endpoints are unaffected.
+    # Set True to re-enable eventing (deployments that require background
+    # consumers). Relationship to automation flags: automation runtime needs the
+    # publisher; the publisher does NOT require automation flags.
+    EVENT_PUBLISHER_ENABLED: bool = False
+
     # ── S3 storage (S3-04+; Freeze FD-10) ───────────────────────────
     # Exactly three feature flags govern storage behavior. All defaults are
     # SAFE: local backend, S3 writes OFF, legacy read fallback ON. The

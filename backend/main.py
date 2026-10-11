@@ -393,8 +393,19 @@ async def lifespan(app: FastAPI):
         )
 
         app.state.event_publisher = publisher
-        app.state.publisher_task = asyncio.create_task(publisher.start())
-        logger.info("event_publisher_started")
+        # R-D1 inertness gate: the outbox publisher drives ALL registered
+        # consumers (including the legacy SLA-breach path that writes
+        # `notifications`). When EVENT_PUBLISHER_ENABLED is False (default), the
+        # background task is NOT created, so no event is consumed and no
+        # consumer-driven DB write occurs. Manual API traffic is unaffected
+        # (the publisher is out-of-band). The publisher object is still built
+        # above (registration is inert without start()); it is never started.
+        if settings.EVENT_PUBLISHER_ENABLED:
+            app.state.publisher_task = asyncio.create_task(publisher.start())
+            logger.info("event_publisher_started")
+        else:
+            app.state.publisher_task = None
+            logger.info("event_publisher_disabled")
     except Exception as e:
         logger.warning("event_publisher_start_failed", error=str(e))
         app.state.event_publisher = None
