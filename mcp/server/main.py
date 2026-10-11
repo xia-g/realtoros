@@ -390,6 +390,60 @@ def _freshness(*paths: Path) -> dict:
     }
 
 
+# --- Truthful status semantics (P0-C.4.1) ---------------------------------
+#
+# A status describes WHAT IS KNOWN, not merely that a file exists. The scale is
+# deliberately conservative:
+#
+#   PRESENT     — source/data was found; no claim about its truth is made.
+#   DOCUMENTED  — a statement exists in a source (e.g. a roadmap/backlog entry);
+#                 the source is not independently verified here.
+#   IMPLEMENTED — supported by current implementation evidence (reserved; this
+#                 module reads docs only and does not inspect code).
+#   TESTED      — supported by IDENTIFIED test-EXECUTION evidence (reserved; a
+#                 test file existing is NOT sufficient).
+#   ACTIVATED   — supported by explicit activation/deployment evidence (reserved;
+#                 a config flag being enabled is NOT sufficient).
+#   BLOCKED     — an explicit prerequisite prevents progress.
+#   CONFLICTING — sources disagree; both are retained.
+#   SUPERSEDED  — the source/claim is known to be obsolete.
+#   UNKNOWN     — evidence is insufficient to make any of the above claims.
+#
+# ``VERIFIED`` is only emitted when an exact claim, supporting evidence, a
+# verification scope AND a real verification timestamp are available. This
+# module never has a real verification timestamp for the docs it reads, so it
+# never emits ``VERIFIED`` — the presence of data yields ``DOCUMENTED``/``PRESENT``.
+_STATUS_SCALE = (
+    "PRESENT",
+    "DOCUMENTED",
+    "IMPLEMENTED",
+    "TESTED",
+    "ACTIVATED",
+    "BLOCKED",
+    "CONFLICTING",
+    "SUPERSEDED",
+    "UNKNOWN",
+    "VERIFIED",
+)
+
+
+def _evidence_status(has_data: bool, *, documented: bool = False) -> str:
+    """Derive an honest status from the evidence actually available.
+
+    This module reads project documents; it cannot independently verify them.
+    Therefore:
+      * no data                -> ``UNKNOWN``
+      * data that only shows presence -> ``PRESENT``
+      * data stating something -> ``DOCUMENTED`` (default for doc-derived claims)
+
+    ``VERIFIED`` is intentionally never returned here — no verification
+    timestamp/scope exists at this call site (P0-C.4.1).
+    """
+    if not has_data:
+        return "UNKNOWN"
+    return "DOCUMENTED" if documented else "PRESENT"
+
+
 # Get the root directory of the project (two levels up from this file)
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -420,12 +474,17 @@ def get_current_phase():
         "source": "docs/roadmap/mvp.md",
         "source_type": "DOCUMENT",
         "classification": "IMPLEMENTATION",
-        "status": "VERIFIED" if phase != "UNKNOWN" else "UNKNOWN",
+        # Status reflects what is known: a "## Current" statement exists in the
+        # doc -> DOCUMENTED. Absence -> UNKNOWN. Presence alone is never VERIFIED.
+        "status": "DOCUMENTED" if phase != "UNKNOWN" else "UNKNOWN",
         "evidence": details,
         # Freshness reflects the AGE of the evidence file, not the run date.
         # ``last_verified`` is retained for envelope compatibility but no longer
-        # claims the content was validated at call time (P0-B.2).
+        # claims the content was validated at call time (P0-B.2). ``verified_at``
+        # is the explicit P0-C.4.1 field: null because no real verification
+        # timestamp exists for a doc-derived claim.
         "last_verified": None,
+        "verified_at": None,
         **_freshness(MVP_PATH),
         "data": {
             "phase": phase,
@@ -469,9 +528,10 @@ def get_completed_work():
         "source": "docs/roadmap/mvp.md, docs/project_status.md, docs/backlog.json",
         "source_type": "DOCUMENT",
         "classification": "IMPLEMENTATION",
-        "status": "VERIFIED" if unique_completed else "UNKNOWN",
+        "status": "DOCUMENTED" if unique_completed else "UNKNOWN",
         "evidence": f"Found {len(unique_completed)} completed items across sources." + (f" Backlog read error: {backlog_err}" if backlog_err else ""),
         "last_verified": None,
+        "verified_at": None,
         **_freshness(MVP_PATH, STATUS_PATH, BACKLOG_PATH),
         "data": {
             "completed_items": unique_completed,
@@ -503,9 +563,10 @@ def get_remaining_tasks():
         "source": "docs/backlog.json",
         "source_type": "DOCUMENT",
         "classification": "IMPLEMENTATION",
-        "status": "VERIFIED" if remaining else "UNKNOWN",
+        "status": "DOCUMENTED" if remaining else "UNKNOWN",
         "evidence": f"Found {len(remaining)} remaining tasks in backlog." + (f" Backlog read error: {backlog_err}" if backlog_err else ""),
         "last_verified": None,
+        "verified_at": None,
         **_freshness(BACKLOG_PATH),
         "data": {
             "remaining_tasks": remaining,
@@ -552,7 +613,7 @@ def get_blocked_work():
         # Only live backlog blockers can yield a non-UNKNOWN status. Absent live
         # blocked tasks, the tool is honest that it cannot verify project-level
         # blockers from the sources available to it.
-        "status": "VERIFIED" if has_live_blockers else "UNKNOWN",
+        "status": "DOCUMENTED" if has_live_blockers else "UNKNOWN",
         "evidence": (
             f"Found {len(live_blocked)} blocked task(s) in docs/backlog.json."
             + (f" Backlog read error: {backlog_err}" if backlog_err else "")
@@ -564,6 +625,7 @@ def get_blocked_work():
             )
         ),
         "last_verified": None,
+        "verified_at": None,
         **_freshness(BACKLOG_PATH),
         "data": {
             "blocked_items": live_blocked,
@@ -589,6 +651,7 @@ def get_next_task():
             "status": "UNKNOWN",
             "evidence": "Next task file not found or empty.",
             "last_verified": None,
+            "verified_at": None,
             **_freshness(NEXT_TASK_PATH),
             "data": {}
         }
@@ -627,6 +690,7 @@ def get_next_task():
         "status": "DOCUMENTED",
         "evidence": f"Next task extracted from {NEXT_TASK_PATH.name}: {task_name}",
         "last_verified": None,
+        "verified_at": None,
         **_freshness(NEXT_TASK_PATH),
         "data": data,
     }

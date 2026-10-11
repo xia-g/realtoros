@@ -117,7 +117,10 @@ def test_blocked_work_live_blockers_are_verified(main_mod, fake_docs):
         encoding="utf-8",
     )
     out = main_mod.get_blocked_work()
-    assert out["status"] == "VERIFIED", out
+    # P0-C.4.1 compatibility change: a live blocker is DOCUMENTED in the backlog,
+    # not independently VERIFIED. Presence of data must not imply verification.
+    assert out["status"] == "DOCUMENTED", out
+    assert out["verified_at"] is None
     assert out["data"]["count"] == 1
     assert out["data"]["blocked_items"][0]["item"] == "Real blocked item"
     # Even with live blockers, architectural claims are flagged unverified.
