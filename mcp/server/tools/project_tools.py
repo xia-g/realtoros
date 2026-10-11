@@ -4,20 +4,76 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..memory import read_doc
-from ..memory import search_docs
+from ..memory import search_docs_detailed
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKLOG_PATH = ROOT / "docs" / "backlog.json"
 STATUS_PATH = ROOT / "docs" / "project_status.md"
 
 
-def _load_backlog() -> list[dict]:
+class BacklogError(Exception):
+    """Raised when the backlog cannot be loaded into a known-good state.
+
+    Distinguishes malformed JSON / unreadable-file from a legitimately missing
+    or valid-empty backlog, so callers never treat a corrupt file as empty.
+    """
+
+
+def _load_backlog_state() -> tuple[list[dict], str]:
+    """Load the backlog and report which state it was found in.
+
+    Returns ``(tasks, state)`` where ``state`` is one of:
+
+      * ``"missing"``   — file does not exist (caller may treat as empty)
+      * ``"empty"``     — file exists and holds a valid empty array ``[]``
+      * ``"populated"`` — file exists and holds a valid non-empty array
+      * ``"malformed"`` — file exists but is not valid JSON, or is not an array
+      * ``"unreadable"``— file exists but could not be read (I/O error)
+
+    ``tasks`` is ``[]`` for every non-populated state. Malformed/unreadable
+    states RAISE nothing here; callers decide whether to proceed (read-only)
+    or refuse (mutating).
+    """
     if not BACKLOG_PATH.exists():
-        return []
+        return [], "missing"
     try:
-        return json.loads(BACKLOG_PATH.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return []
+        raw = BACKLOG_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return [], "unreadable"
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return [], "malformed"
+    if not isinstance(parsed, list):
+        return [], "malformed"
+    if not parsed:
+        return [], "empty"
+    return parsed, "populated"
+
+
+def _load_backlog() -> list[dict]:
+    """Backward-compatible list loader.
+
+    Returns the task list for ``missing``/``empty``/``populated`` states, and
+    raises :class:`BacklogError` for ``malformed``/``unreadable`` so a corrupt
+    file is never silently treated as an empty backlog.
+    """
+    tasks, state = _load_backlog_state()
+    if state in ("malformed", "unreadable"):
+        raise BacklogError(f"backlog.json is {state}")
+    return tasks
+
+
+def _backlog_error_json(state: str) -> str:
+    """Structured error envelope for a non-loadable backlog."""
+    return json.dumps(
+        {
+            "error": f"backlog.json is {state}",
+            "state": state,
+        },
+        ensure_ascii=False,
+    )
+
 
 
 def _save_backlog(tasks: list[dict]) -> None:
@@ -36,7 +92,10 @@ def create_task(
     category: str = "general",
     priority: str = "medium",
 ) -> str:
-    tasks = _load_backlog()
+    tasks, state = _load_backlog_state()
+    if state in ("malformed", "unreadable"):
+        # Refuse to write: appending would silently overwrite a corrupt file.
+        return _backlog_error_json(state)
     now = datetime.now(timezone.utc).isoformat()
     task = {
         "id": str(uuid.uuid4()),
@@ -54,7 +113,9 @@ def create_task(
 
 
 def list_tasks(status: str = "", category: str = "") -> str:
-    tasks = _load_backlog()
+    tasks, state = _load_backlog_state()
+    if state in ("malformed", "unreadable"):
+        return _backlog_error_json(state)
     if status:
         tasks = [t for t in tasks if t["status"] == status]
     if category:
@@ -65,7 +126,10 @@ def list_tasks(status: str = "", category: str = "") -> str:
 
 
 def update_task(task_id: str, status: str = "") -> str:
-    tasks = _load_backlog()
+    tasks, state = _load_backlog_state()
+    if state in ("malformed", "unreadable"):
+        # Refuse to write: rewriting would silently destroy a corrupt file.
+        return _backlog_error_json(state)
     for t in tasks:
         if t["id"] == task_id:
             if status:
@@ -178,7 +242,13 @@ def update_project_status(item: str, to_section: str) -> str:
 
 
 def search_project_docs(query: str):
-    return search_docs(query)
+    """Structured search: returns matches AND per-file read failures.
+
+    Returns ``{"query", "matches", "errors"}`` so an unreadable file surfaces
+    as an explicit error entry instead of being silently dropped. ``errors`` is
+    empty on a fully clean search.
+    """
+    return search_docs_detailed(query)
 
 
 def get_vision():
