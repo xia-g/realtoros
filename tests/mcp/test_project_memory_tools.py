@@ -260,3 +260,121 @@ def test_remaining_tasks_valid_empty_vs_missing_both_unknown(main_mod, fake_docs
     # The error string distinguishes the missing case from the valid-empty case.
     assert "error" in missing_out["evidence"].lower()
     assert "error" not in empty_out["evidence"].lower()
+
+
+# ---------------------------------------------------------------------------
+# P0-B.2 — freshness reflects evidence age, not the execution date
+# ---------------------------------------------------------------------------
+
+
+def _set_age_days(path, days):
+    """Set a file's mtime to ``days`` days in the past (UTC)."""
+    import os
+    import time
+
+    when = time.time() - days * 86400.0
+    os.utime(path, (when, when))
+
+
+ALL_FIVE = (
+    "get_current_phase",
+    "get_completed_work",
+    "get_remaining_tasks",
+    "get_blocked_work",
+    "get_next_task",
+)
+
+
+def test_no_tool_stamps_execution_date_as_freshness(main_mod, fake_docs):
+    """No tool may report today's date merely because it ran (P0-B.2 core)."""
+    from datetime import date
+
+    # Give every source a deliberately old mtime.
+    for key in ("mvp", "status", "backlog", "next_task"):
+        fake_docs[key].write_text(
+            "## Current\n\nX\n" if key == "mvp" else "[]" if key == "backlog"
+            else "Task: T\n",
+            encoding="utf-8",
+        )
+        _set_age_days(fake_docs[key], 365)
+
+    today = date.today().isoformat()
+    for name in ALL_FIVE:
+        out = getattr(main_mod, name)()
+        # last_verified must no longer carry the run date.
+        assert out["last_verified"] is None, (name, out.get("last_verified"))
+        # source_modified_at must not equal today when the source is a year old.
+        assert out["source_modified_at"] is not None, name
+        assert not out["source_modified_at"].startswith(today), (name, out["source_modified_at"])
+        assert out["freshness"] == "STALE", (name, out["freshness"])
+
+
+def test_fresh_source_classified_fresh(main_mod, fake_docs):
+    fake_docs["next_task"].write_text("Task: Fresh\n", encoding="utf-8")
+    _set_age_days(fake_docs["next_task"], 0)
+    out = main_mod.get_next_task()
+    assert out["freshness"] == "FRESH"
+    assert out["last_verified"] is None
+    assert out["freshness_age_days"] is not None
+
+
+def test_old_source_classified_stale(main_mod, fake_docs):
+    fake_docs["next_task"].write_text("Task: Old\n", encoding="utf-8")
+    _set_age_days(fake_docs["next_task"], 30)
+    out = main_mod.get_next_task()
+    assert out["freshness"] == "STALE"
+    assert out["freshness_age_days"] >= 30
+    assert out["freshness_threshold_days"] == 14
+
+
+def test_missing_source_freshness_is_unknown(main_mod, fake_docs):
+    # Do not create any source file.
+    out = main_mod.get_next_task()
+    assert out["freshness"] == "UNKNOWN"
+    assert out["source_modified_at"] is None
+    # The per-source detail records the missing state.
+    assert out["sources"][0]["state"] == "MISSING"
+
+
+def test_multi_source_aggregation_uses_oldest(main_mod, fake_docs):
+    """get_completed_work reads 3 sources; aggregate must be the OLDEST."""
+    fake_docs["mvp"].write_text("## Completed ✅\n- a\n", encoding="utf-8")
+    fake_docs["status"].write_text("## X → Completed\n- b\n", encoding="utf-8")
+    fake_docs["backlog"].write_text(
+        json.dumps([{"title": "c", "status": "completed"}]), encoding="utf-8"
+    )
+    _set_age_days(fake_docs["mvp"], 100)   # oldest
+    _set_age_days(fake_docs["status"], 10)
+    _set_age_days(fake_docs["backlog"], 0)
+    out = main_mod.get_completed_work()
+    assert out["freshness"] == "STALE"
+    assert out["freshness_age_days"] >= 100
+    # All three sources are represented individually.
+    assert len(out["sources"]) == 3
+    states = {s["state"] for s in out["sources"]}
+    assert states == {"AVAILABLE"}
+    # The aggregate timestamp equals the oldest source's timestamp.
+    oldest = max(out["sources"], key=lambda s: s["age_days"])
+    assert out["source_modified_at"] == oldest["modified_at"]
+
+
+def test_multi_source_partial_availability(main_mod, fake_docs):
+    """One available + one missing source: still aggregates; records the miss."""
+    fake_docs["mvp"].write_text("## Completed ✅\n- a\n", encoding="utf-8")
+    _set_age_days(fake_docs["mvp"], 5)
+    # status + backlog intentionally absent
+    out = main_mod.get_completed_work()
+    assert out["freshness"] == "FRESH"
+    states = {s["state"] for s in out["sources"]}
+    assert "AVAILABLE" in states and "MISSING" in states
+
+
+def test_freshness_envelope_fields_present_in_all_tools(main_mod, fake_docs):
+    for key in ("mvp", "status", "backlog", "next_task"):
+        fake_docs[key].write_text("[]", encoding="utf-8")
+    for name in ALL_FIVE:
+        out = getattr(main_mod, name)()
+        for field in ("freshness", "source_modified_at", "freshness_age_days",
+                      "freshness_threshold_days", "sources"):
+            assert field in out, (name, field)
+        assert out["last_verified"] is None

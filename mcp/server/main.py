@@ -167,7 +167,6 @@ def get_next_actions(deal_id: str, deal_type: str = "SALE_APARTMENT"):
 
 import json
 from pathlib import Path
-from datetime import date
 
 # Helper to read files safely
 def _read_file_safe(path: Path) -> str:
@@ -305,6 +304,92 @@ def _read_scalar_field(content: str, field: str) -> str | None:
     return None
 
 
+# --- Freshness semantics (P0-B.2) -----------------------------------------
+#
+# A tool's freshness is derived from the mtime of the evidence files it actually
+# read — NOT from the wall clock at call time. mtime is only a proxy for "when
+# the source last changed"; it does NOT assert the content is semantically
+# correct or was validated then. The metadata is therefore named
+# ``source_modified_at`` (not ``last_verified``), and ``last_verified`` is kept
+# for envelope compatibility but set to ``None`` so it no longer makes a false
+# "verified today" claim.
+#
+# Conservative staleness threshold: evidence older than this is reported as
+# STALE. Chosen conservatively (14 days) so short-lived docs surface quickly
+# rather than being silently treated as current.
+_FRESHNESS_STALE_AFTER_DAYS = 14
+
+
+def _source_timestamp(path: Path) -> dict:
+    """Return source-availability + mtime metadata for one evidence file.
+
+    ``state`` is one of:
+      * ``AVAILABLE``  — file exists and its mtime was read
+      * ``MISSING``    — file does not exist
+      * ``UNKNOWN``    — exists but mtime is unreliable/unreadable
+
+    ``modified_at`` is a timezone-aware ISO-8601 string when known, else None.
+    """
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return {"path": _display_path(path), "state": "MISSING", "modified_at": None}
+    except OSError:
+        return {"path": _display_path(path), "state": "UNKNOWN", "modified_at": None}
+
+    mtime = getattr(stat, "st_mtime", None)
+    if not mtime:
+        return {"path": _display_path(path), "state": "UNKNOWN", "modified_at": None}
+
+    from datetime import datetime, timezone
+
+    try:
+        dt = datetime.fromtimestamp(mtime, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return {"path": _display_path(path), "state": "UNKNOWN", "modified_at": None}
+
+    age_days = (datetime.now(tz=timezone.utc) - dt).total_seconds() / 86400.0
+    return {
+        "path": _display_path(path),
+        "state": "AVAILABLE",
+        "modified_at": dt.isoformat(),
+        "age_days": round(age_days, 1),
+    }
+
+
+def _freshness(*paths: Path) -> dict:
+    """Aggregate freshness across the evidence files a tool actually read.
+
+    Aggregation rule: report the OLDEST contributing source as the aggregate
+    ``source_modified_at`` (conservative — a result is only as fresh as its
+    stalest input), with per-source detail retained. ``freshness`` is:
+      * ``STALE``   — aggregate age exceeds ``_FRESHNESS_STALE_AFTER_DAYS``
+      * ``FRESH``   — aggregate age within threshold
+      * ``UNKNOWN`` — no contributing source had a reliable timestamp
+    """
+    sources = [_source_timestamp(p) for p in paths]
+    available = [s for s in sources if s["state"] == "AVAILABLE"]
+
+    if not available:
+        return {
+            "freshness": "UNKNOWN",
+            "source_modified_at": None,
+            "freshness_age_days": None,
+            "freshness_threshold_days": _FRESHNESS_STALE_AFTER_DAYS,
+            "sources": sources,
+        }
+
+    oldest = max(available, key=lambda s: s["age_days"])
+    age = oldest["age_days"]
+    return {
+        "freshness": "STALE" if age > _FRESHNESS_STALE_AFTER_DAYS else "FRESH",
+        "source_modified_at": oldest["modified_at"],
+        "freshness_age_days": age,
+        "freshness_threshold_days": _FRESHNESS_STALE_AFTER_DAYS,
+        "sources": sources,
+    }
+
+
 # Get the root directory of the project (two levels up from this file)
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -337,7 +422,11 @@ def get_current_phase():
         "classification": "IMPLEMENTATION",
         "status": "VERIFIED" if phase != "UNKNOWN" else "UNKNOWN",
         "evidence": details,
-        "last_verified": date.today().isoformat(),
+        # Freshness reflects the AGE of the evidence file, not the run date.
+        # ``last_verified`` is retained for envelope compatibility but no longer
+        # claims the content was validated at call time (P0-B.2).
+        "last_verified": None,
+        **_freshness(MVP_PATH),
         "data": {
             "phase": phase,
             "details": details,
@@ -382,7 +471,8 @@ def get_completed_work():
         "classification": "IMPLEMENTATION",
         "status": "VERIFIED" if unique_completed else "UNKNOWN",
         "evidence": f"Found {len(unique_completed)} completed items across sources." + (f" Backlog read error: {backlog_err}" if backlog_err else ""),
-        "last_verified": date.today().isoformat(),
+        "last_verified": None,
+        **_freshness(MVP_PATH, STATUS_PATH, BACKLOG_PATH),
         "data": {
             "completed_items": unique_completed,
             "count": len(unique_completed),
@@ -415,7 +505,8 @@ def get_remaining_tasks():
         "classification": "IMPLEMENTATION",
         "status": "VERIFIED" if remaining else "UNKNOWN",
         "evidence": f"Found {len(remaining)} remaining tasks in backlog." + (f" Backlog read error: {backlog_err}" if backlog_err else ""),
-        "last_verified": date.today().isoformat(),
+        "last_verified": None,
+        **_freshness(BACKLOG_PATH),
         "data": {
             "remaining_tasks": remaining,
             "count": len(remaining),
@@ -472,7 +563,8 @@ def get_blocked_work():
                 "This is NOT a verified current project status."
             )
         ),
-        "last_verified": date.today().isoformat(),
+        "last_verified": None,
+        **_freshness(BACKLOG_PATH),
         "data": {
             "blocked_items": live_blocked,
             "count": len(live_blocked),
@@ -496,7 +588,8 @@ def get_next_task():
             "classification": "IMPLEMENTATION",
             "status": "UNKNOWN",
             "evidence": "Next task file not found or empty.",
-            "last_verified": date.today().isoformat(),
+            "last_verified": None,
+            **_freshness(NEXT_TASK_PATH),
             "data": {}
         }
     # Extract one-line scalar fields.
@@ -533,7 +626,8 @@ def get_next_task():
         "classification": "IMPLEMENTATION",
         "status": "DOCUMENTED",
         "evidence": f"Next task extracted from {NEXT_TASK_PATH.name}: {task_name}",
-        "last_verified": date.today().isoformat(),
+        "last_verified": None,
+        **_freshness(NEXT_TASK_PATH),
         "data": data,
     }
 if __name__ == "__main__":
