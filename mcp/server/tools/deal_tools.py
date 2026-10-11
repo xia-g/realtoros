@@ -72,12 +72,15 @@ def check_deal_completeness(
 
     Args:
         deal_id: UUID of the deal.
-        deal_type: SALE_APARTMENT, MORTGAGE, or RENT (informational; actual
-            type is read from the persisted deal).
-        completed_checkpoints: accepted for backwards compatibility; the actual
-            checkpoint state is read from the database.
-        uploaded_documents: accepted for backwards compatibility; the actual
-            document state is read from the database.
+        deal_type: Accepted for schema compatibility; NOT used. The persisted
+            deal's own ``deal_type`` is authoritative (read from the database).
+            Passing a different value does not change the result.
+        completed_checkpoints: Accepted for schema compatibility; NOT used. The
+            actual checkpoint state is read from the database. Passing a value
+            does not change the result.
+        uploaded_documents: Accepted for schema compatibility; NOT used. The
+            actual document state is read from the database. Passing a value
+            does not change the result.
 
     Returns:
         JSON string: {compliance_score, missing_items, stage_summary} or
@@ -205,6 +208,11 @@ def get_regulation(query: str, min_trust: str = "COMMUNITY", limit: int = 5) -> 
 def check_deal_status(deal_id: str, deal_type: str = "SALE_APARTMENT") -> str:
     """Check overall deal status: workflow stage + compliance + risk.
 
+    Args:
+        deal_id: UUID of the deal.
+        deal_type: Accepted for schema compatibility; NOT used. The persisted
+            deal's own ``deal_type`` is authoritative (read from the database).
+
     Returns:
         JSON: {compliance: {score, missing_items, stage_summary}, risk: {level, score, reasons}}.
     """
@@ -283,14 +291,51 @@ def get_regulation_updates(source: str = "", since_days: int = 7) -> str:
 
     Args:
         source: Росреестр, ФНС, Минфин, Правительство РФ, Госдума
-        since_days: look back period in days
+        since_days: look back period in days (must be a non-negative integer).
+
+    Returns:
+        JSON: {"updates": [...], "since_days": int, "window_applied": bool,
+        "note": str} or {"error": ...} for an invalid ``since_days``.
+
+    Compatibility note (P0-B.4): ``since_days`` was previously accepted and
+    echoed back as if applied, but the underlying ``RegulationSyncService``
+    (``fetch_updates(source)``) takes no time-window argument and is currently a
+    stub returning no timestamped items. Rather than silently implying a filter
+    that does not exist, the response now states ``window_applied`` explicitly.
+    The parameter is validated for type/bounds so callers get a clear error
+    instead of a silent no-op.
     """
+    # Validate since_days: must be an int (bool is an int subclass — reject it),
+    # non-negative. Anything else is a caller error, not a silent no-op.
+    if isinstance(since_days, bool) or not isinstance(since_days, int):
+        return json.dumps(
+            {"error": "since_days must be a non-negative integer"},
+            ensure_ascii=False,
+            indent=2,
+        )
+    if since_days < 0:
+        return json.dumps(
+            {"error": "since_days must be a non-negative integer"},
+            ensure_ascii=False,
+            indent=2,
+        )
+
     async def _inner():
         sources = [source] if source else RegulationSyncService.SOURCES
         results = []
         for s in sources:
             results.append(await _reg_sync.fetch_updates(s))
-        return {"updates": results, "since_days": since_days}
+        return {
+            "updates": results,
+            "since_days": since_days,
+            # The upstream source applies no time window yet (stub) and returns
+            # no timestamped items, so a filter cannot be honoured here.
+            "window_applied": False,
+            "note": (
+                "since_days validated but not applied: the regulation sync "
+                "source returns no timestamped items yet (stub)."
+            ),
+        }
 
     result = asyncio.run(_inner())
     return json.dumps(result, ensure_ascii=False, indent=2)
@@ -298,6 +343,11 @@ def get_regulation_updates(source: str = "", since_days: int = 7) -> str:
 
 def get_next_actions(deal_id: str, deal_type: str = "SALE_APARTMENT") -> str:
     """Get recommended next actions for a deal based on compliance gaps.
+
+    Args:
+        deal_id: UUID of the deal.
+        deal_type: Accepted for schema compatibility; NOT used. The persisted
+            deal's own ``deal_type`` is authoritative (read from the database).
 
     Returns:
         JSON: {deal_id, compliance_score, risk_level, missing_items,
