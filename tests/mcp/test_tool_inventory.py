@@ -23,7 +23,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAIN_PY = REPO_ROOT / "mcp" / "server" / "main.py"
 
-# Declared expected inventory (26 tools). Update deliberately when the tool
+# Declared expected inventory (27 tools). Update deliberately when the tool
 # surface changes — this list is the review gate, not a copy of production.
 EXPECTED = {
     # project docs / context
@@ -37,6 +37,8 @@ EXPECTED = {
     "all_skills",
     "project_context",
     "domain_context",
+    # knowledge (Phase 4B, async)
+    "knowledge_revision",
     # backlog
     "create_task",
     "list_tasks",
@@ -73,17 +75,35 @@ MATRIX_ONLY_TOOLS = {
 }
 
 
-def _registered_tool_names() -> set[str]:
-    """Extract ``@mcp.tool``-decorated function names from the server source."""
+def _decorated_tool_nodes() -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Return top-level ``@mcp.tool``-decorated function nodes."""
     tree = ast.parse(MAIN_PY.read_text(encoding="utf-8"))
-    names: set[str] = set()
+    nodes: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for dec in node.decorator_list:
                 ident = dec.attr if isinstance(dec, ast.Attribute) else getattr(dec, "id", None)
                 if ident == "tool":
-                    names.add(node.name)
-    return names
+                    nodes.append(node)
+    return nodes
+
+
+def _registered_tool_names() -> set[str]:
+    """Extract ``@mcp.tool``-decorated function names from the server source.
+
+    Counts both ``def`` and ``async def`` — async tools (e.g.
+    ``knowledge_revision``) are registered exactly like sync ones.
+    """
+    return {node.name for node in _decorated_tool_nodes()}
+
+
+def _async_tool_names() -> set[str]:
+    """Names of ``@mcp.tool``-decorated ``async def`` functions."""
+    return {
+        node.name
+        for node in _decorated_tool_nodes()
+        if isinstance(node, ast.AsyncFunctionDef)
+    }
 
 
 def test_registered_inventory_matches_declared_expected():
@@ -103,4 +123,23 @@ def test_no_matrix_only_tools_are_registered():
 
 def test_inventory_is_non_trivial():
     """Guard against a parse regression silently yielding an empty set."""
-    assert len(_registered_tool_names()) == 26
+    assert len(_registered_tool_names()) == 27
+
+
+def test_knowledge_revision_is_registered():
+    """Phase 4B: the async knowledge tool must be part of the inventory."""
+    assert "knowledge_revision" in _registered_tool_names()
+
+
+def test_exactly_one_async_tool_is_registered():
+    """Only ``knowledge_revision`` is async; any new async tool needs review."""
+    assert _async_tool_names() == {"knowledge_revision"}
+
+
+def test_inventory_set_difference_fails_on_drift():
+    """Retain explicit set-difference drift detection (added/removed)."""
+    actual = _registered_tool_names()
+    added = actual - EXPECTED
+    removed = EXPECTED - actual
+    assert not added, f"unexpected newly registered tools (update EXPECTED): {added}"
+    assert not removed, f"declared tools no longer registered: {removed}"

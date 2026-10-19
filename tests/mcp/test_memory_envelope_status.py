@@ -51,10 +51,12 @@ def _load_main():
 @pytest.fixture()
 def main_mod(tmp_path, monkeypatch):
     main = _load_main()
-    monkeypatch.setattr(main, "MVP_PATH", tmp_path / "mvp.md")
-    monkeypatch.setattr(main, "STATUS_PATH", tmp_path / "status.md")
-    monkeypatch.setattr(main, "BACKLOG_PATH", tmp_path / "backlog.json")
-    monkeypatch.setattr(main, "NEXT_TASK_PATH", tmp_path / "next.md")
+    # Phase 4N: paths live in the shared FastMCP-free implementation module.
+    prompts = main.memory_tools
+    monkeypatch.setattr(prompts, "MVP_PATH", tmp_path / "mvp.md")
+    monkeypatch.setattr(prompts, "STATUS_PATH", tmp_path / "status.md")
+    monkeypatch.setattr(prompts, "BACKLOG_PATH", tmp_path / "backlog.json")
+    monkeypatch.setattr(prompts, "NEXT_TASK_PATH", tmp_path / "next.md")
     return main
 
 
@@ -77,12 +79,12 @@ def test_scale_documents_all_statuses():
 
 def test_presence_alone_never_yields_verified(main_mod, tmp_path):
     """Every envelope tool with populated sources must not claim VERIFIED."""
-    main_mod.MVP_PATH.write_text("## Current\n\nSprint X\n", encoding="utf-8")
-    main_mod.STATUS_PATH.write_text("## X → Completed\n- a\n", encoding="utf-8")
-    main_mod.BACKLOG_PATH.write_text(
+    main_mod.memory_tools.MVP_PATH.write_text("## Current\n\nSprint X\n", encoding="utf-8")
+    main_mod.memory_tools.STATUS_PATH.write_text("## X → Completed\n- a\n", encoding="utf-8")
+    main_mod.memory_tools.BACKLOG_PATH.write_text(
         json.dumps([{"id": "t1", "title": "T", "status": "pending"}]), encoding="utf-8"
     )
-    main_mod.NEXT_TASK_PATH.write_text("Task: T\n", encoding="utf-8")
+    main_mod.memory_tools.NEXT_TASK_PATH.write_text("Task: T\n", encoding="utf-8")
 
     for name in ALL_ENVELOPE_TOOLS:
         out = getattr(main_mod, name)()
@@ -99,7 +101,7 @@ def test_missing_evidence_is_unknown_with_null_verified_at(main_mod):
 
 
 def test_documented_status_for_doc_derived_claim(main_mod):
-    main_mod.MVP_PATH.write_text("## Current\n\nSprint X\n", encoding="utf-8")
+    main_mod.memory_tools.MVP_PATH.write_text("## Current\n\nSprint X\n", encoding="utf-8")
     out = main_mod.get_current_phase()
     assert out["status"] == "DOCUMENTED"
     assert out["verified_at"] is None
@@ -134,8 +136,8 @@ def test_evidence_status_helper_semantics():
 
 def test_conflicting_sources_not_silently_discarded(main_mod):
     """Two sources disagreeing: both entries must remain visible (no silent pick)."""
-    main_mod.STATUS_PATH.write_text("## Section → Completed\n- item-A\n", encoding="utf-8")
-    main_mod.MVP_PATH.write_text("## Completed ✅\n- item-B\n", encoding="utf-8")
+    main_mod.memory_tools.STATUS_PATH.write_text("## Section → Completed\n- item-A\n", encoding="utf-8")
+    main_mod.memory_tools.MVP_PATH.write_text("## Completed ✅\n- item-B\n", encoding="utf-8")
     out = main_mod.get_completed_work()
     sources = {i["source"] for i in out["data"]["completed_items"]}
     # Both contributing sources are represented, neither dropped.

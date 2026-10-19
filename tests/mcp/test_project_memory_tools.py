@@ -69,16 +69,27 @@ def main_mod():
 
 
 @pytest.fixture()
-def fake_docs(main_mod, tmp_path, monkeypatch):
-    """Redirect all project-memory source paths at a temp directory."""
+def memory_tools(main_mod):
+    """The FastMCP-free implementation module (Phase 4N)."""
+    return main_mod.memory_tools
+
+
+@pytest.fixture()
+def fake_docs(memory_tools, tmp_path, monkeypatch):
+    """Redirect all project-memory source paths at a temp directory.
+
+    Phase 4N: the path constants now live in ``memory_tools``; the stdio
+    wrappers in ``main`` delegate to that module, so this is where the
+    overrides must be applied.
+    """
     mvp = tmp_path / "mvp.md"
     status = tmp_path / "project_status.md"
     backlog = tmp_path / "backlog.json"
     next_task = tmp_path / "next-product-task.md"
-    monkeypatch.setattr(main_mod, "MVP_PATH", mvp)
-    monkeypatch.setattr(main_mod, "STATUS_PATH", status)
-    monkeypatch.setattr(main_mod, "BACKLOG_PATH", backlog)
-    monkeypatch.setattr(main_mod, "NEXT_TASK_PATH", next_task)
+    monkeypatch.setattr(memory_tools, "MVP_PATH", mvp)
+    monkeypatch.setattr(memory_tools, "STATUS_PATH", status)
+    monkeypatch.setattr(memory_tools, "BACKLOG_PATH", backlog)
+    monkeypatch.setattr(memory_tools, "NEXT_TASK_PATH", next_task)
     return {
         "mvp": mvp,
         "status": status,
