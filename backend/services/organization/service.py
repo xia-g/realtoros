@@ -570,6 +570,12 @@ class MembershipQueryService:
         records = await self._repository.list_active(organization_id)
         return [_as_member_ref(r) for r in records[offset : offset + limit]]
 
+    async def list_active_by_user(
+        self, user_id: UUID
+    ) -> list[OrganizationMembershipRecord]:
+        """Active memberships for a given user across organizations."""
+        return await self._repository.list_active_by_user(user_id)
+
     async def list_members_by_role(
         self,
         organization_id: UUID,

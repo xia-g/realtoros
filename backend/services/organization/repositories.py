@@ -190,6 +190,12 @@ class OrganizationMembershipRepository(Protocol):
         """Active members of org (I24) — candidate source; sorted by joined_at, id."""
         ...
 
+    async def list_active_by_user(
+        self, user_id: UUID
+    ) -> list[OrganizationMembershipRecord]:
+        """User-scoped active memberships across organizations (for TenantContext resolution)."""
+        ...
+
     async def list_members_by_role(
         self,
         organization_id: UUID,

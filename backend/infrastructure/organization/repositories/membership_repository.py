@@ -282,6 +282,23 @@ class SQLAlchemyOrganizationMembershipRepository:
         )
         return [self._to_record(r) for r in result.scalars().all()]
 
+    async def list_active_by_user(
+        self, user_id: UUID
+    ) -> list[OrganizationMembershipRecord]:
+        """Active memberships for a given user across organizations (for TenantContext resolution).
+
+        Ordered deterministically by joined_at ASC, id ASC.
+        """
+        result = await self._session.execute(
+            select(OrganizationMember)
+            .where(
+                OrganizationMember.user_id == user_id,
+                OrganizationMember.status == "active",
+            )
+            .order_by(OrganizationMember.joined_at.asc(), OrganizationMember.id.asc())
+        )
+        return [self._to_record(r) for r in result.scalars().all()]
+
     async def list_members_by_role(
         self,
         organization_id: UUID,

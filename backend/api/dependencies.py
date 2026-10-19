@@ -6,21 +6,29 @@ shared dependencies used across route handlers.
 
 from __future__ import annotations
 
-from typing import AsyncGenerator
+from dataclasses import dataclass
+from typing import AsyncGenerator, Optional
+from uuid import UUID
 
-from fastapi import Depends
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api.routes.auth_mcp import get_current_mcp_user, MCPUser
 from backend.database import async_session_factory
-from backend.core.context import get_request_context
+from backend.config import settings
+from backend.infrastructure.organization.repositories.membership_repository import (
+    SQLAlchemyOrganizationMembershipRepository,
+)
+from backend.services.organization.repositories import OrganizationMembershipRepository
 
+# JWT security scheme (auto_error=False for optional auth)
 security_scheme = HTTPBearer(auto_error=False)
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
     """Provide an async database session per request.
-
+    
     Yields a session that is committed on success or rolled back on error.
     """
     async with async_session_factory() as session:
@@ -35,16 +43,197 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(security_scheme),
 ) -> str | None:
-    """Resolve the current authenticated user ID.
-
-    Currently returns a stub. Will integrate with JWT in a future sprint.
     """
-    ctx = get_request_context()
-    if ctx and ctx.user_id:
-        return ctx.user_id
+    Resolve the current authenticated user ID.
+    
+    This is a legacy wrapper that returns the user_id string.
+    For new endpoints, use get_current_mcp_user() from auth_mcp.py instead.
+    
+    Returns:
+        str | None: user_id if authenticated, None if not authenticated
+    """
+    # For backward compatibility, we can either:
+    # 1. Call get_current_mcp_user and extract user_id
+    # 2. Keep the stub behavior for now
+    
+    # Since we're implementing JWT authentication, let's use it
+    from backend.api.routes.auth_mcp import get_current_mcp_user as get_mcp_user
+    
+    mcp_user = await get_mcp_user(credentials)
+    
+    if mcp_user:
+        return mcp_user.user_id
+    else:
+        # Return None if not authenticated (auto_error=False behavior)
+        return None
 
-    if credentials:
-        # Stub: decode JWT here in future sprint
-        return "stub-user-id"
 
-    return None
+async def get_current_user_or_403(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security_scheme),
+) -> str:
+    """
+    Resolve the current authenticated user ID, raise 403 if not authenticated.
+    
+    This is a stricter version that requires authentication.
+    """
+    user_id = await get_current_user(credentials)
+    
+    if user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Authentication required. Please provide a valid Bearer token.",
+        )
+    
+    return user_id
+
+
+async def get_current_mcp_user_for_api(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security_scheme),
+) -> Optional[MCPUser]:
+    """
+    Get MCP user context for API endpoints.
+    
+    This is the recommended way to get authenticated user context
+    for new endpoints.
+    """
+    return await get_current_mcp_user(credentials)
+
+
+# ── Tenant Context & Authorization (ADR-054 / Sprint B-01A) ───────────────────
+
+@dataclass(frozen=True, slots=True)
+class TenantContext:
+    """Active tenant authorization context for the authenticated user.
+    
+    Attributes:
+        user_id: Authenticated user ID (from JWT sub).
+        organization_id: Organization ID for tenant-scoped operations.
+        role_code: User's role code within the organization.
+        membership_id: Specific membership record ID.
+    """
+
+    user_id: UUID
+    organization_id: UUID
+    role_code: str
+    membership_id: UUID
+
+
+async def get_membership_repository(
+    session: AsyncSession = Depends(get_session),
+) -> OrganizationMembershipRepository:
+    """Provide an OrganizationMembershipRepository bound to the current session."""
+    return SQLAlchemyOrganizationMembershipRepository(session)
+
+
+async def _resolve_active_tenant_context(
+    user_id_raw: str,
+    repo: OrganizationMembershipRepository,
+    x_organization_id: str | None,
+) -> TenantContext:
+    """
+    Shared tenant-resolution core (Sprint B-01A contract, reused by Phase 4G S1).
+
+    Contract & Invariants (Sprint B-01A):
+    - User-first authentication: user is resolved from JWT sub.
+    - Active memberships in public.organization_members determine access.
+    - 0 active memberships -> 403 NO_ACTIVE_ORGANIZATION_MEMBERSHIP.
+    - 1 active membership and no X-Organization-ID -> auto-selected.
+    - >1 active memberships and no X-Organization-ID -> 400 ORGANIZATION_CONTEXT_REQUIRED.
+      IMPORTANT: Does NOT leak available organization IDs in response details.
+    - If X-Organization-ID is provided:
+        - Must be valid UUID format -> 400 INVALID_ORGANIZATION_ID_FORMAT.
+        - Must match an ACTIVE membership of user -> 403 ORGANIZATION_MEMBERSHIP_FORBIDDEN.
+    """
+    try:
+        user_uuid = UUID(str(user_id_raw))
+    except (ValueError, AttributeError):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="INVALID_USER_ID",
+        )
+
+    req_org_id: UUID | None = None
+    if x_organization_id is not None and str(x_organization_id).strip() != "":
+        try:
+            req_org_id = UUID(str(x_organization_id).strip())
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="INVALID_ORGANIZATION_ID_FORMAT",
+            )
+
+    active_memberships = await repo.list_active_by_user(user_uuid)
+
+    if not active_memberships:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="NO_ACTIVE_ORGANIZATION_MEMBERSHIP",
+        )
+
+    if req_org_id is not None:
+        matching = next((m for m in active_memberships if m.organization_id == req_org_id), None)
+        if matching is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="ORGANIZATION_MEMBERSHIP_FORBIDDEN",
+            )
+        return TenantContext(
+            user_id=user_uuid,
+            organization_id=matching.organization_id,
+            role_code=matching.role_code,
+            membership_id=matching.id,
+        )
+
+    # req_org_id is None
+    if len(active_memberships) == 1:
+        auto = active_memberships[0]
+        return TenantContext(
+            user_id=user_uuid,
+            organization_id=auto.organization_id,
+            role_code=auto.role_code,
+            membership_id=auto.id,
+        )
+
+    # len(active_memberships) > 1 and no X-Organization-ID header:
+    # Deterministic 400 without leaking the organization list
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="ORGANIZATION_CONTEXT_REQUIRED",
+    )
+
+
+async def get_active_tenant_context(
+    user_id_raw: str = Depends(get_current_user_or_403),
+    repo: OrganizationMembershipRepository = Depends(get_membership_repository),
+    x_organization_id: str | None = Header(None, alias="X-Organization-ID"),
+) -> TenantContext:
+    """Resolve active tenant context for the authenticated user (HTTP dependency)."""
+    return await _resolve_active_tenant_context(user_id_raw, repo, x_organization_id)
+
+
+async def resolve_mcp_tenant_context(
+    user: MCPUser,
+    repo: OrganizationMembershipRepository,
+    x_organization_id: str | None,
+) -> TenantContext:
+    """
+    Resolve tenant context for an MCP HTTP dispatch (Phase 4G S1 / SEC-01A).
+
+    Reuses the already-authenticated ``MCPUser`` from the MCP auth dependency,
+    so the JWT is decoded exactly once per request. Error semantics are
+    identical to ``get_active_tenant_context``.
+    """
+    return await _resolve_active_tenant_context(user.user_id, repo, x_organization_id)
+
+
+__all__ = [
+    "get_session",
+    "get_current_user",
+    "get_current_user_or_403",
+    "get_current_mcp_user_for_api",
+    "get_membership_repository",
+    "get_active_tenant_context",
+    "resolve_mcp_tenant_context",
+    "TenantContext",
+    "MCPUser",
+]
