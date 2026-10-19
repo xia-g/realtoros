@@ -42,19 +42,49 @@ class TestDealToolsLazyImport(unittest.TestCase):
     def test_import_does_not_instantiate_session_dependent_service(self) -> None:
         _prepare_path()
 
+        import importlib
+
         import backend.database as database
 
-        with mock.patch.object(
-            database,
-            "async_session_factory",
-            side_effect=AssertionError("session factory must not be called at import time"),
-        ):
-            # Importing deal_tools must not call async_session_factory().
-            import importlib
+        # Reimport deal_tools cleanly first so its module-level binding points at
+        # the REAL factory (a prior test in the same process may have reloaded
+        # it). This test must observe a clean baseline.
+        import mcp.server.tools.deal_tools as deal_tools
 
-            import mcp.server.tools.deal_tools as deal_tools
+        importlib.reload(deal_tools)
 
+        # A patch active DURING importlib.reload() would be captured by
+        # deal_tools' module-level ``from backend.database import
+        # async_session_factory`` binding and survive the patch context,
+        # poisoning later tests (proven in P0-C.6). So the reload is wrapped in
+        # try/finally: the patch is applied only to COUNT calls during the
+        # reload, and the module is ALWAYS restored to the real factory
+        # afterwards.
+        tracker = mock.MagicMock(
+            name="async_session_factory",
+            side_effect=AssertionError(
+                "session factory must not be called at import time"
+            ),
+        )
+        with mock.patch.object(database, "async_session_factory", tracker):
+            # Import/reload must NOT call async_session_factory().
             importlib.reload(deal_tools)
+
+        # Import-time code must not have touched the session factory.
+        self.assertEqual(
+            tracker.call_count,
+            0,
+            "importlib.reload(deal_tools) must not call async_session_factory",
+        )
+
+        # The reload above captured the patched binding; restore the REAL one so
+        # subsequent tests in this process are unaffected.
+        importlib.reload(deal_tools)
+        self.assertIs(
+            deal_tools.async_session_factory,
+            database.async_session_factory,
+            "deal_tools must be bound to the real async_session_factory after this test",
+        )
 
         self.assertFalse(
             hasattr(deal_tools, "_compliance"),

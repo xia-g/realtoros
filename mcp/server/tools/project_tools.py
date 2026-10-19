@@ -5,6 +5,8 @@ from pathlib import Path
 
 from ..memory import read_doc
 from ..memory import search_docs_detailed
+from ..reachability import router_reachability_summary as _router_reachability_summary
+from ..test_evidence import test_evidence_summary as _test_evidence_summary
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKLOG_PATH = ROOT / "docs" / "backlog.json"
@@ -383,6 +385,100 @@ def get_all_skills():
     return json.dumps(result, ensure_ascii=False)
 
 
+async def _get_revision_by_id(revision_id: str) -> dict | None:
+    """Internal async function to fetch a revision from the database."""
+    from backend.database import async_session_factory
+    from backend.infrastructure.knowledge_persistence.postgresql_knowledge_revision_repository import PostgreSQLKnowledgeRevisionRepository, _knowledge_revisions
+    
+    async with async_session_factory() as session:
+        repo = PostgreSQLKnowledgeRevisionRepository(session=session)
+        record = await repo.get_by_id(revision_id)
+        if record is None:
+            return None
+        
+        # Serialize to JSON-compatible dict
+        result = {
+            "revision_id": record.revision_id,
+            "revision_number": record.revision_number,
+            "source_document_id": record.source_document_id,
+            "created_at": record.created_at.isoformat() if record.created_at else None,
+            "metadata": dict(record.metadata or {}),
+        }
+        
+        # Include JSON snapshot fields if present
+        if record.revision_id:  # placeholder - we don't have snapshot in KnowledgeRevisionRecord
+            pass
+        
+        return result
+
+
+async def get_knowledge_revision(revision_id: str) -> str:
+    """Retrieve a persisted knowledge revision by ID.
+
+    Args:
+        revision_id: The unique identifier of the knowledge revision to retrieve.
+
+    Returns:
+        JSON string containing the revision data, or an error envelope if not found.
+    """
+    import asyncio
+    import json
+
+    async def _inner():
+        from backend.database import async_session_factory
+        from backend.infrastructure.knowledge_persistence.postgresql_knowledge_revision_repository import PostgreSQLKnowledgeRevisionRepository, _knowledge_revisions
+        
+        async with async_session_factory() as session:
+            repo = PostgreSQLKnowledgeRevisionRepository(session=session)
+            record = await repo.get_by_id(revision_id)
+            if record is None:
+                return None
+            
+            # Serialize to JSON-compatible dict
+            return {
+                "revision_id": record.revision_id,
+                "revision_number": record.revision_number,
+                "source_document_id": record.source_document_id,
+                "created_at": record.created_at.isoformat() if record.created_at else None,
+                "metadata": dict(record.metadata or {}),
+            }
+
+    # The MCP runtime will properly await this coroutine when the tool
+    # is invoked through the protocol. No asyncio.run() needed — we're
+    # already in an async context.
+    result = await _inner()
+    if result is None:
+        return json.dumps({
+            "error": f"Knowledge revision '{revision_id}' not found",
+            "revision_id": revision_id,
+        }, ensure_ascii=False, indent=2)
+    return json.dumps(result, ensure_ascii=False, indent=2)
+def project_knowledge_gaps():
+    """Return knowledge gaps and staleness indicators."""
+    from mcp.server.tools.project_tools import project_context, _test_evidence_summary, _router_reachability_summary
+    import json
+    
+    ctx = project_context()
+    te = _test_evidence_summary()
+    reach = _router_reachability_summary()
+    
+    gaps = {}
+    # Check test evidence staleness
+    if te["state"] == "UNKNOWN" and len(te.get("evidence", [])) > 0:
+        gaps["test_evidence_stale"] = True
+    else:
+        gaps["test_evidence_stale"] = False
+    
+    # Check roadmap currency
+    roadmap = ctx.get("roadmap", "")
+    gaps["roadmap_current_section"] = "## Current" in roadmap
+    
+    # Check reachability
+    gaps["reachability_state"] = reach["state"]
+    gaps["reachability_counts"] = reach["counts"]
+    
+    return gaps
+
 def project_context():
     ctx = {
         "vision": get_vision(),
@@ -392,5 +488,12 @@ def project_context():
         "status": get_project_status(),
         "rules": get_development_rules(),
         "skills": get_all_skills(),
+        # Additive (P0-C.2 slice 2): static router reachability. Explains which
+        # APIRouter modules the registration chain statically includes — and
+        # which exist only as implementation. Adds a key; removes/renames none.
+        "reachability": _router_reachability_summary(),
+        # Additive (P0-C.2 slice 3): test-execution evidence. Independent of
+        # reachability; UNKNOWN unless a trustworthy JUnit artifact exists.
+        "test_evidence": _test_evidence_summary(),
     }
     return json.dumps(ctx, ensure_ascii=False)
