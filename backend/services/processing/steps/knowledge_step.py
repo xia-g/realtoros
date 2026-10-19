@@ -9,7 +9,7 @@ from backend.services.processing.storage import PipelineRepository
 from backend.services.document_lifecycle import DocumentRepository
 
 
-def execute_knowledge_step(
+async def execute_knowledge_step(
     pipeline: PipelineRun,
     step: PipelineStep,
     repo: PipelineRepository,
@@ -19,6 +19,13 @@ def execute_knowledge_step(
     Uses existing RevisionBuilder and Repository (no Platform changes).
     """
     from backend.config import settings
+    from backend.database import async_session_factory
+    from backend.infrastructure.knowledge_persistence.postgresql_knowledge_revision_repository import (
+        PostgreSQLKnowledgeRevisionRepository,
+    )
+    from backend.infrastructure.knowledge_persistence.postgresql_knowledge_revision_writer import (
+        PostgreSQLKnowledgeRevisionWriter,
+    )
 
     steps = repo.get_steps(pipeline.pipeline_id)
 
@@ -131,35 +138,41 @@ def execute_knowledge_step(
     rev_id = f"pipeline-{pipeline.pipeline_id[:8]}"
     rev_number = 1  # first revision from pipeline
 
-    # Check if there's an existing revision for this document
-    # Use in-memory repo (PostgreSQL not implemented for Knowledge Layer)
-    from infrastructure.knowledge_persistence.memory_knowledge_revision_repository import MemoryKnowledgeRevisionRepository
-    revision_repo = MemoryKnowledgeRevisionRepository()
-    existing_records = revision_repo.get_by_document_id(pipeline.document_id)
-    if existing_records:
-        max_num = max(r.revision.revision_number.number for r in existing_records)
-        rev_number = max_num + 1
+    # Use PostgreSQL repository for durable persistence.
+    # Reads: PostgreSQLKnowledgeRevisionRepository (read-only, I15).
+    # Persistence: PostgreSQLKnowledgeRevisionWriter (dedicated write path).
+    async with async_session_factory() as session:
+        revision_repo = PostgreSQLKnowledgeRevisionRepository(session=session)
+        writer = PostgreSQLKnowledgeRevisionWriter(session)
 
-    revision = KnowledgeRevision(
-        revision_id=KnowledgeRevisionId(value=rev_id),
-        revision_number=KnowledgeRevisionNumber(number=rev_number),
-        snapshot=snapshot,
-        metadata=KnowledgeRevisionMetadata(
-            created_at=datetime.now(timezone.utc),
-            created_by="pipeline:document-processing",
-            reason=f"Pipeline processing: {doc_type} confidence={overall_confidence}",
-            document_count=1,
-        ),
-    )
+        # Check if there's an existing revision for this document
+        existing_records = await revision_repo.get_by_document_id(pipeline.document_id)
+        if existing_records:
+            max_num = max(r.revision_number for r in existing_records)
+            rev_number = max_num + 1
 
-    # Save via existing repository
-    from application.knowledge_persistence.knowledge_revision_record import KnowledgeRevisionRecord
-    record = KnowledgeRevisionRecord(
-        revision=revision,
-        explanation=revision.snapshot.explanation,
-        source_document_id=pipeline.document_id,
-    )
-    revision_repo.save(record)
+        revision = KnowledgeRevision(
+            revision_id=KnowledgeRevisionId(value=rev_id),
+            revision_number=KnowledgeRevisionNumber(number=rev_number),
+            snapshot=snapshot,
+            metadata=KnowledgeRevisionMetadata(
+                created_at=datetime.now(timezone.utc),
+                created_by="pipeline:document-processing",
+                reason=f"Pipeline processing: {doc_type} confidence={overall_confidence}",
+                document_count=1,
+            ),
+        )
+
+        # Save via dedicated writer; the step owns the transaction boundary
+        # (writer never commits — same contract as backend.database.get_session).
+        from application.knowledge_persistence.knowledge_revision_record import KnowledgeRevisionRecord
+        record = KnowledgeRevisionRecord(
+            revision=revision,
+            explanation=revision.snapshot.explanation,
+            source_document_id=pipeline.document_id,
+        )
+        await writer.save(record)
+        await session.commit()
 
     # Update document profile
     doc_repo = DocumentRepository(dsn=settings.DATABASE_SYNC_URL)
