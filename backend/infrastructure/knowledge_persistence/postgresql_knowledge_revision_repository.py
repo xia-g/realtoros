@@ -44,6 +44,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
 
 from backend.application.knowledge.query import TemporalRange
 from backend.application.knowledge.read_service import KnowledgeRevisionRecord
@@ -133,6 +134,43 @@ class PostgreSQLKnowledgeRevisionRepository:
         result = await self._session.execute(stmt)
         return tuple(self._to_record(row) for row in result.mappings().all())
 
+    # NOTE (C1 writer separation, 2026-10-18): save()/upsert moved to
+    # PostgreSQLKnowledgeRevisionWriter (postgresql_knowledge_revision_writer.py).
+    # This class remains the read-only (I15) KnowledgeRevisionReader adapter.
+
+    async def get_by_id(self, revision_id: str) -> Optional[KnowledgeRevisionRecord]:
+        """Get a single revision by its revision_id (read-by-ID semantics).
+
+        Returns the KnowledgeRevisionRecord if found, or None if no matching
+        revision exists. This is a pure read — no upsert/ON CONFLICT logic
+        applies here (upsert/ON CONFLICT belongs to
+        PostgreSQLKnowledgeRevisionWriter's write path).
+        """
+        stmt = select(_knowledge_revisions).where(
+            _knowledge_revisions.c.revision_id == revision_id
+        )
+        result = await self._session.execute(stmt)
+        row = result.mappings().first()
+        if row is None:
+            return None
+        return self._to_record(row)
+
+    async def get_by_document_id(self, document_id: str) -> list[KnowledgeRevisionRecord]:
+        """All revisions for a document, ordered by revision_number (ascending).
+
+        Mirrors the MemoryKnowledgeRevisionRepository.get_by_document_id
+        contract (flat KnowledgeRevisionRecord list filtered by
+        ``source_document_id``).  Used by the pipeline knowledge_step to
+        derive the next revision number for a document.
+        """
+        stmt = (
+            select(_knowledge_revisions)
+            .where(_knowledge_revisions.c.source_document_id == document_id)
+            .order_by(_knowledge_revisions.c.revision_number.asc())
+        )
+        result = await self._session.execute(stmt)
+        return [self._to_record(row) for row in result.mappings().all()]
+
     # ── Внутренние хелперы ─────────────────────────────────────
 
     @staticmethod
@@ -202,12 +240,28 @@ class PostgreSQLKnowledgeRevisionRepository:
 
     @staticmethod
     def _to_record(row) -> KnowledgeRevisionRecord:
-        """RowMapping → D2.3 KnowledgeRevisionRecord (read-only проекция)."""
+        """RowMapping → D2.3 KnowledgeRevisionRecord (read-only проекция).
+
+        PostgreSQL returns JSON columns as strings; normalize to dict.
+        """
+        import json as _json
+
         created_at = row["created_at"]
+        metadata_raw = row["metadata"]
+        if isinstance(metadata_raw, str):
+            try:
+                metadata = _json.loads(metadata_raw)
+            except _json.JSONDecodeError:
+                metadata = {}
+        elif isinstance(metadata_raw, dict):
+            metadata = metadata_raw
+        else:
+            metadata = dict(metadata_raw) if metadata_raw else {}
+
         return KnowledgeRevisionRecord(
             revision_id=str(row["revision_id"]),
             revision_number=int(row["revision_number"]),
             source_document_id=str(row["source_document_id"]),
             created_at=created_at if isinstance(created_at, datetime) else None,
-            metadata=dict(row["metadata"] or {}),
+            metadata=metadata,
         )
