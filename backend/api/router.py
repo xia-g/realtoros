@@ -1,4 +1,6 @@
 """Main API router — aggregates all route modules."""
+import logging
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter
 
@@ -75,3 +77,36 @@ api_router.include_router(deal_documents_router, prefix="", tags=["Deal Document
 api_router.include_router(search_router, prefix="", tags=["Search"])
 api_router.include_router(sla_router, prefix="", tags=["Deal SLA"])
 api_router.include_router(deal_workflow_start_router, prefix="", tags=["Deal Workflow"])
+
+# ── MCP Router (JSON-RPC 2.0 implementation) ────────────────────────────────
+from backend.api.routes.mcp import router as mcp_router
+
+api_router.include_router(mcp_router, prefix="/mcp", tags=["MCP"])
+
+# ── MCP legacy double-prefixed alias (R3 transition, 2026-10-12) ────────────
+# The pre-R3 implementation self-prefixed the router with "/mcp" AND was
+# included with prefix="/mcp", so production served /api/v1/mcp/mcp/* and the
+# nginx boundary (api.spcnn.ru.conf location /api/v1/mcp/, path as-is) exposes
+# exactly those paths to external clients. The canonical contract is now the
+# single prefix above; this alias keeps the old double-prefixed paths alive
+# for the transition period. LIMITED to the same 4 MCP endpoints (same router
+# object, second mount — no new routes). Removal requires an operator decision
+# to break the external double-prefixed contract.
+from backend.api.routes.mcp import router as mcp_router_legacy_alias
+
+api_router.include_router(mcp_router_legacy_alias, prefix="/mcp/mcp", tags=["MCP-legacy"])
+# ── MCP Tools Bridge ────────────────────────────────────────────────────────
+from backend.api.routes.mcp_tools_bridge import (
+    register_mcp_tool,
+    get_mcp_tool,
+    get_all_mcp_tools,
+)
+
+# Initialize MCP tools on import
+# This will import the tools from the MCP server and register them
+# We do this here so tools are available when the router is imported
+try:
+    from backend.api.routes import mcp_tools_bridge
+    logger.info("MCP tools bridge initialized")
+except ImportError as e:
+    logger.warning("Failed to initialize MCP tools bridge", error=str(e))
