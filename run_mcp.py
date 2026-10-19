@@ -29,13 +29,21 @@ def _reorder_path(repo_root: Path, site_packages: str) -> None:
     The repository contains a top-level ``mcp/`` directory.  Because
     ``sys.path[0]`` is the script directory when this file is executed, the
     local ``mcp`` package would otherwise shadow the installed ``mcp`` SDK.
+
+    ``repo_root/backend`` is also placed on the path: several backend modules
+    use legacy bare imports (``compliance.*``, ``application.*``,
+    ``infrastructure.*``) that only resolve with the ``backend`` directory
+    itself on ``sys.path`` — the same convention the pytest harness uses
+    (``PYTHONPATH=repo:repo/backend``).  Without it the ``knowledge_revision``
+    tool fails with ``ModuleNotFoundError: No module named 'compliance'``.
     """
+    backend_dir = str(repo_root / "backend")
     filtered = [
         entry
         for entry in sys.path
-        if entry not in ("", str(repo_root), site_packages)
+        if entry not in ("", str(repo_root), backend_dir, site_packages)
     ]
-    sys.path[:] = [site_packages, str(repo_root), *filtered]
+    sys.path[:] = [site_packages, str(repo_root), backend_dir, *filtered]
 
 
 def main() -> None:
