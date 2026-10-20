@@ -10,6 +10,8 @@ from .tools.project_tools import (
     get_all_skills,
     project_context as _project_context_impl,
     search_project_docs,
+    search_project_memory as _search_project_memory,
+    get_project_document as _get_project_document,
     domain_context as _domain_context,
     create_task as _create_task,
     list_tasks as _list_tasks,
@@ -38,6 +40,20 @@ mcp = FastMCP(
 @mcp.tool
 def search_project(query: str):
     return search_project_docs(query)
+
+
+@mcp.tool
+def search_project_memory(
+    query: str, limit: int = 10, offset: int = 0, kinds: object = None
+):
+    """Search project documents and implementation sources with provenance."""
+    return _search_project_memory(query, limit=limit, offset=offset, kinds=kinds)
+
+
+@mcp.tool
+def get_project_document(path: str):
+    """Return one allowlisted project document by relative path."""
+    return _get_project_document(path)
 
 @mcp.tool
 def project_vision():

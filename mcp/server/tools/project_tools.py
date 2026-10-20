@@ -5,6 +5,8 @@ from pathlib import Path
 
 from ..memory import read_doc
 from ..memory import search_docs_detailed
+from ..memory_index import get_index
+from ..source_index import get_source_index
 from ..reachability import router_reachability_summary as _router_reachability_summary
 from ..test_evidence import test_evidence_summary as _test_evidence_summary
 
@@ -251,6 +253,278 @@ def search_project_docs(query: str):
     empty on a fully clean search.
     """
     return search_docs_detailed(query)
+
+
+_ALLOWED_KINDS = ("doc", "code", "migration", "test", "config")
+
+
+def _normalize_kinds(kinds: object) -> list[str] | None:
+    """Return canonical requested kinds, or None for invalid input."""
+    if kinds is None:
+        return ["doc"]
+    if isinstance(kinds, str):
+        parts = [part.strip() for part in kinds.split(",") if part.strip()]
+    elif isinstance(kinds, (list, tuple)):
+        if not all(isinstance(part, str) for part in kinds):
+            return None
+        parts = [part.strip() for part in kinds if part.strip()]
+    else:
+        return None
+    if not parts or any(part not in _ALLOWED_KINDS for part in parts):
+        return None
+    requested = set(parts)
+    return [kind for kind in _ALLOWED_KINDS if kind in requested]
+
+
+def _index_summary(name: str, status: dict[str, object] | None, error: str | None = None) -> dict[str, object]:
+    if error:
+        return {"name": name, "available": False, "error": error}
+    return {
+        "name": name,
+        "available": True,
+        "freshness": (status or {}).get("freshness"),
+        "docs_freshness": (status or {}).get("docs_freshness"),
+        "code_freshness": (status or {}).get("code_freshness"),
+        "worktree_state": (status or {}).get("worktree_state"),
+        "verified_against_sources": (status or {}).get("verified_against_sources"),
+        "dirty_sources": (status or {}).get("dirty_sources"),
+        "untracked_sources": (status or {}).get("untracked_sources"),
+    }
+
+
+def _merged_result(
+    query: str,
+    *,
+    docs_result: dict | None,
+    source_result: dict | None,
+    limit: int,
+    offset: int,
+    truncated: bool = False,
+) -> dict:
+    merged: list[dict] = []
+    for item in (docs_result or {}).get("items", []):
+        item = dict(item)
+        item.setdefault("kind", "doc")
+        item.setdefault("line_start", item.get("line"))
+        item.setdefault("line_end", item.get("line"))
+        item.setdefault("symbol", None)
+        item["index"] = "docs"
+        merged.append(item)
+    for item in (source_result or {}).get("items", []):
+        item = dict(item)
+        item.setdefault("line_start", item.get("symbol_line_start", item.get("line")))
+        item.setdefault("line_end", item.get("symbol_line_end", item.get("line")))
+        item.setdefault("heading", None)
+        item.setdefault("source_status", "INDEXED")
+        item["index"] = "source"
+        merged.append(item)
+
+    deduped: dict[tuple, dict] = {}
+    for item in merged:
+        key = (
+            item.get("path"),
+            item.get("kind"),
+            item.get("line"),
+            item.get("symbol") or item.get("heading"),
+        )
+        existing = deduped.get(key)
+        if existing is None or item.get("score", 0) > existing.get("score", 0):
+            deduped[key] = item
+    ranked = sorted(
+        deduped.values(),
+        key=lambda item: (
+            -int(item.get("score", 0)),
+            str(item.get("path", "")),
+            int(item.get("line", 0)),
+            str(item.get("kind", "")),
+        ),
+    )
+    return {
+        "query": query,
+        "total": len(ranked),
+        "limit": limit,
+        "offset": offset,
+        "items": ranked[offset : offset + limit],
+        "truncated": truncated,
+    }
+
+
+def search_project_memory(
+    query: str,
+    limit: int = 10,
+    offset: int = 0,
+    kinds: object = None,
+) -> str:
+    """Search project docs and implementation sources with evidence provenance.
+
+    Defaults to documentation only (``kinds=["doc"]``).  Explicit ``kinds``
+    accepts ``doc``, ``code``, ``migration``, ``test`` and ``config``.
+    """
+    def _error(code: str, message: str) -> str:
+        return json.dumps(
+            {"error": {"code": code, "message": message}}, ensure_ascii=False
+        )
+
+    if not isinstance(query, str) or not query.strip():
+        return _error("INVALID_PARAMS", "query must be a non-empty string")
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+        return _error("INVALID_PARAMS", "limit must be an integer in 1..100")
+    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+        return _error("INVALID_PARAMS", "offset must be a non-negative integer")
+    requested = _normalize_kinds(kinds)
+    if requested is None:
+        return _error(
+            "INVALID_PARAMS",
+            "kinds must be a non-empty subset of doc, code, migration, test, config",
+        )
+
+    wants_docs = "doc" in requested
+    wants_source = any(kind != "doc" for kind in requested)
+    source_kinds = tuple(kind for kind in requested if kind != "doc")
+    docs_index = docs_result = docs_status = docs_error = None
+    source_index = source_result = source_status = source_error = None
+    truncated = False
+
+    if wants_docs:
+        try:
+            # Search is read-only: never persist a rebuilt document index.
+            docs_index = get_index(persist=False)
+            docs_status = docs_index.status()
+            if len(requested) == 1:
+                docs_result = docs_index.search(query, limit=limit, offset=offset)
+            else:
+                docs_result = docs_index.search(query, limit=100, offset=0)
+                truncated = truncated or docs_result.get("total", 0) > 100
+        except Exception as exc:
+            docs_error = f"{type(exc).__name__}: {exc}"
+            if not wants_source:
+                return _error("INDEX_UNAVAILABLE", docs_error)
+
+    if wants_source:
+        try:
+            source_index = get_source_index(ROOT, persist=False)
+            source_status = source_index.status()
+            source_result = source_index.search(
+                query,
+                limit=100 if wants_docs else limit,
+                offset=0 if wants_docs else offset,
+                kinds=source_kinds,
+            )
+            if wants_docs:
+                truncated = truncated or source_result.get("total", 0) > 100
+        except Exception as exc:
+            source_error = f"{type(exc).__name__}: {exc}"
+            if not wants_docs:
+                return _error("SOURCE_INDEX_UNAVAILABLE", source_error)
+
+    if wants_docs and not wants_source:
+        result = dict(docs_result or {})
+        result["items"] = [
+            {
+                **item,
+                "kind": "doc",
+                "line_start": item.get("line"),
+                "line_end": item.get("line"),
+                "symbol": None,
+                "index": "docs",
+            }
+            for item in result.get("items", [])
+        ]
+        result["index"] = docs_status
+        result["source_scope"] = "ALLOWLISTED_DOCS"
+    elif wants_source and not wants_docs:
+        result = dict(source_result or {})
+        result["items"] = [
+            {
+                **item,
+                "line_start": item.get("symbol_line_start", item.get("line")),
+                "line_end": item.get("symbol_line_end", item.get("line")),
+                "heading": None,
+                "source_status": "INDEXED",
+                "index": "source",
+            }
+            for item in result.get("items", [])
+        ]
+        result["source_scope"] = "ALLOWLISTED_SOURCE"
+    else:
+        # Mixed mode: merge the bounded top results from each independent index.
+        merged = _merged_result(
+            query,
+            docs_result=docs_result,
+            source_result=source_result,
+            limit=limit,
+            offset=offset,
+            truncated=truncated,
+        )
+        result = merged
+        result["source_scope"] = "ALLOWLISTED_DOCS+SOURCE"
+
+    if wants_docs:
+        result["index"] = docs_status
+    result["indices"] = {
+        "docs": _index_summary("docs", docs_status, docs_error) if wants_docs else None,
+        "source": _index_summary("source", source_status, source_error) if wants_source else None,
+    }
+    errors = [error for error in (docs_error, source_error) if error]
+    result["partial"] = bool(errors)
+    result["index_status"] = "PARTIAL" if errors else "COMPLETE"
+    result["freshness"] = {
+        "docs": (docs_status or {}).get("freshness") if wants_docs else None,
+        "source": (source_status or {}).get("freshness") if wants_source else None,
+    }
+    # Reader contract (Stage C): where the answer came from and whether the
+    # snapshot behind it is current.  Additive fields; no behaviour change.
+    result["index_origin"] = {
+        "docs": (docs_status or {}).get("origin") if wants_docs else None,
+        "source": (source_status or {}).get("origin") if wants_source else None,
+    }
+    result["snapshot_state"] = {
+        "docs": (docs_status or {}).get("snapshot_state") if wants_docs else None,
+        "source": (source_status or {}).get("snapshot_state") if wants_source else None,
+    }
+    result["index_built_at"] = {
+        "docs": (docs_status or {}).get("built_at") if wants_docs else None,
+        "source": (source_status or {}).get("built_at") if wants_source else None,
+    }
+    return json.dumps(result, ensure_ascii=False, indent=2)
+
+
+def get_project_document(path: str) -> str:
+    """Return one allowlisted document by relative path, with provenance."""
+    def _error(code: str, message: str) -> str:
+        return json.dumps(
+            {"error": {"code": code, "message": message}}, ensure_ascii=False
+        )
+
+    if not isinstance(path, str) or not path.strip():
+        return _error("INVALID_PARAMS", "path must be a non-empty string")
+    try:
+        # Document retrieval is read-only: never persist a rebuilt index.
+        index = get_index(persist=False)
+        doc = index.get_document(path)
+    except ValueError as exc:
+        message = str(exc)
+        code = (
+            "STALE_CONTENT"
+            if "content changed" in message or "unavailable" in message
+            else "PATH_NOT_ALLOWED"
+        )
+        return _error(code, message)
+    except KeyError as exc:
+        return _error("NOT_FOUND", str(exc))
+    except Exception as exc:
+        return _error("INDEX_UNAVAILABLE", f"{type(exc).__name__}: {exc}")
+
+    result = dict(doc)
+    result["source_status"] = "INDEXED"
+    result["evidence_level"] = "DOCUMENT_ONLY"
+    status = index.status()
+    result["index"] = status
+    # Reader contract (Stage C): never present a memory build as a verified snapshot.
+    result["index_origin"] = status.get("origin")
+    result["snapshot_state"] = status.get("snapshot_state")
+    result["index_built_at"] = status.get("built_at")
+    return json.dumps(result, ensure_ascii=False)
 
 
 def get_vision():
