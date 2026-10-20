@@ -108,7 +108,7 @@ class PostgreSQLKnowledgeRevisionWriter:
                 "revision_id": rev_id,
                 "revision_number": rev_number,
                 "source_document_id": doc_id,
-                "processing_job_id": None,
+                "processing_job_id": getattr(record, "processing_job_id", None),
                 "created_at": created_at,
                 "snapshot_graph": snapshot_graph,
                 "snapshot_provenance": snapshot_provenance,

@@ -135,48 +135,89 @@ async def execute_knowledge_step(
     from domain.business_relationship.knowledge_revision_number import KnowledgeRevisionNumber
     from domain.business_relationship.knowledge_revision_metadata import KnowledgeRevisionMetadata
 
-    rev_id = f"pipeline-{pipeline.pipeline_id[:8]}"
-    rev_number = 1  # first revision from pipeline
+    # Stable identity: full pipeline UUID, never a truncated prefix.
+    rev_id = f"pipeline-{pipeline.pipeline_id}"
+
+    # Organization scope is mandatory: revisions without metadata.organization_id
+    # are invisible to PostgreSQLKnowledgeRevisionRepository.list_for_entity.
+    doc_repo = DocumentRepository(dsn=settings.DATABASE_SYNC_URL)
+    doc = doc_repo.get(pipeline.document_id)
+    if doc is None:
+        return False, f"Document not found for knowledge binding: {pipeline.document_id}"
+    organization_id = getattr(doc, "organization_id", "") or ""
+    if not organization_id:
+        return False, "Document organization_id is missing; refusing unscoped revision"
 
     # Use PostgreSQL repository for durable persistence.
     # Reads: PostgreSQLKnowledgeRevisionRepository (read-only, I15).
     # Persistence: PostgreSQLKnowledgeRevisionWriter (dedicated write path).
     async with async_session_factory() as session:
+        from sqlalchemy import text as _sql_text
+        from sqlalchemy.exc import IntegrityError
+
         revision_repo = PostgreSQLKnowledgeRevisionRepository(session=session)
         writer = PostgreSQLKnowledgeRevisionWriter(session)
+        dialect = getattr(getattr(session, "bind", None), "dialect", None)
+        dialect_name = getattr(dialect, "name", "")
+        rev_number = 1
 
-        # Check if there's an existing revision for this document
-        existing_records = await revision_repo.get_by_document_id(pipeline.document_id)
-        if existing_records:
-            max_num = max(r.revision_number for r in existing_records)
-            rev_number = max_num + 1
+        for attempt in range(2):
+            try:
+                # Serialize revision-number allocation per source document inside
+                # this transaction. PostgreSQL only; SQLite has no advisory locks.
+                if dialect_name == "postgresql":
+                    await session.execute(
+                        _sql_text(
+                            "SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"
+                        ),
+                        {"key": pipeline.document_id},
+                    )
 
-        revision = KnowledgeRevision(
-            revision_id=KnowledgeRevisionId(value=rev_id),
-            revision_number=KnowledgeRevisionNumber(number=rev_number),
-            snapshot=snapshot,
-            metadata=KnowledgeRevisionMetadata(
-                created_at=datetime.now(timezone.utc),
-                created_by="pipeline:document-processing",
-                reason=f"Pipeline processing: {doc_type} confidence={overall_confidence}",
-                document_count=1,
-            ),
-        )
+                existing = await revision_repo.get_by_id(rev_id)
+                if existing is not None:
+                    # Retry of the same pipeline: keep its assigned number.
+                    rev_number = existing.revision_number
+                else:
+                    existing_records = await revision_repo.get_by_document_id(
+                        pipeline.document_id
+                    )
+                    rev_number = max(
+                        (r.revision_number for r in existing_records), default=0
+                    ) + 1
 
-        # Save via dedicated writer; the step owns the transaction boundary
-        # (writer never commits — same contract as backend.database.get_session).
-        from application.knowledge_persistence.knowledge_revision_record import KnowledgeRevisionRecord
-        record = KnowledgeRevisionRecord(
-            revision=revision,
-            explanation=revision.snapshot.explanation,
-            source_document_id=pipeline.document_id,
-        )
-        await writer.save(record)
-        await session.commit()
+                revision = KnowledgeRevision(
+                    revision_id=KnowledgeRevisionId(value=rev_id),
+                    revision_number=KnowledgeRevisionNumber(number=rev_number),
+                    snapshot=snapshot,
+                    metadata=KnowledgeRevisionMetadata(
+                        created_at=datetime.now(timezone.utc),
+                        created_by="pipeline:document-processing",
+                        reason=f"Pipeline processing: {doc_type} confidence={overall_confidence}",
+                        document_count=1,
+                        organization_id=str(organization_id),
+                    ),
+                )
+
+                # Save via dedicated writer; the step owns the transaction boundary
+                # (writer never commits — same contract as backend.database.get_session).
+                from application.knowledge_persistence.knowledge_revision_record import KnowledgeRevisionRecord
+                record = KnowledgeRevisionRecord(
+                    revision=revision,
+                    explanation=revision.snapshot.explanation,
+                    source_document_id=pipeline.document_id,
+                    processing_job_id=pipeline.pipeline_id,
+                )
+                await writer.save(record)
+                await session.commit()
+                break
+            except IntegrityError:
+                # Unique (source_document_id, revision_number) conflict: roll back
+                # and retry once with a freshly allocated number.
+                await session.rollback()
+                if attempt == 1:
+                    raise
 
     # Update document profile
-    doc_repo = DocumentRepository(dsn=settings.DATABASE_SYNC_URL)
-    doc = doc_repo.get(pipeline.document_id)
     if doc:
         doc.profile.update({
             "confidence": overall_confidence,

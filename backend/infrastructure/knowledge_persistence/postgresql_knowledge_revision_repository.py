@@ -37,6 +37,7 @@ from sqlalchemy import (
     MetaData,
     Table,
     Text,
+    UniqueConstraint,
     func,
     literal,
     literal_column,
@@ -67,6 +68,11 @@ _knowledge_revisions = Table(
     Column("snapshot_explanation", JSON),
     Column("explanation", JSON),
     Column("metadata", JSON),
+    UniqueConstraint(
+        "source_document_id",
+        "revision_number",
+        name="uq_knowledge_revisions_source_document_revision_number",
+    ),
 )
 
 

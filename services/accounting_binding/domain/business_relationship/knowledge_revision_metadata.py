@@ -18,3 +18,4 @@ class KnowledgeRevisionMetadata:
     document_count: int = 0
     entity_count: int = 0
     graph_digest_hint: str = ""
+    organization_id: str = ""

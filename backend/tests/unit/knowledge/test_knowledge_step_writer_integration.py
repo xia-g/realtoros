@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -102,7 +103,8 @@ def stub_env(monkeypatch):
 
 
 class _StubDoc:
-    def __init__(self):
+    def __init__(self, organization_id="org-stub"):
+        self.organization_id = organization_id
         self.profile: dict = {}
 
 
@@ -155,7 +157,7 @@ async def test_persist_new_revision_via_writer(session_factory, stub_env):
     """Шаг сохраняет ревизию через writer; строка видна после закрытия
     сессии (commit на стороне шага); snapshot_graph — валидный JSON с
     domain_id (реальные domain-объекты сериализованы адаптером)."""
-    _reset_stub(doc=None)
+    _reset_stub(doc=_StubDoc("org-A"))
 
     ok, result = await knowledge_step.execute_knowledge_step(
         stub_env.pipeline, stub_env.step, stub_env.repo
@@ -164,14 +166,15 @@ async def test_persist_new_revision_via_writer(session_factory, stub_env):
     assert ok is True
     assert isinstance(result, dict)
     assert result["revision_number"] == 1
-    assert result["knowledge_revision_id"] == "pipeline-pl-12345"
+    assert result["knowledge_revision_id"] == "pipeline-pl-1234567890"
 
     rows = await _all_rows(session_factory)
     assert len(rows) == 1
     row = rows[0]
-    assert row["revision_id"] == "pipeline-pl-12345"
+    assert row["revision_id"] == "pipeline-pl-1234567890"
     assert row["source_document_id"] == "doc-step-1"
     assert row["revision_number"] == 1
+    assert row["processing_job_id"] == "pl-1234567890"
 
     # snapshot_graph: JSON (нормализован к dict в _all_rows), узлы с domain_id
     graph = row["snapshot_graph"]
@@ -186,16 +189,17 @@ async def test_persist_new_revision_via_writer(session_factory, stub_env):
     # metadata: валидный JSON с created_by из шага
     metadata = row["metadata"]
     assert metadata.get("created_by") == "pipeline:document-processing"
+    assert metadata.get("organization_id") == "org-A"
 
-    # save на документе НЕ вызван (doc=None → восстановленный if-doc guard)
-    assert _StubDocRepoFactory.calls == []
+    # save на документе вызван один раз (profile update)
+    assert len(_StubDocRepoFactory.calls) == 1
 
 
 @pytest.mark.asyncio
 async def test_read_existing_revisions_advances_revision_number(session_factory, stub_env):
     """Reader возвращает плоские проекции; шаг берёт max(revision_number)+1
     (а не r.revision.revision_number.number) и пишет новую ревизию."""
-    _reset_stub(doc=None)
+    _reset_stub(doc=_StubDoc("org-A"))
 
     # пред-вставка: revision_number 5 для того же документа
     async with session_factory() as s:
@@ -232,7 +236,7 @@ async def test_read_existing_revisions_advances_revision_number(session_factory,
 async def test_doc_present_profile_updated_and_saved_once(session_factory, stub_env):
     """doc присутствует: профиль обновлён (confidence/document_type/
     knowledge_revision_id), save вызван ровно один раз."""
-    _reset_stub(doc=_StubDoc())
+    _reset_stub(doc=_StubDoc("org-A"))
 
     ok, result = await knowledge_step.execute_knowledge_step(
         stub_env.pipeline, stub_env.step, stub_env.repo
@@ -240,7 +244,7 @@ async def test_doc_present_profile_updated_and_saved_once(session_factory, stub_
 
     assert ok is True
     doc = _StubDocRepoFactory.doc
-    assert doc.profile["knowledge_revision_id"] == "pipeline-pl-12345"
+    assert doc.profile["knowledge_revision_id"] == "pipeline-pl-1234567890"
     assert doc.profile["document_type"] == "dkp"
     assert doc.profile["confidence"] == round((0.7 + 0.8 + 0.9) / 3, 2)
     assert len(_StubDocRepoFactory.calls) == 1
@@ -293,3 +297,147 @@ def test_domain_to_json_handles_real_domain_objects():
     assert payload["nodes"][0]["domain_id"] == "dkp"
     assert payload["nodes"][0]["node_type"] == "document"  # enum → .value (lowercase)
     assert payload["edges"][0]["edge_type"] == "references"
+
+
+# ── D4/D5: organization scope, retries, numbering ───────────────────────
+
+
+@pytest.mark.asyncio
+async def test_missing_document_is_rejected(session_factory, stub_env):
+    _reset_stub(doc=None)
+    ok, message = await knowledge_step.execute_knowledge_step(
+        stub_env.pipeline, stub_env.step, stub_env.repo
+    )
+    assert ok is False and "Document not found" in message
+    assert await _all_rows(session_factory) == []
+
+
+@pytest.mark.asyncio
+async def test_missing_organization_is_rejected(session_factory, stub_env):
+    _reset_stub(doc=_StubDoc(""))
+    ok, message = await knowledge_step.execute_knowledge_step(
+        stub_env.pipeline, stub_env.step, stub_env.repo
+    )
+    assert ok is False and "organization_id is missing" in message
+    assert await _all_rows(session_factory) == []
+
+
+@pytest.mark.asyncio
+async def test_retry_same_pipeline_keeps_one_revision_and_number(session_factory, stub_env):
+    _reset_stub(doc=_StubDoc("org-A"))
+    for _ in range(2):
+        ok, result = await knowledge_step.execute_knowledge_step(
+            stub_env.pipeline, stub_env.step, stub_env.repo
+        )
+        assert ok is True
+        assert result["revision_number"] == 1
+
+    rows = await _all_rows(session_factory)
+    assert len(rows) == 1
+    assert rows[0]["revision_number"] == 1
+    assert rows[0]["revision_id"] == "pipeline-pl-1234567890"
+
+
+@pytest.mark.asyncio
+async def test_sequential_pipelines_get_consecutive_numbers(session_factory, stub_env):
+    _reset_stub(doc=_StubDoc("org-A"))
+    p1 = SimpleNamespace(pipeline_id="pl-1111111111", document_id="doc-step-1")
+    p2 = SimpleNamespace(pipeline_id="pl-2222222222", document_id="doc-step-1")
+
+    ok1, r1 = await knowledge_step.execute_knowledge_step(p1, stub_env.step, stub_env.repo)
+    ok2, r2 = await knowledge_step.execute_knowledge_step(p2, stub_env.step, stub_env.repo)
+
+    assert ok1 and ok2
+    assert sorted([r1["revision_number"], r2["revision_number"]]) == [1, 2]
+    rows = await _all_rows(session_factory)
+    assert len({r["revision_id"] for r in rows}) == 2
+
+
+@pytest.mark.asyncio
+async def test_full_pipeline_ids_do_not_collide_on_prefix(session_factory, stub_env):
+    _reset_stub(doc=_StubDoc("org-A"))
+    p1 = SimpleNamespace(
+        pipeline_id="aaaaaaaa-1111-4111-8111-111111111111", document_id="doc-step-1"
+    )
+    p2 = SimpleNamespace(
+        pipeline_id="aaaaaaaa-2222-4222-8222-222222222222", document_id="doc-step-1"
+    )
+
+    await knowledge_step.execute_knowledge_step(p1, stub_env.step, stub_env.repo)
+    await knowledge_step.execute_knowledge_step(p2, stub_env.step, stub_env.repo)
+
+    rows = await _all_rows(session_factory)
+    assert len(rows) == 2
+    assert len({r["revision_id"] for r in rows}) == 2
+    assert sorted(r["revision_number"] for r in rows) == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_organization_scoped_read_and_no_leak(session_factory, stub_env):
+    doc_id = str(uuid4())
+    org_a = str(uuid4())
+    org_b = str(uuid4())
+    _reset_stub(doc=_StubDoc(org_a))
+    pipeline = SimpleNamespace(pipeline_id="pl-org-scope", document_id=doc_id)
+
+    ok, _ = await knowledge_step.execute_knowledge_step(
+        pipeline, stub_env.step, stub_env.repo
+    )
+    assert ok is True
+
+    async with session_factory() as session:
+        repo = PostgreSQLKnowledgeRevisionRepository(session=session)
+        own = await repo.list_for_entity(
+            entity_id=UUID(doc_id), organization_id=UUID(org_a)
+        )
+        foreign = await repo.list_for_entity(
+            entity_id=UUID(doc_id), organization_id=UUID(org_b)
+        )
+
+    assert len(own) == 1
+    assert own[0].source_document_id == doc_id
+    assert list(foreign) == []
+
+
+@pytest.mark.asyncio
+async def test_writer_failure_rolls_back(session_factory, stub_env, monkeypatch):
+    _reset_stub(doc=_StubDoc("org-A"))
+    import backend.infrastructure.knowledge_persistence.postgresql_knowledge_revision_writer as writer_module
+
+    async def boom(self, record):
+        raise RuntimeError("writer boom")
+
+    monkeypatch.setattr(writer_module.PostgreSQLKnowledgeRevisionWriter, "save", boom)
+
+    with pytest.raises(RuntimeError, match="writer boom"):
+        await knowledge_step.execute_knowledge_step(
+            stub_env.pipeline, stub_env.step, stub_env.repo
+        )
+
+    assert await _all_rows(session_factory) == []
+
+
+@pytest.mark.asyncio
+async def test_integrity_conflict_retries_once(session_factory, stub_env, monkeypatch):
+    _reset_stub(doc=_StubDoc("org-A"))
+    from sqlalchemy.exc import IntegrityError
+    import backend.infrastructure.knowledge_persistence.postgresql_knowledge_revision_writer as writer_module
+
+    original = writer_module.PostgreSQLKnowledgeRevisionWriter.save
+    calls = {"n": 0}
+
+    async def flaky(self, record):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise IntegrityError("stmt", {}, Exception("duplicate"))
+        return await original(self, record)
+
+    monkeypatch.setattr(writer_module.PostgreSQLKnowledgeRevisionWriter, "save", flaky)
+
+    ok, result = await knowledge_step.execute_knowledge_step(
+        stub_env.pipeline, stub_env.step, stub_env.repo
+    )
+    assert ok is True
+    assert calls["n"] == 2
+    rows = await _all_rows(session_factory)
+    assert len(rows) == 1 and rows[0]["revision_number"] == 1
