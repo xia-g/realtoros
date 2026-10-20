@@ -341,7 +341,11 @@ Gate B — PASS через живой Hermes session-binding. MCP production-rea
 
 ## 13. Phase 4P live parity + MCP exit gate (2026-10-19/20)
 
-### 13.1 Live HTTP parity — VERIFIED (PID 1890113)
+### 13.1 Live HTTP parity — VERIFIED (PID 1890113) — **SUPERSEDED / HISTORICAL**
+
+> Records the runtime it observed (PID 1890113, catalog 44). It is **not** a statement about the current
+> runtime; see §14.1 for the 2026-10-20 point-in-time observation.
+
 - Restart: PID 1882473 -> 1890113, start 2026-10-19 23:58:10 MSK; single listener 0.0.0.0:8090; `/health/ready` 200 twice (6 s apart, database=connected).
 - `GET /api/v1/mcp/tools/list` (admin JWT): total=44, implemented=35, unavailable=9, unique=44; live set matches the static registry.
 - Memory tools (5): HTTP 200 with full envelope (`fact`, `source`, `source_type`, `classification`, `status`, `evidence`, `last_verified`, `verified_at`, `freshness`, `data`); `get_blocked_work`=UNKNOWN (no blocked tasks), others DOCUMENTED.
@@ -355,7 +359,7 @@ Gate B — PASS через живой Hermes session-binding. MCP production-rea
 
 ### 13.2 Supersession of §12.5 (historical record preserved)
 - §12.5 correctly recorded the state before the Phase 4P restart: Phase 4N was LIVE NOT VERIFIED while PID 1882473 served catalog 35.
-- Phase 4P supersedes that status for the HTTP parity claim only: catalog 44 is now LIVE VERIFIED on PID 1890113.
+- Phase 4P supersedes that status for the HTTP parity claim only: catalog 44 is now LIVE VERIFIED on PID 1890113. **SUPERSEDED / HISTORICAL** — that PID no longer serves the API; see §14.1.
 - Phase 4K live evidence remains valid for the runtime it described (PID 1882473) and for the auth/policy/error-hygiene contracts.
 
 ### 13.3 Evidence scope
@@ -381,3 +385,101 @@ Gate B — PASS через живой Hermes session-binding. MCP production-rea
 
 ### 13.5 Production readiness
 - Not declared production-ready. Verified scope is HTTP auth/dispatch/parity and tenant-denial; positive ownership, admin mutations, publisher-on and stdio runtime remain open.
+
+
+## 14. P0/P1/P2 code reconciliation (2026-10-20)
+
+This section records the current code state; sections 1–13 remain historical evidence for the runtime/commit they describe.
+
+- Canonical transport: **stdio** (`run_mcp.py stdio` → FastMCP 29 `@mcp.tool` registrations). Legacy HTTP `/api/v1/mcp/*` is retained as a compatibility API; standard MCP-over-HTTP is not implemented live. *(That last clause is **SUPERSEDED / HISTORICAL** — see §14.1.)*
+- Static tool surface: **29 stdio registrations** (21 non-alias + 8 aliases) + **8 canonical HTTP counterparts** = **37 registry**; + **9 unavailable** = **46 HTTP catalog**; `PROJECT_TOOL_NAMES` = **16**.
+- P2 retrieval: `search_project_memory` supports `kinds=doc|code|migration|test|config`; default remains `doc`. `get_project_document` remains document-only. Source search is memory-only by default; `source-index.json` is explicit opt-in.
+- **SUPERSEDED / HISTORICAL** — Live HTTP (P3-A1, PID 1890113): **44 / 35 implemented / 9 unavailable**; `search_project_memory` and `get_project_document` absent; standard `initialize` → `-32601` on both tested paths. See §14.1.
+- Live stdio (P3-A3/B): one child PID `1995707` plus watchdog `1995703`, started 2026-10-20 17:51:39; pipes shared with the active Hermes session, so `initialize`/`tools/list` were not attempted. Live stdio tool list: **UNKNOWN**.
+- DB (P3-A2): Alembic `060_normalize_deal_workflow_playbook_fk`; `061_unique_knowledge_revision_number` and `uq_knowledge_revisions_source_document_revision_number` absent; counts `knowledge_revisions=0`, `deals=0`, `users=1`, active members `=1`, `event_outbox=27`.
+- `/health` reports `migration_head=034_control_plane_schema`; this is stale and must not be treated as DB state. `health.py` was intentionally left unchanged: no truthful deployment/DB source exists in the current read-only path. Follow-up: report the actual DB `alembic_version` from `/health/ready` (read-only) or a deployment metadata field; never hardcode 061 before it is applied.
+- Snapshot: persistent docs snapshot v2, size `6,160,770`, SHA-256 `ef7634d55d021d2df0e8610a9ca91a026f8c6f7f93cdae0fdd381e93033fee06`; original v1 bytes unavailable after the P2 test incident. Source snapshot is absent. Tests use isolated temporary paths and guard against the persistent snapshot.
+
+
+### 14.1 Live runtime observation — 2026-10-20 (point-in-time; supersedes the live rows in §13.1 and §14)
+
+Recorded during a **read-only** check at 20:39 MSK on 2026-10-20. It is the most recent observation and
+replaces the live-runtime figures above; it is **not** a confirmation of the current runtime, and no
+service was restarted to produce it.
+
+- API process: `MainPID 2023357`, started 2026-10-20 19:19:36 MSK. The previous PID `1890113` stopped
+  cleanly at 19:19:35 (`Deactivated successfully`, `NRestarts=0`), i.e. a deliberate restart rather than
+  a crash. The cause was not attributed to any change approved in this track, and the restart loaded the
+  dirty worktree as it stood at that moment.
+- `GET /api/v1/mcp/tools/list` (read-only token): catalog **46**, implemented **37**, unavailable **9**;
+  both `search_project_memory` and `get_project_document` are present — unlike the 44/35/9 row above.
+- `POST /api/v1/mcp/` → `initialize` **200**, `protocolVersion` **2025-06-18**; the same POST without the
+  trailing slash returns 307. Standard MCP-over-HTTP therefore answers on this path, superseding the
+  "not implemented live" clause in §14.
+- Not covered by this observation: positive tenant ownership (deals and revisions were still 0), admin
+  mutation, publisher-on, and the stdio live tool list.
+
+
+## 15. Stage A/B closeout — snapshot safety (2026-10-20)
+
+There is no separate "MCP Master Plan" document in this checkout; this ledger is the authoritative
+closeout record for the project-memory server. Sections 1–14 remain historical for the runtime/commit
+they describe.
+
+**Stage A — read-only by default (accepted):**
+- `get_index(..., persist=False)` is the default (it was `True`); `get_source_index` was already safe.
+- Production index call sites: **5** — **3 readers**, all explicit `persist=False`
+  (`mcp/server/tools/project_tools.py:391`, `:405`, `:503`), and **2 writer builds** with `persist=False`
+  (`mcp/server/snapshot_writer.py:228`, `:230`). No production call site persists.
+- AST guard `tests/mcp/test_index_persist_guard.py` scans **627** production files and rejects
+  `persist=True`, non-literal `persist`, `**kwargs` unpacking, aliased imports and index constructors;
+  it carries negative fixtures plus a keyword-only self-check so it cannot silently become incomplete.
+- Target tests at Stage A: **62 passed**. No production path can persist.
+
+**Stage B — one sanctioned writer (accepted):**
+- NEW `mcp/server/snapshot_writer.py` — local CLI only:
+  `python -m mcp.server.snapshot_writer --rebuild [--kind docs|source|all] [--root P] [--state-dir P] [--dry-run] [--json] [--actor N]`.
+  Not an MCP tool, not reachable over HTTP, no import side effects.
+- Publish path: build with `persist=False` → stability gate (git available AND freshness `FRESH`)
+  → `flock(LOCK_EX|LOCK_NB)` on `<snapshot>.lock` → unique `.snapshot-*.tmp` in the destination
+  → `fsync` file → `os.replace` → `fsync` directory.
+- Exit codes: `0` ok, `1` build, `2` publish, `3` lock busy, `4` unstable sources, `64` usage.
+- Refusals and permissions: no `--rebuild` writes nothing; `--state-dir` inside the worktree is refused
+  even when asked; new state dirs `0700`, new files `0600`, existing paths untouched.
+- Guard allowlist contains exactly `mcp/server/snapshot_writer.py` (set-equality test). The writer never
+  passes `persist=True`; it publishes bytes explicitly.
+- Target tests: **79 passed** (guard 19, writer 16, index 25, project tools 24).
+- Not verified: `flock` semantics on non-local filesystems; power-loss durability; simultaneous
+  API + stdio + CLI runs; docs/source generation coupling — without a manifest a mixed pair is possible
+  and is **not** detected (decision D2).
+- Deliberately deferred: `.prev` rotation (D4), audit subsystem (D5), `.gitignore` entry (D6),
+  `docs/development_rules.md` edit (D8).
+
+
+## 16. Stage C — reader contract: origin and snapshot state (2026-10-20)
+
+Scope: **reader output only**. No write on any read path, no HTTP/API layer change, no runtime
+change; the MCP tool surface is unchanged (stdio 29 / HTTP catalog 46 / registry 37).
+
+- `ProjectMemoryIndex` and `SourceIndex` now carry `origin` (`SNAPSHOT` | `MEMORY`) and
+  `load_state` (`LOADED` | `MISSING` | `INVALID`), assigned only where the process cache is
+  populated (`get_index` / `get_source_index` / `load` / `load_valid`).
+- `status()` adds `origin` and `snapshot_state` ∈ `FRESH | STALE | MISSING | INVALID | UNVERIFIED`.
+  `UNVERIFIED` is used only when a snapshot exists but git freshness cannot be proven; memory
+  builds report the file fact (`MISSING` / `INVALID`) regardless of git.
+- `search_project_memory` exposes `index_origin`, `snapshot_state`, `index_built_at` as
+  per-index maps (like the existing `freshness` map); `get_project_document` exposes the same
+  three as scalars for the single documentation index.
+- Honesty rule, enforced in `status()`: `verified_against_sources` requires
+  `origin == "SNAPSHOT"` **and** matching freshness **and** a clean worktree. A `MEMORY` build therefore
+  never reports `snapshot_state=FRESH` and never claims verification — even when `docs_freshness` is
+  `FRESH` (that dimension only says the build matches the files it just read). `SNAPSHOT` reports
+  `FRESH` only while the live fingerprint/worktree signature still matches.
+- Defect found by ad-hoc verification and fixed before closeout: `verified_against_sources` was computed
+  from freshness alone, so a memory build in a clean repository claimed verification. Regression test:
+  `test_memory_build_is_never_verified_even_in_clean_repo`.
+- Verification: **103 passed** across the guard, writer, index, source-index and project-tool
+  suites; new cases cover `MISSING`, `INVALID`, `UNVERIFIED`, `FRESH` (in a real git repo) and the
+  source-index entry in mixed search. All runs used temporary snapshot paths.
+- Out of scope by decision: no `origin` in the HTTP catalog/tool metadata, no response-contract
+  change at the HTTP layer, no database or runtime involvement.
