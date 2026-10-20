@@ -149,11 +149,11 @@ class TestR1BridgeImportInProcess(unittest.TestCase):
         finally:
             sys.path.remove(str(REPO_ROOT / "backend"))
 
-        self.assertEqual(len(bridge.PROJECT_TOOL_NAMES), 14)
+        self.assertEqual(len(bridge.PROJECT_TOOL_NAMES), 16)
         self.assertEqual(len(bridge.DEAL_TOOL_NAMES), 7)
         self.assertEqual(
             len(set(bridge.PROJECT_TOOL_NAMES) | set(bridge.DEAL_TOOL_NAMES)),
-            21,
+            23,
             "project/deal tool name sets must not overlap",
         )
 

@@ -430,13 +430,13 @@ def test_new_http_tools_require_auth(anon_client: TestClient, name: str) -> None
 
 
 def test_phase4n_catalog_inventory_is_exact(client: TestClient) -> None:
-    """44 catalog = 35 callable + 9 unavailable; no duplicate names."""
+    """46 catalog = 37 callable + 9 unavailable; no duplicate names."""
     body = client.get("/tools/list").json()
     names = [tool["name"] for tool in body["tools"]]
-    assert len(names) == 44
-    assert len(set(names)) == 44
-    assert body["total"] == 44
-    assert body["implemented"] == 35
+    assert len(names) == 46
+    assert len(set(names)) == 46
+    assert body["total"] == 46
+    assert body["implemented"] == 37
     assert body["unavailable"] == 9
 
     by_name = {tool["name"]: tool for tool in body["tools"]}

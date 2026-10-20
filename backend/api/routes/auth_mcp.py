@@ -27,6 +27,8 @@ class MCPUser(BaseModel):
     user_id: str
     user_email: Optional[str] = None
     user_roles: list[str] = []
+    # Server-side profile claim; only "full" and "read-only" are honoured.
+    profile: str = "full"
 
 
 async def get_current_mcp_user(
@@ -76,10 +78,14 @@ async def get_current_mcp_user(
         
         logger.info("MCP authentication successful for user_id=%s", user_id_str)
         
+        profile = payload.get("mcp_profile")
+        if profile not in {"full", "read-only"}:
+            profile = "full"
         return MCPUser(
             user_id=user_id_str,
             user_email=user_email,
             user_roles=user_roles,
+            profile=profile,
         )
         
     except (PyJWTError, ValueError) as e:
@@ -111,7 +117,7 @@ async def get_current_mcp_user_or_403(
 
 # ── JWT Token Generation (for testing) ───────────────────────────────────────
 
-def create_test_jwt_token(user_id: str) -> str:
+def create_test_jwt_token(user_id: str, mcp_profile: str | None = None) -> str:
     """
     Create a test JWT token for development purposes.
     
@@ -126,6 +132,8 @@ def create_test_jwt_token(user_id: str) -> str:
         "exp": int(time.time()) + 3600,  # 1 hour expiration
         "iat": int(time.time()),
     }
+    if mcp_profile is not None:
+        payload["mcp_profile"] = mcp_profile
     
     token = jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
     return token

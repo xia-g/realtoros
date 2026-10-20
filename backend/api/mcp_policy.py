@@ -84,6 +84,8 @@ GLOBAL_READ_TOOLS: Final[frozenset[str]] = frozenset(
         "get_all_skills",
         "project_context",
         "search_project_docs",
+        "search_project_memory",
+        "get_project_document",
         "domain_context",
         "list_tasks",
         # Deal read tools without a tenant-owned resource

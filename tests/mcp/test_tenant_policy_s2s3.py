@@ -316,10 +316,10 @@ def test_aliases_are_global_and_never_dodge_policy() -> None:
 
 
 def test_policy_scope_counts_are_frozen() -> None:
-    """Phase 4N: tenant 5 / mutating 3 / global 27 (44 minus 9 unavailable)."""
+    """Phase 4N: tenant 5 / mutating 3 / global 29 (46 minus 9 unavailable)."""
     assert len(TENANT_SCOPED_TOOLS) == 5
     assert len(MUTATING_TOOLS) == 3
-    assert len(GLOBAL_READ_TOOLS) == 27
+    assert len(GLOBAL_READ_TOOLS) == 29
 
 
 def test_phase4n_aliases_are_global_and_canonicalized() -> None:

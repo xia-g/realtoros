@@ -23,11 +23,13 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAIN_PY = REPO_ROOT / "mcp" / "server" / "main.py"
 
-# Declared expected inventory (27 tools). Update deliberately when the tool
+# Declared expected inventory (29 tools). Update deliberately when the tool
 # surface changes — this list is the review gate, not a copy of production.
 EXPECTED = {
     # project docs / context
     "search_project",
+    "search_project_memory",
+    "get_project_document",
     "project_vision",
     "project_architecture",
     "project_entities",
@@ -123,7 +125,7 @@ def test_no_matrix_only_tools_are_registered():
 
 def test_inventory_is_non_trivial():
     """Guard against a parse regression silently yielding an empty set."""
-    assert len(_registered_tool_names()) == 27
+    assert len(_registered_tool_names()) == 29
 
 
 def test_knowledge_revision_is_registered():
