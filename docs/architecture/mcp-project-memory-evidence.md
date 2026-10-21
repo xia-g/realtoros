@@ -595,3 +595,57 @@ record was written. Facts and decisions are separated per item.
 | Stale live/catalog lines | `docs/development_rules.md`, `docs/project_status.md`, `docs/roadmap/mvp.md` | their workstream, hunk-level |
 | `Production Ready` claim | `docs/vision/project_vision.md:24` | product track |
 | Stale untracked test | `tests/mcp/test_truthfulness_slice_1.py` | unowned; separate decision |
+
+## 19. MCP Checkpoint Lock (2026-10-21)
+
+Locked at HEAD `dedd02f66c246b18cd6e0384118f9931c642e606`; observations below were taken read-only
+(reader/validator with `persist=False`, no writer run, no live MCP call, no restart).
+
+### 19.1 Control commits (all ancestors of HEAD)
+
+| Commit | Subject |
+|---|---|
+| `d4667aa` | feat(mcp): add read-only project memory indexes, snapshot writer, reader origin contract |
+| `81a5317` | feat(mcp): expose standard MCP-over-HTTP protocol with session and policy gates |
+| `99a9471` | docs(mcp): reconcile project memory evidence ledger |
+| `5dac577` | fix(mcp): invalidate memory index cache when snapshots change |
+| `555a65b` | chore(mcp): add targeted test runner and record residual decisions |
+| `dedd02f` | docs(mcp): record project knowledge reconciliation |
+
+### 19.2 Test evidence — EARLIER RUN, NOT RE-EXECUTED FOR THIS CHECKPOINT
+
+- `scripts/mcp-targeted-tests.sh` at `555a65b`: **292 passed** (memory 106 + transport 186), exit 0,
+  no temp leftovers. Executed 2026-10-21 before the `dedd02f` documentation commit; the checkpoint itself
+  did not re-run tests, because no code changed since that run (only `docs/`).
+
+### 19.3 Snapshot publication and validation
+
+- Publication (2026-10-21 11:38 UTC, sanctioned writer, `--kind all`): exit 0; docs 354 discovered /
+  319 included / 0 errors; source 900 discovered / 867 included / 3 pre-existing legacy parse errors;
+  files 0600 in a 0700 state dir owned by `xiag:xiag`; no `.tmp` leftovers.
+- Validation (2026-10-21 17:57 MSK, HEAD `dedd02f`): docs `SNAPSHOT / FRESH / built_at present`;
+  source `SNAPSHOT / FRESH`; `verified_against_sources = false` on both because the worktree is dirty
+  (24 modified + 56 untracked files of other workstreams) — expected, not a publication defect.
+
+### 19.4 Git state at the lock
+
+- `staged = 0`, `stash = 1` (untouched), worktree 24 modified + 56 untracked — all pre-existing,
+  none of it created by this track; no cleanup, reset or restore was performed.
+- Foreign-track documents carry stale MCP claims; they are recorded in §18.3 and are deliberately not
+  edited while their hunks are uncommitted (see §19.6).
+
+### 19.5 Limits of this checkpoint
+
+- Runtime was not re-verified: no live MCP call and no restart in this step. The newest live observation
+  remains the one recorded in §14.1 / the C2 closeout, and is point-in-time only.
+- `verified_against_sources = false` will persist until the worktree is clean; it is not a claim of
+  invalidity.
+- This section adds a document, which makes the docs snapshot stale relative to the new HEAD; republishing
+  is a separate authorised action.
+
+### 19.6 Actions that require separate authorisation
+
+1. Republish both snapshots after the documentation commits land (`--kind all`).
+2. Reconcile stale MCP statements in `docs/development_rules.md` (§MCP Access), `docs/project_status.md`
+   and `docs/roadmap/mvp.md` once their hunks are committed by their owner (currently inseparable).
+3. `docs/vision/project_vision.md`: unqualified "Production Ready" status — fixed in a separate commit.
