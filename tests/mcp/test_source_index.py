@@ -295,3 +295,20 @@ def test_preflight_guard_rejects_persistent_user_path(monkeypatch, safe_index_pa
     monkeypatch.setenv("REALTOROS_MCP_MEMORY_INDEX", str(user_snapshot))
     with pytest.raises(RuntimeError, match="persistent user snapshot"):
         safe_index_path_guard()
+
+
+def test_published_source_snapshot_invalidates_warm_cache(tmp_path):
+    """A writer publish must invalidate an already-warm source-index cache."""
+    root = _tree(tmp_path)
+    state = tmp_path / "state" / "source.json"
+    source_index.reset_source_index_cache()
+
+    first = get_source_index(root, state)
+    assert first.origin == "MEMORY"
+    assert not state.exists()
+
+    SourceIndex(root, state, persist=True).build()
+
+    second = get_source_index(root, state)
+    assert second is not first
+    assert second.origin == "SNAPSHOT"

@@ -87,6 +87,20 @@ def default_index_path() -> Path:
     return state / "realtoros" / "mcp-memory" / "index.json"
 
 
+def _snapshot_identity(path: Path) -> tuple[int, int, int] | None:
+    """Cheap identity of the snapshot file on disk.
+
+    A writer publish produces a new inode/size/mtime, so including this in the
+    cache key lets a warm process notice a freshly published snapshot instead of
+    serving a stale in-memory build until restart.
+    """
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -345,6 +359,8 @@ class ProjectMemoryIndex:
         self.origin: str = "MEMORY"
         #: Why it is in memory: "MISSING" (no file), "INVALID" (file rejected), "LOADED".
         self.load_state: str = "MISSING"
+        #: Identity of the snapshot file this instance corresponds to (see _snapshot_identity).
+        self.snapshot_identity: tuple[int, int, int] | None = None
         self.documents: list[dict[str, Any]] = []
         self.excluded: list[dict[str, str]] = []
         self.errors: list[dict[str, str]] = []
@@ -847,6 +863,7 @@ def get_index(
     }
     docs_signature = _worktree_signature(git, docs_rels)
     path = Path(index_path) if index_path else default_index_path()
+    snapshot_id = _snapshot_identity(path)
     global _CACHE
     with _CACHE_LOCK:
         if (
@@ -854,6 +871,7 @@ def get_index(
             and _CACHE.root == root
             and _CACHE.fingerprint == fingerprint
             and _CACHE.worktree_signature == docs_signature
+            and _CACHE.snapshot_identity == snapshot_id
         ):
             return _CACHE
         loaded = ProjectMemoryIndex.load_valid(
@@ -863,12 +881,14 @@ def get_index(
             expected_worktree_signature=docs_signature,
         )
         if loaded is not None:
+            loaded.snapshot_identity = snapshot_id
             _CACHE = loaded
             return loaded
         _CACHE = ProjectMemoryIndex(root, path, persist=persist).build()
         # Built here: report *why* there is no usable snapshot.
         _CACHE.origin = "MEMORY"
         _CACHE.load_state = "INVALID" if path.exists() else "MISSING"
+        _CACHE.snapshot_identity = _snapshot_identity(path)  # after build/persist
         return _CACHE
 
 

@@ -71,6 +71,15 @@ def default_source_index_path() -> Path:
     return state / "realtoros" / "mcp-memory" / "source-index.json"
 
 
+def _snapshot_identity(path: Path) -> tuple[int, int, int] | None:
+    """Cheap identity of the snapshot file on disk (inode/size/mtime_ns)."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
 def _iter_source_files(root: Path) -> Iterable[Path]:
     """Walk the real source roots while pruning excluded directories."""
     for base_name in SOURCE_ROOTS:
@@ -225,6 +234,8 @@ class SourceIndex:
         self.origin: str = "MEMORY"
         #: Why it is in memory: "MISSING" (no file), "INVALID" (file rejected), "LOADED".
         self.load_state: str = "MISSING"
+        #: Identity of the snapshot file this instance corresponds to.
+        self.snapshot_identity: tuple[int, int, int] | None = None
         self.records: list[dict[str, Any]] = []
         self.excluded: list[dict[str, str]] = []
         self.errors: list[dict[str, str]] = []
@@ -587,6 +598,7 @@ def get_source_index(
     fingerprint = _source_fingerprint(root, candidates)
     signature = _worktree_signature(git, rels)
     path = Path(index_path) if index_path else default_source_index_path()
+    snapshot_id = _snapshot_identity(path)
     global _CACHE
     with _CACHE_LOCK:
         if (
@@ -594,10 +606,12 @@ def get_source_index(
             and _CACHE.root == root
             and _CACHE.fingerprint == fingerprint
             and _CACHE.worktree_signature == signature
+            and _CACHE.snapshot_identity == snapshot_id
         ):
             if persist and not _CACHE.index_path.exists():
                 try:
                     _CACHE.save()
+                    _CACHE.snapshot_identity = _snapshot_identity(path)
                 except OSError:
                     pass
             return _CACHE
@@ -608,12 +622,14 @@ def get_source_index(
             expected_worktree_signature=signature,
         )
         if loaded is not None:
+            loaded.snapshot_identity = snapshot_id
             _CACHE = loaded
             return loaded
         _CACHE = SourceIndex(root, path, persist=persist).build()
         # Built here: report *why* there is no usable snapshot.
         _CACHE.origin = "MEMORY"
         _CACHE.load_state = "INVALID" if path.exists() else "MISSING"
+        _CACHE.snapshot_identity = _snapshot_identity(path)  # after build/persist
         return _CACHE
 
 

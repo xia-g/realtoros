@@ -404,8 +404,10 @@ def test_code_search_uses_memory_only_source_index(tmp_path, monkeypatch):
     data = json.loads(project_tools.search_project_memory("needle", kinds=["code"]))
     assert data["items"]
     assert captured.get("persist") is False
-    user_source = Path.home() / ".local" / "state" / "realtoros" / "mcp-memory" / "source-index.json"
-    assert not user_source.exists()
+    # Isolation check on the *test* snapshot path (never the user's real state,
+    # which legitimately exists once the sanctioned writer has published).
+    isolated_source = Path(os.environ["REALTOROS_MCP_SOURCE_INDEX"])
+    assert not isolated_source.exists()
 
 
 def test_lifecycle_reuses_cache_until_sources_change(tmp_path):

@@ -401,3 +401,33 @@ def test_get_index_explicit_persist_false_is_equivalent_to_default(tmp_path):
 
     assert implicit.counts == explicit.counts
     assert not state.exists()
+
+
+def test_published_snapshot_invalidates_warm_memory_cache(tmp_path):
+    """A writer publish must be visible to an already-warm process cache."""
+    root = _tree(tmp_path / "repo")
+    state = tmp_path / "state" / "index.json"
+    _clean_cache()
+
+    first = get_index(root, state)          # built in memory: no snapshot on disk
+    assert first.origin == "MEMORY"
+    assert not state.exists()
+
+    ProjectMemoryIndex(root, state, persist=True).build()   # sanctioned writer publishes
+
+    second = get_index(root, state)
+    assert second is not first, "cache must be invalidated by a new snapshot inode"
+    assert second.origin == "SNAPSHOT"
+
+
+def test_cache_still_reused_while_snapshot_unchanged(tmp_path):
+    """Publication does not disable caching: an untouched file keeps the cache."""
+    root = _tree(tmp_path / "repo")
+    state = tmp_path / "state" / "index.json"
+    _clean_cache()
+    ProjectMemoryIndex(root, state, persist=True).build()
+
+    first = get_index(root, state)
+    second = get_index(root, state)
+    assert first is second
+    assert first.origin == "SNAPSHOT"
