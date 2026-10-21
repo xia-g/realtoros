@@ -483,3 +483,50 @@ change; the MCP tool surface is unchanged (stdio 29 / HTTP catalog 46 / registry
   source-index entry in mixed search. All runs used temporary snapshot paths.
 - Out of scope by decision: no `origin` in the HTTP catalog/tool metadata, no response-contract
   change at the HTTP layer, no database or runtime involvement.
+
+## 17. Residual-decision record — generation pairing, test entrypoint, protocol versions (2026-10-21)
+
+Scope: decisions taken after the C1/C2/C3 closeout and the cache-invalidation fix (`5dac577`).
+No snapshot format, no wire contract and no runtime behaviour changed by this section.
+
+### 17.1 Docs+source pairing (no manifest) — rationale, not a defect
+
+- `memory_index.load_valid` (`mcp/server/memory_index.py:555-577`) and the source-index equivalent validate
+  one file against *current* sources: schema version, root, fingerprint, worktree signature, document set
+  and content hashes. There is no cross-file check, and none is required by a reader operation.
+- No reader joins both indexes into one result: mixed-kind search returns per-index status maps
+  (`index_origin`/`snapshot_state`/`index_built_at`/`freshness` are dicts keyed `docs`/`source`,
+  `mcp/server/tools/project_tools.py:470-489`), and `get_project_document` reads only the docs index
+  (`:503-526`).
+- A stale side therefore cannot be reported as current: it fails its own fingerprint/signature check and
+  degrades to `INVALID`/`MEMORY`, which the reader surfaces per side. A crash between the two publishes
+  leaves one side `INVALID` — visible, never a false `FRESH` or `verified`.
+- Consequence: a shared generation id / manifest is **not** adopted. Residual limitation, explicitly
+  accepted: a mixed generation is visible through per-side status but is not labelled `MIXED` as such.
+  Revisit only if a future reader operation needs a single consistent view across both indexes.
+
+### 17.2 Canonical targeted test command
+
+- `scripts/mcp-targeted-tests.sh` — runs the project-memory core plus the transport suite from the repo
+  root; redirects every snapshot path into a throwaway directory, so a run cannot touch real state.
+- Verified at `5dac577`: full set **292 passed** (memory 106 + transport 186), `--memory` 106,
+  `--transport` 186; `pytest_exit=0`, no temp leftovers.
+- Deliberately not a root `pytest.ini`: a global config would change discovery/import for Branch A and
+  backend tests, which are outside this track.
+
+### 17.3 Protocol versions — documented difference, no code change
+
+- HTTP declares and validates `SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")`,
+  `LATEST_PROTOCOL_VERSION = 2025-06-18` (`backend/api/routes/mcp.py:74-79`, enforcement at `:366`, `:379`).
+- stdio negotiates the version through the FastMCP SDK and reports the SDK's own revision (`2025-11-25`
+  observed); it has no per-version allowlist.
+- Real clients: the only configured MCP client is stdio (`run_mcp.py stdio`); no HTTP MCP client is
+  configured, so no client requires `2025-11-25` over HTTP. Treated as two conformant transports, not an
+  incompatibility. An HTTP client must use one of the three declared versions.
+
+### 17.4 `tests/mcp/test_truthfulness_slice_1.py` — untouched
+
+- Status: untracked, dated 2026-10-12, **10 failed / 1 passed** on `5dac577`.
+- Causes: (a) asserts `mem.CONFIG_DIR`/`mem.TEST_DIR`, absent from `mcp/server/memory.py` now and in
+  `HEAD` (file unmodified); (b) imports `mcp.server.lowlevel`, shadowed by the in-repo `mcp` package.
+- Ownership unproven, so the file was not edited, moved or staged; it stays a separate residual item.
