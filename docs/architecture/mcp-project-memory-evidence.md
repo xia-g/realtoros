@@ -649,3 +649,45 @@ Locked at HEAD `dedd02f66c246b18cd6e0384118f9931c642e606`; observations below we
 2. Reconcile stale MCP statements in `docs/development_rules.md` (§MCP Access), `docs/project_status.md`
    and `docs/roadmap/mvp.md` once their hunks are committed by their owner (currently inseparable).
 3. `docs/vision/project_vision.md`: unqualified "Production Ready" status — fixed in a separate commit.
+
+## 20. Documentation reconciliation closeout (2026-10-21)
+
+### 20.1 Documents reconciled
+
+Commit `a9e22e6` (`docs(mcp): reconcile stale project documentation`) touches exactly three files:
+
+| File | Change |
+|---|---|
+| `docs/development_rules.md` (§MCP Access) | standard MCP-over-HTTP (`initialize`/`tools/list`/`tools/call`, session header, declared versions) recorded as implemented (`81a5317`); P3-A1 runtime line marked HISTORICAL / SUPERSEDED; catalog 46 = 37 registry + 9 unavailable recorded as *static* registration |
+| `docs/project_status.md` | the MCP line no longer presents PID 1890113 / 44-35-9 as current; static registration and memory-tool availability stated; runtime not re-verified; not production-ready |
+| `docs/roadmap/mvp.md` | "Current" MCP entry points at the checkpoint (`dedd02f`, §19); historical P3-A1 numbers marked superseded; Branch A/S3 and unverified items preserved |
+
+That commit also carries the docs track's previously uncommitted hunks for these three files — an
+explicit, owner-agreed inclusion, not authorship of this closeout. No other path was part of it.
+`docs/vision/project_vision.md` was reconciled separately in `5126a88` (unqualified "Production Ready"
+replaced by the verified open-item status).
+
+### 20.2 Publication after the documentation commit
+
+- Writer run (sanctioned, `--kind all`, HEAD `a9e22e6`): exit 0, 6 628 ms.
+  docs published 354/319 included, 0 errors, built_at `2026-10-21T15:17:57Z`;
+  source published 900/867 indexed, 3 pre-existing parse errors, built_at `2026-10-21T15:18:02Z`.
+- Validation 2026-10-21 18:18:04 MSK: docs `SNAPSHOT / FRESH`; source `SNAPSHOT / FRESH`;
+  schema versions 2 / 1, roots correct; `verified_against_sources = false` on both because the worktree
+  still holds other workstreams' uncommitted changes (21 modified + 56 untracked) — expected.
+
+### 20.3 Limits
+
+- Runtime MCP is **not** re-verified here: no live call has been made since the 2026-10-21 restart, and
+  `catalog 46 = 37 registry + 9 unavailable` is a static registration count, not a runtime measurement.
+- This section adds a document; the docs snapshot therefore needs one more docs-only publish to stay
+  `FRESH`. Performed immediately after this commit (`--kind docs`); the source index is unaffected because
+  its inputs did not change.
+
+### 20.4 Residuals still open
+
+1. `verified_against_sources = false` while the worktree is dirty — contract behaviour, not a defect.
+2. docs+source are published independently; mixed generation is visible per index but not labelled `MIXED` (§17.1).
+3. AST persistence guard does not see dynamic calls; `tests/mcp/test_truthfulness_slice_1.py` is stale and untracked.
+4. 3 legacy source parse errors (`backend/scripts/*`, not imported); `.env*.bak` files are still outside `.gitignore`.
+5. Branch A / migration `061` / publisher-on remain out of MCP scope and unchanged.
