@@ -691,3 +691,18 @@ replaced by the verified open-item status).
 3. AST persistence guard does not see dynamic calls; `tests/mcp/test_truthfulness_slice_1.py` is stale and untracked.
 4. 3 legacy source parse errors (`backend/scripts/*`, not imported); `.env*.bak` files are still outside `.gitignore`.
 5. Branch A / migration `061` / publisher-on remain out of MCP scope and unchanged.
+
+### 20.5 Provenance is HEAD-bound (finding)
+
+- `_worktree_signature` hashes `{"head": HEAD, "files": <per-file git states>}` (`mcp/server/memory_index.py:180-191`,
+  reused by `source_index`), and `load_valid` rejects a snapshot whose signature differs
+  (`source_index.py:420`, docs equivalent). Consequence: **any commit invalidates both snapshots**, even when the
+  committed files are outside that index's candidate set.
+- Observed directly in this closeout: the docs-only publish after `5782865` left docs `SNAPSHOT/FRESH`
+  while source went `MEMORY/INVALID` — its fingerprint still matched, only the stored `head_commit`/signature
+  was older. Remedy is a fresh publication at the new HEAD, not a reader change.
+- Therefore the planned "docs-only republish keeps source FRESH" step is not achievable under the current
+  contract. Final action of this closeout is one `--kind all` publication at the final HEAD; the
+  docs-only path remains correct only when HEAD does not move between publications.
+- This is recorded as contract behaviour, not a defect: provenance answers "which tree produced this
+  snapshot", and a moved HEAD legitimately changes that answer.
