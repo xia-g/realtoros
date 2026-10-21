@@ -26,10 +26,10 @@
 - Documentation in `docs/` — tools read from `docs/vision/`, `docs/architecture/`, `docs/domain/`, `docs/roadmap/`
 - Backlog in `docs/backlog.json`
 - Status in `docs/project_status.md`
-- Tool surfaces (Phase 4N, STATIC/TEST VERIFIED): stdio 27 (26 sync + async `knowledge_revision`); HTTP catalog 44 = 35 callable + 9 unavailable; 35 callable names = 27 unique callables + 8 identity aliases.
+- Tool surfaces (P2 static, 2026-10-20): stdio **29 registrations** (21 non-alias + 8 identity aliases); HTTP registry **37** = 29 stdio names + 8 canonical counterparts; HTTP catalog **46** = 37 + 9 unavailable; `PROJECT_TOOL_NAMES` = 16. **Stdio is the canonical MCP transport**; legacy HTTP `/api/v1/mcp/*` is a compatibility API; standard MCP-over-HTTP (`initialize`, `tools/list`, `tools/call`, `Mcp-Session-Id`; versions 2025-06-18 / 2025-03-26 / 2024-11-05 per `backend/api/routes/mcp.py:74-79`) is implemented in commit `81a5317`.
 - HTTP policy: Bearer JWT required on all MCP endpoints; tenant-scoped tools (4 deal tools + `knowledge_revision`) require an active membership and resource ownership; mutating tools (`create_task`, `update_task`, `update_project_status`) require an active membership with org role `admin`.
-- Parity: all 27 stdio tool names are exposed over HTTP; memory tools live in `mcp/server/tools/memory_tools.py` (FastMCP-free).
-- Live status: Phase 4P (2026-10-19, PID 1890113) — HTTP catalog 44 LIVE VERIFIED (35 implemented + 9 unavailable). Positive ownership, admin mutation, publisher-on and global read without membership remain unverified; stdio inventory is static/test evidence.
+- Parity: all 29 stdio tool names are exposed by the static HTTP bridge; memory tools live in `mcp/server/tools/memory_tools.py` (FastMCP-free).
+- Live status (**HISTORICAL / SUPERSEDED**, P3-A1 2026-10-20, PID 1890113): that process served **44 / 35 implemented / 9 unavailable**, `search_project_memory` and `get_project_document` were absent, and standard `initialize` returned `-32601`. Static registration today: catalog **46** = **37** registry + 9 unavailable, with both memory tools present; standard MCP-over-HTTP implemented in `81a5317`. Runtime after the 2026-10-21 restart was **not re-verified** in this closeout. No production-ready claim.
 
 ## Frontend
 

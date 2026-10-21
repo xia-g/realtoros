@@ -43,10 +43,11 @@ Next.js 15 frontend: CRM, Deal Workspace, Documents, AI Copilot, Admin Console
 
 ## Current
 
-**Sprint UI-2 finalized** — frontend production build at :3000, backend at :8090.
+**MCP consolidation** — checkpoint locked on `master` through `dedd02f` (`docs/architecture/mcp-project-memory-evidence.md` §19). Static surfaces: stdio 29; HTTP catalog 46 = 37 registry + 9 unavailable; standard MCP-over-HTTP implemented (`81a5317`). Historical P3-A1 numbers (44/35/9, PID 1890113, `initialize -32601`) are SUPERSEDED. Branch A/S3 work remains uncommitted; positive ownership, admin mutation and publisher-on remain UNVERIFIED.
 
 ## Next
 
+- Consolidate Branch A/S3 work (owner-scoped, hunk-level)
+- Isolated staging: positive tenant ownership, admin mutation, publisher-on gate
 - Deployment to production
-- User acceptance testing on 100 clients / 50 properties / 30 deals
 - Performance tuning under load
