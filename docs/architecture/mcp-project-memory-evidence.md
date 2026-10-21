@@ -530,3 +530,68 @@ No snapshot format, no wire contract and no runtime behaviour changed by this se
 - Causes: (a) asserts `mem.CONFIG_DIR`/`mem.TEST_DIR`, absent from `mcp/server/memory.py` now and in
   `HEAD` (file unmodified); (b) imports `mcp.server.lowlevel`, shadowed by the in-repo `mcp` package.
 - Ownership unproven, so the file was not edited, moved or staged; it stays a separate residual item.
+
+## 18. Project-knowledge reconciliation — conflicts with indexed docs (2026-10-21)
+
+Observation basis: HEAD `555a65b`; code read from the worktree; counts computed by importing the
+registries; snapshot validity via the reader/validator path (`get_index` / `get_source_index`,
+`persist=False`) at **2026-10-21 14:37:53 MSK**. No live MCP call and no service restart was made.
+Indexed project docs were consulted through MCP (`project_context`, `development_rules`) before this
+record was written. Facts and decisions are separated per item.
+
+### 18.1 C-1 — "legacy HTTP MCP does not implement standard MCP-over-HTTP": CONTRADICTED
+
+- Source of the conflicting claim: indexed `docs/development_rules.md` §MCP Access.
+- Current evidence (code, not a report): `backend/api/routes/mcp.py` parses JSON-RPC `initialize` (`:377`),
+  `tools/list` (`:396`), `tools/call`; validates `SUPPORTED_PROTOCOL_VERSIONS` (`:74-79`, enforcement `:366`);
+  issues/requires `Mcp-Session-Id` (`:81`). Introduced by commit `81a5317`.
+- Conclusion: the statement is outdated. Confidence: high (static code, no runtime needed).
+- Unverified here: nothing about behaviour under live load; that lives in §14.1 and is a point-in-time record.
+
+### 18.2 C-2 — old catalog/PID runtime numbers: SUPERSEDED, not current facts
+
+- Conflicting claims: "44 / 35 / 9", "PID 1890113", "P2 tools absent live", "initialize -32601"
+  (indexed `docs/project_status.md`, `docs/roadmap/mvp.md`, `development_rules.md`).
+- Current static evidence: `MCP_TOOL_CATALOG` 46 · `MCP_TOOL_REGISTRY` 37 (populated via
+  `mcp_tools_bridge` as at app startup) · `UNAVAILABLE_TOOL_NAMES` 9; `search_project_memory` and
+  `get_project_document` are present in the catalog.
+- Those runtime values are historical point-in-time records (see §13.1, §14.1) and are **not** restated as
+  present-day measurements here. Confidence in the static counts: high.
+- Unverified: current live surface, because no live call was authorised for this record.
+
+### 18.3 C-3 / C-4 — stale runtime lines in foreign-track docs: identified, deliberately not edited
+
+- `docs/project_status.md:10` — "live PID 1890113 still serves 44/35/9; P2 tools absent live" (stale).
+- `docs/roadmap/mvp.md:46` — "HTTP MCP 44 catalog = 35 implemented + 9 unavailable, live PID 1890113" (stale).
+- Both files carry uncommitted changes from another workstream (Branch A / docs debt). Editing them here
+  would capture foreign hunks, so they were **not modified**. Ownership: their track. Decision recorded, not applied.
+
+### 18.4 C-5 — "Production Ready" in vision: not usable as project status
+
+- `docs/vision/project_vision.md:24` states "Status: Production Ready ✅ (Sprint 8.8 completed)".
+- This conflicts with open, verifiable project facts: alembic `061_unique_knowledge_revision_number`
+  unapplied, `EVENT_PUBLISHER_ENABLED=0`, Branch A uncommitted.
+- Decision: that line is not accepted as evidence of project-wide readiness; nothing in this ledger or the
+  MCP closeout may cite it as such. Not edited (vision belongs to the product track).
+
+### 18.5 C-6 — snapshot validity at observation: both snapshots INVALID
+
+- Method: reader/validator (`load_valid`) with the repository root, `persist=False`; no writer, no publish.
+- Result at 2026-10-21 14:37:53 MSK: `docs → origin=MEMORY, snapshot_state=INVALID`,
+  `source → origin=MEMORY, snapshot_state=INVALID`; both `docs_freshness`/`freshness` = `FRESH` (in-memory build
+  matched the tree).
+- Per-side cause: docs — `fingerprint_match=False`, `signature_match=False` (this document changed in
+  `555a65b` after the last publish); source — `fingerprint_match=True`, `signature_match=False`
+  (content unchanged, provenance predates `555a65b`). Schema version and root matched on both.
+- Consequence: readers fall back to an in-memory build. `MEMORY` is a fallback, **not** evidence that a
+  publication is valid; no freshness or verification claim may be attached to it.
+- Resolution: republish both snapshots with the sanctioned writer after this record is committed, then
+  re-validate. Not applied by this section.
+
+### 18.6 Residual discrepancies and owners
+
+| Item | Location | Owner action |
+|---|---|---|
+| Stale live/catalog lines | `docs/development_rules.md`, `docs/project_status.md`, `docs/roadmap/mvp.md` | their workstream, hunk-level |
+| `Production Ready` claim | `docs/vision/project_vision.md:24` | product track |
+| Stale untracked test | `tests/mcp/test_truthfulness_slice_1.py` | unowned; separate decision |
