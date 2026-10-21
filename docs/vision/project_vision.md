@@ -21,6 +21,12 @@
 - **Ports:** API :8090, Frontend :3000
 - **Database:** `realtoros` @ 127.0.0.1:5432 (user: realtoros)
 
-## Status: Production Ready ✅ (Sprint 8.8 completed)
+## Status: Sprint 8.8 completed — not production-ready
+
+Verified 2026-10-21 (`docs/architecture/mcp-project-memory-evidence.md` §18–§19): migration
+`061_unique_knowledge_revision_number` is unapplied, the event publisher is disabled
+(`EVENT_PUBLISHER_ENABLED=0`), and Branch A remains uncommitted. The MCP contour is functionally
+closed with documented residuals; project-wide production readiness is not established.
+
 ## Sprint UI-1 ✅ (5 subdomains, 180 routes)
 ## Sprint UI-2 ✅ (CRM, Deal Workspace, Copilot, Admin frontend)
