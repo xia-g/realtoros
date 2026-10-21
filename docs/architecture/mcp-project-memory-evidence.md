@@ -706,3 +706,65 @@ replaced by the verified open-item status).
   docs-only path remains correct only when HEAD does not move between publications.
 - This is recorded as contract behaviour, not a defect: provenance answers "which tree produced this
   snapshot", and a moved HEAD legitimately changes that answer.
+
+## 21. Accounting & document-intake audit — divergences vs indexed knowledge (2026-10-21)
+
+Read-only audit at HEAD `98afe33`: documentation inspected, code/migrations/schema inspected statically.
+No tests, DB statements, service restarts or API calls were made. Every row states what the *indexed
+documentation* claims versus what the *code* shows. Labels: `CODE_CONFIRMED`, `DOC_CONFIRMED`,
+`CONFLICTING`, `UNVERIFIED`. The Antigravity architecture specification itself is not in the repository,
+so its own wording is `UNVERIFIED` throughout.
+
+### 21.1 Divergences recorded
+
+| # | Indexed claim (document) | What the code shows | Label | Severity |
+|---|---|---|---|---|
+| D1 | `docs/accounting/integration/document_intake.md`: pipeline runs "OCR (**mock**)" | `backend/services/processing/steps/ocr_step.py:20-28` calls the real OCRNode at `http://127.0.0.1:8001` (`POST /api/v1/jobs`, polling); systemd units `realtoros-ocr-api` / `realtoros-ocr-worker` active; `/api/v1/health` → 200 | CONFLICTING | medium (doc) |
+| D2 | `docs/accounting/integration/document_pipeline.md`: Tesseract 5.5 lives in `/home/hermes/.local` | Tesseract is at `/usr/share/tesseract-ocr`; the OCR service is a separate project (`/home/xiag/realtoros-ocr`); primary engine is PaddleOCR (`requirements.txt`: paddleocr 2.9.1), Tesseract only a fallback (`ocr/quality/ocr_fallback.py:11-20`) | CONFLICTING | medium (doc) |
+| D3 | Canonical intake: docs treat the intake store as single | Two tables: `public.document_intake` (created by migration `048`) and `accounting.document_intake`, which is **out-of-band** — "never created by any migration" (`backend/migrations/versions/044_add_organization_id_to_deals.py:49-59`). `uploads.py` writes only `accounting.*` (2 INSERTs); `documents.py` writes both (public 3 / accounting 4) | CONFLICTING | **high** (fresh DB breaks upload) |
+| D4 | `docs/accounting/security.md` + ADR-005: every request checks company membership | Accounting routers carry **no** auth dependency: `Depends(` count = 0 in `accounting/api/routes.py`, `ledger/api/routes.py`, `report/routes.py`, `reconciliation/routes.py`, `tax/api/routes.py`; `company_id` is a client-supplied parameter (`accounting/api/routes.py:23,37-39`). The canonical tenant mechanism exists elsewhere: `backend/api/dependencies.py:105-174` (`TenantContext`, `X-Organization-Id`, membership check) | CONFLICTING | **P0 security** |
+| D5 | Upload carries authenticated identity | `backend/api/routes/uploads.py:166-189`: `company_id: str | None = None`; when absent it falls back to the **first active company** (`SELECT id FROM public.companies WHERE is_active = true ORDER BY name LIMIT 1`) | CONFLICTING | **P0 security** |
+| D6 | `docs/accounting/roadmap.md` Phase 1–4 "completed, frozen"; `phase4_consolidated_report.md` E2E 7/7 | `backend/accounting/orchestrator/job_scheduler.py` defines `poll_recognition` / `poll_decision` but nothing imports or starts them; `backend/main.py:419,488` starts a different scheduler (`backend.core.scheduler`) | CODE_CONFIRMED (gap) | high |
+| D7 | Posting model assumes a persisted Decision (`posting_model.md`: `Posting = f(Decision, …)`) | No `INSERT INTO accounting.accounting_decision` exists in application code; `recognition_worker.py:29-36` builds the snapshot and stops at `READY_FOR_DECISION`; rules engine only aggregates in memory | CODE_CONFIRMED (gap) | high |
+| D8 | `event_document` links documents to accounting events (`accounting/events.md`, snapshot input) | Table exists (`026_accounting_schema.py:205-212`), readers exist (`imports/documents/__init__.py:292`, `recognition/snapshot_builder.py:45`), but **no writer and no trigger** anywhere | CODE_CONFIRMED (gap) | high |
+| D9 | Deal-origin accounting events (Epic 2 proposals) | The only writer of `accounting.accounting_event` is bank import (`imports/bank/__init__.py:398`); nothing creates events from deals | CODE_CONFIRMED (gap) | high |
+| D10 | `integration/ocr.md`: "Manual override (optional) → Reclassification" | Only flags exist (`review_required` at `uploads.py:69,243,645`; `requires_review` in the event schema); no approve/reject endpoint in `backend/api/routes/*.py` | CONFLICTING | medium |
+| D11 | `docs/accounting/tax_boundary.md` section 5 defines period ownership but not opening policy | `tax/period/__init__.py:76-115` auto-creates a missing period with `status='open'`, period type derived from the active regime (fallback `quarter`) | CONFLICTING (undocumented behaviour) | medium |
+| D12 | Documented processing is a pipeline stage | `backend/api/routes/processing.py:81-84` runs the pipeline **synchronously inside the HTTP request** ("Execute synchronously for v1"); `ocr_step.py:89-92` uses blocking `time.sleep(3)` in an async function, up to 40 polls (~120 s) | CODE_CONFIRMED | medium (latency/blocking) |
+| D13 | Release readiness | `docs/accounting/release.md` (Phase 2.5) still has unchecked go-live items (`028 head`, E2E, reliability) while `roadmap.md`/`phase4_consolidated_report.md` claim frozen completion | CONFLICTING | low (doc) |
+| D14 | Validation environment | `validation/final_report.md` (2026-06-17) states PostgreSQL 16.x and alembic `034`; current environment is PostgreSQL 17.10, alembic head `060` | CONFLICTING (historical) | low |
+
+### 21.2 Claims that the code CONFIRMS (no divergence — recorded to stop re-auditing)
+
+- `accounting.event_type` already contains `agent_commission` and `client_payment`
+  (`backend/accounting/models/enums.py:31-40`), so the proposed event types need no schema addition.
+- Event idempotency exists at DB level: unique partial index `(company_id, event_fingerprint, is_current)
+  WHERE is_current` (`028_accounting_indexes.py:121`), with `source_system/source_type/source_id`,
+  `version` / `superseded_by` / `is_current` and retry fields in `026_accounting_schema.py`.
+- Posting rules do not overlap: `sale`→SaleToRevenue, `client_payment`/`bank_inflow`→ClientPayment,
+  `purchase`/`agent_commission`→ExpensePayment (DR 44 / CR 60), `bank_outflow`/`transfer`→BankTransfer,
+  `manual`/`refund`+fallback→ManualAdjustment (`rules/*.py`, `posting/engine.py:40-50`). A mechanical
+  double-posting collision was **not** reproduced; if the specification treats agent commission as revenue,
+  that is a semantic decision, not a code defect.
+- Tenant mechanism is canonical in `backend/api/dependencies.py:105-174`; the gap is that accounting routes
+  do not use it (D4), not that the mechanism is missing.
+- Accounting routers are registered (`backend/api/router.py:29-34,67-71`); 33 tables exist across
+  migrations 026/029/031/032/033 (9+5+7+7+5).
+
+### 21.3 Open owner decisions (not implemented, deliberately)
+
+1. Deal intents persisted directly as `accounting.accounting_event`, or through a separate intents layer.
+2. Which intake table/endpoint is canonical (`public.document_intake` vs the out-of-band
+   `accounting.document_intake`), and how the legacy one is retired.
+3. Whether the tenant context becomes mandatory on accounting routes and the first-active-company upload
+   fallback is removed (P0).
+4. Whether tax periods may be auto-opened (current behaviour) or must be opened explicitly.
+5. Scope of the OCR human-in-the-loop review (API + UI) and its approval lifecycle.
+6. Semantics of `agent_commission` in posting (expense DR 44 / CR 60 vs revenue).
+
+### 21.4 Not verified here
+
+- Runtime behaviour of any of the above (no tests, DB or live calls were executed for this record).
+- Whether the OCR review path exists in the separate OCR service or the frontend (only `backend/api/routes`
+  was searched).
+- The Antigravity specification text; only the repository's own documentation was compared with the code.
