@@ -611,6 +611,35 @@ class DealApplicationService:
 
         return dict(result) if result else None
 
+    # ── Phase 0.3: explicit tenant→company mapping ───────────────────
+    # The mapping table is the ONLY link between an accounting company and a
+    # SaaS tenant. No UUID-equality assumption, no auto-provisioning.
+
+    async def _resolve_company_organization(
+        self, company_id: str | None
+    ) -> str | None:
+        """Return the active tenant organization for an accounting company.
+
+        Reads ``compliance.company_organization_mapping``: an active, non-revoked
+        row from ``company_id`` to ``organization_id``. Returns ``None`` when the
+        company is unmapped or its mapping was revoked — callers fail closed.
+        """
+        if not company_id:
+            return None
+
+        result = await self._session.execute(
+            text(
+                """SELECT m.organization_id::text
+                   FROM compliance.company_organization_mapping m
+                   WHERE m.company_id = CAST(:company_id AS uuid)
+                     AND m.status = 'active'
+                     AND (m.revoked_at IS NULL OR m.revoked_at > now())
+                   LIMIT 1"""
+            ),
+            {"company_id": str(company_id)},
+        )
+        return result.scalar_one_or_none()
+
     async def _find_existing_deal(self, deal_id: str) -> dict | None:
         """Find an existing deal by ID (raw query for cross-schema compatibility)."""
         row = await self._session.execute(
@@ -820,66 +849,23 @@ class DealApplicationService:
     async def _resolve_organization_id(
         self, company_id: str | None
     ) -> str | None:
-        """Resolve organization_id from company_id via compliance.organization_profiles.
+        """Resolve organization_id via the explicit tenant→company mapping.
 
-        If company_id doesn't exist in compliance.organization_profiles,
-        looks up the company from public.companies and creates a profile.
-        Uses the OrganizationProfileTable model — not raw SQL.
+        Delegates to ``_resolve_company_organization`` — the single Phase 0.3
+        resolution point. An active mapping from ``company_id`` to
+        ``organization_id`` is the sole source of truth; Gate D forbids
+        auto-provisioning and never trusts a caller-supplied organization ID.
         """
         if not company_id:
             return None
 
-        # Check if OrganizationProfile already exists
-        from backend.compliance.infrastructure.persistence.tables import (
-            OrganizationProfileTable,
-        )
-
-        existing = await self._session.get(OrganizationProfileTable, company_id)
-        if existing:
-            return company_id
-
-        # Look up company from public.companies
-        comp_row = await self._session.execute(
-            text(
-                "SELECT id, name, inn, tax_regime FROM public.companies WHERE id = :id"
-            ),
-            {"id": company_id},
-        )
-        company = comp_row.mappings().first()
-        if not company:
+        org_id = await self._resolve_company_organization(company_id)
+        if org_id is None:
+            # Gate D: no auto-provisioning. An unmapped company is rejected;
+            # creating the mapping inside a business operation would forge a
+            # tenant boundary.
             return None
-
-        inn = company.get("inn") or ""
-        entity_type = "individual" if len(inn) == 12 else "legal"
-
-        now = datetime.utcnow()
-        try:
-            profile = OrganizationProfileTable(
-                organization_id=uuid.UUID(company_id),
-                name=company.get("name") or "",
-                entity_type=entity_type,
-                inn=inn,
-                tax_regime=company.get("tax_regime") or "usn_income",
-                has_employees=False,
-                has_vat=False,
-                region_code="",
-                region_system="okato",
-                reporting_period="yearly",
-                settings={},
-                version=1,
-                status="active",
-                created_at=now,
-                updated_at=now,
-                created_by="promote_to_deal",
-                updated_by="promote_to_deal",
-                source="import",
-                archived_at=None,
-            )
-            self._session.add(profile)
-            await self._session.flush()
-            return company_id
-        except Exception:
-            return None
+        return str(org_id)
 
     async def _create_document_packages(
         self,

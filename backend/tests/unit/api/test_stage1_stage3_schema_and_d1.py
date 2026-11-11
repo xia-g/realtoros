@@ -170,3 +170,52 @@ class TestD1TenantIsolation:
         for rel in ("backend/api/routes/deal_resolution.py", "backend/api/routes/promote_to_deal.py"):
             src = (REPO / rel).read_text(encoding="utf-8")
             assert "realtoros15" not in src, rel
+
+
+# ── Phase 0.3: tenant→company mapping (independently reviewable) ─────────
+
+
+class TestPhase03TenantCompanyMapping:
+    """Phase 0.3 checkpoint tests: migration 065/066 and single-head invariant."""
+
+    def _read(self, name: str) -> str:
+        return (REPO / "backend/migrations/versions" / name).read_text(encoding="utf-8")
+
+    def test_mapping_migrations_present(self):
+        """Both Phase 0.3 migrations exist as files."""
+        for name in (
+            "065_create_company_organization_mapping.py",
+            "066_mapping_fk_restrict.py",
+        ):
+            assert (REPO / "backend/migrations/versions" / name).is_file(), name
+
+    def test_single_head_is_066(self):
+        """Alembic reports exactly one head: 066_mapping_fk_restrict."""
+        import subprocess, sys
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "heads"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0
+        assert "066_mapping_fk_restrict" in result.stdout
+        # Single head — no '(head)' markers on other lines
+        head_lines = [l for l in result.stdout.splitlines() if "(head)" in l]
+        assert len(head_lines) == 1, f"multiple heads: {head_lines}"
+
+    def test_mapping_audit_fks_use_restrict_never_cascade(self):
+        """065 must not cascade-delete tenant→company audit history; 066 corrects it."""
+        m065 = self._read("065_create_company_organization_mapping.py")
+        # The mapping table DDL itself must declare RESTRICT on both FKs.
+        assert m065.count("ON DELETE RESTRICT") == 2, m065.count("ON DELETE RESTRICT")
+        assert "ON DELETE CASCADE" not in m065.split("_DDL", 1)[-1].split('"""', 2)[1]
+
+        m066 = self._read("066_mapping_fk_restrict.py")
+        assert 'revision: str = "066_mapping_fk_restrict"' in m066
+        assert 'down_revision: Union[str, Sequence[str], None] = "065_create_company_organization_mapping"' in m066
+        assert "ON DELETE RESTRICT" in m066
+        assert "fk_mapping_company" in m066 and "fk_mapping_organization" in m066
+        # Corrective migration must be idempotent and never rewrite data.
+        assert "IF EXISTS" in m066
+        assert "UPDATE " not in m066 and "DELETE FROM" not in m066
