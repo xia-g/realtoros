@@ -34,6 +34,14 @@ def upgrade() -> None:
             duplicate_count integer;
             duplicate_sample text;
         BEGIN
+            -- Bootstrap guard: on a fresh database the table does not exist yet
+            -- (it is created by 064). Skipping keeps a clean install possible while
+            -- leaving the checks below untouched for existing databases.
+            IF to_regclass('public.knowledge_revisions') IS NULL THEN
+                RAISE NOTICE 'knowledge_revisions absent: 061 skips its constraint (064 bootstraps it)';
+                RETURN;
+            END IF;
+
             SELECT count(*) INTO duplicate_count
             FROM (
                 SELECT 1
@@ -75,5 +83,13 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute(
-        f"ALTER TABLE knowledge_revisions DROP CONSTRAINT IF EXISTS {CONSTRAINT}"
+        f"""
+        DO $$
+        BEGIN
+            IF to_regclass('public.knowledge_revisions') IS NULL THEN
+                RETURN;
+            END IF;
+            ALTER TABLE knowledge_revisions DROP CONSTRAINT IF EXISTS {CONSTRAINT};
+        END $$;
+        """
     )
