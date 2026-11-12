@@ -190,11 +190,11 @@
     "id": "b02-p1-deal-accounting-bridge",
     "title": "P1 Accounting Bridge: Deal financial intent persistence & event deduplication",
     "description": "Bridge Deal domain to Accounting Core v5. Add organization_id to AccountingIntentPayload. Persist financial intents directly into accounting.accounting_event (agent_commission and client_payment). Fix _find_existing() to scope by (company_id, deal_id, event_type) avoiding event suppression and TOCTOU races.",
-    "status": "pending",
+    "status": "completed",
     "category": "accounting",
     "priority": "high",
     "created_at": "2026-10-21T20:45:00Z",
-    "updated_at": "2026-10-21T20:45:00Z"
+    "updated_at": "2026-11-12T22:26:40.781473+00:00"
   },
   {
     "id": "b02-p1-posting-rules-alignment",

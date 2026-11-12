@@ -12,7 +12,8 @@
 - Checkpoint 2 committed to master: d71d82d (uploads.py tenant scoping, organization_id overwrite fix, frontend company_id alignment)
 - Checkpoint 3 committed to master: cf72d96 (DocumentEventBridgeService, classification matrix, semantic guards, promotion route)
 - Checkpoint 4 committed to master: eef44b6 (test_document_to_accounting_e2e.py 14 scenarios passing, full atomic rollback, idempotency, operator override audit immutability, cross-company isolation)
-- Regression suite: 137/137 passing against disposable PostgreSQL 17.10 cluster
+- Task B02-P1 committed to master: e8c7bc8 (deal financial intent persistence, deterministic deduplication, advisory locking, pending recognition states)
+- Regression & Integration suite: 141 passed (20 unit, 13 B02-P1 integration, 14 document bridge e2e, 94 tenant/compliance/dual-write tests) against disposable PostgreSQL 17.10 cluster
 - 102 partitions (pg_inherits, 2026-10-20)
 - MCP (static, 2026-10-21): stdio 29; HTTP catalog 46 = 37 registry + 9 unavailable; `search_project_memory` and `get_project_document` present; standard MCP-over-HTTP implemented (`81a5317`). Historical (P3-A1 2026-10-20, PID 1890113): 44/35/9, `initialize -32601` — SUPERSEDED. Runtime after the 2026-10-21 restart not re-verified here. Not production-ready.
 - `/health` still reports stale `migration_head=034_control_plane_schema`; not a DB-state source
@@ -76,5 +77,6 @@
 - **Checkpoint 2 Completed (`d71d82d`):** Enforced tenant scoping and eliminated `organization_id` overwrite in `uploads.py` (`confirm_job_property` and `get_upload_job`); aligned frontend `company_id` parameter passing.
 - **Checkpoint 3 Completed (`cf72d96`):** Implemented `DocumentEventBridgeService`, mounted promotion route `POST /accounting/documents/{document_id}/promote-event`, wired document import module, and implemented semantic amount/date parsing guards.
 - **Checkpoint 4 Completed (`eef44b6`):** Implemented and verified comprehensive 14-scenario E2E integration test suite (`test_document_to_accounting_e2e.py`) against disposable PostgreSQL 17.10 cluster; full regression suite passing at 137/137 tests.
+- **Task B02-P1 Completed (`e8c7bc8`):** Implemented Deal financial intent persistence and deduplication bridge (`DealAccountingService`, `DealAccountingConsumer`, `AccountingIntentPayload`). Enforced tenant isolation with `organization_id` aggregate propagation, dynamic `compliance.company_organization_mapping` resolution, transactional `pg_advisory_xact_lock` serialization, scoped `(company_id, deal_id, event_type)` deduplication, deterministic SHA-256 fingerprinting, atomic writes across `accounting_batch`, `accounting_event`, and `recognition_snapshot`, and Owner Decisions (Option A: closing_date fallback to start_date; Option B: pending recognition and pending decision states). Verified with 20 unit tests and 13 full integration scenarios (`test_deal_accounting.py`) against disposable PostgreSQL 17.10 cluster.
 
-**Next Gate:** Program B Task `b02-p1-deal-accounting-bridge` (Deal financial intent persistence & event deduplication).
+**Next Gate:** Program B Task `b02-p1-posting-rules-alignment` (Posting rules alignment & Core v5 chart of accounts integration).
