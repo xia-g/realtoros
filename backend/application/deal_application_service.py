@@ -44,7 +44,7 @@ from backend.application.deal_repository import (
 )
 from backend.config import settings
 from backend.core.domain_events import DomainEvent, EVENT_DOCUMENT_READY
-from backend.core.exceptions import InvalidTransitionError, NotFoundError
+from backend.core.exceptions import InvalidTransitionError, NotFoundError, ValidationError
 from backend.core.integration_event import EventAdapter
 from backend.core.logging import get_logger
 from backend.models.deal import Deal
@@ -257,8 +257,18 @@ class DealApplicationService:
 
     # ── Timeline ──────────────────────────────────────────────────
 
-    async def get_timeline(self, deal_id: str) -> list[TimelineEvent]:
-        """Get timeline events for a deal."""
+    async def get_timeline(
+        self, deal_id: str, *, organization_id: str
+    ) -> list[TimelineEvent]:
+        """Get timeline events for a deal the caller's tenant owns."""
+        from backend.application.tenant_scope import ensure_tenant_owned
+
+        deal = await self._session.get(Deal, uuid.UUID(deal_id))
+        ensure_tenant_owned(
+            getattr(deal, "organization_id", None),
+            organization_id=organization_id,
+            ref=deal_id,
+        )
         result = await self._session.execute(
             text(
                 "SELECT id, event_type, title, description, metadata, created_at "
@@ -316,8 +326,18 @@ class DealApplicationService:
 
     # ── Requirements ──────────────────────────────────────────────
 
-    async def get_requirements(self, deal_id: str) -> list[RequirementResponse]:
-        """Get document requirements for a deal."""
+    async def get_requirements(
+        self, deal_id: str, *, organization_id: str
+    ) -> list[RequirementResponse]:
+        """Get document requirements for a deal the caller's tenant owns."""
+        from backend.application.tenant_scope import ensure_tenant_owned
+
+        deal = await self._session.get(Deal, uuid.UUID(deal_id))
+        ensure_tenant_owned(
+            getattr(deal, "organization_id", None),
+            organization_id=organization_id,
+            ref=deal_id,
+        )
         result = await self._session.execute(
             text(
                 """SELECT dp.id, dp.requirement_id, dp.document_role,
@@ -355,6 +375,7 @@ class DealApplicationService:
         document_id: str,
         *,
         system_user_id: str | None = None,
+        company_id: str | None = None,
     ) -> PromoteToDealResponse:
         """Promote an OCR document to a Deal.
 
@@ -380,21 +401,53 @@ class DealApplicationService:
         """
         uid = system_user_id or settings.SYSTEM_USER_ID
 
+        # 0. Serialise concurrent promotions of the same document. Without this row
+        # lock both callers read "not promoted" and each creates a deal.
+        await self._session.execute(
+            text(
+                "SELECT id FROM accounting.document_intake "
+                "WHERE id = CAST(:doc AS uuid) FOR UPDATE"
+            ),
+            {"doc": document_id},
+        )
+
         # 1. Read document intake
         intake = await self._read_document_intake(document_id)
         if intake is None:
-            from backend.core.exceptions import NotFoundError
-
+            # NotFoundError is imported at module level; a local re-import would
+            # shadow it for the whole function (UnboundLocalError on earlier raises).
             raise NotFoundError(message="Document intake not found")
 
-        # 2. Idempotency check
+        # 2. Authorisation and Gate D run FIRST: an idempotent re-promotion must not
+        # become a way to reach another tenant's deal (or to bypass the unmapped gate).
+        caller_company = str(company_id).strip() if company_id else ""
+        intake_company = str(intake.get("company_id") or "").strip()
+        company_id = caller_company or intake_company
+
+        # Gate D first: an unmapped caller is refused without learning anything
+        # about the document; only then do we compare tenants (404, no disclosure).
+        organization_id = await self._resolve_organization_id(company_id)
+        if not organization_id:
+            raise ValidationError(message="ACCOUNTING_TENANT_UNMAPPED")
+        if caller_company and intake_company and caller_company != intake_company:
+            raise NotFoundError(message="Document intake not found")
+
+        # 3. Idempotency check
         if intake.get("promoted_deal_id"):
             existing_deal = await self._find_existing_deal(intake["promoted_deal_id"])
             if existing_deal:
-                # Re-emit document.ready
-                public_doc_id = await self._resolve_public_document_id(intake)
+                # Re-emit document.ready — resolution and emission share the one
+                # verified tenant identity resolved above (never the raw
+                # company_id from the intake row, never a global checksum hit).
+                verified_organization_id = str(organization_id)
+                public_doc_id = await self._resolve_public_document_id(
+                    intake, organization_id=verified_organization_id
+                )
                 if public_doc_id:
-                    self._emit_document_ready(public_doc_id)
+                    self._emit_document_ready(
+                        public_doc_id,
+                        organization_id=verified_organization_id,
+                    )
                 return PromoteToDealResponse(
                     deal_id=str(existing_deal["id"]),
                     status="existing",
@@ -413,8 +466,8 @@ class DealApplicationService:
         confidence = float(intake.get("confidence") or 0)
         conf_level = ConfidenceGate.evaluate(confidence)
         if conf_level == ConfidenceLevel.MANUAL_CLASSIFICATION:
-            from backend.core.exceptions import ValidationError
-
+            # ValidationError is imported at module level; a local re-import here
+            # made the name local to the whole function and broke earlier raises.
             raise ValidationError(
                 message=f"Low confidence ({confidence:.2f})",
             )
@@ -426,16 +479,15 @@ class DealApplicationService:
                 document_type=doc_type,
             )
 
-        # 4. Parse fields and parties
+        # 4. Authorisation: the caller's tenant must own the document. Without
+        # this, a caller could promote another tenant's intake row by id and the
+        # Gate D check below would run against the *document's* company.
+        # 5. Parse fields and parties
         fields, parties = self._parse_extracted_fields(intake.get("extracted_fields"))
         deal_type = DOC_TO_DEAL_TYPE.get(doc_type, "other")
         doc_role = DOC_TYPE_TO_ROLE.get(doc_type, "unknown")
         counterparty_inn = self._extract_counterparty_inn(fields)
-        company_id = intake.get("company_id")
         file_name = intake.get("file_name", "")
-
-        # 5. Resolve organization
-        organization_id = await self._resolve_organization_id(company_id)
 
         # 6. Resolve parties and price
         counterparty, our_name = self._extract_parties(parties)
@@ -444,8 +496,30 @@ class DealApplicationService:
         deal_title = self._build_deal_title(deal_type, our_name, counterparty, file_name)
         now = datetime.utcnow()
 
-        # 7. Create deal via raw SQL (preserving legacy behavior with nullable property_id)
-        await self._create_deal_raw(
+        # 7. Resolve the property from the document profile. `deals.property_id` is
+        # NOT NULL, so a deal cannot exist without it; the same PropertyResolver the
+        # deal-context consumer uses is the single source of truth (cadastral →
+        # address → create). No property is invented here.
+        from backend.services.deal_context_resolution.property_resolver import (
+            PropertyResolver,
+        )
+
+        profile_parsed = self._parse_profile(intake.get("profile"))
+        property_data = (
+            (profile_parsed.get("profile") or {}).get("sections") or {}
+        ).get("property") or {}
+        property_result = await PropertyResolver(self._session).resolve(
+            cadastral_number=property_data.get("cadastral_number"),
+            address=property_data.get("address"),
+            property_type=property_data.get("property_type"),
+        )
+        property_id = getattr(property_result, "entity_id", None)
+        if not property_id:
+            # Refuse before creating a deal, document, packages or events.
+            raise ValidationError(message="PROPERTY_UNRESOLVED")
+
+        # 8. Create deal via raw SQL with the resolved property
+        deal_id_str = await self._create_deal_raw(
             deal_type=deal_type,
             deal_title=deal_title,
             file_name=file_name,
@@ -453,20 +527,21 @@ class DealApplicationService:
             organization_id=organization_id,
             system_user_id=uid,
             now=now,
+            property_id=str(property_id),
         )
+        # `_create_deal_raw` returns the id it inserted: re-reading by title was
+        # race-prone (two promotions with the same title could swap ids).
 
-        # Read back the generated UUID
-        deal_row = await self._session.execute(
-            text(
-                "SELECT id FROM deals WHERE title = :title "
-                "AND created_at = :created_at ORDER BY created_at DESC LIMIT 1"
-            ),
-            {"title": deal_title[:200], "created_at": now},
+        # Emit deal.created → Knowledge Graph sync (GraphSyncConsumer). The
+        # raw-SQL INSERT above bypasses DealService, so the publisher lives
+        # here; SAME-SESSION transactional outbox (atomic with the deal
+        # INSERT and the :555 commit — rollback also rolls the event back).
+        await self._emit_deal_created(
+            deal_id=deal_id_str,
+            deal_type=deal_type,
+            title=deal_title,
+            organization_id=str(organization_id) if organization_id else None,
         )
-        deal_result = deal_row.mappings().first()
-        if not deal_result:
-            raise ValidationError(message="Failed to create deal")
-        deal_id_str = str(deal_result["id"])
 
         # 8. Mark document as promoted in both schemas
         await self._mark_document_promoted(
@@ -477,7 +552,7 @@ class DealApplicationService:
 
         # Resolve public document ID for downstream consumers
         public_document_id = await self._resolve_and_update_public_document(
-            intake, deal_id_str
+            intake, deal_id_str, organization_id=organization_id
         )
 
         # Emit document.ready for downstream consumers
@@ -491,7 +566,8 @@ class DealApplicationService:
             profile_parsed = self._parse_profile(intake.get("profile"))
             self._emit_document_ready(
                 public_document_id,
-                {
+                organization_id=str(organization_id or ""),
+                payload_updates={
                     "extracted_fields": extracted,
                     "profile": profile_parsed,
                     "pipeline_stage": "ANALYZED",
@@ -502,7 +578,7 @@ class DealApplicationService:
         doc_id = uuid.uuid4()
         doc = Document(
             id=doc_id,
-            document_type=doc_type,
+            document_type=self._canonical_document_type(doc_type),
             status="received",
             title=file_name[:200],
             file_name=file_name,
@@ -570,12 +646,27 @@ class DealApplicationService:
 
     # ── Private helpers ───────────────────────────────────────────
 
-    async def _read_document_intake(self, document_id: str) -> dict | None:
+    async def _read_document_intake(
+        self, document_id: str, *, company_id: str | None = None
+    ) -> dict | None:
         """Read document intake from accounting.document_intake (cross-schema).
 
-        Fallback: if not found by id, look up by checksum via public.document_intake,
-        then match accounting.document_intake by file_hash (= checksum).
+        Resolution order (2026-10-15 checksum-fallback hardening):
+        1. Canonical: accounting row JOINed to public.document_intake by
+           ``p.document_id = a.id::text`` (identity + profile in one row).
+        2. Fallback by checksum — ONLY when the accounting row was found by id
+           but has no canonical public counterpart, and the public side yields
+           EXACTLY ONE checksum match whose tenant identity is PROVABLE:
+           public.organization_id must equal the accounting company's
+           organization identity (organization profile mapping). Otherwise the
+           fallback fails closed:
+             - 0 public checksum rows → None → NotFound (existing contract);
+             - >1 rows → ValidationError("ambiguous_document_checksum");
+             - tenant identity not provable → ValidationError(
+               "unverified_document_tenant").
+        DB errors are never masked — they propagate to the caller.
         """
+        # 1. Canonical path
         row = await self._session.execute(
             text(
                 """SELECT a.id, a.company_id, a.file_name, a.classification, a.confidence,
@@ -583,33 +674,88 @@ class DealApplicationService:
                           p.profile
                    FROM accounting.document_intake a
                    JOIN public.document_intake p ON p.document_id = a.id::text
-                   WHERE p.document_id = :doc_id"""
+                   WHERE p.document_id = CAST(:doc_id AS text)
+                     AND (CAST(:company_id AS uuid) IS NULL OR a.company_id = CAST(:company_id AS uuid))"""
             ),
-            {"doc_id": document_id},
+            {"doc_id": document_id, "company_id": company_id},
         )
         result = row.mappings().first()
 
-        if result is None:
-            # Fallback: search by file_hash
-            checksum_row = await self._session.execute(
-                text(
-                    "SELECT checksum FROM document_intake WHERE document_id = :doc_id"
-                ),
-                {"doc_id": document_id},
-            )
-            checksum = checksum_row.scalar_one_or_none()
-            if checksum:
-                fallback_row = await self._session.execute(
-                    text(
-                        """SELECT id, company_id, file_name, classification, confidence,
-                                  extracted_fields, status, promoted_deal_id, final_type, file_hash
-                           FROM accounting.document_intake WHERE file_hash = :hash"""
-                    ),
-                    {"hash": checksum},
-                )
-                result = fallback_row.mappings().first()
+        if result is not None:
+            return dict(result)
 
-        return dict(result) if result else None
+        # 2. Checksum fallback. Locate the accounting row by id FIRST — it is
+        # the identity source; its file_hash drives the public-side match.
+        acc_row = await self._session.execute(
+            text(
+                """SELECT id, company_id, file_name, classification, confidence,
+                          extracted_fields, status, promoted_deal_id, final_type, file_hash
+                   FROM accounting.document_intake WHERE id::text = CAST(:doc_id AS text)
+                     AND (CAST(:company_id AS uuid) IS NULL OR company_id = CAST(:company_id AS uuid))"""
+            ),
+            {"doc_id": document_id, "company_id": company_id},
+        )
+        acc = acc_row.mappings().first()
+        if acc is None:
+            return None
+
+        file_hash = acc.get("file_hash")
+        if not file_hash:
+            # Nothing to match on — preserve the NotFound contract.
+            return None
+
+        pub_rows = await self._session.execute(
+            text(
+                """SELECT document_id, organization_id, profile
+                   FROM public.document_intake WHERE checksum = :hash"""
+            ),
+            {"hash": file_hash},
+        )
+        candidates = pub_rows.mappings().all()
+
+        if len(candidates) > 1:
+            raise ValidationError(
+                message=(
+                    f"ambiguous_document_checksum: {len(candidates)} public "
+                    f"document_intake rows share checksum {file_hash[:12]}…"
+                )
+            )
+
+        if not candidates:
+            # No public counterpart — accounting row alone is not promotable
+            # (promote contract needs the public profile); NotFound as before.
+            return None
+
+        # Tenant verification: the single public row must PROVABLY belong to
+        # the same organization as the accounting company. Proof = a resolved
+        # organization identity on BOTH sides that is equal. public rows with
+        # NULL organization_id, or an org that does not map to the accounting
+        # company, cannot be verified → fail closed.
+        pub = candidates[0]
+        pub_org = pub.get("organization_id")
+
+        company_org = await self._resolve_company_organization(acc.get("company_id"))
+
+        if (
+            pub_org is None
+            or company_org is None
+            or str(pub_org).strip() == ""
+            or str(pub_org) != str(company_org)
+        ):
+            raise ValidationError(
+                message=(
+                    "unverified_document_tenant: public.document_intake row "
+                    f"{str(pub.get('document_id'))[:8]}… cannot be proven to "
+                    "belong to the accounting document's organization "
+                    "(missing or conflicting organization identity)"
+                )
+            )
+
+        # Verified single match: identity/promoted state stays from the
+        # accounting row; only the public-side profile is attached.
+        merged = dict(acc)
+        merged["profile"] = pub.get("profile")
+        return merged
 
     # ── Phase 0.3: explicit tenant→company mapping ───────────────────
     # The mapping table is the ONLY link between an accounting company and a
@@ -652,19 +798,56 @@ class DealApplicationService:
         result = row.mappings().first()
         return dict(result) if result else None
 
-    async def _resolve_public_document_id(self, intake: dict) -> str | None:
-        """Resolve the public.document_intake document_id from checksum."""
+    async def _resolve_public_document_id(
+        self, intake: dict, *, organization_id: str | None
+    ) -> str | None:
+        """Resolve public.document_intake for this intake — tenant-scoped, fail-closed.
+
+        The row is addressed by primary identity first, then by checksum, and every
+        query carries the verified organization predicate: an identical file
+        (same SHA-256) uploaded by another tenant can never resolve. A missing
+        organization identity returns None *before* any query is issued.
+        """
+        org = (organization_id or "").strip()
+        if not org:
+            return None
+
+        # 1. Primary identity. The canonical intake join guarantees
+        #    public.document_intake.document_id = accounting.document_intake.id::text,
+        #    so `id` (or an explicit `document_id`) is the same key.
+        doc_id = str(intake.get("document_id") or intake.get("id") or "").strip()
+        if doc_id:
+            hit = await self._session.execute(
+                text(
+                    """
+                    SELECT document_id FROM public.document_intake
+                     WHERE document_id = :doc_id AND organization_id = :org
+                    """
+                ),
+                {"doc_id": doc_id, "org": org},
+            )
+            found = hit.mappings().first()
+            if found:
+                return str(found["document_id"])
+
+        # 2. Checksum fallback — same tenant only, deterministic order.
         file_hash = intake.get("file_hash")
         if not file_hash:
             return None
-        row = await self._session.execute(
+        rows = await self._session.execute(
             text(
-                "SELECT document_id FROM public.document_intake WHERE checksum = :hash"
+                """
+                SELECT document_id, created_at FROM public.document_intake
+                 WHERE checksum = :hash AND organization_id = :org
+                 ORDER BY created_at ASC NULLS LAST, document_id ASC
+                """
             ),
-            {"hash": file_hash},
+            {"hash": file_hash, "org": org},
         )
-        result = row.scalar_one_or_none()
-        return str(result) if result else None
+        results = rows.mappings().all()
+        if not results:
+            return None
+        return str(results[0]["document_id"])
 
     @staticmethod
     def _parse_extracted_fields(raw: Any) -> tuple[dict, list]:
@@ -734,6 +917,26 @@ class DealApplicationService:
         subject = counterparty[:100] if counterparty else file_name[:80]
         return f"{prefix}{action} - {subject}"
 
+    #: CHECK valid_document_type allows only this vocabulary in public.documents;
+    #: OCR classifications (sale_contract, cadastral_passport, …) must be mapped.
+    _PUBLIC_DOCUMENT_TYPE = {
+        "sale_contract": "contract",
+        "purchase_contract": "contract",
+        "contract": "contract",
+        "ddu": "contract",
+        "cadastral_passport": "extract",
+        "egrn": "extract",
+        "extract": "extract",
+        "passport": "passport",
+        "deed": "deed",
+        "receipt": "receipt",
+        "statement": "statement",
+    }
+
+    @classmethod
+    def _canonical_document_type(cls, ocr_type: str | None) -> str:
+        return cls._PUBLIC_DOCUMENT_TYPE.get(str(ocr_type or "").lower(), "other")
+
     async def _create_deal_raw(
         self,
         *,
@@ -744,12 +947,12 @@ class DealApplicationService:
         organization_id: str | None,
         system_user_id: str,
         now: datetime,
-    ) -> None:
+        property_id: str,
+    ) -> str:
         """Create a deal record via raw SQL.
 
-        Uses raw SQL because property_id is nullable in practice (set later
-        by DealContextResolutionConsumer), even though the SQLAlchemy model
-        declares it as non-nullable. This preserves the legacy behavior.
+        ``property_id`` is required by the schema (NOT NULL) and comes from the
+        PropertyResolver run immediately before this call.
         """
         deal_id = str(uuid.uuid4())
         org_id = organization_id
@@ -765,23 +968,28 @@ class DealApplicationService:
                    VALUES (:id, :deal_type, 'initiated', :lifecycle_stage,
                     :property_id, :title, :description,
                     :price, 'RUB', 0.0, 0.0,
-                    :start_date, 'ocr_ingestion', :created_by,
+                    :start_date, :source, :created_by,
                     :organization_id, :created_at, :created_at)"""
             ),
             {
                 "id": deal_id,
                 "deal_type": deal_type,
                 "lifecycle_stage": LifecycleStage.DEAL_CANDIDATE.value,
-                "property_id": None,
+                "property_id": property_id,
                 "title": deal_title[:200],
                 "description": f"Создан из: {file_name}",
                 "price": price,
                 "start_date": date.today(),
+                # CHECK valid_deal_source allows referral|site|direct|other.
+                # Document ingestion is not a marketing source; provenance is kept
+                # in `description` ("Создан из: <file>").
+                "source": "other",
                 "created_by": created_by,
                 "organization_id": org_id,
                 "created_at": now,
             },
         )
+        return deal_id
 
     async def _mark_document_promoted(
         self,
@@ -804,32 +1012,27 @@ class DealApplicationService:
         )
 
     async def _resolve_and_update_public_document(
-        self, intake: dict, deal_id: str
+        self, intake: dict, deal_id: str, *, organization_id: str
     ) -> str | None:
-        """Update public.document_intake.promoted_deal_id and return the document_id."""
-        file_hash = intake.get("file_hash")
-        if not file_hash:
-            return None
+        """Link public.document_intake to the deal, scoped by identity and tenant.
 
+        Addresses the row by the shared identity (accounting id == public
+        document_id) and the caller's organisation — a checksum lookup could hit
+        another tenant's identical file.
+        """
+        doc_id = str(intake.get("id") or "")
+        if not doc_id:
+            return None
         result = await self._session.execute(
             text(
-                "SELECT document_id FROM public.document_intake WHERE checksum = :hash"
+                "UPDATE public.document_intake SET promoted_deal_id = CAST(:deal_id AS uuid) "
+                "WHERE document_id = :doc_id AND organization_id = :org "
+                "RETURNING document_id"
             ),
-            {"hash": file_hash},
+            {"deal_id": deal_id, "doc_id": doc_id, "org": str(organization_id)},
         )
-        row = result.mappings().first()
-        if row:
-            public_doc_id = str(row["document_id"])
-            await self._session.execute(
-                text(
-                    "UPDATE public.document_intake "
-                    "SET promoted_deal_id = :deal_id "
-                    "WHERE document_id = :doc_id"
-                ),
-                {"deal_id": deal_id, "doc_id": public_doc_id},
-            )
-            return public_doc_id
-        return None
+        row = result.first()
+        return str(row[0]) if row else None
 
     @staticmethod
     def _parse_profile(raw_profile: Any) -> dict:
@@ -894,7 +1097,13 @@ class DealApplicationService:
             ).limit(1)
         )
         req = req_result.scalar_one_or_none()
-        req_id = str(req.id) if req else str(uuid.uuid4())
+        if req is None:
+            # requirement_id is NOT NULL with an FK: a random UUID would violate it
+            # and leave a half-promoted deal. Refuse instead of inventing a row.
+            raise ValidationError(
+                message=f"REQUIREMENT_NOT_CONFIGURED:{deal_type}:{req_type_key or doc_role}"
+            )
+        req_id = str(req.id)
 
         # Create package for the attached document
         pkg = DealDocumentPackage(
@@ -1033,7 +1242,10 @@ class DealApplicationService:
 
     @staticmethod
     def _emit_document_ready(
-        public_document_id: str, payload_updates: dict | None = None
+        public_document_id: str,
+        *,
+        organization_id: str,
+        payload_updates: dict | None = None,
     ) -> None:
         """Emit document.ready via EventAdapter → OutboxRepository.
 
@@ -1041,6 +1253,16 @@ class DealApplicationService:
         independent of the SQLAlchemy session.
         """
         from backend.repositories.outbox_repository import OutboxRepository
+
+        tenant = str(organization_id or "").strip()
+        if not tenant:
+            # Fail closed at the producer too: an event without a tenant would be
+            # skipped downstream anyway, so do not enqueue it.
+            logger.error(
+                "document_ready_emit_missing_tenant",
+                document_id=str(public_document_id),
+            )
+            return
 
         base_payload = {
             "document_id": str(public_document_id),
@@ -1060,11 +1282,90 @@ class DealApplicationService:
         integration_event = EventAdapter.to_integration(
             domain_event,
             aggregate_type="Document",
-            metadata={"producer": "promote-to-deal"},
+            metadata={"producer": "promote-to-deal", "organization_id": tenant},
         )
 
         outbox_repo = OutboxRepository(settings.DATABASE_SYNC_URL)
         outbox_repo.enqueue(integration_event)
+
+    async def _emit_deal_created(
+        self,
+        *,
+        deal_id: str,
+        deal_type: str,
+        title: str,
+        organization_id: str | None,
+    ) -> None:
+        """Emit deal.created into event_outbox on the SAME async session.
+
+        Atomic with the promoted-deal INSERT (transactional outbox): the row
+        commits (or rolls back) together with the deal mutation in
+        promote_to_deal(). Contract identical to DealService._emit_deal_event
+        and DealLifecycleService._emit_status_changed_event — DomainEvent →
+        EventAdapter.to_integration → raw-SQL INSERT, ON CONFLICT (id) dedup.
+        Consumed by GraphSyncConsumer (registered for deal.created in
+        backend/main.py) to upsert the Deal node in the Knowledge Graph.
+
+        (2026-10-12 atomicity fix: previously routed through
+        OutboxRepository.enqueue, which committed on its own psycopg2
+        connection — a later failure in promote_to_deal could leave an
+        outbox event for a rolled-back deal.)
+        """
+        from sqlalchemy import text
+
+        domain_event = DomainEvent(
+            event_type="deal.created",
+            entity_type="Deal",
+            entity_id=uuid.UUID(deal_id),
+            actor_id="system",
+            payload={
+                "deal_id": deal_id,
+                "organization_id": organization_id,
+                "deal_type": deal_type,
+                "status": "initiated",
+                "title": title,
+            },
+        )
+
+        integration_event = EventAdapter.to_integration(
+            domain_event,
+            aggregate_type="Deal",
+            metadata={"producer": "promote-to-deal"},
+        )
+
+        event_dict = integration_event.to_dict()
+        await self._session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    metadata = EXCLUDED.metadata,
+                    created_at = NOW()
+                """
+            ),
+            {
+                "id": str(integration_event.event_id),
+                "event_type": integration_event.event_type,
+                "aggregate_type": integration_event.aggregate_type,
+                "aggregate_id": integration_event.aggregate_id,
+                "payload": json.dumps(event_dict, default=str),
+                "metadata": json.dumps(integration_event.metadata or {}, default=str),
+            },
+        )
+
+        logger.debug(
+            "deal_created_enqueued",
+            deal_id=deal_id,
+            event_id=str(integration_event.event_id),
+            correlation_id=domain_event.correlation_id,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════

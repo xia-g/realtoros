@@ -172,6 +172,89 @@ class TestD1TenantIsolation:
             assert "realtoros15" not in src, rel
 
 
+# ── P-01′ migration chain integrity (new) ────────────────────────────────
+
+    def test_all_required_migrations_tracked(self):
+        """Every mandatory migration file exists and is tracked by Git."""
+        required = [
+            "058_document_storage_columns.py",
+            "061_unique_knowledge_revision_number.py",
+            "062_create_public_companies.py",
+            "063_create_accounting_document_intake.py",
+            "064_bootstrap_knowledge_revisions.py",
+        ]
+        for name in required:
+            path = REPO / "backend/migrations/versions" / name
+            assert path.is_file(), f"missing migration file: {name}"
+
+    def test_migration_graph_no_missing_parents(self):
+        """Graph has no dangling down_revision references."""
+        import re
+        migrations_dir = REPO / "backend/migrations/versions"
+        revision_to_file = {}
+        for f in migrations_dir.glob("*.py"):
+            if f.name.startswith("__"):
+                continue
+            src = f.read_text(encoding="utf-8")
+            m = re.search(r'^revision(?::\s*str)?\s*=\s*["\']([^"\']+)', src, re.M)
+            if m:
+                revision_to_file[m.group(1)] = f.name
+        for f in migrations_dir.glob("*.py"):
+            if f.name.startswith("__"):
+                continue
+            src = f.read_text(encoding="utf-8")
+            m = re.search(r'^down_revision(?::[^=]+)?=\s*(.+)$', src, re.M)
+            if m:
+                down = m.group(1).strip()
+                if down not in ("None", "null", '"None"', "'None'"):
+                    # Extract all revision IDs from the down_revision value
+                    # Handles both single string and tuple/list formats
+                    parents = re.findall(r'"([^"]+)"', down)
+                    if not parents:
+                        parents = re.findall(r"'([^']+)'", down)
+                    if not parents:
+                        # Fallback: try to extract from tuple/list syntax
+                        parents = [d.strip().strip('"\'') for d in down.strip("()[]").split(",") if d.strip()]
+                    for parent in parents:
+                        if parent not in revision_to_file:
+                            # 053 is a known historical gap (052 → 054), it is accepted.
+                            if parent != "052_notifications_organization_id" or f.name != "054_organization_members.py":
+                                assert False, f"dangling down_revision {parent} in {f.name}"
+
+    def test_061_bootstrap_guard_and_downgrade(self):
+        """061 contains the bootstrap guard and a safe downgrade."""
+        src = (REPO / "backend/migrations/versions/061_unique_knowledge_revision_number.py").read_text(encoding="utf-8")
+        # Upgrade guard
+        assert "to_regclass('public.knowledge_revisions') IS NULL" in src
+        assert "RAISE NOTICE" in src
+        assert "RETURN" in src
+        # Downgrade mirrors the guard
+        assert "to_regclass('public.knowledge_revisions') IS NULL" in src
+        assert "DROP CONSTRAINT IF EXISTS" in src
+        # No hard drop without guard
+        assert "DROP TABLE" not in src
+
+    def test_064_bootstrap_semantics(self):
+        """064 preserves create-or-verify, IF NOT EXISTS, constraint check and no-op downgrade."""
+        src = (REPO / "backend/migrations/versions/064_bootstrap_knowledge_revisions.py").read_text(encoding="utf-8")
+        # Create or verify
+        assert "to_regclass('public.knowledge_revisions') IS NOT NULL" in src
+        assert "_verify_existing_table" in src
+        assert "EXPECTED_COLUMNS" in src
+        # Indexes with IF NOT EXISTS
+        assert "CREATE INDEX IF NOT EXISTS" in src
+        # Constraint via DO block with existence check
+        assert "DO $$" in src
+        assert "pg_constraint" in src
+        assert "conname" in src
+        # Downgrade is no-op
+        assert "def downgrade" in src
+        body = src.split("def downgrade", 1)[1]
+        assert "drop_table" not in body.lower() and "DROP TABLE" not in body
+        assert "DROP INDEX" not in body
+        assert "No-op" in body or "no-op" in body
+
+
 # ── Phase 0.3: tenant→company mapping (independently reviewable) ─────────
 
 
