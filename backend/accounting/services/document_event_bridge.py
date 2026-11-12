@@ -397,11 +397,11 @@ class DocumentEventBridgeService:
                     await conn.execute(
                         """
                         UPDATE accounting.document_intake
-                           SET status = 'promoted', updated_at = now()
+                           SET status = 'promoted', events_created = events_created + 1
                          WHERE id = $1 AND company_id = $2
                         """,
-                        document_id,
-                        company_id,
+                        doc_uuid,
+                        comp_uuid,
                     )
 
                     await conn.execute(
