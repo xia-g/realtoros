@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from 'sonner'
+import { ApiError, authFetch, uploadMultipart } from '@/lib/api-client'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://ai.spcnn.ru'
 const OCR_NODE_URL = process.env.NEXT_PUBLIC_OCR_NODE_URL || ''
@@ -28,6 +29,21 @@ const STEP_ICONS: Record<Step, string> = {
   deal: '🤝',
   deal_created: '✅',
   done: '✅',
+}
+
+/** Map transport/auth failures to user-facing text (no silent continuation). */
+function describeUploadError(e: unknown): string {
+  const err = e as Partial<ApiError> & { message?: string }
+  const body = err?.message || ''
+  if (err?.status === 401 || body.includes('AUTH_REQUIRED')) {
+    return 'Сессия истекла. Войдите заново — документ не загружен.'
+  }
+  if (body.includes('TENANT_COMPANY_MISMATCH')) {
+    return 'Выбранная компания недоступна для вашей организации.'
+  }
+  if (err?.status === 403) return 'Нет доступа к загрузке документов для этой организации.'
+  if (err?.status === 404) return 'Документ или OCR-задача не найдена.'
+  return body || 'Ошибка при обработке документа'
 }
 
 export default function DocumentsImportPage() {
@@ -89,23 +105,13 @@ export default function DocumentsImportPage() {
     setAnalysis(null)
 
     try {
-      // Step 1: Upload file → returns job_id immediately
+      // Step 1: Upload file → returns job_id immediately.
+      // company_id travels as a query restriction (single transport); the server
+      // derives the tenant from the Bearer token and rejects a mismatch with 403.
       const fd = new FormData()
       fd.append('file', file)
-      fd.append('company_id', companyId)
-      const token = localStorage.getItem('realtor-auth')
-        ? JSON.parse(localStorage.getItem('realtor-auth') || '{}')?.state?.token : null
-
-      const uploadResp = await fetch(`${API_URL}/api/v1/upload/document`, {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: fd,
-      })
-      if (!uploadResp.ok) {
-        const err = await uploadResp.text()
-        throw new Error(err)
-      }
-      const uploadResult = await uploadResp.json()
+      const query = companyId ? `?company_id=${encodeURIComponent(companyId)}` : ''
+      const uploadResult = await uploadMultipart<any>(`/api/v1/upload/document${query}`, fd)
       const jobId = uploadResult.job_id
       if (!jobId) throw new Error('No job_id returned')
 
@@ -119,20 +125,16 @@ export default function DocumentsImportPage() {
       setStep('analyze')
       await new Promise(r => setTimeout(r, 600)) // brief visual pause
 
-      // 3a: Ensure lifecycle record exists in document_intake table
-      const lifecycleDocId = await ensureLifecycleRecord(jobId)
-      if (lifecycleDocId) {
-        lifecycleDocIdRef.current = lifecycleDocId
-      }
+      // 3a: Ensure lifecycle record exists in document_intake table (fatal on failure)
+      const lifecycleDocId = await ensureLifecycleRecord()
+      lifecycleDocIdRef.current = lifecycleDocId
 
       // 3b: Walk lifecycle transitions UPLOADED → VALIDATED → ACCEPTED
-      if (lifecycleDocId) {
-        await walkLifecycleTransitions(lifecycleDocId, ['VALIDATED', 'ACCEPTED'])
-        // 3c: Start processing pipeline (replaces client-side analyzeDocument)
-        const pipelineResult = await startDocumentPipeline(lifecycleDocId)
-        if (pipelineResult) {
-          console.log('Pipeline completed:', pipelineResult.status)
-        }
+      await walkLifecycleTransitions(lifecycleDocId, ['VALIDATED', 'ACCEPTED'])
+      // 3c: Start processing pipeline (replaces client-side analyzeDocument)
+      const pipelineResult = await startDocumentPipeline(lifecycleDocId)
+      if (pipelineResult) {
+        console.log('Pipeline completed:', pipelineResult.status)
       }
 
       // 3d: Build analysis context from OCR result (still needed for deal UI)
@@ -149,9 +151,10 @@ export default function DocumentsImportPage() {
       setStep('deal')
       toast.success(`📄 Распознан: ${ocrResult.classification}`)
     } catch (e: any) {
-      const msg = e.message || 'Ошибка при обработке документа'
+      const msg = describeUploadError(e)
       setError(msg)
       setStep('select')
+      toast.error(msg)
     }
   }
 
@@ -161,7 +164,7 @@ export default function DocumentsImportPage() {
     for (let i = 0; i < maxPolls; i++) {
       await new Promise(r => setTimeout(r, 3000))
       try {
-        const resp = await fetch(`${API_URL}/api/v1/upload/job/${jobId}`)
+        const resp = await authFetch(`/api/v1/upload/job/${jobId}`)
         if (!resp.ok) {
           if (i < 3) continue // retry first 3 failures
           throw new Error(`Ошибка сервера: ${resp.status}`)
@@ -313,28 +316,18 @@ export default function DocumentsImportPage() {
    *  After OCR completes (job_id known), create a lifecycle record if missing,
    *  then walk transitions through to ACCEPTED so the processing pipeline can start.
    */
-  const ensureLifecycleRecord = async (jobId: string): Promise<string | null> => {
-    try {
-      // Create lifecycle record by uploading the file to the documents API
-      if (!file) return null
-      const fd = new FormData()
-      fd.append('file', file)
+  const ensureLifecycleRecord = async (): Promise<string> => {
+    // No silent degradation: without a lifecycle record the pipeline must not run.
+    if (!file) throw new Error('Файл не выбран: lifecycle-запись не создана')
+    const fd = new FormData()
+    fd.append('file', file)
+    if (companyId) {
+      fd.append('company_id', companyId)
       fd.append('organization_id', companyId)
-      const resp = await fetch(`${API_URL}/api/v1/documents/upload`, {
-        method: 'POST',
-        body: fd,
-      })
-      if (!resp.ok) {
-        const errText = await resp.text()
-        console.warn('Lifecycle upload failed:', errText)
-        return null
-      }
-      const data = await resp.json()
-      return data.document_id
-    } catch (e) {
-      console.warn('ensureLifecycleRecord failed:', e)
-      return null
     }
+    const data = await uploadMultipart<{ document_id?: string }>('/api/v1/documents/upload', fd)
+    if (!data?.document_id) throw new Error('Lifecycle API не вернул document_id')
+    return data.document_id
   }
 
   /** Walk a lifecycle document through the specified transition states.

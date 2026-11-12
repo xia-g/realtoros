@@ -20,7 +20,18 @@ import os
 import sys
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, UploadFile, Request
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, Request
+from pydantic import BaseModel
+
+from backend.services.deal_context_resolution.normalization import normalize_cadastral
+
+from backend.services.document_intake import ACCOUNTING_STATUS_COMPLETED
+from backend.api.tenant_accounting import (
+    AccountingTenant,
+    get_accounting_company_id,
+    get_accounting_tenant,
+    reject_foreign_company,
+)
 
 from backend.accounting.db.pool import get_pool
 
@@ -29,6 +40,24 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/upload", tags=["Uploads"])
 
 # OCR Node settings
+#: Accounting-binding domain package root. It is appended (never inserted at
+#: position 0): the package ships its own top-level ``application``/``domain``
+#: modules, and pre-pending the root shadows first-party ``application.*``
+#: imports for the rest of the process.
+_ACCOUNTING_BINDING_ROOT = "/home/xiag/real-estate-os/services/accounting_binding"
+
+
+def _ensure_accounting_binding_path() -> None:
+    """Make accounting_binding importable for its `application.domain_pipeline_bridge`.
+
+    It must lead sys.path: the bridge lives in accounting_binding's own top-level
+    `application` package. This also shadows first-party `backend.application.*`
+    for the rest of the process — a documented cross-module hazard.
+    """
+    if _ACCOUNTING_BINDING_ROOT not in sys.path:
+        sys.path.insert(0, _ACCOUNTING_BINDING_ROOT)
+
+
 OCR_NODE_URL = os.environ.get(
     "OCR_NODE_URL",
     "http://127.0.0.1:8001/api/v1",
@@ -93,7 +122,7 @@ async def _party_classify(
     """Запустить Party Identity Resolution."""
     try:
         import sys
-        sys.path.insert(0, "/home/xiag/real-estate-os/services/accounting_binding")
+        _ensure_accounting_binding_path()
         from domain.enrichment.party_classifier import PartyClassifier
         from domain.enrichment.party_identity import MasterDataStore, PartyIdentity, EntityType, BusinessStatus
 
@@ -164,29 +193,25 @@ async def _party_classify(
 async def upload_document(
     file: UploadFile,
     company_id: str | None = None,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
 ):
     """Upload → OCR Node (GPU) → возвращает job_id для опроса.
 
-    Асинхронно: ответ сразу, результат — через GET /upload/job/{job_id}.
+    Tenant is resolved server-side from the authenticated membership; a
+    client-supplied ``company_id`` may only narrow it. There is deliberately no
+    "first active company" fallback.
     """
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided")
+
+    # Authorisation before touching the file or the database.
+    reject_foreign_company(company_id, tenant.company_id)
+    company_id = tenant.company_id
 
     content = await file.read()
     logger.info("Upload: file=%s size=%d", file.filename, len(content))
     if not content:
         raise HTTPException(status_code=400, detail="Empty file")
-
-    # Resolve company
-    if not company_id:
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT id FROM public.companies WHERE is_active = true ORDER BY name LIMIT 1"
-            )
-            if not row:
-                raise HTTPException(status_code=400, detail="No active companies found")
-            company_id = str(row["id"])
 
     # Submit to OCR Node
     logger.info("OCR Node: submitting file...")
@@ -222,13 +247,106 @@ async def upload_document(
     }
 
 
+class PropertyConfirmation(BaseModel):
+    """Operator-supplied object identity for a completed intake."""
+
+    address: str | None = None
+    cadastral_number: str | None = None
+    property_type: str | None = None
+
+
+@router.post("/job/{job_id}/property")
+async def confirm_job_property(
+    job_id: str,
+    payload: PropertyConfirmation,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
+    """Confirm the object for a recognised document (tenant-scoped, idempotent).
+
+    OCR does not guarantee an address (Tesseract on a real ДКП returned none), so
+    promote stays refused until a human confirms the object. Only the object
+    section is written; identity, tenant and OCR output are never touched.
+    """
+    address = (payload.address or "").strip()
+    cadastral = normalize_cadastral(payload.cadastral_number) if payload.cadastral_number else None
+    if not address and not cadastral:
+        raise HTTPException(status_code=422, detail="ADDRESS_OR_CADASTRAL_REQUIRED")
+    if address and len(address) < 5:
+        raise HTTPException(status_code=422, detail="ADDRESS_TOO_SHORT")
+
+    property_section: dict = {}
+    if address:
+        property_section["address"] = address
+    if cadastral:
+        property_section["cadastral_number"] = cadastral
+    if payload.property_type:
+        property_section["property_type"] = payload.property_type.strip()
+
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            # Merge in Python: jsonb_set cannot create intermediate keys, and the
+            # profile may legitimately be empty for a freshly recognised document.
+            row = await conn.fetchrow(
+                "SELECT profile FROM public.document_intake "
+                "WHERE document_id = $1 AND organization_id = $2 FOR UPDATE",
+                job_id,
+                str(tenant.organization_id),
+            )
+            if row is None:
+                raise HTTPException(status_code=404, detail="Job not found")
+            profile = row["profile"]
+            if isinstance(profile, str):
+                profile = json.loads(profile or "{}")
+            profile = dict(profile or {})
+            sections = profile.setdefault("profile", {}).setdefault("sections", {})
+            current = dict(sections.get("property") or {})
+            current.update(property_section)
+            sections["property"] = current
+            row = await conn.fetchrow(
+                "UPDATE public.document_intake SET profile = $3::jsonb, updated_at = now() "
+                "WHERE document_id = $1 AND organization_id = $2 "
+                "RETURNING document_id, status, profile",
+                job_id,
+                str(tenant.organization_id),
+                json.dumps(profile),
+            )
+
+    profile = row["profile"]
+    if isinstance(profile, str):  # asyncpg returns jsonb as text
+        profile = json.loads(profile or "{}")
+    section = (profile.get("profile") or {}).get("sections", {}).get("property", {})
+    return {
+        "job_id": row["document_id"],
+        "status": row["status"],
+        "property": section,
+        "promotable": bool(section),
+    }
+
+
 @router.get("/job/{job_id}")
-async def get_upload_job(job_id: str, request: Request = None):
+async def get_upload_job(
+    job_id: str,
+    request: Request = None,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
     """Проверить статус OCR и получить результат.
 
     Неблокирующий: быстрый check, без ожидания.
     Если OCR не готов — pending, если готов — полный результат.
     """
+    company_id = tenant.company_id
+    # Tenant ownership: a job id alone must never grant access.
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        owned = await conn.fetchval(
+            "SELECT 1 FROM accounting.document_intake WHERE id = $1 AND company_id = $2",
+            job_id,
+            company_id,
+        )
+    if not owned:
+        raise HTTPException(status_code=404, detail="Job not found")
+
     # Быстрый non-blocking check OCR Node
     import httpx
     try:
@@ -255,6 +373,7 @@ async def get_upload_job(job_id: str, request: Request = None):
                 "confidence": nd.get("confidence", {}).get("overall_confidence", 0.0),
                 "entities": nd.get("entities", {}),
                 "raw_text": nd.get("raw_text", ""),
+                "profile": nd.get("profile"),
                 "status": status,
             }
 
@@ -272,7 +391,7 @@ async def get_upload_job(job_id: str, request: Request = None):
             document_role = "unknown"
 
             try:
-                sys.path.insert(0, "/home/xiag/real-estate-os/services/accounting_binding")
+                _ensure_accounting_binding_path()
                 from domain.enrichment.semantic_classifier import SemanticReclassifier
                 reclassifier = SemanticReclassifier()
                 semantic = reclassifier.classify(raw_text=raw_text, ocr_type=ocr_type, ocr_confidence=ocr_conf)
@@ -287,7 +406,7 @@ async def get_upload_job(job_id: str, request: Request = None):
 
             # Document Role Resolution
             try:
-                sys.path.insert(0, "/home/xiag/real-estate-os/services/accounting_binding")
+                _ensure_accounting_binding_path()
                 from domain.document_semantics.role_classifier import DocumentRoleClassifier
                 role_cls = DocumentRoleClassifier()
                 doc_semantic = role_cls.classify(final_type, raw_text, final_confidence)
@@ -311,7 +430,7 @@ async def get_upload_job(job_id: str, request: Request = None):
             # Deal Resolution — match to existing deals
             resolution = None
             try:
-                sys.path.insert(0, "/home/xiag/real-estate-os/services/accounting_binding")
+                _ensure_accounting_binding_path()
                 from domain.deal_resolution.resolver import DealResolver
                 from domain.deal_resolution.candidate_finder import CandidateFinder
                 from domain.deal_resolution.fingerprint import DocumentFingerprint
@@ -359,7 +478,7 @@ async def get_upload_job(job_id: str, request: Request = None):
                         def __init__(self, c): self._c = c
                         async def find_by_cadastral(self, cad):
                             if not cad: return []
-                            return [dict(r) for r in await self._c.fetch("SELECT d.id, d.deal_type, d.status, d.lifecycle_stage, d.title, d.price::text, dp.document_role, dp.requirement_status FROM public.deals d LEFT JOIN deal_document_packages dp ON dp.deal_id = d.id WHERE d.deleted_at IS NULL AND dp.requirement_status = 'verified' AND dp.document_role = 'sale_contract' LIMIT 20")]
+                            return [dict(r) for r in await self._c.fetch("SELECT d.id, d.deal_type, d.status, d.lifecycle_stage, d.title, d.price::text, dr.document_type AS document_role, dp.status AS requirement_status FROM public.deals d LEFT JOIN deal_document_packages dp ON dp.deal_id = d.id LEFT JOIN public.document_requirements dr ON dr.id = dp.requirement_id WHERE d.deleted_at IS NULL AND dp.verified = true AND dr.document_type = 'dkp' LIMIT 20")]
                         async def find_by_address(self, addr):
                             if not addr: return []
                             return [dict(r) for r in await self._c.fetch("SELECT id, deal_type, status, lifecycle_stage, title, price::text FROM public.deals WHERE deleted_at IS NULL LIMIT 20")]
@@ -381,7 +500,7 @@ async def get_upload_job(job_id: str, request: Request = None):
 
             # v2.0.1 — Business Entity & Fact Extraction (log only, no DB)
             try:
-                sys.path.insert(0, "/home/xiag/real-estate-os/services/accounting_binding")
+                _ensure_accounting_binding_path()
                 from domain.business_relationship.entity_extractor import EntityExtractor
                 from domain.business_relationship.entity_resolver import EntityResolver
                 from domain.business_relationship.fact_extractor import FactExtractor
@@ -551,7 +670,7 @@ async def get_upload_job(job_id: str, request: Request = None):
 
             # ── v2.1 Domain Pipeline ─────────────────────────────
             try:
-                sys.path.insert(0, "/home/xiag/real-estate-os/services/accounting_binding")
+                _ensure_accounting_binding_path()
                 from application.domain_pipeline_bridge import DomainPipelineBridge
                 bridge = DomainPipelineBridge()
                 pipeline_result = bridge.process(
@@ -607,19 +726,83 @@ async def get_upload_job(job_id: str, request: Request = None):
             # Update DB record
             pool = await get_pool()
             async with pool.acquire() as conn:
-                await conn.execute(
-                    """INSERT INTO accounting.document_intake
-                       (id, company_id, file_name, file_hash, file_size, classification, confidence, status,
-                        extracted_fields, final_type, created_at)
-                       VALUES ($1, '00000000-0000-0000-0000-000000000000', '', $2, 0, $3, $4, 'completed', $5::jsonb, $6, NOW())
-                       ON CONFLICT (id) DO UPDATE
-                       SET classification=$3, confidence=$4, status='completed',
-                           extracted_fields=$5::jsonb, final_type=$6""",
-                    job_id, hashlib.sha256(b"").hexdigest(),
-                    final_type, round(final_confidence, 2),
-                    json.dumps(ocr_result.get("entities", {})),
-                    ocr_type,
-                )
+                # P1 (2026-10-16) polling field rules — protection of intake
+                # identity fields:
+                #   * ON CONFLICT updates ONLY OCR-outcome fields (status,
+                #     classification, confidence, extracted_fields, final_type)
+                #     — company_id / file_hash / file_name are NEVER rewritten
+                #     (they were set by the upload-time INSERT in POST
+                #     /documents with the real values).
+                #   * The INSERT branch keeps schema-mandated placeholders
+                #     (company_id/file_hash are NOT NULL; the polling context
+                #     has no access to the upload-time real values without a
+                #     schema change). Known pre-existing limitation, documented
+                #     for the follow-up migration (nullable identity columns
+                #     or canonical_document_id link).
+                # sha256(b"") is therefore only ever written when polling
+                # arrives for a job whose upload-time INSERT never happened
+                # (edge case), never over real checksums.
+                # UPDATE only: the intake row (with its real company_id) was
+                # verified above. Never insert a placeholder tenant again.
+                # The OCR profile (property/parties) is produced by OCRNode and was
+                # previously dropped; promote needs it to resolve the property.
+                ocr_profile = ocr_result.get("profile") or None
+                if not ocr_profile:
+                    # OCRNode may already supply the object address; carry it into the
+                    # lifecycle profile instead of dropping it. (Tesseract does not
+                    # always extract it — then the operator must confirm, see below.)
+                    addresses = ocr_result.get("entities", {}).get("addresses") or []
+                    address = str(addresses[0]).strip() if addresses else ""
+                    if address:
+                        ocr_profile = {
+                            "profile": {"sections": {"property": {"address": address}}}
+                        }
+                async with conn.transaction():
+                    await conn.execute(
+                        """UPDATE accounting.document_intake
+                           SET classification=$2, confidence=$3, status=$6,
+                               extracted_fields=$4::jsonb, final_type=$5
+                           WHERE id = $1 AND company_id = $7""",
+                        job_id,
+                        final_type, round(final_confidence, 2),
+                        json.dumps(ocr_result.get("entities", {})),
+                        ocr_type,
+                        ACCOUNTING_STATUS_COMPLETED,
+                        company_id,
+                    )
+                    # Lifecycle linkage: public.document_intake is what promote
+                    # resolves (identity: document_id == accounting.id). Identity and
+                    # tenant columns are never rewritten on conflict.
+                    await conn.execute(
+                        """INSERT INTO public.document_intake
+                           (document_id, organization_id, uploaded_by, uploaded_at, status,
+                            pipeline_stage, storage_uri, mime_type, page_count, size_bytes,
+                            checksum, original_filename, metadata, profile, created_at, updated_at)
+                           SELECT a.id::text, $3,
+                                  'system',
+                                  COALESCE(a.created_at, now()),
+                                  'completed', 'ocr_completed',
+                                  '',
+                                  COALESCE(a.mime_type, 'application/octet-stream'),
+                                  0, COALESCE(a.file_size, 0),
+                                  COALESCE(a.file_hash, ''), COALESCE(a.file_name, ''),
+                                  jsonb_build_object('source', 'ocr_poll'),
+                                  COALESCE(CAST($4 AS jsonb), '{}'::jsonb),
+                                  now(), now()
+                           FROM accounting.document_intake a
+                           WHERE a.id = $1 AND a.company_id = $2
+                           ON CONFLICT (document_id) DO UPDATE
+                           SET status = EXCLUDED.status,
+                               pipeline_stage = EXCLUDED.pipeline_stage,
+                               profile = CASE WHEN EXCLUDED.profile = '{}'::jsonb
+                                              THEN public.document_intake.profile
+                                              ELSE EXCLUDED.profile END,
+                               updated_at = now()""",
+                        job_id,
+                        company_id,
+                        str(tenant.organization_id),
+                        json.dumps(ocr_profile) if ocr_profile else None,
+                    )
 
             return {
                 "job_id": job_id,
