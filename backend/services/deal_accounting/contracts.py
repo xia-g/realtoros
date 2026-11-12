@@ -8,6 +8,7 @@ by DealAccountingService before persistence.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from uuid import UUID
 
 
@@ -15,15 +16,19 @@ from uuid import UUID
 class AccountingIntentPayload:
     """Payload extracted from deal.accounting_ready event.
 
-    Contains the financial data needed to create accounting entries.
+    Contains the financial and tenant data needed to create accounting entries.
     """
 
     deal_id: UUID
+    organization_id: UUID | None = None
     price: float = 0.0
     currency: str = "RUB"
     commission: float = 0.0
     deposit: float = 0.0
     source_event_id: UUID | None = None
+    closing_date: date | None = None
+    start_date: date | None = None
+    company_hint: str | None = None
 
 
 @dataclass(frozen=True)
