@@ -272,8 +272,8 @@ class TestPhase03TenantCompanyMapping:
         ):
             assert (REPO / "backend/migrations/versions" / name).is_file(), name
 
-    def test_single_head_is_066(self):
-        """Alembic reports exactly one head: 066_mapping_fk_restrict."""
+    def test_single_head_is_067(self):
+        """Alembic reports exactly one head: 067_primary_event_document_unique."""
         import subprocess, sys
         result = subprocess.run(
             [sys.executable, "-m", "alembic", "heads"],
@@ -282,7 +282,7 @@ class TestPhase03TenantCompanyMapping:
             text=True,
         )
         assert result.returncode == 0
-        assert "066_mapping_fk_restrict" in result.stdout
+        assert "067_primary_event_document_unique" in result.stdout
         # Single head — no '(head)' markers on other lines
         head_lines = [l for l in result.stdout.splitlines() if "(head)" in l]
         assert len(head_lines) == 1, f"multiple heads: {head_lines}"
@@ -302,3 +302,14 @@ class TestPhase03TenantCompanyMapping:
         # Corrective migration must be idempotent and never rewrite data.
         assert "IF EXISTS" in m066
         assert "UPDATE " not in m066 and "DELETE FROM" not in m066
+
+    def test_067_primary_event_document_unique_integrity(self):
+        """067 defines partial unique index for primary role and safe downgrade."""
+        m067 = self._read("067_primary_event_document_unique.py")
+        assert 'revision: str = "067_primary_event_document_unique"' in m067
+        assert 'down_revision: Union[str, Sequence[str], None] = "066_mapping_fk_restrict"' in m067
+        assert "CREATE UNIQUE INDEX IF NOT EXISTS" in m067
+        assert "uq_ed_primary_doc" in m067
+        assert "accounting.event_document" in m067
+        assert "WHERE role = 'primary'" in m067
+        assert "DROP INDEX IF EXISTS" in m067
