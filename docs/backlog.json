@@ -105,5 +105,205 @@
     "priority": "medium",
     "created_at": "2026-06-09T20:34:16.860535+00:00",
     "updated_at": "2026-06-09T20:34:16.860541+00:00"
+  },
+  {
+    "id": "f546b6fc-c82e-44f5-a069-6a216a879012",
+    "title": "CONNECTIVITY PROBE 2026-10-10 (auto-cleanup)",
+    "description": "Connectivity probe — safe to cancel/delete",
+    "status": "cancelled",
+    "category": "general",
+    "priority": "low",
+    "created_at": "2026-10-10T16:35:52.775590+00:00",
+    "updated_at": "2026-10-10T16:35:58.183132+00:00"
+  },
+  {
+    "id": "mcp-4b-4q-consolidation",
+    "title": "MCP Phase 4B–4Q consolidation (HTTP/stdio parity, auth, policy)",
+    "description": "Committed 7acd4d9..963a14d on master: auth/tenant, pre-4B foundation, FastMCP-free memory-tools, HTTP routes/policy/router, contract tests, docs. Superseded 2026-10-20 by P0–P2: static stdio 29 / HTTP catalog 46 / registry 37; live PID 1890113 remains 44/35/9 and lacks the two P2 tools. Positive ownership, admin mutation and publisher-on remain unverified.",
+    "status": "completed",
+    "category": "mcp",
+    "priority": "high",
+    "created_at": "2026-10-19T21:48:00Z",
+    "updated_at": "2026-10-19T21:48:00Z"
+  },
+  {
+    "id": "mcp-f2-reconcile",
+    "title": "MCP F2 — reconcile_knowledge_state path fix",
+    "description": "Commit 963a14d: fixed read_doc path to roadmap/mvp.md, removed CONFIG_DIR/TEST_DIR from F2 scope. Verified import without FastMCP, gaps=[]/IMPLEMENTED, missing-doc gap path, 27 memory-tool regression tests. db_changes ingestion semantics remain WP3.",
+    "status": "completed",
+    "category": "mcp",
+    "priority": "high",
+    "created_at": "2026-10-19T21:48:00Z",
+    "updated_at": "2026-10-19T21:48:00Z"
+  },
+  {
+    "id": "mcp-positive-ownership",
+    "title": "MCP positive ownership verification (isolated staging)",
+    "description": "Verify own deal/revision returns 200 and foreign resource returns -32004 on a disposable dataset. Production DB currently has 0 deals and 0 revisions, so the positive path is unverified.",
+    "status": "pending",
+    "category": "mcp",
+    "priority": "high",
+    "created_at": "2026-10-19T21:48:00Z",
+    "updated_at": "2026-10-19T21:48:00Z"
+  },
+  {
+    "id": "mcp-admin-mutation",
+    "title": "MCP admin mutation verification (isolated staging)",
+    "description": "Exercise create_task/update_task/update_project_status with an active admin membership on a disposable fixture; confirm non-admin remains 403. Mutating tools have not been called on production.",
+    "status": "pending",
+    "category": "mcp",
+    "priority": "high",
+    "created_at": "2026-10-19T21:48:00Z",
+    "updated_at": "2026-10-19T21:48:00Z"
+  },
+  {
+    "id": "mcp-publisher-gate",
+    "title": "MCP publisher-on gate",
+    "description": "Separate decision required before enabling EVENT_PUBLISHER_ENABLED. Outbox currently holds 27 pending events with publisher disabled; drain and duplicate-delivery behavior unverified.",
+    "status": "pending",
+    "category": "mcp",
+    "priority": "high",
+    "created_at": "2026-10-19T21:48:00Z",
+    "updated_at": "2026-10-19T21:48:00Z"
+  },
+  {
+    "id": "mcp-stdio-runtime",
+    "title": "MCP stdio runtime verification",
+    "description": "Static stdio inventory is 29 tools (AST) after P2. One active child (PID 1995707) plus watchdog (1995703) was observed; its pipes are shared with the active Hermes session, so live initialize/tools-list remains UNKNOWN. Do not probe the active pipes or launch a duplicate; verify via an approved isolated process/activation.",
+    "status": "pending",
+    "category": "mcp",
+    "priority": "medium",
+    "created_at": "2026-10-19T21:48:00Z",
+    "updated_at": "2026-10-19T21:48:00Z"
+  },
+  {
+    "id": "b02-p0-tenant-isolation",
+    "title": "P0 Security: Multi-tenant isolation for Accounting & Document routes",
+    "description": "P0 Security Complete: Phase 0.3 (3fe18e8), P0/D6 dual-write (38c9846), and uploads.py tenant scoping (d71d82d) all verified and committed.",
+    "status": "completed",
+    "category": "security",
+    "priority": "critical",
+    "created_at": "2026-10-21T20:45:00Z",
+    "updated_at": "2026-11-12T13:50:00Z"
+  },
+  {
+    "id": "b02-p1-deal-accounting-bridge",
+    "title": "P1 Accounting Bridge: Deal financial intent persistence & event deduplication",
+    "description": "Bridge Deal domain to Accounting Core v5. Add organization_id to AccountingIntentPayload. Persist financial intents directly into accounting.accounting_event (agent_commission and client_payment). Fix _find_existing() to scope by (company_id, deal_id, event_type) avoiding event suppression and TOCTOU races.",
+    "status": "pending",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-10-21T20:45:00Z",
+    "updated_at": "2026-10-21T20:45:00Z"
+  },
+  {
+    "id": "b02-p1-posting-rules-alignment",
+    "title": "P1 Posting Rules: Fix account collisions for agency commission (62/90) and deposit (51/76)",
+    "description": "Align PostingEngine rules with ADR-005. Remove agent_commission from ExpensePayment (44/60 cost). Introduce AgencyCommissionRevenue rule (DR 62 / CR 90.01 revenue). Introduce ClientDeposit rule (DR 51 / CR 76 liability) separate from ClientPayment (DR 51 / CR 62 settlement).",
+    "status": "pending",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-10-21T20:45:00Z",
+    "updated_at": "2026-10-21T20:45:00Z"
+  },
+  {
+    "id": "b02-p1-orchestrator-activation",
+    "title": "P1 Orchestration: Activate Accounting Core v5 job scheduler & tax period onboarding",
+    "description": "Register and start Accounting Core v5 orchestrator workers (poll_recognition, poll_decision) in backend/main.py lifecycle. Implement tenant tax period onboarding (accounting.tax_regime and initial open accounting.tax_period) so PostingEngine.evaluate() does not crash on missing periods.",
+    "status": "pending",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-10-21T20:45:00Z",
+    "updated_at": "2026-10-21T20:45:00Z"
+  },
+  {
+    "id": "b02-p2-ocr-review-routes",
+    "title": "P2 OCR Review: Mount approve/reject routes with reviewer & tenant authorization",
+    "description": "Create backend/api/routes/ocr_review.py mounting OCRReviewService to FastAPI. Capture reviewer_user_id and enforce tenant context in approve() and reject(). Wire confirmed field diffs into the document promotion lifecycle.",
+    "status": "pending",
+    "category": "ocr",
+    "priority": "medium",
+    "created_at": "2026-10-21T20:45:00Z",
+    "updated_at": "2026-10-21T20:45:00Z"
+  },
+  {
+    "id": "b02-p2-ocr-async-eventloop-fix",
+    "title": "P2 Stability: Eliminate blocking time.sleep(3) in async OCR execution step",
+    "description": "Refactor backend/services/processing/steps/ocr_step.py: replace blocking time.sleep(3) loop and synchronous httpx calls with await asyncio.sleep(3) and httpx.AsyncClient, eliminating 120s event loop freezes during OCR processing.",
+    "status": "pending",
+    "category": "infrastructure",
+    "priority": "high",
+    "created_at": "2026-10-21T20:45:00Z",
+    "updated_at": "2026-10-21T20:45:00Z"
+  },
+  {
+    "id": "phase03-tenant-company-mapping",
+    "title": "Phase 0.3: Explicit Tenant-to-Company Mapping (Multi-Entity 1:N)",
+    "description": "Committed to master as 3fe18e8. Implemented compliance.company_organization_mapping, migrations 065/066, AccountingTenant dependency, and CLI manage_tenant_mappings.py. 87 tests passing.",
+    "status": "completed",
+    "category": "security",
+    "priority": "critical",
+    "created_at": "2026-11-12T12:00:00Z",
+    "updated_at": "2026-11-12T12:00:00Z"
+  },
+  {
+    "id": "p0-d6-document-dual-write",
+    "title": "P0/D6: Document Intake Dual-Write & Tenant Isolation",
+    "description": "Committed to master as 38c9846. Reconciled dual-write to public.document_intake (organization_id) and accounting.document_intake (company_id) in 1 DB transaction. 11 E2E tests passing.",
+    "status": "completed",
+    "category": "compliance",
+    "priority": "critical",
+    "created_at": "2026-11-12T12:00:00Z",
+    "updated_at": "2026-11-12T12:00:00Z"
+  },
+  {
+    "id": "accounting-design-correction-gate",
+    "title": "Accounting Integration Design Correction Gate",
+    "description": "Validated actual DB schema (partitioned accounting.accounting_event, unpartitioned accounting.event_document). Defined Migration 067 partial unique index, classification matrix, semantic field extraction guards, and 4-checkpoint implementation plan.",
+    "status": "completed",
+    "category": "architecture",
+    "priority": "high",
+    "created_at": "2026-11-12T12:00:00Z",
+    "updated_at": "2026-11-12T12:00:00Z"
+  },
+  {
+    "id": "checkpoint-1-deal-reconciliation-migration-067",
+    "title": "Checkpoint 1: Working Tree Reconciliation & Migration 067",
+    "description": "Committed as 0e57cd1 (deal_application_service.py row locking & transactional outbox) and 27fe7d0 (Migration 067 partial unique index uq_ed_primary_doc). 108 tests passing.",
+    "status": "completed",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-11-12T12:00:00Z",
+    "updated_at": "2026-11-12T13:35:00Z"
+  },
+  {
+    "id": "checkpoint-2-uploads-route-tenant-safety",
+    "title": "Checkpoint 2: Safe tenant scoping in uploads.py & frontend company_id alignment",
+    "description": "Committed as d71d82d. Injected AccountingTenant into confirm_job_property and get_upload_job, eliminated company_id fallback into organization_id, aligned frontend page.tsx. 4 new unit tests added.",
+    "status": "completed",
+    "category": "security",
+    "priority": "high",
+    "created_at": "2026-11-12T13:35:00Z",
+    "updated_at": "2026-11-12T13:50:00Z"
+  },
+  {
+    "id": "checkpoint-3-document-event-bridge",
+    "title": "Checkpoint 3: DocumentEventBridgeService & promotion API endpoint",
+    "description": "Committed as cf72d96. Created DocumentEventBridgeService with domain classification matrix, semantic guards (refusing max(amounts) and upload timestamp), POST /accounting/documents/{id}/promote-event route, and 11 unit tests.",
+    "status": "completed",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-11-12T13:50:00Z",
+    "updated_at": "2026-11-12T14:05:00Z"
+  },
+  {
+    "id": "checkpoint-4-document-to-accounting-e2e",
+    "title": "Checkpoint 4: End-to-End Integration Suite (14 scenarios) for Document-to-Accounting Bridge",
+    "description": "Committed as eef44b6. Authored backend/tests/integration/test_document_to_accounting_e2e.py covering all 14 scenarios against disposable PostgreSQL 17.10 cluster. Full suite passing with 137/137 tests.",
+    "status": "completed",
+    "category": "testing",
+    "priority": "high",
+    "created_at": "2026-11-12T14:05:00Z",
+    "updated_at": "2026-11-12T14:30:00Z"
   }
 ]

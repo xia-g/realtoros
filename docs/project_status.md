@@ -5,7 +5,14 @@
 - Frontend (Next.js) running on :3000
 - Database realtoros (test data, 2026-10-20): 6 clients, 3 properties, 0 deals, 6 documents
 - 4 regulations loaded (218-ФЗ, 102-ФЗ, 214-ФЗ, 115-ФЗ)
-- Alembic head: 060_normalize_deal_workflow_playbook_fk; repository expects 061_unique_knowledge_revision_number (not applied)
+- Alembic head: 067_primary_event_document_unique (linear chain 001-067 verified; disposable DB at /tmp/hermes-p03-pg-GedB/sock:55450 active at head 067)
+- Phase 0.3 committed to master: 3fe18e8158c951706c7c90370057223223fb4103 (explicit tenant-to-company mapping, 1:N cardinality)
+- P0/D6 Dual-Write committed to master: 38c9846ad735be6c2c4f2238e4ba6cf03fdbe957 (intake dual-write reconciliation and tenant isolation)
+- Checkpoint 1 committed to master: 0e57cd1 (deal application service tenant scoping & outbox) and 27fe7d0 (Migration 067 uq_ed_primary_doc partial unique index)
+- Checkpoint 2 committed to master: d71d82d (uploads.py tenant scoping, organization_id overwrite fix, frontend company_id alignment)
+- Checkpoint 3 committed to master: cf72d96 (DocumentEventBridgeService, classification matrix, semantic guards, promotion route)
+- Checkpoint 4 committed to master: eef44b6 (test_document_to_accounting_e2e.py 14 scenarios passing, full atomic rollback, idempotency, operator override audit immutability, cross-company isolation)
+- Regression suite: 137/137 passing against disposable PostgreSQL 17.10 cluster
 - 102 partitions (pg_inherits, 2026-10-20)
 - MCP (static, 2026-10-21): stdio 29; HTTP catalog 46 = 37 registry + 9 unavailable; `search_project_memory` and `get_project_document` present; standard MCP-over-HTTP implemented (`81a5317`). Historical (P3-A1 2026-10-20, PID 1890113): 44/35/9, `initialize -32601` — SUPERSEDED. Runtime after the 2026-10-21 restart not re-verified here. Not production-ready.
 - `/health` still reports stale `migration_head=034_control_plane_schema`; not a DB-state source
@@ -50,3 +57,24 @@
 - 5 pre-existing, unrelated failures remain in `backend/tests/unit/application/test_deal_application_service.py` (stale mocks on `get_deal`/`list_deals`; one unit test reaching the real DB).
 
 **Next gate:** STG-08 (SLA overdue scan) — preparation only; feature flags NOT enabled (requires a separate gate).
+
+## Remediation → R-02 (Accounting & Document Intake Reconciliation)
+
+**Registry:** canonical status = this file (`docs/development_rules.md` §MCP Access); audit log = `docs/epics/program-b/accounting-document-reconciliation.md`; backlog tasks = `b02-p0-tenant-isolation`, `b02-p1-deal-accounting-bridge`, `b02-p1-posting-rules-alignment`, `b02-p1-orchestrator-activation`, `b02-p2-ocr-review-routes`, `b02-p2-ocr-async-eventloop-fix`.
+
+**Progress & Current State:**
+- **Phase 0.3 Completed (`3fe18e8`):** Multi-entity 1:N explicit mapping (`compliance.company_organization_mapping`), strict FK restrict (Migration 066), Platform Operator CLI (`manage_tenant_mappings.py`), `AccountingTenant` dependency. 87 tests passing.
+- **P0/D6 Dual-Write Completed (`38c9846`):** Reconciled intake dual-write to `public.document_intake` (`organization_id`) and `accounting.document_intake` (`company_id`) using a single shared database connection. Form parameter compatibility and tenant isolation enforced in `documents.py`. 11 E2E tests passing (`test_document_dual_write_e2e.py`).
+- **Accounting Integration Design Correction Gate Completed:**
+  1. *Schema Contracts:* `accounting.accounting_event` is partitioned by `RANGE (event_date)` with compound PK `(id, event_date)`. Uniqueness across partitions cannot be enforced on `source_id` directly; anchored in unpartitioned `accounting.event_document` via partial unique index `uq_ed_primary_doc (document_id) WHERE role = 'primary'` (Migration 067).
+  2. *Classification Matrix:* Contracts propose planned obligations (zero auto-post); fulfillment acts/UPDs generate accrual `sale`/`purchase`; cash receipts/orders generate cash events; EGRN extracts generate zero events.
+  3. *Field Extraction Guards:* Semantic total matching (prohibiting `max(amounts)`), formal issue date enforcement (prohibiting upload timestamps), explicit currency and CBR conversion, counterparty INN matching.
+  4. *Audit Immutability:* Operator overrides stored in `operator_overrides` JSONB while raw extracted fields and OCR text remain strictly immutable.
+  5. *Safe uploads.py Remediation:* Injects `AccountingTenant`, eliminates fallback inserting `company_id` into `public.document_intake.organization_id`.
+
+- **Checkpoint 1 Completed (`0e57cd1`, `27fe7d0`):** Enforced tenant scoping and transactional outbox in `deal_application_service.py`; added Migration 067 for `uq_ed_primary_doc` partial unique index on primary event document.
+- **Checkpoint 2 Completed (`d71d82d`):** Enforced tenant scoping and eliminated `organization_id` overwrite in `uploads.py` (`confirm_job_property` and `get_upload_job`); aligned frontend `company_id` parameter passing.
+- **Checkpoint 3 Completed (`cf72d96`):** Implemented `DocumentEventBridgeService`, mounted promotion route `POST /accounting/documents/{document_id}/promote-event`, wired document import module, and implemented semantic amount/date parsing guards.
+- **Checkpoint 4 Completed (`eef44b6`):** Implemented and verified comprehensive 14-scenario E2E integration test suite (`test_document_to_accounting_e2e.py`) against disposable PostgreSQL 17.10 cluster; full regression suite passing at 137/137 tests.
+
+**Next Gate:** Program B Task `b02-p1-deal-accounting-bridge` (Deal financial intent persistence & event deduplication).
