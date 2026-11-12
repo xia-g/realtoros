@@ -280,26 +280,17 @@ async def _create_property_purchase_events(
     pool, company_id: str, doc_id: str, fields: dict,
     classification: str,
 ) -> tuple[int, list[str]]:
-    """Create accounting events for property purchase."""
-    event_ids: list[str] = []
-    count = 0
-    price = max(fields.get("amounts", [0])) if fields.get("amounts") else 0
+    """Create accounting events for document intake via DocumentEventBridgeService."""
+    from backend.accounting.services.document_event_bridge import DocumentEventBridgeService
 
-    if classification in ("contract", "municipal_contract") and price > 0:
-        async with pool.acquire() as conn:
-            # Check if event already exists for this doc
-            existing = await conn.fetchval(
-                "SELECT COUNT(*) FROM accounting.event_document WHERE document_id = $1",
-                doc_id,
-            )
-            if existing and existing > 0:
-                return 0, []
-
-            # Store in document_intake table with price for later processing
-            logger.info("Document ready for event creation: doc=%s price=%.2f class=%s",
-                         doc_id[:8], price, classification)
-
-    return count, event_ids
+    bridge = DocumentEventBridgeService(pool)
+    result = await bridge.promote_document_to_event(
+        document_id=doc_id,
+        company_id=company_id,
+    )
+    if result.success and result.event_id:
+        return 1, [result.event_id]
+    return 0, []
 
 
 async def _create_obligations(
