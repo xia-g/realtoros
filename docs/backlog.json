@@ -200,11 +200,11 @@
     "id": "b02-p1-posting-rules-alignment",
     "title": "P1 Posting Rules: Fix account collisions for agency commission (62/90) and deposit (51/76)",
     "description": "Align PostingEngine rules with ADR-005. Remove agent_commission from ExpensePayment (44/60 cost). Introduce AgencyCommissionRevenue rule (DR 62 / CR 90.01 revenue). Introduce ClientDeposit rule (DR 51 / CR 76 liability) separate from ClientPayment (DR 51 / CR 62 settlement).",
-    "status": "pending",
+    "status": "completed",
     "category": "accounting",
     "priority": "high",
     "created_at": "2026-10-21T20:45:00Z",
-    "updated_at": "2026-10-21T20:45:00Z"
+    "updated_at": "2026-11-13T12:27:58.756031+00:00"
   },
   {
     "id": "b02-p1-orchestrator-activation",
