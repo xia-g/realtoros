@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 from datetime import date, datetime, timezone
 from decimal import Decimal
+import json
 import os
 import uuid
 import pytest
@@ -40,6 +41,8 @@ async def seed_test_company(
     regime_type: str = "usn_income",
     settings_json: str = "{}",
     active: bool = True,
+    valid_from: date = date(2020, 1, 1),
+    valid_to: date | None = None,
 ) -> None:
     """Helper to insert company and tax regime."""
     await conn.execute(
@@ -56,11 +59,11 @@ async def seed_test_company(
     )
     await conn.execute(
         """INSERT INTO accounting.tax_regime
-           (id, company_id, regime_type, valid_from, settings_json, is_active, created_at)
-           VALUES ($1, $2, $3::accounting.tax_regime_type, '2020-01-01', $4::jsonb, $5, now())
+           (id, company_id, regime_type, valid_from, valid_to, settings_json, is_active, created_at)
+           VALUES ($1, $2, $3::accounting.tax_regime_type, $4, $5, $6::jsonb, $7, now())
            ON CONFLICT (company_id, valid_from) DO UPDATE
-           SET regime_type = $3::accounting.tax_regime_type, settings_json = $4::jsonb, is_active = $5""",
-        uuid.uuid4(), company_id, regime_type, settings_json, active,
+           SET regime_type = $3::accounting.tax_regime_type, valid_to = $5, settings_json = $6::jsonb, is_active = $7""",
+        uuid.uuid4(), company_id, regime_type, valid_from, valid_to, settings_json, active,
     )
 
 
@@ -240,6 +243,141 @@ class TestPostingEngineLifecycleGates:
         assert res.batch_id is not None
         assert res.total_debit == 50000.0
 
+    @pytest.mark.asyncio
+    async def test_agency_commission_revenue_rejected_when_decision_state_review_required(self):
+        """Automated rule agency_commission_revenue rejected when decision_state == 'review_required'."""
+        pool = await get_pool()
+        company_id = uuid.uuid4()
+        engine = PostingEngine()
+        await engine.seed_chart()
+
+        async with pool.acquire() as conn:
+            await seed_test_company(conn, company_id, regime_type="usn_income")
+            await seed_tax_period(conn, company_id, date(2026, 11, 15))
+            _, decision_id = await create_event_and_decision(
+                conn, company_id, "agent_commission",
+                recognition_status="recognized", requires_review=False, decision_state="review_required"
+            )
+
+        with pytest.raises(ValueError, match="Automated rules strictly require decision_state='included'"):
+            await engine.evaluate(str(decision_id), "2026.06.15", str(company_id))
+
+        # Verify 0 rows in posting_batch and ledger_entry
+        async with pool.acquire() as conn:
+            pb_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.posting_batch WHERE decision_id = $1", decision_id
+            )
+            le_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.ledger_entry WHERE company_id = $1", company_id
+            )
+            assert pb_count == 0
+            assert le_count == 0
+
+    @pytest.mark.asyncio
+    async def test_client_deposit_rejected_when_decision_state_review_required(self):
+        """Automated rule client_deposit rejected when decision_state == 'review_required'."""
+        pool = await get_pool()
+        company_id = uuid.uuid4()
+        engine = PostingEngine()
+        await engine.seed_chart()
+
+        async with pool.acquire() as conn:
+            await seed_test_company(conn, company_id, regime_type="usn_income")
+            await seed_tax_period(conn, company_id, date(2026, 11, 15))
+            _, decision_id = await create_event_and_decision(
+                conn, company_id, "client_payment",
+                source_system="deal_management",
+                source_type="deal.accounting_ready",
+                description="Client deposit for deal 101",
+                recognition_status="recognized", requires_review=False, decision_state="review_required"
+            )
+
+        with pytest.raises(ValueError, match="Automated rules strictly require decision_state='included'"):
+            await engine.evaluate(str(decision_id), "2026.06.15", str(company_id))
+
+        async with pool.acquire() as conn:
+            pb_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.posting_batch WHERE decision_id = $1", decision_id
+            )
+            le_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.ledger_entry WHERE company_id = $1", company_id
+            )
+            assert pb_count == 0
+            assert le_count == 0
+
+    @pytest.mark.asyncio
+    async def test_manual_adjustment_rejected_when_decision_state_included(self):
+        """Manual adjustment rule rejected when decision_state == 'included'."""
+        pool = await get_pool()
+        company_id = uuid.uuid4()
+        engine = PostingEngine()
+        await engine.seed_chart()
+
+        async with pool.acquire() as conn:
+            await seed_test_company(conn, company_id, regime_type="usn_income")
+            await seed_tax_period(conn, company_id, date(2026, 11, 15))
+            _, decision_id = await create_event_and_decision(
+                conn, company_id, "manual", amount=30000.0,
+                recognition_status="recognized", requires_review=False, decision_state="included"
+            )
+
+        with pytest.raises(ValueError, match="Rule 'manual_adjustment' requires decision_state='review_required'"):
+            await engine.evaluate(str(decision_id), "2026.06.15", str(company_id))
+
+        async with pool.acquire() as conn:
+            pb_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.posting_batch WHERE decision_id = $1", decision_id
+            )
+            le_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.ledger_entry WHERE company_id = $1", company_id
+            )
+            assert pb_count == 0
+            assert le_count == 0
+
+    @pytest.mark.asyncio
+    async def test_manual_adjustment_succeeds_when_review_required_with_valid_reason_code(self):
+        """Manual adjustment succeeds when decision_state == 'review_required' with valid reason code."""
+        pool = await get_pool()
+        company_id = uuid.uuid4()
+        engine = PostingEngine()
+        await engine.seed_chart()
+
+        async with pool.acquire() as conn:
+            await seed_test_company(conn, company_id, regime_type="usn_income")
+            await seed_tax_period(conn, company_id, date(2026, 11, 15))
+            _, decision_id = await create_event_and_decision(
+                conn, company_id, "manual", amount=45000.0,
+                recognition_status="recognized", requires_review=False, decision_state="review_required"
+            )
+            await conn.execute(
+                """INSERT INTO accounting.decision_explanation
+                   (id, decision_id, rule_code, weight, message, payload_json, created_at)
+                   VALUES ($1, $2, 'manual_adjustment', 1.0, 'Operator manual review correction', $3::jsonb, now())""",
+                uuid.uuid4(), decision_id, json.dumps({"reason_code": "user_correction"}),
+            )
+
+        res = await engine.evaluate(str(decision_id), "2026.06.15", str(company_id))
+        assert res.batch_id is not None
+        assert res.total_debit == 45000.0
+        assert res.total_credit == 45000.0
+        assert len(res.lines) == 2
+        for line in res.lines:
+            assert line["account"] == "76"
+
+        async with pool.acquire() as conn:
+            pb_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.posting_batch WHERE decision_id = $1", decision_id
+            )
+            le_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.ledger_entry WHERE company_id = $1", company_id
+            )
+            ll_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.ledger_line WHERE entry_id IN (SELECT id FROM accounting.ledger_entry WHERE company_id = $1)", company_id
+            )
+            assert pb_count == 1
+            assert le_count == 1
+            assert ll_count == 2
+
 
 class TestPostingEngineTransactionsAndIdempotency:
     """Scenarios 22-27: Transaction Atomicity, Advisory Locks & Idempotency."""
@@ -393,6 +531,80 @@ class TestPostingEngineTransactionsAndIdempotency:
         assert res_a.total_debit == 120000.0
         # Company B (OSNO): revenue + VAT (total debit = 120,000 + 20,000 = 140,000)
         assert res_b.total_debit == 140000.0
+
+    @pytest.mark.asyncio
+    async def test_missing_tax_regime_fails_closed_zero_rows_persisted(self):
+        """Missing tax regime in accounting.tax_regime fails closed with 0 rows persisted."""
+        pool = await get_pool()
+        company_id = uuid.uuid4()
+        engine = PostingEngine()
+        await engine.seed_chart()
+
+        async with pool.acquire() as conn:
+            # Seed company ONLY in public.companies (legacy or non-accounting entity)
+            await conn.execute(
+                """INSERT INTO public.companies
+                   (id, name, inn, kpp, ogrn, legal_address, actual_address, okved,
+                    bank_name, bank_bik, bank_account, phone, email, ceo_name, ceo_position,
+                    tax_regime, is_active, created_at, updated_at)
+                   VALUES ($1, 'Company No Accounting Regime', '7701999999', '770101001', '1234567890999',
+                           'Moscow', 'Moscow', '68.31', 'Bank', '044525225', '40702810000000000099',
+                           '+79991119999', 'test_noregi@example.com', 'Director', 'CEO',
+                           'usn_income', true, now(), now())
+                   ON CONFLICT (id) DO NOTHING""",
+                company_id,
+            )
+            await seed_tax_period(conn, company_id, date(2026, 11, 15))
+            _, decision_id = await create_event_and_decision(
+                conn, company_id, "agent_commission",
+                recognition_status="recognized", decision_state="included"
+            )
+
+        with pytest.raises(ValueError, match="No active tax regime found in accounting.tax_regime"):
+            await engine.evaluate(str(decision_id), "2026.06.15", str(company_id))
+
+        async with pool.acquire() as conn:
+            pb_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.posting_batch WHERE decision_id = $1", decision_id
+            )
+            le_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.ledger_entry WHERE company_id = $1", company_id
+            )
+            assert pb_count == 0
+            assert le_count == 0
+
+    @pytest.mark.asyncio
+    async def test_expired_tax_regime_fails_closed_zero_rows_persisted(self):
+        """Expired tax regime in accounting.tax_regime fails closed with 0 rows persisted."""
+        pool = await get_pool()
+        company_id = uuid.uuid4()
+        engine = PostingEngine()
+        await engine.seed_chart()
+
+        async with pool.acquire() as conn:
+            # Seed company with regime expired before event entry_date (event date is 2026-11-15)
+            await seed_test_company(
+                conn, company_id, regime_type="usn_income",
+                valid_from=date(2020, 1, 1), valid_to=date(2025, 12, 31),
+            )
+            await seed_tax_period(conn, company_id, date(2026, 11, 15))
+            _, decision_id = await create_event_and_decision(
+                conn, company_id, "agent_commission",
+                recognition_status="recognized", decision_state="included"
+            )
+
+        with pytest.raises(ValueError, match="No active tax regime found in accounting.tax_regime"):
+            await engine.evaluate(str(decision_id), "2026.06.15", str(company_id))
+
+        async with pool.acquire() as conn:
+            pb_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.posting_batch WHERE decision_id = $1", decision_id
+            )
+            le_count = await conn.fetchval(
+                "SELECT count(*) FROM accounting.ledger_entry WHERE company_id = $1", company_id
+            )
+            assert pb_count == 0
+            assert le_count == 0
 
 
 class TestPostingEngineChartAndIntegrity:

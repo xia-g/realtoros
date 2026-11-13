@@ -125,7 +125,7 @@ class PostingEngine:
 
                 entry_date = dec["event_date"].date() if hasattr(dec["event_date"], "date") else date.today()
 
-                # 4. Resolve company tax regime (fail-closed)
+                # 4. Resolve company tax regime strictly from accounting.tax_regime (fail-closed, no public.companies fallback)
                 regime_row = await conn.fetchrow(
                     """SELECT id AS regime_id, regime_type, valid_from, valid_to, settings_json, is_active
                        FROM accounting.tax_regime
@@ -139,37 +139,28 @@ class PostingEngine:
                     entry_date,
                 )
 
-                if regime_row is not None:
-                    settings_val = regime_row["settings_json"]
-                    if isinstance(settings_val, str):
-                        try:
-                            settings_dict = json.loads(settings_val)
-                        except Exception:
-                            settings_dict = {}
-                    elif isinstance(settings_val, dict):
-                        settings_dict = settings_val
-                    else:
-                        settings_dict = {}
-
-                    tax_regime_dict = {
-                        "regime_id": str(regime_row["regime_id"]) if regime_row.get("regime_id") else None,
-                        "regime_type": str(regime_row["regime_type"]),
-                        "settings_json": settings_dict,
-                    }
-                else:
-                    # Check public.companies fallback
-                    comp_row = await conn.fetchrow(
-                        "SELECT id, tax_regime, is_active FROM public.companies WHERE id = $1",
-                        company_id,
+                if regime_row is None:
+                    raise ValueError(
+                        f"No active tax regime found in accounting.tax_regime for company {company_id} on {entry_date}. "
+                        "Automatic posting rejected."
                     )
-                    if comp_row and comp_row["is_active"] and comp_row.get("tax_regime"):
-                        tax_regime_dict = {
-                            "regime_id": None,
-                            "regime_type": str(comp_row["tax_regime"]),
-                            "settings_json": {},
-                        }
-                    else:
-                        raise ValueError(f"Missing tax regime for company {company_id}. Automatic posting rejected.")
+
+                settings_val = regime_row["settings_json"]
+                if isinstance(settings_val, str):
+                    try:
+                        settings_dict = json.loads(settings_val)
+                    except Exception:
+                        settings_dict = {}
+                elif isinstance(settings_val, dict):
+                    settings_dict = settings_val
+                else:
+                    settings_dict = {}
+
+                tax_regime_dict = {
+                    "regime_id": str(regime_row["regime_id"]) if regime_row.get("regime_id") else None,
+                    "regime_type": str(regime_row["regime_type"]),
+                    "settings_json": settings_dict,
+                }
 
                 # Validate regime_type supported
                 if tax_regime_dict["regime_type"] not in ("usn_income", "usn_income_expense", "psn", "osno"):
@@ -188,6 +179,7 @@ class PostingEngine:
                 event_type = dec["event_type"]
                 decision = dict(dec)
                 decision["tax_regime"] = tax_regime_dict
+                decision["entry_date"] = entry_date
 
                 matching_rules = []
                 for rule in self._rules:
@@ -204,6 +196,20 @@ class PostingEngine:
                     )
 
                 selected_rule = matching_rules[0]
+
+                # Seal the review gate: automated rules strictly require decision_state == "included"
+                if selected_rule.rule_code == "manual_adjustment":
+                    if decision_state != "review_required":
+                        raise ValueError(
+                            f"Rule 'manual_adjustment' requires decision_state='review_required', got '{decision_state}'."
+                        )
+                else:
+                    if decision_state != "included":
+                        raise ValueError(
+                            f"Decision {decision_id} has decision_state='{decision_state}' and cannot be posted "
+                            f"by automated rule '{selected_rule.rule_code}'. Automated rules strictly require decision_state='included'."
+                        )
+
                 result: PostingResult = selected_rule.generate(event_type, decision, expl_list)
                 result.validate()
 

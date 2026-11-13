@@ -5,9 +5,43 @@ from __future__ import annotations
 from typing import Any
 from backend.accounting.ledger.posting.base import PostingRule, PostingResult, PostingLine
 
+DEPOSIT_KEYWORDS = ("deposit", "депозит", "задаток", "обеспечительн")
+SUPPLIER_KEYWORDS = ("supplier", "vendor", "поставщик", "подрядчик")
+
 
 def is_deal_deposit(decision: dict) -> bool:
-    """Predicate to determine if an event is an authoritative deal client deposit."""
+    """Predicate to determine if an event is an authoritative deal client deposit.
+
+    Requirements:
+    - Trusted source types (deal.deposit, deal_deposit) establish deposit when source_system == deal_management.
+    - deal.accounting_ready requires explicit deposit markers (deposit, депозит, задаток, обеспечительн).
+    - 'аванс' alone MUST NOT classify a payment as a deposit.
+    """
+    if decision.get("event_type") != "client_payment":
+        return False
+
+    source_system = (decision.get("source_system") or "").strip()
+    if source_system != "deal_management":
+        return False
+
+    source_type = (decision.get("source_type") or "").strip()
+    description = (decision.get("description") or "").lower()
+
+    # Trusted deposit source types
+    if source_type in ("deal.deposit", "deal_deposit"):
+        return True
+
+    # deal.accounting_ready is not sufficient by itself; requires explicit deposit marker
+    if source_type == "deal.accounting_ready":
+        # 'аванс' alone is strictly not in DEPOSIT_KEYWORDS
+        if any(marker in description for marker in DEPOSIT_KEYWORDS):
+            return True
+
+    return False
+
+
+def is_ambiguous_payment(decision: dict) -> bool:
+    """Check if the payment has contradictory or ambiguous deposit markers."""
     if decision.get("event_type") != "client_payment":
         return False
 
@@ -16,28 +50,20 @@ def is_deal_deposit(decision: dict) -> bool:
     description = (decision.get("description") or "").lower()
 
     if source_system == "deal_management":
-        if source_type in ("deal.accounting_ready", "deal.deposit", "deal_deposit"):
-            if "deposit" in description or source_type in ("deal.deposit", "deal_deposit"):
+        has_deposit_marker = (
+            source_type in ("deal.deposit", "deal_deposit")
+            or any(marker in description for marker in DEPOSIT_KEYWORDS)
+        )
+        has_supplier_marker = any(marker in description for marker in SUPPLIER_KEYWORDS)
+
+        # Contradictory: claims deposit but also mentions supplier/vendor
+        if has_deposit_marker and has_supplier_marker:
+            return True
+
+        # Contradictory: claims deal.deposit source_type but mentions commission
+        if source_type in ("deal.deposit", "deal_deposit"):
+            if "commission" in description or "комиссия" in description:
                 return True
-        elif "deposit" in description:
-            return True
-
-    return False
-
-
-def is_ambiguous_payment(decision: dict) -> bool:
-    """Check if the payment has contradictory or ambiguous deposit markers."""
-    source_system = (decision.get("source_system") or "").strip()
-    source_type = (decision.get("source_type") or "").strip()
-    description = (decision.get("description") or "").lower()
-
-    if source_system == "deal_management":
-        # Contradictory markers: claims deposit but also supplier/purchases/invoices
-        if "deposit" in description and ("supplier" in description or "vendor" in description):
-            return True
-        # Claims deal_management client payment but lacks both deposit and client context
-        if not ("deposit" in description or "client" in description or source_type in ("deal.deposit", "deal.accounting_ready")):
-            return True
 
     return False
 

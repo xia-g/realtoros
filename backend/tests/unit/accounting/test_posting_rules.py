@@ -3,11 +3,20 @@
 Covers:
 - Rule routing (Scenarios 1-9)
 - Dynamic company VAT policy for agency commission (Scenarios 10-16)
+  - 2025 vs 2026 date boundary (20% vs 22%)
+  - USN with 5%, 7%, and standard rates
+  - USN VAT exemption & fail-closed validations
+- Safe deposit classification (Finding 5)
+  - Trusted source types (deal.deposit, deal_deposit)
+  - Cyrillic deposit keywords (депозит, задаток, обеспечительн)
+  - 'аванс' alone — NOT a deposit
+  - Contradictory / supplier ambiguity
 - Journal line and balance validation (Scenarios 32-34)
 """
 
 from __future__ import annotations
 
+from datetime import date
 import pytest
 
 from backend.accounting.ledger.posting.base import PostingLine, PostingResult
@@ -30,6 +39,7 @@ class TestRuleRouting:
             "amount": "50000.00",
             "currency": "RUB",
             "source_system": "deal_management",
+            "entry_date": date(2026, 6, 15),
             "tax_regime": {"regime_type": "usn_income", "settings_json": {}},
         }
         assert rule.supports("agent_commission", decision, []) is True
@@ -136,12 +146,11 @@ class TestRuleRouting:
             BankTransfer(),
             ManualAdjustment(),
         ]
-        # Test mutual exclusivity across all standard event types
         test_cases = [
             ("sale", {"amount": "1000", "currency": "RUB"}),
-            ("agent_commission", {"amount": "1000", "currency": "RUB", "tax_regime": {"regime_type": "usn_income"}}),
+            ("agent_commission", {"amount": "1000", "currency": "RUB", "entry_date": date(2026, 1, 15), "tax_regime": {"regime_type": "usn_income"}}),
             ("purchase", {"amount": "1000", "currency": "RUB"}),
-            ("client_payment", {"event_type": "client_payment", "amount": "1000", "currency": "RUB", "source_system": "deal_management", "description": "deposit"}),
+            ("client_payment", {"event_type": "client_payment", "amount": "1000", "currency": "RUB", "source_system": "deal_management", "source_type": "deal.accounting_ready", "description": "deposit"}),
             ("client_payment", {"event_type": "client_payment", "amount": "1000", "currency": "RUB", "source_system": "bank", "description": "regular payment"}),
             ("bank_inflow", {"amount": "1000", "currency": "RUB"}),
             ("bank_outflow", {"amount": "1000", "currency": "RUB"}),
@@ -167,7 +176,7 @@ class TestRuleRouting:
 
 
 class TestDynamicCompanyVATPolicy:
-    """Test Scenarios 10-16: Dynamic company tax regime for agency commission."""
+    """Test Scenarios 10-16: Dynamic company tax regime and 2025/2026 date-aware rates."""
 
     def test_scenario_10_usn_company_produces_pure_dr62_cr90(self):
         """Scenario 10: Confirmed USN/no-VAT company produces DR 62 / CR 90.01 only."""
@@ -175,9 +184,10 @@ class TestDynamicCompanyVATPolicy:
         decision = {
             "amount": "120000.00",
             "currency": "RUB",
+            "entry_date": date(2026, 6, 1),
             "tax_regime": {
                 "regime_type": "usn_income",
-                "settings_json": {},
+                "settings_json": {"has_vat": False},
             },
         }
         res = rule.generate("agent_commission", decision, [])
@@ -186,27 +196,118 @@ class TestDynamicCompanyVATPolicy:
         assert res.lines[0] == PostingLine("62", "debit", 120000.00, "RUB")
         assert res.lines[1] == PostingLine("90.01", "credit", 120000.00, "RUB")
 
-    def test_scenario_11_osno_vat_liable_produces_revenue_and_vat_lines(self):
-        """Scenario 11: Confirmed VAT-liable company produces revenue and VAT postings."""
+    def test_usn_with_5_percent_vat(self):
+        """USN with 5% VAT obligation under 176-FZ produces 5% VAT lines."""
+        rule = AgencyCommissionRevenue()
+        decision = {
+            "amount": "105000.00",
+            "currency": "RUB",
+            "entry_date": date(2026, 3, 1),
+            "tax_regime": {
+                "regime_type": "usn_income",
+                "settings_json": {"has_vat": True, "vat_rate": 5},
+            },
+        }
+        res = rule.generate("agent_commission", decision, [])
+        assert len(res.lines) == 4
+        # 105,000 * 5 / 105 = 5,000
+        assert res.lines[0] == PostingLine("62", "debit", 105000.00, "RUB")
+        assert res.lines[1] == PostingLine("90.01", "credit", 105000.00, "RUB")
+        assert res.lines[2] == PostingLine("90.03", "debit", 5000.00, "RUB")
+        assert res.lines[3] == PostingLine("68", "credit", 5000.00, "RUB")
+        res.validate()
+
+    def test_usn_with_7_percent_vat(self):
+        """USN with 7% VAT obligation under 176-FZ produces 7% VAT lines."""
+        rule = AgencyCommissionRevenue()
+        decision = {
+            "amount": "107000.00",
+            "currency": "RUB",
+            "entry_date": date(2026, 3, 1),
+            "tax_regime": {
+                "regime_type": "usn_income_expense",
+                "settings_json": {"has_vat": True, "vat_rate": 7},
+            },
+        }
+        res = rule.generate("agent_commission", decision, [])
+        assert len(res.lines) == 4
+        # 107,000 * 7 / 107 = 7,000
+        assert res.lines[0] == PostingLine("62", "debit", 107000.00, "RUB")
+        assert res.lines[1] == PostingLine("90.01", "credit", 107000.00, "RUB")
+        assert res.lines[2] == PostingLine("90.03", "debit", 7000.00, "RUB")
+        assert res.lines[3] == PostingLine("68", "credit", 7000.00, "RUB")
+        res.validate()
+
+    def test_usn_with_has_vat_true_missing_rate_fails_closed(self):
+        """USN with has_vat=True but missing explicit rate must fail closed."""
+        rule = AgencyCommissionRevenue()
+        decision = {
+            "amount": "100000.00",
+            "currency": "RUB",
+            "entry_date": date(2026, 3, 1),
+            "tax_regime": {
+                "regime_type": "usn_income",
+                "settings_json": {"has_vat": True},  # missing vat_rate
+            },
+        }
+        with pytest.raises(ValueError, match="Missing explicit VAT rate for VAT-liable USN regime"):
+            rule.generate("agent_commission", decision, [])
+
+    def test_usn_with_has_vat_false_and_rate_provided_fails_closed(self):
+        """USN with has_vat=False but vat_rate provided is contradictory."""
+        rule = AgencyCommissionRevenue()
+        decision = {
+            "amount": "100000.00",
+            "currency": "RUB",
+            "entry_date": date(2026, 3, 1),
+            "tax_regime": {
+                "regime_type": "usn_income",
+                "settings_json": {"has_vat": False, "vat_rate": 5},
+            },
+        }
+        with pytest.raises(ValueError, match="Contradictory VAT configuration"):
+            rule.generate("agent_commission", decision, [])
+
+    def test_scenario_11_osno_date_boundary_2025_uses_20_percent(self):
+        """Date boundary 2025-12-31: OSNO default VAT rate is 20% (20/120)."""
         rule = AgencyCommissionRevenue()
         decision = {
             "amount": "120000.00",
             "currency": "RUB",
+            "entry_date": date(2025, 12, 31),
             "tax_regime": {
                 "regime_type": "osno",
-                "settings_json": {"vat_rate": 20},
+                "settings_json": {},  # default rate
             },
         }
         res = rule.generate("agent_commission", decision, [])
-        assert res.rule_code == "agency_commission_revenue"
         assert len(res.lines) == 4
         # 120,000 * 20 / 120 = 20,000
         assert res.lines[0] == PostingLine("62", "debit", 120000.00, "RUB")
         assert res.lines[1] == PostingLine("90.01", "credit", 120000.00, "RUB")
         assert res.lines[2] == PostingLine("90.03", "debit", 20000.00, "RUB")
         assert res.lines[3] == PostingLine("68", "credit", 20000.00, "RUB")
+        res.validate()
 
-        # Verify balancing
+    def test_scenario_11_osno_date_boundary_2026_uses_22_percent(self):
+        """Date boundary 2026-01-01: OSNO default VAT rate is 22% (22/122), 122,000 RUB example."""
+        rule = AgencyCommissionRevenue()
+        decision = {
+            "amount": "122000.00",
+            "currency": "RUB",
+            "entry_date": date(2026, 1, 1),
+            "tax_regime": {
+                "regime_type": "osno",
+                "settings_json": {},  # default rate on/after 2026-01-01
+            },
+        }
+        res = rule.generate("agent_commission", decision, [])
+        assert len(res.lines) == 4
+        # 122,000 * 22 / 122 = 22,000
+        assert res.lines[0] == PostingLine("62", "debit", 122000.00, "RUB")
+        assert res.lines[1] == PostingLine("90.01", "credit", 122000.00, "RUB")
+        assert res.lines[2] == PostingLine("90.03", "debit", 22000.00, "RUB")
+        assert res.lines[3] == PostingLine("68", "credit", 22000.00, "RUB")
         res.validate()
 
     def test_scenario_12_company_with_missing_tax_regime_is_rejected(self):
@@ -215,30 +316,19 @@ class TestDynamicCompanyVATPolicy:
         decision = {
             "amount": "120000.00",
             "currency": "RUB",
+            "entry_date": date(2026, 1, 1),
             "tax_regime": None,
         }
         with pytest.raises(ValueError, match="Missing tax regime configuration"):
             rule.generate("agent_commission", decision, [])
 
     def test_scenario_13_company_with_contradictory_vat_configuration_is_rejected(self):
-        """Scenario 13: Contradictory VAT configuration is rejected."""
+        """Scenario 13: Contradictory VAT configuration is rejected (e.g. OSNO has_vat=False)."""
         rule = AgencyCommissionRevenue()
-        # USN with VAT enabled is contradictory
-        decision_usn_contradictory = {
-            "amount": "120000.00",
-            "currency": "RUB",
-            "tax_regime": {
-                "regime_type": "usn_income",
-                "settings_json": {"has_vat": True},
-            },
-        }
-        with pytest.raises(ValueError, match="Contradictory VAT configuration"):
-            rule.generate("agent_commission", decision_usn_contradictory, [])
-
-        # OSNO with has_vat=False is contradictory
         decision_osno_contradictory = {
             "amount": "120000.00",
             "currency": "RUB",
+            "entry_date": date(2026, 1, 1),
             "tax_regime": {
                 "regime_type": "osno",
                 "settings_json": {"has_vat": False},
@@ -253,6 +343,7 @@ class TestDynamicCompanyVATPolicy:
         decision = {
             "amount": "120000.00",
             "currency": "RUB",
+            "entry_date": date(2026, 1, 1),
             "tax_regime": {
                 "regime_type": "osno",
                 "settings_json": {"vat_rate": -5},
@@ -267,6 +358,7 @@ class TestDynamicCompanyVATPolicy:
         decision = {
             "amount": "120000.00",
             "currency": "RUB",
+            "entry_date": date(2026, 1, 1),
             "tax_regime": {
                 "regime_type": "foreign_tax_scheme_xyz",
                 "settings_json": {},
@@ -281,17 +373,106 @@ class TestDynamicCompanyVATPolicy:
         dec_comp1 = {
             "amount": "100000.00",
             "currency": "RUB",
+            "entry_date": date(2026, 1, 1),
             "tax_regime": {"regime_type": "usn_income", "settings_json": {}},
         }
         dec_comp2 = {
             "amount": "100000.00",
             "currency": "RUB",
-            "tax_regime": {"regime_type": "osno", "settings_json": {"vat_rate": 20}},
+            "entry_date": date(2026, 1, 1),
+            "tax_regime": {"regime_type": "osno", "settings_json": {"vat_rate": 22}},
         }
         res1 = rule.generate("agent_commission", dec_comp1, [])
         res2 = rule.generate("agent_commission", dec_comp2, [])
         assert len(res1.lines) == 2
         assert len(res2.lines) == 4
+
+
+class TestSafeDepositClassification:
+    """Finding 5: Safe deposit classification and Russian metadata tests."""
+
+    def test_trusted_source_type_deal_deposit(self):
+        """Trusted source_type 'deal.deposit' identifies deposit directly."""
+        decision = {
+            "event_type": "client_payment",
+            "source_system": "deal_management",
+            "source_type": "deal.deposit",
+            "description": "Payment for transaction #123",
+        }
+        assert is_deal_deposit(decision) is True
+        assert is_ambiguous_payment(decision) is False
+        assert ClientDeposit().supports("client_payment", decision, []) is True
+
+    def test_trusted_source_type_deal_deposit_underscore(self):
+        """Trusted source_type 'deal_deposit' identifies deposit directly."""
+        decision = {
+            "event_type": "client_payment",
+            "source_system": "deal_management",
+            "source_type": "deal_deposit",
+            "description": "Any description",
+        }
+        assert is_deal_deposit(decision) is True
+        assert ClientDeposit().supports("client_payment", decision, []) is True
+
+    def test_russian_description_zadatok(self):
+        """Russian keyword 'задаток' with deal.accounting_ready identifies deposit."""
+        decision = {
+            "event_type": "client_payment",
+            "source_system": "deal_management",
+            "source_type": "deal.accounting_ready",
+            "description": "Задаток за квартиру по сделке 456",
+        }
+        assert is_deal_deposit(decision) is True
+        assert ClientDeposit().supports("client_payment", decision, []) is True
+
+    def test_russian_description_obespechitelny(self):
+        """Russian keyword 'обеспечительный' with deal.accounting_ready identifies deposit."""
+        decision = {
+            "event_type": "client_payment",
+            "source_system": "deal_management",
+            "source_type": "deal.accounting_ready",
+            "description": "Обеспечительный платеж клиента",
+        }
+        assert is_deal_deposit(decision) is True
+        assert ClientDeposit().supports("client_payment", decision, []) is True
+
+    def test_avans_alone_not_a_deposit(self):
+        """The word 'аванс' alone MUST NOT classify as a deposit; routes to ClientPayment."""
+        decision = {
+            "event_type": "client_payment",
+            "source_system": "deal_management",
+            "source_type": "deal.accounting_ready",
+            "description": "Аванс за объект недвижимости",
+        }
+        assert is_deal_deposit(decision) is False
+        assert is_ambiguous_payment(decision) is False
+        # ClientDeposit rejects
+        assert ClientDeposit().supports("client_payment", decision, []) is False
+        # ClientPayment accepts as ordinary settlement (DR 51 / CR 62)
+        assert ClientPayment().supports("client_payment", decision, []) is True
+
+    def test_ordinary_client_payment_not_a_deposit(self):
+        """Ordinary client payment without deposit metadata routes to ClientPayment."""
+        decision = {
+            "event_type": "client_payment",
+            "source_system": "bank_statement",
+            "source_type": "bank_inflow",
+            "description": "Оплата счета № 789",
+        }
+        assert is_deal_deposit(decision) is False
+        assert ClientPayment().supports("client_payment", decision, []) is True
+
+    def test_supplier_vendor_ambiguity_remains_blocked(self):
+        """Deposit description mentioning supplier/vendor is blocked as ambiguous."""
+        decision = {
+            "event_type": "client_payment",
+            "source_system": "deal_management",
+            "source_type": "deal.accounting_ready",
+            "description": "Задаток поставщику за строительные материалы",
+        }
+        assert is_ambiguous_payment(decision) is True
+        assert ClientDeposit().supports("client_payment", decision, []) is False
+        assert ClientPayment().supports("client_payment", decision, []) is False
 
 
 class TestJournalValidation:
@@ -315,6 +496,7 @@ class TestJournalValidation:
         decision = {
             "amount": "-500.00",
             "currency": "RUB",
+            "entry_date": date(2026, 1, 1),
             "tax_regime": {"regime_type": "usn_income", "settings_json": {}},
         }
         with pytest.raises(ValueError, match="Event amount must be positive"):
@@ -326,7 +508,8 @@ class TestJournalValidation:
         decision = {
             "amount": "345678.90",
             "currency": "RUB",
-            "tax_regime": {"regime_type": "osno", "settings_json": {"vat_rate": 20}},
+            "entry_date": date(2026, 1, 1),
+            "tax_regime": {"regime_type": "osno", "settings_json": {"vat_rate": 22}},
         }
         res = rule.generate("agent_commission", decision, [])
         res.validate()
