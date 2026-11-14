@@ -109,56 +109,59 @@ async def recalculate(
         else:
             decision_state = "excluded"
 
-        # 6. Supersede old decision
-        if old_decision:
-            now = datetime.now(timezone.utc)
-            await conn.execute(
-                "UPDATE accounting.accounting_decision SET superseded_at = $2 WHERE id = $1",
-                old_decision["id"], now
-            )
-
-        # 7. Create new decision
         new_decision_id = str(uuid4())
-        await conn.execute(
-            """INSERT INTO accounting.accounting_decision
-               (id, event_id, decision_version, ruleset_version, policy_version,
-                included, reason, manual_override, superseded_at, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, false, NULL, now())""",
-            new_decision_id,
-            event_id,
-            new_decision_version,
-            actual_ruleset_version,
-            actual_ruleset_version,
-            decision.included,
-            decision.reason,
-        )
 
-        # 8. Create explanations
-        for expl in decision.explanations:
+        # Atomic mutation block for Steps 6-9
+        async with conn.transaction():
+            # 6. Supersede old decision
+            if old_decision:
+                now = datetime.now(timezone.utc)
+                await conn.execute(
+                    "UPDATE accounting.accounting_decision SET superseded_at = $2 WHERE id = $1",
+                    old_decision["id"], now
+                )
+
+            # 7. Create new decision
             await conn.execute(
-                """INSERT INTO accounting.decision_explanation
-                   (id, decision_id, rule_code, weight, message, payload_json, created_at)
-                   VALUES ($1, $2, $3, $4, $5, $6::jsonb, now())""",
-                str(uuid4()),
+                """INSERT INTO accounting.accounting_decision
+                   (id, event_id, decision_version, ruleset_version, policy_version,
+                    included, reason, manual_override, superseded_at, created_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, false, NULL, now())""",
                 new_decision_id,
-                expl.rule_code,
-                expl.weight,
-                expl.message,
-                json.dumps(expl.payload or {}),
+                event_id,
+                new_decision_version,
+                actual_ruleset_version,
+                actual_ruleset_version,
+                decision.included,
+                decision.reason,
             )
 
-        # 9. Update event with current_decision_id and decision_state
-        await conn.execute(
-            """UPDATE accounting.accounting_event SET
-                current_decision_id = $2,
-                decision_state = $3,
-                processing_state = 'done',
-                updated_at = now()
-               WHERE id = $1 AND is_current = true""",
-            event_id,
-            new_decision_id,
-            decision_state,
-        )
+            # 8. Create explanations
+            for expl in decision.explanations:
+                await conn.execute(
+                    """INSERT INTO accounting.decision_explanation
+                       (id, decision_id, rule_code, weight, message, payload_json, created_at)
+                       VALUES ($1, $2, $3, $4, $5, $6::jsonb, now())""",
+                    str(uuid4()),
+                    new_decision_id,
+                    expl.rule_code,
+                    expl.weight,
+                    expl.message,
+                    json.dumps(expl.payload or {}),
+                )
+
+            # 9. Update event with current_decision_id and decision_state
+            await conn.execute(
+                """UPDATE accounting.accounting_event SET
+                    current_decision_id = $2,
+                    decision_state = $3,
+                    processing_state = 'done',
+                    updated_at = now()
+                   WHERE id = $1 AND is_current = true""",
+                event_id,
+                new_decision_id,
+                decision_state,
+            )
 
     # 10. Build diff
     diff = []
