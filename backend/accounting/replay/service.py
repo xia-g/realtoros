@@ -16,6 +16,7 @@ from uuid import uuid4
 import asyncpg
 
 from backend.accounting.db.pool import get_pool
+from backend.accounting.orchestrator.exceptions import StaleLeaseError
 from backend.accounting.rules import get_registry
 from backend.accounting.metrics.collector import metrics
 
@@ -35,12 +36,14 @@ async def recalculate(
     event_id: str,
     snapshot_version: int | None = None,
     ruleset_version: str | None = None,
+    expected_version: int | None = None,
+    pool: asyncpg.Pool | None = None,
 ) -> ReplayResult:
     """Recalculate decision for an event using a fixed snapshot."""
     start = datetime.now(timezone.utc)
 
-    pool = await get_pool()
-    async with pool.acquire() as conn:
+    db_pool = pool or await get_pool()
+    async with db_pool.acquire() as conn:
         # 1. Load event (only current version)
         event_row = await conn.fetchrow(
             "SELECT * FROM accounting.accounting_event WHERE id = $1 AND is_current = true",
@@ -151,17 +154,37 @@ async def recalculate(
                 )
 
             # 9. Update event with current_decision_id and decision_state
-            await conn.execute(
-                """UPDATE accounting.accounting_event SET
-                    current_decision_id = $2,
-                    decision_state = $3,
-                    processing_state = 'done',
-                    updated_at = now()
-                   WHERE id = $1 AND is_current = true""",
-                event_id,
-                new_decision_id,
-                decision_state,
-            )
+            if expected_version is not None:
+                res = await conn.execute(
+                    """UPDATE accounting.accounting_event SET
+                        current_decision_id = $2,
+                        decision_state = $3,
+                        processing_state = 'done',
+                        version = version + 1,
+                        updated_at = statement_timestamp()
+                       WHERE id = $1 AND version = $4 AND is_current = true""",
+                    event_id,
+                    new_decision_id,
+                    decision_state,
+                    expected_version,
+                )
+                if res == "UPDATE 0":
+                    raise StaleLeaseError(
+                        f"Event {event_id} lease expired or version mismatch (expected {expected_version})"
+                    )
+            else:
+                await conn.execute(
+                    """UPDATE accounting.accounting_event SET
+                        current_decision_id = $2,
+                        decision_state = $3,
+                        processing_state = 'done',
+                        version = version + 1,
+                        updated_at = statement_timestamp()
+                       WHERE id = $1 AND is_current = true""",
+                    event_id,
+                    new_decision_id,
+                    decision_state,
+                )
 
     # 10. Build diff
     diff = []
