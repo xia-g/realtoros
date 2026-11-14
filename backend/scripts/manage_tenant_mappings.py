@@ -151,7 +151,12 @@ async def cmd_map(args: Namespace) -> None:
                 print(f"ERROR: Company {company_id} not found in public.companies", file=sys.stderr)
                 raise SystemExit(1)
 
-            # Fix 1: take the organisation-wide active mapping lock set first.
+            # Standardize lock ordering: acquire company advisory lock before
+            # taking organization-wide active mapping row locks, matching the
+            # lock sequence in AccountingOnboardingService to prevent deadlocks (40P01).
+            await AccountingOnboardingService.acquire_company_lock(conn, company_id)
+
+            # Fix 1: take the organisation-wide active mapping lock set.
             # Both map --default and set-default use this same protocol, so
             # concurrent default changes inside one tenant serialise.
             await _lock_org_active_mappings(conn, organization_id)

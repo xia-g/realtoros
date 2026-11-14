@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock
 import uuid
 import pytest
 
 from backend.accounting.services.onboarding import (
+    AccountingOnboardingService,
     CompanyOnboardingRequest,
     CompanyOnboardingResult,
     validate_tax_configuration,
@@ -158,3 +160,53 @@ class TestDataModels:
         assert res.regime_id == rid
         assert res.period_id == pid
         assert res.is_new is True
+
+
+class TestLockKeyAndPreconditions:
+    """Tests for lock key derivation and transaction preconditions."""
+
+    def test_get_company_lock_key_deterministic_63bit(self):
+        cid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+        key = AccountingOnboardingService.get_company_lock_key(cid)
+        expected = int(cid.int & 0x7FFFFFFFFFFFFFFF)
+        assert key == expected
+        assert 0 <= key < (1 << 63)
+
+    def test_get_company_lock_key_distinct_ids(self):
+        cid1 = uuid.uuid4()
+        cid2 = uuid.uuid4()
+        assert AccountingOnboardingService.get_company_lock_key(cid1) != AccountingOnboardingService.get_company_lock_key(cid2)
+
+    @pytest.mark.asyncio
+    async def test_acquire_company_lock_outside_transaction_raises(self):
+        mock_conn = MagicMock()
+        mock_conn.is_in_transaction.return_value = False
+        cid = uuid.uuid4()
+
+        with pytest.raises(RuntimeError, match="requires an active caller-managed transaction"):
+            await AccountingOnboardingService.acquire_company_lock(mock_conn, cid)
+
+        mock_conn.execute.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_acquire_company_lock_inside_transaction_succeeds(self):
+        mock_conn = MagicMock()
+        mock_conn.is_in_transaction.return_value = True
+        mock_conn.execute = AsyncMock()
+        cid = uuid.uuid4()
+
+        await AccountingOnboardingService.acquire_company_lock(mock_conn, cid)
+        expected_key = AccountingOnboardingService.get_company_lock_key(cid)
+        mock_conn.execute.assert_awaited_once_with("SELECT pg_advisory_xact_lock($1)", expected_key)
+
+    @pytest.mark.asyncio
+    async def test_onboard_company_outside_transaction_raises(self):
+        mock_conn = MagicMock()
+        mock_conn.is_in_transaction.return_value = False
+        cid = uuid.uuid4()
+        req = CompanyOnboardingRequest(company_id=cid)
+
+        with pytest.raises(RuntimeError, match="requires an active caller-managed transaction"):
+            await AccountingOnboardingService.onboard_company(mock_conn, req)
+
+        mock_conn.execute.assert_not_called()

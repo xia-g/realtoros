@@ -131,6 +131,22 @@ class AccountingOnboardingService:
     """Service orchestrating atomic, idempotent accounting onboarding."""
 
     @classmethod
+    def get_company_lock_key(cls, company_id: uuid.UUID) -> int:
+        """Derive 63-bit integer advisory lock key for company serialization."""
+        return int(company_id.int & 0x7FFFFFFFFFFFFFFF)
+
+    @classmethod
+    async def acquire_company_lock(cls, conn: asyncpg.Connection, company_id: uuid.UUID) -> None:
+        """Acquire transaction-scoped advisory lock on company_id."""
+        if not conn.is_in_transaction():
+            raise RuntimeError(
+                f"AccountingOnboardingService.acquire_company_lock requires an active caller-managed "
+                f"transaction for company {company_id}."
+            )
+        lock_key = cls.get_company_lock_key(company_id)
+        await conn.execute("SELECT pg_advisory_xact_lock($1)", lock_key)
+
+    @classmethod
     async def onboard_company(
         cls,
         conn: asyncpg.Connection,
@@ -141,9 +157,15 @@ class AccountingOnboardingService:
         if not company_id:
             raise ValueError("company_id is required for onboarding.")
 
+        # Enforce caller-managed transaction precondition
+        if not conn.is_in_transaction():
+            raise RuntimeError(
+                f"AccountingOnboardingService.onboard_company requires an active caller-managed "
+                f"transaction for company {company_id}. Calling outside a transaction is forbidden."
+            )
+
         # 1. Acquire transactional advisory lock on company_id to serialize concurrent requests
-        lock_key = int(company_id.int & 0x7FFFFFFFFFFFFFFF)
-        await conn.execute("SELECT pg_advisory_xact_lock($1)", lock_key)
+        await cls.acquire_company_lock(conn, company_id)
 
         # 2. Validate tax configuration
         validated_settings = validate_tax_configuration(request.tax_regime, request.tax_settings)

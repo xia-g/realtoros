@@ -472,15 +472,67 @@ class TestAccountingOnboardingE2E:
         )
         assert hist_other == 0, f"Expected 0 historical events in other states, found {hist_other}"
 
+    @pytest.mark.asyncio
+    async def test_onboard_company_outside_transaction_rejected_zero_side_effects(self, conn: asyncpg.Connection):
+        """Precondition: onboard_company raises RuntimeError outside transaction and creates 0 rows."""
+        assert not conn.is_in_transaction()
+        company_id = uuid.uuid4()
+        req = CompanyOnboardingRequest(
+            company_id=company_id,
+            name="Unsafe Transaction LLC",
+            tax_regime="usn_income",
+            tax_settings={"has_vat": False},
+        )
+
+        with pytest.raises(RuntimeError, match="requires an active caller-managed transaction"):
+            await AccountingOnboardingService.onboard_company(conn, req)
+
+        # Assert zero side effects
+        c_count = await conn.fetchval("SELECT count(*) FROM public.companies WHERE id = $1", company_id)
+        assert c_count == 0
+        r_count = await conn.fetchval("SELECT count(*) FROM accounting.tax_regime WHERE company_id = $1", company_id)
+        assert r_count == 0
+        p_count = await conn.fetchval("SELECT count(*) FROM accounting.tax_period WHERE company_id = $1", company_id)
+        assert p_count == 0
+
+    @pytest.mark.asyncio
+    async def test_acquire_company_lock_outside_transaction_rejected(self, conn: asyncpg.Connection):
+        """Precondition: acquire_company_lock raises RuntimeError outside transaction."""
+        assert not conn.is_in_transaction()
+        company_id = uuid.uuid4()
+        with pytest.raises(RuntimeError, match="requires an active caller-managed transaction"):
+            await AccountingOnboardingService.acquire_company_lock(conn, company_id)
+
+    @pytest.mark.asyncio
+    async def test_onboard_company_inside_transaction_succeeds(self, conn: asyncpg.Connection):
+        """Precondition: onboard_company inside transaction completes and commits rows successfully."""
+        company_id = uuid.uuid4()
+        req = CompanyOnboardingRequest(
+            company_id=company_id,
+            name="Safe Transaction LLC",
+            tax_regime="usn_income",
+            tax_settings={"has_vat": False},
+        )
+
+        async with conn.transaction():
+            res = await AccountingOnboardingService.onboard_company(conn, req)
+
+        assert res.company_id == company_id
+        assert await conn.fetchval("SELECT count(*) FROM public.companies WHERE id = $1", company_id) == 1
+        assert await conn.fetchval("SELECT count(*) FROM accounting.tax_regime WHERE company_id = $1", company_id) == 1
+        assert await conn.fetchval("SELECT count(*) FROM accounting.tax_period WHERE company_id = $1", company_id) == 1
+
+
 
 class TestCompaniesAPIRoute:
     """Tests for POST /companies endpoint integration."""
 
     @pytest.mark.asyncio
-    async def test_create_company_success(self, conn: asyncpg.Connection):
+    async def test_create_company_success(self, conn: asyncpg.Connection, monkeypatch):
         from backend.api.routes.companies import create_company
         import backend.accounting.db.pool as pool_module
 
+        monkeypatch.setattr(pool_module, "get_dsn", lambda: DSN)
         pool_module._pool = None
         company_id = uuid.uuid4()
         body = {
@@ -510,11 +562,12 @@ class TestCompaniesAPIRoute:
         pool_module._pool = None
 
     @pytest.mark.asyncio
-    async def test_create_company_invalid_regime_400(self):
+    async def test_create_company_invalid_regime_400(self, monkeypatch):
         from fastapi import HTTPException
         from backend.api.routes.companies import create_company
         import backend.accounting.db.pool as pool_module
 
+        monkeypatch.setattr(pool_module, "get_dsn", lambda: DSN)
         pool_module._pool = None
         body = {
             "name": "Invalid Regime LLC",
