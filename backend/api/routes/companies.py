@@ -13,6 +13,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from backend.accounting.db.pool import get_pool
+from backend.accounting.services.onboarding import (
+    AccountingOnboardingService,
+    CompanyOnboardingRequest,
+)
 
 router = APIRouter(prefix="/companies", tags=["Companies"])
 
@@ -22,31 +26,8 @@ async def list_companies():
     """List all companies with their settings."""
     pool = await get_pool()
     async with pool.acquire() as conn:
-        # Ensure table exists
-        await conn.execute("""
-            CREATE TABLE IF NOT EXISTS public.companies (
-                id              UUID            NOT NULL DEFAULT gen_random_uuid(),
-                name            VARCHAR(200)    NOT NULL DEFAULT '',
-                inn             VARCHAR(12)     NOT NULL DEFAULT '',
-                kpp             VARCHAR(9)      NOT NULL DEFAULT '',
-                ogrn            VARCHAR(15)     NOT NULL DEFAULT '',
-                legal_address   TEXT            NOT NULL DEFAULT '',
-                actual_address  TEXT            NOT NULL DEFAULT '',
-                okved           VARCHAR(20)     NOT NULL DEFAULT '',
-                bank_name       VARCHAR(200)    NOT NULL DEFAULT '',
-                bank_bik        VARCHAR(9)      NOT NULL DEFAULT '',
-                bank_account    VARCHAR(20)     NOT NULL DEFAULT '',
-                phone           VARCHAR(20)     NOT NULL DEFAULT '',
-                email           VARCHAR(100)    NOT NULL DEFAULT '',
-                ceo_name        VARCHAR(200)    NOT NULL DEFAULT '',
-                ceo_position    VARCHAR(200)    NOT NULL DEFAULT '',
-                tax_regime      VARCHAR(100)    NOT NULL DEFAULT 'usn_income',
-                is_active       BOOLEAN         NOT NULL DEFAULT true,
-                created_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
-                updated_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
-                CONSTRAINT pk_companies PRIMARY KEY (id)
-            );
-        """)
+        # Schema is owned by migration 062_create_public_companies; this handler
+        # must never create or repair tables (Stage 1, Gate B).
         rows = await conn.fetch("SELECT * FROM public.companies ORDER BY name")
         return {"companies": [dict(r) for r in rows]}
 
@@ -74,49 +55,52 @@ async def get_company(company_id: str):
 
 @router.post("")
 async def create_company(body: dict[str, Any]):
-    """Create a new company."""
+    """Create a new company with atomic accounting onboarding."""
     pool = await get_pool()
-    cid = str(body.get("id", uuid.uuid4()))
-    async with pool.acquire() as conn:
-        # Build combined regime: main + extra
-        main_regime = body.get("tax_regime", "usn_income")
-        extra_regime = body.get("tax_regime_extra", "")
-        combined = f"{main_regime}+{extra_regime}" if extra_regime else main_regime
+    raw_id = body.get("id")
+    try:
+        cid = uuid.UUID(str(raw_id)) if raw_id else uuid.uuid4()
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=400, detail="Invalid UUID for company id")
 
-        await conn.execute(
-            """INSERT INTO public.companies
-               (id, name, inn, kpp, ogrn, legal_address, actual_address,
-                okved, bank_name, bank_bik, bank_account,
-                phone, email, ceo_name, ceo_position, tax_regime)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)""",
-            cid,
-            body.get("name", ""),
-            body.get("inn", ""),
-            body.get("kpp", ""),
-            body.get("ogrn", ""),
-            body.get("legal_address", ""),
-            body.get("actual_address", ""),
-            body.get("okved", ""),
-            body.get("bank_name", ""),
-            body.get("bank_bik", ""),
-            body.get("bank_account", ""),
-            body.get("phone", ""),
-            body.get("email", ""),
-            body.get("ceo_name", ""),
-            body.get("ceo_position", ""),
-            combined,
-        )
-        # Also create tax_regime entry if not exists (store main regime)
-        existing = await conn.fetchval(
-            "SELECT id FROM accounting.tax_regime WHERE company_id = $1", cid,
-        )
-        if not existing:
-            await conn.execute(
-                "INSERT INTO accounting.tax_regime (id, company_id, regime_type, valid_from, settings_json, is_active) "
-                "VALUES ($1, $2, $3, '2026-01-01', '{}'::jsonb, true)",
-                uuid.uuid4(), cid, main_regime,
-            )
-    return {"id": cid, "status": "created"}
+    org_id_raw = body.get("organization_id")
+    org_id = None
+    if org_id_raw:
+        try:
+            org_id = uuid.UUID(str(org_id_raw))
+        except (ValueError, AttributeError):
+            raise HTTPException(status_code=400, detail="Invalid UUID for organization_id")
+
+    req = CompanyOnboardingRequest(
+        company_id=cid,
+        name=body.get("name", ""),
+        inn=body.get("inn", ""),
+        kpp=body.get("kpp", ""),
+        ogrn=body.get("ogrn", ""),
+        legal_address=body.get("legal_address", ""),
+        actual_address=body.get("actual_address", ""),
+        okved=body.get("okved", ""),
+        bank_name=body.get("bank_name", ""),
+        bank_bik=body.get("bank_bik", ""),
+        bank_account=body.get("bank_account", ""),
+        phone=body.get("phone", ""),
+        email=body.get("email", ""),
+        ceo_name=body.get("ceo_name", ""),
+        ceo_position=body.get("ceo_position", ""),
+        tax_regime=body.get("tax_regime", "usn_income"),
+        tax_settings=body.get("tax_settings") or {},
+        organization_id=org_id,
+        is_default=bool(body.get("is_default", False)),
+    )
+
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            try:
+                await AccountingOnboardingService.onboard_company(conn, req)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+
+    return {"id": str(cid), "status": "created"}
 
 
 @router.put("/{company_id}")

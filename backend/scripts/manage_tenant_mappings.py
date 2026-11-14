@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 
 import asyncpg
 from backend.accounting.db import get_dsn
+from backend.accounting.services.onboarding import AccountingOnboardingService
 
 
 def _now() -> datetime:
@@ -166,15 +167,13 @@ async def cmd_map(args: Namespace) -> None:
                 company_id,
             )
 
+            mapping_action = None
             if existing:
                 if existing["status"] == "active" and not is_default:
-                    print(f"INFO: Mapping already exists and is active (id={existing['id']})")
-                    return
-                if existing["status"] == "active" and is_default and existing["is_default"]:
-                    print(f"INFO: Mapping already exists as active default (id={existing['id']})")
-                    return
-                # Reactivate a revoked mapping
-                if existing["status"] == "revoked":
+                    mapping_action = f"INFO: Mapping already exists and is active (id={existing['id']})"
+                elif existing["status"] == "active" and is_default and existing["is_default"]:
+                    mapping_action = f"INFO: Mapping already exists as active default (id={existing['id']})"
+                elif existing["status"] == "revoked":
                     await conn.execute(
                         """
                         UPDATE compliance.company_organization_mapping
@@ -193,10 +192,8 @@ async def cmd_map(args: Namespace) -> None:
                     # If setting as default, atomically unset other defaults for this org
                     if is_default:
                         await _unset_other_defaults(conn, organization_id, existing["id"])
-                    print(f"INFO: Reactivated mapping (id={existing['id']}, default={is_default})")
-                    return
-                # Existing active mapping with different default → update default
-                if existing["status"] == "active" and is_default != existing["is_default"]:
+                    mapping_action = f"INFO: Reactivated mapping (id={existing['id']}, default={is_default})"
+                elif existing["status"] == "active" and is_default != existing["is_default"]:
                     await conn.execute(
                         """
                         UPDATE compliance.company_organization_mapping
@@ -209,29 +206,42 @@ async def cmd_map(args: Namespace) -> None:
                     )
                     if is_default:
                         await _unset_other_defaults(conn, organization_id, existing["id"])
-                    print(f"INFO: Updated default flag for mapping (id={existing['id']}, default={is_default})")
-                    return
+                    mapping_action = f"INFO: Updated default flag for mapping (id={existing['id']}, default={is_default})"
+            else:
+                # If setting as default, atomically unset other defaults for this org
+                if is_default:
+                    await _unset_other_defaults(conn, organization_id, None)
 
-            # If setting as default, atomically unset other defaults for this org
-            if is_default:
-                await _unset_other_defaults(conn, organization_id, None)
+                mapping_id = uuid.uuid4()
+                await conn.execute(
+                    """
+                    INSERT INTO compliance.company_organization_mapping
+                        (id, organization_id, company_id, is_default, status,
+                         created_at, updated_at, created_by)
+                    VALUES ($1, $2, $3, $4, 'active', $5, $5, $6)
+                    """,
+                    mapping_id,
+                    organization_id,
+                    company_id,
+                    is_default,
+                    _now(),
+                    str(operator_id),
+                )
+                mapping_action = f"OK: Mapped organization {organization_id} → company {company_id} (id={mapping_id}, default={is_default})"
 
-            mapping_id = uuid.uuid4()
-            await conn.execute(
-                """
-                INSERT INTO compliance.company_organization_mapping
-                    (id, organization_id, company_id, is_default, status,
-                     created_at, updated_at, created_by)
-                VALUES ($1, $2, $3, $4, 'active', $5, $5, $6)
-                """,
-                mapping_id,
-                organization_id,
-                company_id,
-                is_default,
-                _now(),
-                str(operator_id),
-            )
-            print(f"OK: Mapped organization {organization_id} → company {company_id} (id={mapping_id}, default={is_default})")
+            # Guarantee accounting onboarding for the mapped company
+            try:
+                await AccountingOnboardingService.ensure_accounting_onboarding(
+                    conn,
+                    company_id=company_id,
+                    organization_id=organization_id,
+                    operator_id=operator_id,
+                )
+            except ValueError as exc:
+                print(f"WARNING: Accounting onboarding deferred: {exc}", file=sys.stderr)
+
+            if mapping_action:
+                print(mapping_action)
     finally:
         await conn.close()
 
