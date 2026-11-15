@@ -128,6 +128,10 @@ async def accounting_health(request: Request):
     supervisor = getattr(request.app.state, "accounting_supervisor", None)
     if not settings.ACCOUNTING_WORKERS_ENABLED or supervisor is None:
         from datetime import datetime, timezone
+        from backend.accounting.metrics import metrics
+
+        for s in ("disabled", "healthy", "degraded", "blocked"):
+            metrics.worker_health_status.labels(status=s).set(1 if s == "disabled" else 0)
 
         return _json_response(
             {
@@ -166,12 +170,23 @@ async def prometheus_metrics(request: Request):
     existing deployment model (same public access policy as the other
     operational health routes — no auth redesign, GAP4b §4).
     """
-    exporter = getattr(request.app.state, "automation_metrics_exporter", None)
-    if exporter is None:
-        # Not wired (startup wiring failed): still answer a valid, empty
-        # exposition — a scrape target must never 500/404 on boot races.
-        return _prometheus_response(b"")
-    return _prometheus_response(exporter.generate())
+    automation_exporter = getattr(request.app.state, "automation_metrics_exporter", None)
+    accounting_exporter = getattr(request.app.state, "accounting_metrics_exporter", None)
+
+    parts: list[bytes] = []
+    if automation_exporter is not None:
+        try:
+            parts.append(automation_exporter.generate())
+        except Exception:
+            pass
+
+    if accounting_exporter is not None:
+        try:
+            parts.append(accounting_exporter.generate())
+        except Exception:
+            pass
+
+    return _prometheus_response(b"".join(parts))
 
 
 def _prometheus_response(body: bytes):

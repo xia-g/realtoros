@@ -8,11 +8,13 @@ and fencing-token protected completions using the dedicated orchestrator worker 
 from __future__ import annotations
 
 import random
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import asyncpg
 
+from backend.accounting.metrics import metrics
 from backend.accounting.models.enums import ProcessingState
 from backend.accounting.orchestrator.db import get_worker_pool
 from backend.accounting.orchestrator.exceptions import StaleLeaseError
@@ -200,6 +202,7 @@ async def claim_recognition_batch(limit: int = 50) -> list[dict]:
     Transitions claimed events from NEW to RECOGNIZING and increments their version.
     Fenced to exclude historical events (< 2026-11-14 00:00:00+00).
     """
+    start = time.perf_counter()
     pool = await get_worker_pool()
     async with pool.acquire() as conn:
         query = """
@@ -222,6 +225,9 @@ async def claim_recognition_batch(limit: int = 50) -> list[dict]:
             RETURNING e.id, e.company_id, e.event_type, e.version, e.event_date;
         """
         rows = await conn.fetch(query, limit)
+        elapsed = time.perf_counter() - start
+        metrics.claim_duration_seconds.labels(stage="recognition").observe(elapsed)
+        metrics.events_claimed_total.labels(stage="recognition").inc(len(rows))
         return [dict(r) for r in rows]
 
 
@@ -231,6 +237,7 @@ async def claim_decision_batch(limit: int = 50) -> list[dict]:
     Transitions claimed events from READY_FOR_DECISION to DECIDING and increments their version.
     Fenced to exclude historical events (< 2026-11-14 00:00:00+00).
     """
+    start = time.perf_counter()
     pool = await get_worker_pool()
     async with pool.acquire() as conn:
         query = """
@@ -253,6 +260,9 @@ async def claim_decision_batch(limit: int = 50) -> list[dict]:
             RETURNING e.id, e.company_id, e.event_type, e.version, e.event_date;
         """
         rows = await conn.fetch(query, limit)
+        elapsed = time.perf_counter() - start
+        metrics.claim_duration_seconds.labels(stage="decision").observe(elapsed)
+        metrics.events_claimed_total.labels(stage="decision").inc(len(rows))
         return [dict(r) for r in rows]
 
 
@@ -263,6 +273,7 @@ async def claim_retry_batch(limit: int = 50) -> list[dict]:
     Fenced to exclude historical events (< 2026-11-14 00:00:00+00).
     Only claims events where next_retry_at <= now() and attempt_count < 5.
     """
+    start = time.perf_counter()
     pool = await get_worker_pool()
     async with pool.acquire() as conn:
         query = """
@@ -291,6 +302,10 @@ async def claim_retry_batch(limit: int = 50) -> list[dict]:
             RETURNING e.id, e.attempt_count, e.version, e.event_date;
         """
         rows = await conn.fetch(query, limit)
+        elapsed = time.perf_counter() - start
+        metrics.claim_duration_seconds.labels(stage="retry").observe(elapsed)
+        metrics.events_claimed_total.labels(stage="retry").inc(len(rows))
+        metrics.retries_attempted_total.inc(len(rows))
         return [dict(r) for r in rows]
 
 
@@ -301,6 +316,7 @@ async def reclaim_stale_leases(lease_timeout_sec: int = 300, limit: int = 50) ->
     schedules retry backoff, and increments version (invalidating any stale worker's fencing token).
     Fenced to exclude historical events (< 2026-11-14 00:00:00+00).
     """
+    start = time.perf_counter()
     pool = await get_worker_pool()
     async with pool.acquire() as conn:
         query = """
@@ -330,6 +346,14 @@ async def reclaim_stale_leases(lease_timeout_sec: int = 300, limit: int = 50) ->
             RETURNING e.id, e.processing_state, e.attempt_count, e.version, e.event_date;
         """
         rows = await conn.fetch(query, lease_timeout_sec, limit)
+        elapsed = time.perf_counter() - start
+        metrics.claim_duration_seconds.labels(stage="stale_leases").observe(elapsed)
+        metrics.events_claimed_total.labels(stage="stale_leases").inc(len(rows))
+        metrics.leases_expired_total.inc(len(rows))
+        for r in rows:
+            if r.get("attempt_count", 0) >= 5:
+                metrics.retries_exhausted_total.inc()
+                metrics.dlq_events_routed_total.inc()
         return [dict(r) for r in rows]
 
 
@@ -379,7 +403,14 @@ async def renew_lease(
                 RETURNING id;
             """
             res = await conn.fetchval(query, event_id, expected_version, extension_sec)
-        return res is not None
+        is_renewed = res is not None
+        if is_renewed:
+            metrics.lease_renewals_total.labels(outcome="success").inc()
+        else:
+            metrics.lease_renewals_total.labels(outcome="fenced").inc()
+            metrics.lease_renewal_failures_total.labels(reason="fenced").inc()
+            metrics.fencing_mismatches_total.labels(operation="renew_lease").inc()
+        return is_renewed
 
 
 async def complete_recognition(
@@ -422,6 +453,7 @@ async def complete_recognition(
             """
             res = await conn.fetchval(query, event_id, expected_version)
         if res is None:
+            metrics.fencing_mismatches_total.labels(operation="complete_recognition").inc()
             raise StaleLeaseError(
                 f"Recognition completion rejected for event {event_id}: lease expired or version mismatch (expected {expected_version})"
             )

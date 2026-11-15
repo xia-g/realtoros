@@ -6,6 +6,7 @@ import asyncio
 import logging
 from datetime import datetime
 
+from backend.accounting.metrics import metrics
 from backend.accounting.orchestrator.event_dispatcher import renew_lease
 from backend.accounting.orchestrator.exceptions import StaleLeaseError
 
@@ -32,6 +33,7 @@ class LeaseHeartbeat:
         interval_sec: float = 60.0,
         lease_duration_sec: int = 300,
         max_renewals: int = 15,  # 15 renewals; worker cancelled at T=960s; reclaimer eligible after T=1200s
+        stage: str = "recognition",
     ) -> None:
         self.event_id = event_id
         self.expected_version = expected_version
@@ -39,6 +41,7 @@ class LeaseHeartbeat:
         self.interval_sec = interval_sec
         self.lease_duration_sec = lease_duration_sec
         self.max_renewals = max_renewals
+        self.stage = stage if stage in ("recognition", "decision") else "recognition"
         self._renewals_count = 0
         self._task: asyncio.Task | None = None
         self._stop_event = asyncio.Event()
@@ -75,6 +78,7 @@ class LeaseHeartbeat:
                     pass
 
                 if self._renewals_count >= self.max_renewals:
+                    metrics.heartbeat_cancellations_total.labels(stage=self.stage).inc()
                     logger.error(
                         "lease_max_renewals_exceeded",
                         extra={

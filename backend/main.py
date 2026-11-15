@@ -648,6 +648,22 @@ async def lifespan(app: FastAPI):
         logger.warning("automation_prometheus_wiring_failed", error=str(e))
         app.state.automation_metrics_exporter = None
 
+    # ── Phase 3A: Prometheus Accounting Metrics Exporter ─────────────
+    app.state.accounting_metrics_exporter = None
+    try:
+        from backend.accounting.metrics import (
+            PrometheusAccountingExporter,
+            accounting_metrics,
+        )
+
+        app.state.accounting_metrics_exporter = PrometheusAccountingExporter(
+            accounting_metrics
+        )
+        logger.info("accounting_prometheus_exporter_wired")
+    except Exception as e:
+        logger.warning("accounting_prometheus_wiring_failed", error=str(e))
+        app.state.accounting_metrics_exporter = None
+
     # ── Knowledge Runtime Bootstrap ────────────────────────────
     try:
         # The knowledge-runtime components live in the canonical
@@ -763,6 +779,8 @@ async def lifespan(app: FastAPI):
             await release_worker_pool()
         except Exception:
             pass
+
+    app.state.accounting_metrics_exporter = None
 
     # ── Shutdown: B5 automation runtimes (reverse of startup, idempotent) ──
     # Delivery first, then the scheduler (both share the leader election; the

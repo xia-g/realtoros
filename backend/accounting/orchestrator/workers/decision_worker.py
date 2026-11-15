@@ -53,17 +53,21 @@ async def process(
                 )
             elapsed = (datetime.now(timezone.utc) - start).total_seconds()
             metrics.record("decision_duration_seconds", elapsed)
+            metrics.events_processed_total.labels(stage="decision").inc()
             return True
         except StaleLeaseError as e:
             logger.warning("decision_stale_lease", extra={"event_id": event_id, "error": str(e)})
             elapsed = (datetime.now(timezone.utc) - start).total_seconds()
             metrics.record("decision_duration_seconds", elapsed, tags={"status": "stale"})
+            metrics.events_failed_total.labels(stage="decision", reason="stale_lease").inc()
+            metrics.fencing_mismatches_total.labels(operation="recalculate_step9").inc()
             return False
         except Exception as e:
             logger.error("decision_failed", extra={"event_id": event_id, "error": str(e)})
             await mark_failed_with_fence(event_id, expected_version, str(e), event_date)
             elapsed = (datetime.now(timezone.utc) - start).total_seconds()
             metrics.record("decision_duration_seconds", elapsed, tags={"status": "failed"})
+            metrics.events_failed_total.labels(stage="decision", reason="other").inc()
             return False
     else:
         try:
@@ -80,10 +84,12 @@ async def process(
             )
             elapsed = (datetime.now(timezone.utc) - start).total_seconds()
             metrics.record("decision_duration_seconds", elapsed)
+            metrics.events_processed_total.labels(stage="decision").inc()
             return True
         except Exception as e:
             logger.error("decision_failed", extra={"event_id": event_id, "error": str(e)})
             await mark_failed(event_id, str(e))
             elapsed = (datetime.now(timezone.utc) - start).total_seconds()
             metrics.record("decision_duration_seconds", elapsed, tags={"status": "failed"})
+            metrics.events_failed_total.labels(stage="decision", reason="other").inc()
             return False
