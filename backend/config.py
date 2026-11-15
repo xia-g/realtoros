@@ -108,6 +108,76 @@ class Settings(BaseSettings):
     # ── Automation worker identity (B5 GAP1a) ─────────────────────────
     AUTOMATION_WORKER_INSTANCE: str = ""  # ops-policy instance label for the automation WorkerId (e.g. "prod-a", "staging-b"); empty → "default". Never a security identity — claim/audit/log attribution only.
 
+    # ── Accounting workers subsystem (Phase 2C) ─────────────────────
+    ACCOUNTING_WORKERS_ENABLED: bool = False
+    # Master activation gate for orchestrator background worker polling loops.
+    # Default False = fail-closed inert: API runs without starting background pollers.
+    # Production API containers must remain False.
+    # Dedicated worker deployment sets True.
+    ACCOUNTING_WORKER_INSTANCE: str = ""
+    # Operational instance label for worker identification (e.g. "prod-worker-01").
+    # If empty, defaults to hostname or "default". Attributed in logs and /health/accounting.
+    ACCOUNTING_WORKERS_ROLE: str = "competing"
+    # Execution role: "competing" (default active-active) | "leader_only"
+    ACCOUNTING_WORKERS_POLL_INTERVAL_SEC: float = 5.0
+    # Polling interval for recognition and decision worker queues when idle.
+    ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC: float = 30.0
+    # Polling interval for retrying eligible failed events.
+    ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC: float = 60.0
+    # Polling interval for stale lease reclaimer.
+    ACCOUNTING_WORKERS_BATCH_SIZE: int = 50
+    # Max events claimed per batch query (bounded 1 to 500).
+    ACCOUNTING_WORKERS_DRAIN_ENABLED: bool = True
+    # Backlog drain mode: if True, full batch triggers immediate re-poll.
+    ACCOUNTING_WORKERS_MAX_DRAIN_CYCLES: int = 10
+    # Maximum consecutive drain iterations before returning to polling sleep.
+    ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC: float = 10.0
+    # Bounded timeout for graceful shutdown before background worker tasks are cancelled.
+    ACCOUNTING_WORKERS_MAX_CRASH_RESTARTS: int = 5
+    # Maximum worker loop restarts within CRASH_WINDOW_SEC before subsystem marks degraded.
+    ACCOUNTING_WORKERS_CRASH_WINDOW_SEC: float = 300.0
+    # Sliding window in seconds for tracking crash restart thresholds.
+
+    def validate_accounting_worker_config(self) -> None:
+        """Fail-closed validation for accounting worker settings (Phase 2C)."""
+        if (
+            self.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC < 0.5
+            or self.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC > 60.0
+        ):
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_POLL_INTERVAL_SEC must be between 0.5s and 60.0s, "
+                f"got {self.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC}"
+            )
+        if (
+            self.ACCOUNTING_WORKERS_BATCH_SIZE < 1
+            or self.ACCOUNTING_WORKERS_BATCH_SIZE > 500
+        ):
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_BATCH_SIZE must be between 1 and 500, "
+                f"got {self.ACCOUNTING_WORKERS_BATCH_SIZE}"
+            )
+        if (
+            self.ACCOUNTING_WORKERS_MAX_DRAIN_CYCLES < 1
+            or self.ACCOUNTING_WORKERS_MAX_DRAIN_CYCLES > 100
+        ):
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_MAX_DRAIN_CYCLES must be between 1 and 100, "
+                f"got {self.ACCOUNTING_WORKERS_MAX_DRAIN_CYCLES}"
+            )
+        if (
+            self.ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC < 2.0
+            or self.ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC > 60.0
+        ):
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC must be between 2.0s and 60.0s, "
+                f"got {self.ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC}"
+            )
+        if self.ACCOUNTING_WORKERS_ROLE not in ("competing", "leader_only"):
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_ROLE must be 'competing' or 'leader_only', "
+                f"got {self.ACCOUNTING_WORKERS_ROLE!r}"
+            )
+
     # ── Event publisher / consumer backbone (R-D1 inertness) ──────────
     # Master gate for the background event-publisher task (outbox poller that
     # drives ALL registered consumers, incl. the legacy SLA-breach writer).
@@ -118,6 +188,11 @@ class Settings(BaseSettings):
     # consumers). Relationship to automation flags: automation runtime needs the
     # publisher; the publisher does NOT require automation flags.
     EVENT_PUBLISHER_ENABLED: bool = False
+
+    # ── Knowledge runtime ────────────────────────────────────────────
+    # API startup must never create knowledge tables implicitly. Schema is
+    # migration-managed; this flag exists only for explicit provisioning.
+    KNOWLEDGE_RUNTIME_AUTO_CREATE_TABLES: bool = False
 
     # ── S3 storage (S3-04+; Freeze FD-10) ───────────────────────────
     # Exactly three feature flags govern storage behavior. All defaults are

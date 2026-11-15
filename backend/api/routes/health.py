@@ -108,6 +108,43 @@ async def automation_health(request: Request):
     return _json_response(payload, status_code)
 
 
+# ---------------------------------------------------------------------------
+# Phase 2C — Accounting Worker Subsystem Health (GET /health/accounting)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/health/accounting")
+async def accounting_health(request: Request):
+    """Accounting worker health and readiness endpoint (Phase 2C).
+
+    HTTP Semantics:
+    - 200 OK:
+      - 'disabled': ACCOUNTING_WORKERS_ENABLED is False (informational, API unaffected).
+      - 'healthy': Subsystem active, all loops running, DB connected.
+      - 'degraded': Subsystem active, but restart threshold exceeded or high queue lag.
+    - 503 Service Unavailable:
+      - 'blocked': Workers enabled, but worker pool cannot connect to PostgreSQL.
+    """
+    supervisor = getattr(request.app.state, "accounting_supervisor", None)
+    if not settings.ACCOUNTING_WORKERS_ENABLED or supervisor is None:
+        from datetime import datetime, timezone
+
+        return _json_response(
+            {
+                "status": "disabled",
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "instance_id": settings.ACCOUNTING_WORKER_INSTANCE or "default",
+                "workers_enabled": False,
+                "message": "Accounting worker subsystem is disabled",
+            },
+            status_code=200,
+        )
+
+    report = await supervisor.health_snapshot()
+    status_code = 503 if report.get("status") == "blocked" else 200
+    return _json_response(report, status_code)
+
+
 @router.get("/metrics")
 async def prometheus_metrics(request: Request):
     """B5 GAP4b: canonical Prometheus exposition of the automation metrics.

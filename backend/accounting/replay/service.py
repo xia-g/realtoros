@@ -162,7 +162,8 @@ async def recalculate(
                         processing_state = 'done',
                         version = version + 1,
                         updated_at = statement_timestamp()
-                       WHERE id = $1 AND version = $4 AND is_current = true""",
+                       WHERE id = $1 AND version = $4 AND is_current = true
+                         AND processing_state = 'deciding'""",
                     event_id,
                     new_decision_id,
                     decision_state,
@@ -170,7 +171,7 @@ async def recalculate(
                 )
                 if res == "UPDATE 0":
                     raise StaleLeaseError(
-                        f"Event {event_id} lease expired or version mismatch (expected {expected_version})"
+                        f"Event {event_id} lease expired, state mismatch, or version mismatch (expected {expected_version})"
                     )
             else:
                 await conn.execute(

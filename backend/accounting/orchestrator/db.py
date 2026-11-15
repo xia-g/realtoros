@@ -12,7 +12,15 @@ import asyncpg
 from backend.accounting.db import get_dsn
 
 _worker_pool: asyncpg.Pool | None = None
-_lock = asyncio.Lock()
+_lock: asyncio.Lock | None = None
+
+
+def _get_lock() -> asyncio.Lock:
+    """Lazily initialize lock bound to the currently running event loop (P2-01)."""
+    global _lock
+    if _lock is None:
+        _lock = asyncio.Lock()
+    return _lock
 
 
 async def get_worker_pool() -> asyncpg.Pool:
@@ -26,7 +34,7 @@ async def get_worker_pool() -> asyncpg.Pool:
     """
     global _worker_pool
     if _worker_pool is None or _worker_pool._closed:
-        async with _lock:
+        async with _get_lock():
             if _worker_pool is None or _worker_pool._closed:
                 _worker_pool = await asyncpg.create_pool(
                     get_dsn(),
@@ -46,9 +54,10 @@ async def get_worker_connection() -> asyncpg.Connection:
 
 async def release_worker_pool() -> None:
     """Gracefully close the dedicated worker connection pool (idempotent)."""
-    global _worker_pool
-    async with _lock:
+    global _worker_pool, _lock
+    async with _get_lock():
         if _worker_pool is not None:
             if not _worker_pool._closed:
                 await _worker_pool.close()
             _worker_pool = None
+        _lock = None

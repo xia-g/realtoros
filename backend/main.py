@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import FastAPI
@@ -344,6 +346,7 @@ async def lifespan(app: FastAPI):
             "lead.converted",
             "lead.merged",
             # B5: previously unregistered events (dark events)
+            "knowledge.revision",
             "sla.breached",
             "sla.warning",
             "compliance.check_passed",
@@ -647,19 +650,50 @@ async def lifespan(app: FastAPI):
 
     # ── Knowledge Runtime Bootstrap ────────────────────────────
     try:
-        from infrastructure.knowledge_persistence.postgresql_knowledge_revision_repository import (
-            PostgreSQLKnowledgeRevisionRepository,
-        )
-        from infrastructure.knowledge_persistence.postgresql_projection_store import (
-            PostgreSQLProjectionStore,
-        )
-        from application.knowledge_persistence.integrator import (
-            KnowledgeRuntimeIntegrator,
-        )
+        # The knowledge-runtime components live in the canonical
+        # services/accounting_binding package, whose import layout is
+        # `infrastructure.*` / `application.*` (no backend. prefix).  The
+        # production PYTHONPATH (backend:repo-root) cannot resolve those
+        # modules, so extend sys.path for this import block only.  The
+        # accounting_binding root must come FIRST: it owns the canonical
+        # `application` / `infrastructure` / `domain` packages used by the
+        # integrator.  All backend.* imports are prefix-safe and unaffected.
+        _ab_root = str(Path(__file__).resolve().parent.parent / "services" / "accounting_binding")
+        _ab_inserted = _ab_root not in sys.path
+        if _ab_inserted:
+            sys.path.insert(0, _ab_root)
+
+        try:
+            from infrastructure.knowledge_persistence.postgresql_knowledge_revision_repository import (
+                PostgreSQLKnowledgeRevisionRepository,
+            )
+            from infrastructure.knowledge_persistence.postgresql_projection_store import (
+                PostgreSQLProjectionStore,
+            )
+            from application.knowledge_persistence.integrator import (
+                KnowledgeRuntimeIntegrator,
+            )
+        finally:
+            # accounting_binding ships top-level `application` / `infrastructure`
+            # packages; it may lead sys.path only while its modules are imported,
+            # otherwise it shadows first-party `backend.application.*` for the
+            # rest of the process. Removal is unconditional (also on failure).
+            while _ab_root in sys.path:
+                sys.path.remove(_ab_root)
 
         dsn = settings.DATABASE_SYNC_URL
-        revision_repository = PostgreSQLKnowledgeRevisionRepository(dsn=dsn)
-        projection_store = PostgreSQLProjectionStore(dsn=dsn)
+        # Both accounting_binding repositories take a psycopg2 DSN (sync
+        # protocol expected by KnowledgeRuntimeIntegrator.integrate()).
+        # Schema is migration-managed: the default flag is False so startup
+        # never creates tables. Tables must already exist.
+        revision_repository = PostgreSQLKnowledgeRevisionRepository(
+            dsn=dsn,
+            auto_create_table=settings.KNOWLEDGE_RUNTIME_AUTO_CREATE_TABLES,
+        )
+        projection_store = PostgreSQLProjectionStore(
+            dsn=dsn,
+            auto_create_table=settings.KNOWLEDGE_RUNTIME_AUTO_CREATE_TABLES,
+        )
         app.state.integrator = KnowledgeRuntimeIntegrator(
             revision_repository=revision_repository,
             projection_store=projection_store,
@@ -671,6 +705,32 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("knowledge_runtime_bootstrap_failed", error=str(e))
         app.state.integrator = None
+
+    # ── Accounting Worker Subsystem (Phase 2C) ─────────────────────
+    app.state.accounting_supervisor = None
+    if settings.ACCOUNTING_WORKERS_ENABLED:
+        try:
+            settings.validate_accounting_worker_config()
+            from backend.accounting.orchestrator.db import get_worker_pool
+            from backend.accounting.orchestrator.supervisor import WorkerSupervisor
+
+            # Probe/warm up dedicated worker pool
+            await get_worker_pool()
+            supervisor = WorkerSupervisor(settings)
+            app.state.accounting_supervisor = supervisor
+            await supervisor.start()
+            logger.info(
+                "accounting_workers_started",
+                instance=supervisor.instance_id,
+                batch_size=settings.ACCOUNTING_WORKERS_BATCH_SIZE,
+                poll_interval=settings.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC,
+                drain_enabled=settings.ACCOUNTING_WORKERS_DRAIN_ENABLED,
+            )
+        except Exception as e:
+            logger.error("accounting_workers_start_failed", error=str(e))
+            raise
+    else:
+        logger.info("accounting_workers_disabled")
 
     # Run startup health check
     try:
@@ -686,6 +746,23 @@ async def lifespan(app: FastAPI):
 
     # ── Shutdown ───────────────────────────────────────────────
     logger.info("application_stopping")
+
+    # ── Shutdown: Accounting Workers (Phase 2C) ────────────────────
+    # Stop worker loops first, waiting for in-flight tasks up to bounded timeout
+    supervisor = getattr(app.state, "accounting_supervisor", None)
+    if supervisor is not None:
+        try:
+            await supervisor.stop(timeout=settings.ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC)
+            logger.info("accounting_workers_stopped")
+        except Exception as e:
+            logger.warning("accounting_workers_stop_failed", error=str(e))
+    else:
+        # Guarantee worker connection pool cleanup if created
+        from backend.accounting.orchestrator.db import release_worker_pool
+        try:
+            await release_worker_pool()
+        except Exception:
+            pass
 
     # ── Shutdown: B5 automation runtimes (reverse of startup, idempotent) ──
     # Delivery first, then the scheduler (both share the leader election; the

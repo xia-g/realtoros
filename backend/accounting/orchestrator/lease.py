@@ -13,7 +13,16 @@ logger = logging.getLogger("accounting.orchestrator.lease")
 
 
 class LeaseHeartbeat:
-    """Coupled heartbeat task that extends event lease up to a bounded maximum duration."""
+    """Coupled heartbeat task that extends event lease up to a bounded maximum duration.
+
+    Timing semantics (Phase 2C - P3-01):
+    - Initial claim grants 300s lease at T=0.
+    - Heartbeat extends lease (+300s) every interval_sec (60s).
+    - Up to max_renewals (15) renewals allowed. The 15th renewal at T=900s extends lease to T=1200s (20 min).
+    - Worker task cancellation triggers at T=960s (16 min) when the 16th interval check detects max_renewals reached.
+    - Reclamation by stale lease reclaimer is eligible only after T=1200s (20 min).
+    - A 240s safety margin (T=960s -> T=1200s) allows task cancellation cleanup before reclaimer intervention.
+    """
 
     def __init__(
         self,
@@ -22,7 +31,7 @@ class LeaseHeartbeat:
         event_date: datetime | None = None,
         interval_sec: float = 60.0,
         lease_duration_sec: int = 300,
-        max_renewals: int = 15,  # 15 renewals * 60s = 900s (15 min) maximum duration
+        max_renewals: int = 15,  # 15 renewals; worker cancelled at T=960s; reclaimer eligible after T=1200s
     ) -> None:
         self.event_id = event_id
         self.expected_version = expected_version

@@ -1,0 +1,345 @@
+"""Worker supervisor and background polling loops for accounting orchestrator (Phase 2C).
+
+Implements independent loop supervision, bounded backlog draining, exponential backoff,
+health state reporting, and bounded graceful shutdown.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from datetime import datetime, timezone
+import logging
+import socket
+from typing import Any, Callable, Coroutine
+
+from backend.accounting.orchestrator.db import get_worker_pool, release_worker_pool
+from backend.accounting.orchestrator.job_scheduler import (
+    poll_decision,
+    poll_recognition,
+    poll_retry,
+    poll_stale_leases,
+)
+from backend.config import Settings, settings as default_settings
+
+logger = logging.getLogger("accounting.orchestrator.supervisor")
+
+
+class SupervisedLoop:
+    """Supervised polling loop running an independent polling coroutine with backoff and drain."""
+
+    def __init__(
+        self,
+        name: str,
+        poll_fn: Callable[[], Coroutine[Any, Any, int]],
+        interval_sec: float,
+        batch_size: int = 50,
+        drain_enabled: bool = True,
+        max_drain_cycles: int = 10,
+        crash_window_sec: float = 300.0,
+        max_crash_restarts: int = 5,
+    ) -> None:
+        self.name = name
+        self.poll_fn = poll_fn
+        self.interval_sec = interval_sec
+        self.batch_size = batch_size
+        self.drain_enabled = drain_enabled
+        self.max_drain_cycles = max_drain_cycles
+        self.crash_window_sec = crash_window_sec
+        self.max_crash_restarts = max_crash_restarts
+
+        self.restarts = 0
+        self.consecutive_drains = 0
+        self.last_poll_at: datetime | None = None
+        self.last_error: str | None = None
+        self.crash_timestamps: deque[datetime] = deque(maxlen=50)
+        self.is_running = False
+        self._stopped = False
+
+    def crashes_in_window(self) -> int:
+        """Count restarts within the configured crash window."""
+        now = datetime.now(timezone.utc)
+        cutoff = now.timestamp() - self.crash_window_sec
+        return sum(1 for ts in self.crash_timestamps if ts.timestamp() >= cutoff)
+
+    @property
+    def is_degraded(self) -> bool:
+        """Check if loop restart count exceeds threshold within window."""
+        return self.crashes_in_window() > self.max_crash_restarts
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return loop health snapshot."""
+        status = "stopped"
+        if self.is_running:
+            status = "degraded" if self.is_degraded else "running"
+
+        return {
+            "status": status,
+            "restarts": self.restarts,
+            "crashes_in_window": self.crashes_in_window(),
+            "last_poll_at": self.last_poll_at.isoformat() if self.last_poll_at else None,
+            "consecutive_drains": self.consecutive_drains,
+            "last_error": self.last_error,
+        }
+
+    async def run(self, stop_event: asyncio.Event) -> None:
+        """Run supervised loop until stop_event is signaled or cancelled."""
+        self.is_running = True
+        self._stopped = False
+        backoff = 1.0
+
+        try:
+            while not stop_event.is_set():
+                try:
+                    self.last_poll_at = datetime.now(timezone.utc)
+                    claimed_count = await self.poll_fn()
+                    backoff = 1.0  # Reset backoff on success
+
+                    # ── Bounded Backlog Drain ────────────────────────
+                    if self.drain_enabled and claimed_count == self.batch_size:
+                        self.consecutive_drains += 1
+                        if self.consecutive_drains < self.max_drain_cycles:
+                            await asyncio.sleep(0)  # Yield control to event loop
+                            if stop_event.is_set():
+                                break
+                            continue
+
+                    # Reset drain counter when batch not full or max cycles reached
+                    self.consecutive_drains = 0
+
+                    # ── Polling Sleep (Interruptible by Stop Signal) ──
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=self.interval_sec)
+                        break  # stop_event was set
+                    except asyncio.TimeoutError:
+                        pass  # Normal sleep interval elapsed
+
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self.restarts += 1
+                    self.consecutive_drains = 0
+                    now = datetime.now(timezone.utc)
+                    self.crash_timestamps.append(now)
+                    self.last_error = str(exc)
+                    logger.error(
+                        "worker_loop_error",
+                        extra={
+                            "loop": self.name,
+                            "error": str(exc),
+                            "backoff": backoff,
+                            "crashes_in_window": self.crashes_in_window(),
+                        },
+                    )
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=backoff)
+                        break  # stop_event was set during backoff
+                    except asyncio.TimeoutError:
+                        pass
+                    backoff = min(backoff * 2.0, 30.0)
+
+        except asyncio.CancelledError:
+            logger.info("worker_loop_cancelled", extra={"loop": self.name})
+            raise
+        finally:
+            self.is_running = False
+            self._stopped = True
+
+
+class WorkerSupervisor:
+    """Orchestrates and supervises accounting worker polling loops."""
+
+    def __init__(self, config: Settings | None = None) -> None:
+        self.settings = config or default_settings
+        self.instance_id = (
+            self.settings.ACCOUNTING_WORKER_INSTANCE
+            or socket.gethostname()
+            or "default"
+        )
+        self.stop_event = asyncio.Event()
+        self._tasks: list[asyncio.Task] = []
+        self._started = False
+        self._stopped = False
+
+        batch_size = self.settings.ACCOUNTING_WORKERS_BATCH_SIZE
+        drain_enabled = self.settings.ACCOUNTING_WORKERS_DRAIN_ENABLED
+        max_drain = self.settings.ACCOUNTING_WORKERS_MAX_DRAIN_CYCLES
+        window_sec = self.settings.ACCOUNTING_WORKERS_CRASH_WINDOW_SEC
+        max_crashes = self.settings.ACCOUNTING_WORKERS_MAX_CRASH_RESTARTS
+
+        self.loops: dict[str, SupervisedLoop] = {
+            "recognition": SupervisedLoop(
+                name="recognition",
+                poll_fn=lambda: poll_recognition(limit=batch_size),
+                interval_sec=self.settings.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC,
+                batch_size=batch_size,
+                drain_enabled=drain_enabled,
+                max_drain_cycles=max_drain,
+                crash_window_sec=window_sec,
+                max_crash_restarts=max_crashes,
+            ),
+            "decision": SupervisedLoop(
+                name="decision",
+                poll_fn=lambda: poll_decision(limit=batch_size),
+                interval_sec=self.settings.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC,
+                batch_size=batch_size,
+                drain_enabled=drain_enabled,
+                max_drain_cycles=max_drain,
+                crash_window_sec=window_sec,
+                max_crash_restarts=max_crashes,
+            ),
+            "retry": SupervisedLoop(
+                name="retry",
+                poll_fn=lambda: poll_retry(limit=batch_size),
+                interval_sec=self.settings.ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC,
+                batch_size=batch_size,
+                drain_enabled=drain_enabled,
+                max_drain_cycles=max_drain,
+                crash_window_sec=window_sec,
+                max_crash_restarts=max_crashes,
+            ),
+            "stale_leases": SupervisedLoop(
+                name="stale_leases",
+                poll_fn=lambda: poll_stale_leases(lease_timeout_sec=300, limit=batch_size),
+                interval_sec=self.settings.ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC,
+                batch_size=batch_size,
+                drain_enabled=drain_enabled,
+                max_drain_cycles=max_drain,
+                crash_window_sec=window_sec,
+                max_crash_restarts=max_crashes,
+            ),
+        }
+
+    async def start(self) -> None:
+        """Start all supervised background worker tasks."""
+        if self._started:
+            return
+
+        self.stop_event.clear()
+        self._tasks = [
+            asyncio.create_task(loop.run(self.stop_event), name=f"accounting_worker_{name}")
+            for name, loop in self.loops.items()
+        ]
+        self._started = True
+        self._stopped = False
+        logger.info(
+            "worker_supervisor_started",
+            extra={
+                "instance": self.instance_id,
+                "loops": list(self.loops.keys()),
+                "batch_size": self.settings.ACCOUNTING_WORKERS_BATCH_SIZE,
+                "drain_enabled": self.settings.ACCOUNTING_WORKERS_DRAIN_ENABLED,
+            },
+        )
+
+    async def stop(self, timeout: float = 10.0) -> None:
+        """Gracefully stop all worker loops with bounded timeout and pool release."""
+        if not self._started or self._stopped:
+            return
+
+        logger.info("worker_supervisor_stopping", extra={"timeout": timeout})
+        self.stop_event.set()
+
+        if self._tasks:
+            done, pending = await asyncio.wait(self._tasks, timeout=timeout)
+            if pending:
+                logger.warning(
+                    "worker_supervisor_timeout_reached",
+                    extra={"pending_count": len(pending)},
+                )
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+            self._tasks.clear()
+
+        self._stopped = True
+        self._started = False
+
+        # Release worker connection pool unconditionally
+        await release_worker_pool()
+        logger.info("worker_supervisor_stopped")
+
+    async def health_snapshot(self) -> dict[str, Any]:
+        """Aggregate operational health snapshot across loops, pool, and backlog."""
+        errors: list[str] = []
+        db_status = "connected"
+        pool_size = 0
+        pool_free = 0
+
+        # 1. Database & Pool Probe
+        try:
+            pool = await get_worker_pool()
+            if pool._closed:
+                db_status = "closed"
+                errors.append("Worker connection pool is closed")
+            else:
+                pool_size = pool.get_size()
+                pool_free = pool.get_idle_size()
+                async with pool.acquire() as conn:
+                    await conn.fetchval("SELECT 1")
+        except Exception as e:
+            db_status = "error"
+            errors.append(f"Worker database connection error: {str(e)}")
+
+        # 2. Loops Snapshot
+        loops_data = {name: loop.snapshot() for name, loop in self.loops.items()}
+
+        # 3. Determine Overall Status
+        if db_status != "connected":
+            status = "blocked"
+        elif any(l["status"] == "degraded" for l in loops_data.values()):
+            status = "degraded"
+        else:
+            status = "healthy"
+
+        # 4. Backlog Metrics (Best-effort query)
+        backlog = {
+            "pending_recognition_count": 0,
+            "pending_decision_count": 0,
+            "pending_retry_count": 0,
+            "stale_leases_count": 0,
+            "dlq_count": 0,
+            "oldest_pending_age_sec": 0.0,
+        }
+
+        if db_status == "connected":
+            try:
+                pool = await get_worker_pool()
+                async with pool.acquire() as conn:
+                    row = await conn.fetchrow("""
+                        SELECT
+                            count(*) FILTER (WHERE processing_state = 'new' AND created_at >= '2026-11-14 00:00:00+00') as pending_rec,
+                            count(*) FILTER (WHERE processing_state = 'ready_for_decision' AND created_at >= '2026-11-14 00:00:00+00') as pending_dec,
+                            count(*) FILTER (WHERE processing_state = 'failed' AND next_retry_at IS NOT NULL AND next_retry_at <= statement_timestamp() AND created_at >= '2026-11-14 00:00:00+00') as pending_ret,
+                            count(*) FILTER (WHERE processing_state IN ('recognizing', 'deciding') AND updated_at < statement_timestamp() - interval '300 seconds' AND created_at >= '2026-11-14 00:00:00+00') as stale_cnt,
+                            count(*) FILTER (WHERE processing_state = 'failed' AND next_retry_at IS NULL AND created_at >= '2026-11-14 00:00:00+00') as dlq_cnt,
+                            COALESCE(EXTRACT(EPOCH FROM (statement_timestamp() - MIN(created_at))) FILTER (WHERE processing_state = 'new' AND created_at >= '2026-11-14 00:00:00+00'), 0.0) as oldest_age
+                        FROM accounting.accounting_event
+                        WHERE is_current = true
+                    """)
+                    if row:
+                        backlog = {
+                            "pending_recognition_count": row["pending_rec"] or 0,
+                            "pending_decision_count": row["pending_dec"] or 0,
+                            "pending_retry_count": row["pending_ret"] or 0,
+                            "stale_leases_count": row["stale_cnt"] or 0,
+                            "dlq_count": row["dlq_cnt"] or 0,
+                            "oldest_pending_age_sec": float(row["oldest_age"] or 0.0),
+                        }
+            except Exception as e:
+                logger.debug("backlog_metrics_fetch_error", extra={"error": str(e)})
+
+        return {
+            "status": status,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "instance_id": self.instance_id,
+            "workers_enabled": True,
+            "database": {
+                "status": db_status,
+                "pool_size": pool_size,
+                "pool_free": pool_free,
+            },
+            "loops": loops_data,
+            "backlog": backlog,
+            "errors": errors,
+        }
