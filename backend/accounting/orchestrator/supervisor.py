@@ -292,8 +292,11 @@ class WorkerSupervisor:
             else:
                 pool_size = pool.get_size()
                 pool_free = pool.get_idle_size()
+                # R-02: ping latency
+                t0 = time.perf_counter()
                 async with pool.acquire() as conn:
                     await conn.fetchval("SELECT 1")
+                metrics.db_query_duration_seconds.labels(operation="ping").observe(time.perf_counter() - t0)
         except Exception as e:
             db_status = "error"
             errors.append(f"Worker database connection error: {str(e)}")
@@ -318,34 +321,58 @@ class WorkerSupervisor:
             "pending_decision_count": 0,
             "pending_retry_count": 0,
             "stale_leases_count": 0,
+            "active_recognition_leases": 0,
+            "active_decision_leases": 0,
             "dlq_count": 0,
             "oldest_pending_age_sec": 0.0,
+            "dlq_oldest_event_age_sec": 0.0,
         }
 
         if db_status == "connected":
             try:
                 pool = await get_worker_pool()
                 async with pool.acquire() as conn:
-                    row = await conn.fetchrow("""
-                        SELECT
+                    # R-02: backlog_probe latency
+                    t0 = time.perf_counter()
+                    row = await conn.fetchrow("""SELECT
                             count(*) FILTER (WHERE processing_state = 'new' AND created_at >= '2026-11-14 00:00:00+00') as pending_rec,
                             count(*) FILTER (WHERE processing_state = 'ready_for_decision' AND created_at >= '2026-11-14 00:00:00+00') as pending_dec,
                             count(*) FILTER (WHERE processing_state = 'failed' AND next_retry_at IS NOT NULL AND next_retry_at <= statement_timestamp() AND created_at >= '2026-11-14 00:00:00+00') as pending_ret,
+
+                            -- In-flight active leases (updated within 300s window)
+                            count(*) FILTER (WHERE processing_state = 'recognizing' AND updated_at >= statement_timestamp() - interval '300 seconds' AND created_at >= '2026-11-14 00:00:00+00') as active_rec,
+                            count(*) FILTER (WHERE processing_state = 'deciding' AND updated_at >= statement_timestamp() - interval '300 seconds' AND created_at >= '2026-11-14 00:00:00+00') as active_dec,
+
+                            -- Expired stale leases awaiting reclaim (updated > 300s ago)
                             count(*) FILTER (WHERE processing_state IN ('recognizing', 'deciding') AND updated_at < statement_timestamp() - interval '300 seconds' AND created_at >= '2026-11-14 00:00:00+00') as stale_cnt,
+
+                            -- DLQ count and oldest age
                             count(*) FILTER (WHERE processing_state = 'failed' AND next_retry_at IS NULL AND created_at >= '2026-11-14 00:00:00+00') as dlq_cnt,
-                            COALESCE(EXTRACT(EPOCH FROM (statement_timestamp() - MIN(created_at))) FILTER (WHERE processing_state = 'new' AND created_at >= '2026-11-14 00:00:00+00'), 0.0) as oldest_age
+                            COALESCE(EXTRACT(EPOCH FROM (statement_timestamp() - MIN(created_at) FILTER (WHERE processing_state = 'new' AND created_at >= '2026-11-14 00:00:00+00'))), 0.0) as oldest_age,
+                            COALESCE(EXTRACT(EPOCH FROM (statement_timestamp() - MIN(created_at) FILTER (WHERE processing_state = 'failed' AND next_retry_at IS NULL AND created_at >= '2026-11-14 00:00:00+00'))), 0.0) as oldest_dlq_age
                         FROM accounting.accounting_event
                         WHERE is_current = true
-                    """)
+                        """)
+                    metrics.db_query_duration_seconds.labels(operation="backlog_probe").observe(time.perf_counter() - t0)
                     if row:
                         backlog = {
                             "pending_recognition_count": row["pending_rec"] or 0,
                             "pending_decision_count": row["pending_dec"] or 0,
                             "pending_retry_count": row["pending_ret"] or 0,
                             "stale_leases_count": row["stale_cnt"] or 0,
+                            "active_recognition_leases": row["active_rec"] or 0,
+                            "active_decision_leases": row["active_dec"] or 0,
                             "dlq_count": row["dlq_cnt"] or 0,
                             "oldest_pending_age_sec": float(row["oldest_age"] or 0.0),
+                            "dlq_oldest_event_age_sec": float(row["oldest_dlq_age"] or 0.0),
                         }
+
+                        # R-01: Correct active leases gauge — separate active vs. stale
+                        metrics.leases_active_current.labels(stage="recognizing").set(float(row["active_rec"] or 0))
+                        metrics.leases_active_current.labels(stage="deciding").set(float(row["active_dec"] or 0))
+
+                        # R-02: DLQ oldest event age
+                        metrics.dlq_oldest_event_age_seconds.set(float(row["oldest_dlq_age"] or 0.0))
             except Exception as e:
                 logger.debug("backlog_metrics_fetch_error", extra={"error": str(e)})
 
@@ -359,8 +386,10 @@ class WorkerSupervisor:
         metrics.backlog_events.labels(queue="ready_for_decision").set(backlog["pending_decision_count"])
         metrics.backlog_events.labels(queue="retry_eligible").set(backlog["pending_retry_count"])
         metrics.backlog_oldest_event_age_seconds.labels(queue="new").set(backlog["oldest_pending_age_sec"])
+        metrics.leases_active_current.labels(stage="recognizing").set(backlog["active_recognition_leases"])
+        metrics.leases_active_current.labels(stage="deciding").set(backlog["active_decision_leases"])
         metrics.dlq_events_current.set(backlog["dlq_count"])
-        metrics.leases_active_current.labels(stage="recognizing").set(backlog["stale_leases_count"])
+        metrics.dlq_oldest_event_age_seconds.set(backlog["dlq_oldest_event_age_sec"])
         metrics.quarantined_events.labels(state="new").set(386)
         metrics.quarantined_events.labels(state="done").set(242)
 

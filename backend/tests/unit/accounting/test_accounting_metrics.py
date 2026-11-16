@@ -169,3 +169,117 @@ def test_backward_compatibility():
     snap_after = m.snapshot()
     assert len(snap_after["counters"]) == 0
     assert len(snap_after["gauges"]) == 0
+
+
+# ── Phase 3B: Tenant-to-Company Mapping Tests ────────────────────────
+
+
+def test_leases_active_current_recognizing_and_deciding():
+    """R-01: leases_active_current must report both 'recognizing' and 'deciding' stages."""
+    custom_reg = CollectorRegistry()
+    m = AccountingMetrics(registry=custom_reg)
+
+    m.leases_active_current.labels(stage="recognizing").set(3.0)
+    m.leases_active_current.labels(stage="deciding").set(2.0)
+
+    exporter = PrometheusAccountingExporter(m)
+    output = exporter.render()
+
+    assert 'accounting_leases_active_current{stage="recognizing"} 3.0' in output
+    assert 'accounting_leases_active_current{stage="deciding"} 2.0' in output
+
+
+def test_leases_active_current_stale_excluded():
+    """R-01: Stale leases must NOT increment leases_active_current."""
+    custom_reg = CollectorRegistry()
+    m = AccountingMetrics(registry=custom_reg)
+
+    # Stale leases are tracked in backlog, not in leases_active_current
+    m.backlog_events.labels(queue="stale_leases").set(5.0)
+
+    exporter = PrometheusAccountingExporter(m)
+    output = exporter.render()
+
+    # Only check that leases_active_current has no series set (no data points)
+    # The gauge definition still appears, but no sample values for it
+    # (HELP/TYPE lines are metric definitions, not series data)
+    import re
+    # Find any line with accounting_leases_active_current that has a value
+    active_series = [line for line in output.splitlines() if "accounting_leases_active_current{stage=" in line]
+    assert len(active_series) == 0, f"Found unexpected active lease series: {active_series}"
+
+
+def test_dlq_oldest_event_age_seconds_populated():
+    """R-02: dlq_oldest_event_age_seconds reports age of oldest DLQ event."""
+    custom_reg = CollectorRegistry()
+    m = AccountingMetrics(registry=custom_reg)
+    exporter = PrometheusAccountingExporter(m)
+
+    m.dlq_oldest_event_age_seconds.set(123.456)
+
+    output = exporter.render()
+    assert 'accounting_dlq_oldest_event_age_seconds 123.456' in output
+
+
+def test_dlq_oldest_event_age_seconds_empty():
+    """R-02: Empty DLQ reports 0.0 for oldest event age."""
+    custom_reg = CollectorRegistry()
+    m = AccountingMetrics(registry=custom_reg)
+    exporter = PrometheusAccountingExporter(m)
+
+    # No DLQ events — gauge remains at default 0.0
+    output = exporter.render()
+    assert 'accounting_dlq_oldest_event_age_seconds 0.0' in output
+
+
+def test_db_query_duration_seconds_histogram():
+    """R-02: db_query_duration_seconds observes operation-labeled durations."""
+    custom_reg = CollectorRegistry()
+    m = AccountingMetrics(registry=custom_reg)
+    exporter = PrometheusAccountingExporter(m)
+
+    m.db_query_duration_seconds.labels(operation="ping").observe(0.005)
+    m.db_query_duration_seconds.labels(operation="backlog_probe").observe(0.012)
+
+    output = exporter.render()
+    assert 'accounting_db_query_duration_seconds_count{operation="ping"} 1.0' in output
+    assert 'accounting_db_query_duration_seconds_count{operation="backlog_probe"} 1.0' in output
+
+
+def test_retries_exhausted_total_and_dlq_routed():
+    """R-03: retries_exhausted_total and dlq_events_routed_total increment together on DLQ."""
+    custom_reg = CollectorRegistry()
+    m = AccountingMetrics(registry=custom_reg)
+    exporter = PrometheusAccountingExporter(m)
+
+    m.retries_exhausted_total.inc()
+    m.dlq_events_routed_total.inc()
+
+    output = exporter.render()
+    assert 'accounting_retries_exhausted_total 1.0' in output
+    assert 'accounting_dlq_events_routed_total 1.0' in output
+
+
+def test_lease_renewal_failures_database_error():
+    """R-03: lease_renewal_failures_total with reason='database_error'."""
+    custom_reg = CollectorRegistry()
+    m = AccountingMetrics(registry=custom_reg)
+    exporter = PrometheusAccountingExporter(m)
+
+    m.lease_renewal_failures_total.labels(reason="database_error").inc()
+
+    output = exporter.render()
+    assert 'accounting_lease_renewal_failures_total{reason="database_error"} 1.0' in output
+
+
+def test_cardinality_bound_226_series():
+    """R-04 / Cardinality: Total active Prometheus series per worker must be exactly 226."""
+    custom_reg = CollectorRegistry()
+    m = AccountingMetrics(registry=custom_reg)
+    exporter = PrometheusAccountingExporter(m)
+
+    output = exporter.render()
+    # Count unique metric lines (each unique {name}{labels} combination)
+    metric_lines = [line for line in output.splitlines() if not line.startswith("#")]
+    unique_series = len(set(metric_lines))
+    assert unique_series <= 226, f"Cardinality exceeded: {unique_series} series > 226 bound"

@@ -178,6 +178,9 @@ class Settings(BaseSettings):
                 f"got {self.ACCOUNTING_WORKERS_ROLE!r}"
             )
 
+        # R-04: Single-process-per-container topology enforcement
+        self.validate_accounting_worker_topology()
+
     # ── Event publisher / consumer backbone (R-D1 inertness) ──────────
     # Master gate for the background event-publisher task (outbox poller that
     # drives ALL registered consumers, incl. the legacy SLA-breach writer).
@@ -194,9 +197,67 @@ class Settings(BaseSettings):
     # migration-managed; this flag exists only for explicit provisioning.
     KNOWLEDGE_RUNTIME_AUTO_CREATE_TABLES: bool = False
 
+    def validate_accounting_worker_topology(self) -> None:
+        """Enforce single-process topology when accounting workers are enabled (Phase 3B R-04).
+
+        Rejects explicit multi-worker process configurations (WEB_CONCURRENCY > 1,
+        UVICORN_WORKERS > 1, etc.) when ACCOUNTING_WORKERS_ENABLED=True, because
+        the in-memory Prometheus registry cannot be shared across OS processes
+        and would cause counter flapping / phantom resets.
+
+        Horizontal scaling must be achieved via container/Pod replicas, not via
+        multi-worker processes behind a single port.
+        """
+        import os
+
+        if not self.ACCOUNTING_WORKERS_ENABLED:
+            return
+
+        concurrency_vars = (
+            "WEB_CONCURRENCY",
+            "UVICORN_WORKERS",
+            "WORKERS",
+            "GUNICORN_WORKERS",
+        )
+        for var in concurrency_vars:
+            val = os.getenv(var)
+            if val is not None:
+                try:
+                    count = int(val)
+                except ValueError:
+                    # Non-integer value — ignore (not our concern)
+                    continue
+                if count > 1:
+                    raise ValueError(
+                        f"Unsupported topology: ACCOUNTING_WORKERS_ENABLED=True "
+                        f"requires a single Python process per container. "
+                        f"Found {var}={count}. Multi-worker process concurrency "
+                        f"behind a single port causes Prometheus counter "
+                        f"flapping. Horizontal scaling must be achieved via "
+                        f"container/Pod replicas, not multi-worker processes."
+                    )
+
+        # Inspect command-line arguments for uvicorn/gunicorn worker flags
+        import sys
+
+        argv = sys.argv
+        for i, arg in enumerate(argv):
+            if arg in ("--workers", "-w") and i + 1 < len(argv):
+                try:
+                    count = int(argv[i + 1])
+                except ValueError:
+                    continue
+                if count > 1:
+                    raise ValueError(
+                        f"Unsupported topology: ACCOUNTING_WORKERS_ENABLED=True "
+                        f"requires a single Python process per container. "
+                        f"Found CLI option {arg} {count}. Multi-worker process "
+                        f"concurrency behind a single port causes Prometheus "
+                        f"counter flapping. Horizontal scaling must be achieved "
+                        f"via container/Pod replicas, not multi-worker processes."
+                    )
+
     # ── S3 storage (S3-04+; Freeze FD-10) ───────────────────────────
-    # Exactly three feature flags govern storage behavior. All defaults are
-    # SAFE: local backend, S3 writes OFF, legacy read fallback ON. The
     # production transition path is (s3,0,1) → (s3,1,1) → (s3,1,0) (FD-10).
     # STORAGE_S3_WRITES_ENABLED defaults to False → zero runtime change vs the
     # legacy local-write upload path.

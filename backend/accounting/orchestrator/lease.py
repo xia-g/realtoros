@@ -117,6 +117,7 @@ class LeaseHeartbeat:
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
+                    metrics.lease_renewal_failures_total.labels(reason="database_error").inc()
                     logger.error("lease_heartbeat_error", extra={"event_id": self.event_id, "error": str(e)})
         except asyncio.CancelledError:
             raise

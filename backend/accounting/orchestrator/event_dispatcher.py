@@ -226,6 +226,7 @@ async def claim_recognition_batch(limit: int = 50) -> list[dict]:
         """
         rows = await conn.fetch(query, limit)
         elapsed = time.perf_counter() - start
+        metrics.db_query_duration_seconds.labels(operation="claim").observe(elapsed)
         metrics.claim_duration_seconds.labels(stage="recognition").observe(elapsed)
         metrics.events_claimed_total.labels(stage="recognition").inc(len(rows))
         return [dict(r) for r in rows]
@@ -261,6 +262,7 @@ async def claim_decision_batch(limit: int = 50) -> list[dict]:
         """
         rows = await conn.fetch(query, limit)
         elapsed = time.perf_counter() - start
+        metrics.db_query_duration_seconds.labels(operation="claim").observe(elapsed)
         metrics.claim_duration_seconds.labels(stage="decision").observe(elapsed)
         metrics.events_claimed_total.labels(stage="decision").inc(len(rows))
         return [dict(r) for r in rows]
@@ -303,6 +305,7 @@ async def claim_retry_batch(limit: int = 50) -> list[dict]:
         """
         rows = await conn.fetch(query, limit)
         elapsed = time.perf_counter() - start
+        metrics.db_query_duration_seconds.labels(operation="claim").observe(elapsed)
         metrics.claim_duration_seconds.labels(stage="retry").observe(elapsed)
         metrics.events_claimed_total.labels(stage="retry").inc(len(rows))
         metrics.retries_attempted_total.inc(len(rows))
@@ -390,7 +393,9 @@ async def renew_lease(
                   AND updated_at >= statement_timestamp() - ($4 * interval '1 second')
                 RETURNING id;
             """
+            start = time.perf_counter()
             res = await conn.fetchval(query, event_id, event_date, expected_version, extension_sec)
+            metrics.db_query_duration_seconds.labels(operation="renew").observe(time.perf_counter() - start)
         else:
             query = """
                 UPDATE accounting.accounting_event
@@ -402,7 +407,9 @@ async def renew_lease(
                   AND updated_at >= statement_timestamp() - ($3 * interval '1 second')
                 RETURNING id;
             """
+            start = time.perf_counter()
             res = await conn.fetchval(query, event_id, expected_version, extension_sec)
+            metrics.db_query_duration_seconds.labels(operation="renew").observe(time.perf_counter() - start)
         is_renewed = res is not None
         if is_renewed:
             metrics.lease_renewals_total.labels(outcome="success").inc()
@@ -438,7 +445,9 @@ async def complete_recognition(
                   AND is_current = true
                 RETURNING id;
             """
+            start = time.perf_counter()
             res = await conn.fetchval(query, event_id, event_date, expected_version)
+            metrics.db_query_duration_seconds.labels(operation="transition").observe(time.perf_counter() - start)
         else:
             query = """
                 UPDATE accounting.accounting_event
@@ -451,7 +460,9 @@ async def complete_recognition(
                   AND is_current = true
                 RETURNING id;
             """
+            start = time.perf_counter()
             res = await conn.fetchval(query, event_id, expected_version)
+            metrics.db_query_duration_seconds.labels(operation="transition").observe(time.perf_counter() - start)
         if res is None:
             metrics.fencing_mismatches_total.labels(operation="complete_recognition").inc()
             raise StaleLeaseError(
@@ -478,6 +489,7 @@ async def mark_failed_with_fence(
             event_id,
         )
         if not row or row["version"] != expected_version:
+            metrics.fencing_mismatches_total.labels(operation="transition").inc()
             return False
 
         attempt = row["attempt_count"] or 0
@@ -509,7 +521,9 @@ async def mark_failed_with_fence(
                   AND is_current = true
                 RETURNING id;
             """
+            start = time.perf_counter()
             res = await conn.fetchval(query, event_id, event_date, error, new_attempt, next_retry_at, expected_version)
+            metrics.db_query_duration_seconds.labels(operation="transition").observe(time.perf_counter() - start)
         else:
             query = """
                 UPDATE accounting.accounting_event
@@ -524,5 +538,16 @@ async def mark_failed_with_fence(
                   AND is_current = true
                 RETURNING id;
             """
+            start = time.perf_counter()
             res = await conn.fetchval(query, event_id, error, new_attempt, next_retry_at, expected_version)
-        return res is not None
+            metrics.db_query_duration_seconds.labels(operation="transition").observe(time.perf_counter() - start)
+
+        if res is None:
+            return False
+
+        # R-03: Retry exhaustion — increment only after verified committed transition
+        if DEFAULT_RETRY.should_dlq(new_attempt):
+            metrics.retries_exhausted_total.inc()
+            metrics.dlq_events_routed_total.inc()
+
+        return True
