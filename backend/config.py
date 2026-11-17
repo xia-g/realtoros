@@ -137,9 +137,13 @@ class Settings(BaseSettings):
     # Maximum worker loop restarts within CRASH_WINDOW_SEC before subsystem marks degraded.
     ACCOUNTING_WORKERS_CRASH_WINDOW_SEC: float = 300.0
     # Sliding window in seconds for tracking crash restart thresholds.
+    ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE: int = 2
+    # Minimum connections in worker dedicated asyncpg connection pool (bounded 1 to 10).
+    ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE: int = 10
+    # Maximum connections in worker dedicated asyncpg connection pool (bounded 2 to 50).
 
     def validate_accounting_worker_config(self) -> None:
-        """Fail-closed validation for accounting worker settings (Phase 2C)."""
+        """Fail-closed validation for accounting worker settings (Phase 2C & Phase 4)."""
         if (
             self.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC < 0.5
             or self.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC > 60.0
@@ -147,6 +151,27 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"ACCOUNTING_WORKERS_POLL_INTERVAL_SEC must be between 0.5s and 60.0s, "
                 f"got {self.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC}"
+            )
+        if (
+            self.ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC < 1.0
+            or self.ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC > 300.0
+        ):
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC must be between 1.0s and 300.0s, "
+                f"got {self.ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC}"
+            )
+        if (
+            self.ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC < 5.0
+            or self.ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC > 600.0
+        ):
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC must be between 5.0s and 600.0s, "
+                f"got {self.ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC}"
+            )
+        if self.ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC > 300.0:
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC must not exceed default lease duration (300s), "
+                f"got {self.ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC}"
             )
         if (
             self.ACCOUNTING_WORKERS_BATCH_SIZE < 1
@@ -171,6 +196,27 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC must be between 2.0s and 60.0s, "
                 f"got {self.ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC}"
+            )
+        if (
+            self.ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE < 1
+            or self.ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE > 10
+        ):
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE must be between 1 and 10, "
+                f"got {self.ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE}"
+            )
+        if (
+            self.ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE < 2
+            or self.ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE > 50
+        ):
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE must be between 2 and 50, "
+                f"got {self.ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE}"
+            )
+        if self.ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE > self.ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE:
+            raise ValueError(
+                f"ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE ({self.ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE}) "
+                f"must not exceed ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE ({self.ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE})"
             )
         if self.ACCOUNTING_WORKERS_ROLE not in ("competing", "leader_only"):
             raise ValueError(

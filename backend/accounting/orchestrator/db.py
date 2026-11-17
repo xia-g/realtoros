@@ -27,8 +27,8 @@ async def get_worker_pool() -> asyncpg.Pool:
     """Create or return the dedicated orchestrator worker connection pool (singleton).
 
     Pool configuration:
-    - min_size: 2
-    - max_size: 5
+    - min_size: 2 (configurable via ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE)
+    - max_size: 10 (configurable via ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE)
     - command_timeout: 60.0s
     - timeout (connection acquisition): 5.0s
     """
@@ -36,10 +36,13 @@ async def get_worker_pool() -> asyncpg.Pool:
     if _worker_pool is None or _worker_pool._closed:
         async with _get_lock():
             if _worker_pool is None or _worker_pool._closed:
+                from backend.config import settings
+                min_size = getattr(settings, "ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE", 2)
+                max_size = getattr(settings, "ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE", 10)
                 _worker_pool = await asyncpg.create_pool(
                     get_dsn(),
-                    min_size=2,
-                    max_size=5,
+                    min_size=min_size,
+                    max_size=max_size,
                     command_timeout=60.0,
                     timeout=5.0,
                 )

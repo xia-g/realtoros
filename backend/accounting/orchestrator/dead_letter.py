@@ -45,8 +45,13 @@ async def get_dlq_events(limit: int = 100) -> list[dict]:
 
 
 async def reprocess_manually(event_id: str) -> bool:
-    """Reset a DLQ'd event back to NEW for manual reprocessing."""
+    """Reset a DLQ'd event back to NEW for manual reprocessing (clears decision and resets attempt count)."""
     from backend.accounting.orchestrator.event_dispatcher import transition_state
     from backend.accounting.models.enums import ProcessingState
 
-    return await transition_state(event_id, ProcessingState.NEW, clear_decision=True)
+    return await transition_state(
+        event_id,
+        ProcessingState.NEW,
+        clear_decision=True,
+        reset_attempts=True,
+    )

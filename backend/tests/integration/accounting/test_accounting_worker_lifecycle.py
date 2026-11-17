@@ -186,6 +186,8 @@ def test_accounting_worker_config_validation():
     assert cfg.ACCOUNTING_WORKERS_DRAIN_ENABLED is True
     assert cfg.ACCOUNTING_WORKERS_MAX_DRAIN_CYCLES == 10
     assert cfg.ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC == 10.0
+    assert cfg.ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE == 2
+    assert cfg.ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE == 10
     cfg.validate_accounting_worker_config()
 
     # Out-of-bounds poll interval
@@ -206,6 +208,31 @@ def test_accounting_worker_config_validation():
     # Out-of-bounds shutdown timeout
     with pytest.raises(ValueError, match="ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC"):
         bad_cfg = Settings(ACCOUNTING_WORKERS_SHUTDOWN_TIMEOUT_SEC=1.0)
+        bad_cfg.validate_accounting_worker_config()
+
+    # Out-of-bounds retry interval
+    with pytest.raises(ValueError, match="ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC"):
+        bad_cfg = Settings(ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC=0.5)
+        bad_cfg.validate_accounting_worker_config()
+
+    # Out-of-bounds stale lease interval (> 300s lease TTL)
+    with pytest.raises(ValueError, match="ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC"):
+        bad_cfg = Settings(ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC=400.0)
+        bad_cfg.validate_accounting_worker_config()
+
+    # Out-of-bounds DB pool min size
+    with pytest.raises(ValueError, match="ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE"):
+        bad_cfg = Settings(ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE=0)
+        bad_cfg.validate_accounting_worker_config()
+
+    # Out-of-bounds DB pool max size
+    with pytest.raises(ValueError, match="ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE"):
+        bad_cfg = Settings(ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE=60)
+        bad_cfg.validate_accounting_worker_config()
+
+    # Pool min > max
+    with pytest.raises(ValueError, match="must not exceed ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE"):
+        bad_cfg = Settings(ACCOUNTING_WORKERS_DB_POOL_MIN_SIZE=8, ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE=4)
         bad_cfg.validate_accounting_worker_config()
 
     # Invalid role
