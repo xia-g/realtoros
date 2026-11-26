@@ -1,0 +1,829 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-11-22T13:00:00Z",
+  "updated_by": "hermes",
+  "data": {
+    "decisions": [
+      {
+        "decision_id": "arch-db-001",
+        "title": "Repository-backed Project Memory",
+        "context": "Need persistent project state across agent sessions and conversation history resets.",
+        "decision": "Use repository-backed JSON files under docs/project_memory/ for project memory.",
+        "rationale": "Survives restarts, exportable as repository snapshot, no new infrastructure required.",
+        "alternatives": [
+          "MCP-owned persistent storage",
+          "Dedicated governance database"
+        ],
+        "affected_packages": [
+          "pkg-governance-001"
+        ],
+        "status": "approved",
+        "owner_approval": "pending",
+        "created_at": "2026-11-21T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-002"
+        ],
+        "_legacy_evidence_files": [
+          "P0_5_PROJECT_MEMORY_ARCHITECTURE.md"
+        ]
+      },
+      {
+        "decision_id": "arch-governance-001",
+        "title": "Hermes Permanent Chief Architect Role",
+        "context": "Need Hermes to operate as permanent Chief Architect with governance enforcement.",
+        "decision": "Load Chief Architect role via .hermes.md context-tier injection at session start.",
+        "rationale": "Smallest reliable mechanism using existing Hermes context file loading infrastructure.",
+        "alternatives": [
+          "config.yaml role_document key",
+          "Hermes hooks",
+          "Skills-based role injection"
+        ],
+        "affected_packages": [
+          "pkg-governance-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-20T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-010"
+        ],
+        "_legacy_evidence_files": [
+          "P0_4_HERMES_ROLE_ENFORCEMENT_REPORT.md",
+          "P0_4_NEW_SESSION_VERIFICATION.md"
+        ]
+      },
+      {
+        "decision_id": "arch-mcp-001",
+        "title": "MCP Remains Read-Only for Business Data",
+        "context": "MCP server has 29 tools, 3 of which are write tools for backlog/project_status.",
+        "decision": "MCP remains read-only for business data; write operations only for project memory under docs/project_memory/.",
+        "rationale": "Prevents accidental modification of business database or application source.",
+        "alternatives": [
+          "Full MCP write access",
+          "MCP-owned database"
+        ],
+        "affected_packages": [
+          "pkg-governance-001"
+        ],
+        "status": "approved",
+        "owner_approval": "pending",
+        "created_at": "2026-11-21T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-002"
+        ],
+        "_legacy_evidence_files": [
+          "mcp/server/main.py (29 tools, all read-only except 3 write tools)"
+        ]
+      },
+      {
+        "decision_id": "arch-bootstrap-001",
+        "title": "Canonical State-First Architecture",
+        "context": "Historical migrations 001-070 have forward references (027/029 reference companies created at 062).",
+        "decision": "New databases should not replay migrations 001-070; use canonical schema artifact instead.",
+        "rationale": "Forward reference blockers make full replay infeasible; clean canonical state is simpler.",
+        "alternatives": [
+          "Full migration replay",
+          "Consolidated baseline migration"
+        ],
+        "affected_packages": [
+          "pkg-database-001"
+        ],
+        "status": "approved",
+        "owner_approval": "pending",
+        "created_at": "2026-11-20T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-004"
+        ],
+        "_legacy_evidence_files": [
+          "P0_2_TARGET_ARCHITECTURE.md",
+          "P0_5_2C_5F_CONTROLLED_BOOTSTRAP_SPECIFICATION.md"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-A-001",
+        "title": "Unified Product Platform",
+        "context": "Owner decision 3.4 states REALTOROS must be a unified intelligent operating platform, not merely a CRM, listing catalog, deal tracker, document archive, chatbot, or AI wrapper.",
+        "decision": "REALTOROS is a unified intelligent operating platform for real estate business operations.",
+        "rationale": "Binding owner decision 3.4; aligns with RP-001 (Unified Platform).",
+        "alternatives": [
+          "CRM-first platform",
+          "Listing-catalog-first"
+        ],
+        "affected_packages": [
+          "pkg-product-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-21T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-012",
+          "ev-013"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-A-002",
+        "title": "Russian Market Focus",
+        "context": "Owner decision 3.1: REALTOROS serves the Russian real estate market; international expansion is not a current requirement.",
+        "decision": "Design for the Russian market only; internationalization is explicitly out of scope for the target architecture.",
+        "rationale": "Binding owner decision 3.1; avoids premature complexity (RP-016 extensibility without premature abstraction).",
+        "alternatives": [
+          "International-ready from day 1"
+        ],
+        "affected_packages": [
+          "pkg-product-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-21T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-012",
+          "ev-013"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-A-003",
+        "title": "Hybrid AI Autonomy Model",
+        "context": "Owner decision 3.3: AI autonomously performs authorized low-risk repeatable operations; sensitive/legal/financial/externally consequential/ambiguous/irreversible actions require human authorization.",
+        "decision": "Hybrid AI autonomy model with six autonomy levels (L0 human-only through L5 human-only decision); AI recommendation/preparation/execution-with-prior-auth/autonomous-within-policy/human-only modes separated.",
+        "rationale": "Binding owner decision 3.3; aligns with RP-012 (Hybrid AI Autonomy) and RP-013 (Human Control and Accountability).",
+        "alternatives": [
+          "Full AI autonomy",
+          "Human-only (no AI)"
+        ],
+        "affected_packages": [
+          "pkg-product-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-21T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-012",
+          "ev-013"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-A-004",
+        "title": "Clean Target-State",
+        "context": "Owner decision 3.5: no requirement to preserve obsolete implementation patterns, legacy data, or unnecessary backward compatibility.",
+        "decision": "Design the correct target architecture without being constrained by the current schema or migration history. No compatibility requirements introduced without clear business/legal justification.",
+        "rationale": "Binding owner decision 3.5; enables pristine target architecture.",
+        "alternatives": [
+          "Full backward compatibility with current migrations"
+        ],
+        "affected_packages": [
+          "pkg-product-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-21T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-012",
+          "ev-013"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-A-005",
+        "title": "Modular Monolith",
+        "context": "Avoid premature infrastructure complexity; modular monolith preserves domain boundaries without premature microservices decomposition.",
+        "decision": "Design as a modular monolith with logical domain boundaries that can be independently deployed later if operational needs justify.",
+        "rationale": "Owner decision 3.5 (no unnecessary abstraction); avoids infrastructure complexity without demonstrated need.",
+        "alternatives": [
+          "Microservices from day 1"
+        ],
+        "affected_packages": [
+          "pkg-product-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-21T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-012",
+          "ev-013"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-A-006",
+        "title": "Six Distinct Core Concepts",
+        "context": "Conflating users, organizations, workspaces, and tenants leads to inability to support independent realtors, multi-agency affiliation, and team collaboration.",
+        "decision": "Six distinct concepts: User identity, Organization, Tenant, Workspace, Team, Business Ownership. User can belong to multiple organizations; personal workspace separate from organizational workspaces; tenant = data isolation boundary per organization.",
+        "rationale": "Supports RP-002, RP-004, RP-017; enables multiple memberships and cross-organization collaboration.",
+        "alternatives": [
+          "Single identity/org entity"
+        ],
+        "affected_packages": [
+          "pkg-product-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-21T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-012",
+          "ev-013"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-A-007",
+        "title": "Shared Platform Services",
+        "context": "Cross-cutting capabilities (search, notifications, task management, audit, workflows, permissions) are repeatedly re-implemented across business modules.",
+        "decision": "12 shared platform services (S1–S12) provided as platform services; business domains consume them via interfaces.",
+        "rationale": "RP-001 (Unified Platform); avoids duplication; consistent behavior across domains.",
+        "alternatives": [
+          "Per-domain duplication"
+        ],
+        "affected_packages": [
+          "pkg-product-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-21T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-012",
+          "ev-013"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-A-008",
+        "title": "AI Prohibited Actions",
+        "context": "Financial, legal, personal-data, and externally consequential actions require human authorization (owner decision 3.3).",
+        "decision": "AI is prohibited from: money movement, legal judgments, regulatory filings, notarization, and any externally consequential act without human authorization. These are L5 human-only.",
+        "rationale": "RP-012, RP-013; owner decision 3.3; protects against unauthorized financial/legal acts.",
+        "alternatives": [
+          "Confidence-based autonomy"
+        ],
+        "affected_packages": [
+          "pkg-product-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-21T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-012",
+          "ev-013"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-B-001",
+        "title": "Six Distinct Core Concepts",
+        "context": "Package A A04 / ADR-P0.6-A-006 requires distinguishing user identity, organization, tenant, workspace, team and business ownership rather than collapsing them into one entity. Current implementation (docs/domain/entities.md) conflates user/organization/tenant concepts.",
+        "decision": "Six distinct concepts: User identity, Organization, Tenant, Workspace, Team, Business Ownership, with explicit relationships between them.",
+        "rationale": "Binding ADR-P0.6-A-006; supports RP-002, RP-004, RP-017; enables multiple memberships and cross-organization collaboration.",
+        "alternatives": [
+          "Single identity/entity model"
+        ],
+        "affected_packages": [
+          "pkg-domain-001",
+          "pkg-database-002",
+          "pkg-backend-001",
+          "pkg-frontend-001",
+          "pkg-governance-001"
+        ],
+        "_b16_package_letters": [
+          "B",
+          "C",
+          "D",
+          "F",
+          "G"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "owner_decision": "Owner Decision P0.6-B (APPROVED)",
+        "approval_date": "2026-11-22",
+        "created_at": "2026-11-22T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-015"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-B-002",
+        "title": "Clean Target-State (No Legacy Preservation)",
+        "context": "Package A ADR-P0.6-A-004; existing entity model in docs/domain/entities.md is Sprint-based and not aligned with the Package A 20-domain catalog.",
+        "decision": "Design the correct target domain model independent of existing entity definitions; existing code inspected only for migration/replacement scope. No compatibility layers.",
+        "rationale": "Binding ADR-P0.6-A-004; RP-003, RP-016.",
+        "alternatives": [
+          "Preserve existing entities with modifications"
+        ],
+        "affected_packages": [
+          "pkg-domain-001",
+          "pkg-database-002"
+        ],
+        "_b16_package_letters": [
+          "B",
+          "C"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "owner_decision": "Owner Decision P0.6-B (APPROVED)",
+        "approval_date": "2026-11-22",
+        "created_at": "2026-11-22T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-015"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-B-003",
+        "title": "Aggregate Design Independent of ORM Models",
+        "context": "Existing SQLAlchemy models may not align with business consistency boundaries; deriving aggregates from ORM models would propagate technical debt.",
+        "decision": "Aggregates designed from business invariants (B04); existing ORM models inspected only for replacement scope.",
+        "rationale": "Prevents oversized aggregates and cross-domain transactional coupling; RP-003, RP-006.",
+        "alternatives": [
+          "Derive aggregates from existing ORM models"
+        ],
+        "affected_packages": [
+          "pkg-domain-001",
+          "pkg-database-002"
+        ],
+        "_b16_package_letters": [
+          "B",
+          "C"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "owner_decision": "Owner Decision P0.6-B (APPROVED)",
+        "approval_date": "2026-11-22",
+        "created_at": "2026-11-22T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-015"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-B-004",
+        "title": "Outbox Pattern as Mandatory Constraint",
+        "context": "Package A A08 (S8 Event & Integration Mechanisms); event publisher currently disabled (event_publisher_disabled: true). Dual-write (database + event bus) creates inconsistency risk.",
+        "decision": "Domain events and aggregate state changes are written atomically in the same database transaction via an outbox table; a separate publisher process publishes them. Package C must implement centralized outbox_events storage.",
+        "rationale": "Prevents inconsistency between aggregate state and published events; RP-006, RP-018.",
+        "alternatives": [
+          "Dual-write with application coordination"
+        ],
+        "affected_packages": [
+          "pkg-domain-001",
+          "pkg-database-002",
+          "pkg-backend-001"
+        ],
+        "_b16_package_letters": [
+          "B",
+          "C",
+          "D"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "owner_decision": "Owner Decision P0.6-B (APPROVED)",
+        "approval_date": "2026-11-22",
+        "created_at": "2026-11-22T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-015"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-B-005",
+        "title": "AI Autonomy Levels L0-L5 Enforced at Domain Level",
+        "context": "Package A A07 / ADR-P0.6-A-003 / ADR-P0.6-A-008. AI must not receive implicit domain authority; L5 actions are prohibited.",
+        "decision": "L0-L5 autonomy model enforced at domain level; L5 actions (money movement, legal judgments, regulatory filings, notarization, externally consequential acts) prohibited for AI at platform level.",
+        "rationale": "Binding ADR-P0.6-A-003/008; RP-012, RP-013, RP-017.",
+        "alternatives": [
+          "Confidence-based autonomy configured per agent only"
+        ],
+        "affected_packages": [
+          "pkg-domain-001",
+          "pkg-backend-001",
+          "pkg-ai-001",
+          "pkg-governance-001"
+        ],
+        "_b16_package_letters": [
+          "B",
+          "D",
+          "E",
+          "G"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "owner_decision": "Owner Decision P0.6-B (APPROVED)",
+        "approval_date": "2026-11-22",
+        "created_at": "2026-11-22T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-015"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-B-006",
+        "title": "Tenant-per-Organization (1:1) with Personal Tenants",
+        "context": "Package A A04: organization maps 1:1 to tenant; independent realtors need personal tenant identity for data isolation.",
+        "decision": "Each organization maps to exactly one tenant; independent realtors (unaffiliated users) have a personal tenant. User is global; tenant scope via membership.",
+        "rationale": "ADR-P0.6-A-006; RP-002, RP-017; supports both agency and independent operating models.",
+        "alternatives": [
+          "Tenant per user"
+        ],
+        "affected_packages": [
+          "pkg-domain-001",
+          "pkg-database-002",
+          "pkg-backend-001",
+          "pkg-governance-001"
+        ],
+        "_b16_package_letters": [
+          "B",
+          "C",
+          "D",
+          "G"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "owner_decision": "Owner Decision P0.6-B (APPROVED)",
+        "approval_date": "2026-11-22",
+        "created_at": "2026-11-22T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-015"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-B-007",
+        "title": "Document is not Extracted Data",
+        "context": "Package A D7/D8 distinction. Conflating document storage with OCR extraction creates ownership ambiguity.",
+        "decision": "Document (storage/lifecycle) and ExtractedData (OCR/intelligence output) are separate aggregates; ExtractedData references Document by identity.",
+        "rationale": "Clear ownership; prevents competing sources of truth; RP-003, RP-007.",
+        "alternatives": [
+          "Single document entity with embedded extraction"
+        ],
+        "affected_packages": [
+          "pkg-domain-001",
+          "pkg-database-002",
+          "pkg-backend-001",
+          "pkg-ai-001"
+        ],
+        "_b16_package_letters": [
+          "B",
+          "C",
+          "D",
+          "E"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "owner_decision": "Owner Decision P0.6-B (APPROVED)",
+        "approval_date": "2026-11-22",
+        "created_at": "2026-11-22T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-015"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-B-008",
+        "title": "Financial Obligation is not Payment Execution",
+        "context": "Package A D9: financial accounting records obligations; payment execution is external via D19. Conflating ledger entries with money movement creates AI safety risk.",
+        "decision": "D9 records financial obligations (ledger entries); D19 handles external payment notification; AI never initiates money movement (L5 prohibited).",
+        "rationale": "ADR-P0.6-A-008; RP-008, RP-013; prevents unauthorized financial acts.",
+        "alternatives": [
+          "Single financial entity handling both"
+        ],
+        "affected_packages": [
+          "pkg-domain-001",
+          "pkg-database-002",
+          "pkg-backend-001",
+          "pkg-ai-001",
+          "pkg-governance-001"
+        ],
+        "_b16_package_letters": [
+          "B",
+          "C",
+          "D",
+          "E",
+          "G"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "owner_decision": "Owner Decision P0.6-B (APPROVED)",
+        "approval_date": "2026-11-22",
+        "created_at": "2026-11-22T00:00:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-015"
+        ]
+      },
+      {
+        "decision_id": "ADR-P0.6-C-001",
+        "title": "PostgreSQL 17 Canonical Engine & Clean Target-State Baseline",
+        "context": "Historical migrations 001-068 contained circular dependencies and legacy single-agent patterns. Clean target-state strategy approved in ADR-P0.6-A-004.",
+        "decision": "Adopt PostgreSQL 17.x as canonical engine; discard legacy migrations 001-068; establish greenfield baseline 001_canonical_schema_baseline.py.",
+        "rationale": "ADR-P0.6-A-004, ADR-P0.6-B-002; eliminates technical debt and migration blocker block-003.",
+        "alternatives": [
+          "Preserve 068 migration history and patch schema"
+        ],
+        "affected_packages": [
+          "pkg-database-002",
+          "pkg-backend-001",
+          "pkg-testing-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-22T13:40:00Z",
+        "supersedes": "arch-db-001",
+        "evidence": [
+          "ev-017",
+          "ev-024"
+        ],
+        "owner_approval_date": "2026-11-22"
+      },
+      {
+        "decision_id": "ADR-P0.6-C-002",
+        "title": "Single-Schema Multi-Tenancy with Row-Level Security & Personal Tenants",
+        "context": "REALTOROS serves both multi-user real estate agencies and independent solo realtors. Finding F-MED-01 requires uniform tenant isolation.",
+        "decision": "Deploy single database shared schema (app) with PostgreSQL Row-Level Security; provision independent realtors with Personal Tenants.",
+        "rationale": "F-MED-01, RP-002, RP-017; ensures zero nullable tenant_id columns and uniform isolation across tiers.",
+        "alternatives": [
+          "Database-per-tenant",
+          "Schema-per-tenant",
+          "Nullable tenant_id for solo realtors"
+        ],
+        "affected_packages": [
+          "pkg-database-002",
+          "pkg-backend-001",
+          "pkg-security-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-22T13:40:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-017",
+          "ev-024"
+        ],
+        "owner_approval_date": "2026-11-22"
+      },
+      {
+        "decision_id": "ADR-P0.6-C-003",
+        "title": "Table-per-Aggregate Persistence with Identity-Only Foreign Keys",
+        "context": "Package B defines 27 aggregates as strict consistency boundaries. Distributed cross-table locks create deadlocks and contention.",
+        "decision": "Persist aggregates in primary tables with owned children cascading; cross-aggregate references strictly identity-only with ON DELETE RESTRICT.",
+        "rationale": "B04, B15, RP-003, RP-016; enables modular services and high concurrency.",
+        "alternatives": [
+          "Oversized multi-aggregate relational tables",
+          "Cross-aggregate distributed transactions"
+        ],
+        "affected_packages": [
+          "pkg-database-002",
+          "pkg-backend-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-22T13:40:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-017",
+          "ev-024"
+        ],
+        "owner_approval_date": "2026-11-22"
+      },
+      {
+        "decision_id": "ADR-P0.6-C-004",
+        "title": "Hybrid Extracted Data Persistence (Typed Relational + Validated JSONB)",
+        "context": "Finding F-MED-B01 requires evaluating hybrid persistence for Aggregate A-10 ExtractedData across Russian real estate documents.",
+        "decision": "Three-Tier Hybrid Storage: canonical relational columns + validated JSONB dictionary + child table for word-level OCR bounding boxes.",
+        "rationale": "F-MED-B01, RP-007; delivers fast indexing on core attributes and schema flexibility for diverse document forms.",
+        "alternatives": [
+          "Pure relational storage",
+          "Pure JSONB storage"
+        ],
+        "affected_packages": [
+          "pkg-database-002",
+          "pkg-backend-001",
+          "pkg-ai-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-22T13:40:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-017",
+          "ev-024"
+        ],
+        "owner_approval_date": "2026-11-22"
+      },
+      {
+        "decision_id": "ADR-P0.6-C-005",
+        "title": "Centralized Partitioned Transactional Outbox for Domain Event Reliability",
+        "context": "Finding F-MED-B02 mandates evaluating outbox storage topology to eliminate Dual-Write hazards across ~100 domain events.",
+        "decision": "Single centralized outbox.outbox_events table range-partitioned monthly by occurred_at; workers poll via FOR UPDATE SKIP LOCKED.",
+        "rationale": "F-MED-B02, ADR-P0.6-B-004; guarantees at-least-once delivery with zero worker contention and clean partition pruning.",
+        "alternatives": [
+          "Direct broker publishing",
+          "Per-domain outbox tables"
+        ],
+        "affected_packages": [
+          "pkg-database-002",
+          "pkg-backend-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-22T13:40:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-017",
+          "ev-024"
+        ],
+        "owner_approval_date": "2026-11-22"
+      },
+      {
+        "decision_id": "ADR-P0.6-C-006",
+        "title": "Partial Unique Index Strategy for Soft-Deleted Records",
+        "context": "Finding F-LOW-B02 mandates unique index design compatible with soft deletion across 25 domain aggregates.",
+        "decision": "All business uniqueness constraints enforced via PostgreSQL Partial Unique Indexes filtering WHERE deleted_at IS NULL.",
+        "rationale": "F-LOW-B02, INV-017, RP-005; permits re-creating assets without unique conflicts with archived records.",
+        "alternatives": [
+          "Standard unique constraints",
+          "Surrogate version-tagged unique keys"
+        ],
+        "affected_packages": [
+          "pkg-database-002",
+          "pkg-backend-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-22T13:40:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-017",
+          "ev-024"
+        ],
+        "owner_approval_date": "2026-11-22"
+      },
+      {
+        "decision_id": "ADR-P0.6-C-007",
+        "title": "Trigger-Enforced Immutable Double-Entry Ledger & Append-Only Audit Trail",
+        "context": "RP-008, INV-038, and INV-070 require immutable accounting records and compliance audit logs.",
+        "decision": "PL/pgSQL triggers block UPDATE/DELETE on ledger_entries, posting_legs, and audit_records; deferred constraint enforces debit=credit balance.",
+        "rationale": "RP-008, RP-018, INV-038, INV-070; guarantees tamper-proof accounting and compliance trails.",
+        "alternatives": [
+          "Application-only immutability checks"
+        ],
+        "affected_packages": [
+          "pkg-database-002",
+          "pkg-backend-001",
+          "pkg-security-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-22T13:40:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-017",
+          "ev-024"
+        ],
+        "owner_approval_date": "2026-11-22"
+      },
+      {
+        "decision_id": "ADR-P0.6-C-008",
+        "title": "Legal Validation Isolation Gates (L-001–L-007 Schema Deferrals)",
+        "context": "Legal assumptions L-001..L-007 (block-007) await specialist Russian legal review; blocks D10/D16 implementation only.",
+        "decision": "Design D10/D16 tables as neutral advisory data structures; defer hard-coded legal constraints until specialist legal sign-off.",
+        "rationale": "block-007, Owner Decision P0.6-B; unblocks database architecture design while preserving legal safety boundaries.",
+        "alternatives": [
+          "Hard-code contested legal rules in database constraints",
+          "Halt database design until legal review"
+        ],
+        "affected_packages": [
+          "pkg-database-002",
+          "pkg-backend-001"
+        ],
+        "status": "approved",
+        "owner_approval": "approved",
+        "created_at": "2026-11-22T13:40:00Z",
+        "supersedes": "",
+        "evidence": [
+          "ev-017",
+          "ev-024"
+        ],
+        "owner_approval_date": "2026-11-22"
+      },
+      {
+        "decision_id": "ADR-P0.6-D-001",
+        "title": "Python 3.12+ / FastAPI Modular Monolith Architecture",
+        "context": "Package A A03/A08, Package B B02, and Package C define a unified platform for Russian real estate requiring strong modular boundaries without microservice operational overhead.",
+        "decision": "Implement REALTOROS backend as a structured modular monolith in Python 3.12+ with FastAPI, using clear package boundaries, internal interfaces, and domain event decoupling.",
+        "rationale": "Balances high developer velocity and transaction atomicity with clean architectural decoupling for potential future service extraction.",
+        "status": "proposed",
+        "owner_approval": "pending",
+        "created_at": "2026-11-22T17:26:26Z",
+        "affected_packages": [
+          "pkg-backend-002"
+        ],
+        "evidence": []
+      },
+      {
+        "decision_id": "ADR-P0.6-D-002",
+        "title": "Domain-Driven Layering (Domain / Application / Infrastructure / API)",
+        "context": "27 aggregates and 20 domains from Package B require rigorous separation of core business invariants from transport and persistence mechanisms.",
+        "decision": "Structure each backend module into four strict architectural layers: Domain (entities, value objects, domain invariants, repository protocols), Application (use cases, commands, queries, DTOs, application services), Infrastructure (persistence adapters, database queries, external integrations), and API (FastAPI routers, schemas, dependencies).",
+        "rationale": "Prevents leak of framework and database details into core business rules, ensuring high testability and clean domain expression.",
+        "status": "proposed",
+        "owner_approval": "pending",
+        "created_at": "2026-11-22T17:26:26Z",
+        "affected_packages": [
+          "pkg-backend-002"
+        ],
+        "evidence": []
+      },
+      {
+        "decision_id": "ADR-P0.6-D-003",
+        "title": "Clean Target-State Backend Implementation (Zero Legacy Baggage)",
+        "context": "Owner explicitly mandated a clean target-state implementation strategy without maintaining obsolete legacy code, outdated schemas, or backwards compatibility layers.",
+        "decision": "Construct backend modules directly against the approved Package B domain model and Package C physical database contracts. Do not preserve deprecated tables, obsolete routes, or temporary migration adapters.",
+        "rationale": "Eliminates architectural debt, minimizes cognitive load, and aligns codebase 100% with canonical target architecture.",
+        "status": "proposed",
+        "owner_approval": "pending",
+        "created_at": "2026-11-22T17:26:26Z",
+        "affected_packages": [
+          "pkg-backend-002"
+        ],
+        "evidence": []
+      },
+      {
+        "decision_id": "ADR-P0.6-D-004",
+        "title": "Unified Session Binding & RLS Context Propagation Lifecycle",
+        "context": "Package C C04 and C10 mandate single-schema multi-tenancy enforced via PostgreSQL Row-Level Security, requiring app.bind_session invocation on every transaction.",
+        "decision": "Implement a mandatory FastAPI dependency and database transaction context manager that extracts validated tenant/user context from authentication tokens and invokes app.bind_session before any SQL statement execution.",
+        "rationale": "Guarantees zero-trust tenant isolation at the database level, preventing cross-tenant leakage even if application query filters are omitted.",
+        "status": "proposed",
+        "owner_approval": "pending",
+        "created_at": "2026-11-22T17:26:26Z",
+        "affected_packages": [
+          "pkg-backend-002"
+        ],
+        "evidence": []
+      },
+      {
+        "decision_id": "ADR-P0.6-D-005",
+        "title": "Centralized Transactional Outbox Event Publishing Adapter",
+        "context": "Package B B06/B07 and Package C C08 mandate guaranteed domain event publishing without two-phase commit or distributed transaction overhead.",
+        "decision": "Implement transactional outbox publishing via unit-of-work persistence: domain events emitted by aggregate roots are atomically inserted into outbox.outbox_events within the primary business transaction.",
+        "rationale": "Guarantees at-least-once delivery of domain events to downstream consumers while maintaining aggregate transactional consistency.",
+        "status": "proposed",
+        "owner_approval": "pending",
+        "created_at": "2026-11-22T17:26:26Z",
+        "affected_packages": [
+          "pkg-backend-002"
+        ],
+        "evidence": []
+      },
+      {
+        "decision_id": "ADR-P0.6-D-006",
+        "title": "Hybrid AI Autonomy Architecture & Human-in-the-Loop Gating",
+        "context": "Package A A07 and Package B B10 establish L0-L5 autonomy levels and G1-G5 human approval gates for all AI-assisted actions.",
+        "decision": "Integrate an AI execution gateway within the backend application layer that intercepts autonomous operations, validates autonomy permissions against tenant policy, and routes sensitive/consequential operations (financial, legal, status mutation) through human approval queues.",
+        "rationale": "Ensures full compliance with RP-012 (Hybrid AI Autonomy) and RP-013 (Human Control and Accountability).",
+        "status": "proposed",
+        "owner_approval": "pending",
+        "created_at": "2026-11-22T17:26:26Z",
+        "affected_packages": [
+          "pkg-backend-002"
+        ],
+        "evidence": []
+      },
+      {
+        "decision_id": "ADR-P0.6-D-007",
+        "title": "Unified Structured Error Handling & Idempotency Key Architecture",
+        "context": "Robust enterprise API behavior requires deterministic error representations and idempotent state mutation across network retries.",
+        "decision": "Implement standard error envelope formatting with RFC 7807 problem details and an application-level idempotency middleware that validates X-Idempotency-Key headers on mutating endpoints.",
+        "rationale": "Prevents duplicate business operations (payments, document status changes, deal phase advancements) and provides standardized client diagnostics.",
+        "status": "proposed",
+        "owner_approval": "pending",
+        "created_at": "2026-11-22T17:26:26Z",
+        "affected_packages": [
+          "pkg-backend-002"
+        ],
+        "evidence": []
+      },
+      {
+        "decision_id": "ADR-P0.6-D-008",
+        "title": "Strict Decoupled Persistence Contracts (Zero DB Execution During Design)",
+        "context": "Owner explicitly strictly forbade database connections, migrations, SQL/DDL execution during Phase P0.6-D architecture design.",
+        "decision": "Define all aggregate persistence adapters against abstract repository protocols, verifying backend logic exclusively through unit tests, in-memory repositories, and static schema/contract inspections.",
+        "rationale": "Maintains strict adherence to Owner boundary constraints while enabling comprehensive architectural and contract validation.",
+        "status": "proposed",
+        "owner_approval": "pending",
+        "created_at": "2026-11-22T17:26:26Z",
+        "affected_packages": [
+          "pkg-backend-002"
+        ],
+        "evidence": []
+      }
+    ],
+    "last_updated": "2026-11-22T14:34:02Z",
+    "updated_by": "hermes"
+  }
+}

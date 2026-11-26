@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from datetime import datetime, timezone, timedelta, date
+from typing import Any
 from uuid import UUID, uuid4
 from structlog import get_logger
 logger = get_logger(__name__)
@@ -25,7 +26,7 @@ class PlaybookService:
     async def get_stage(self, playbook_id: UUID, stage_key: str) -> dict | None:
         from backend.models.deal_playbook import DealPlaybookStage
         from sqlalchemy import select
-        if not self.session: return {"stage_key": stage_key}
+        if not self.session: return None
         r = await self.session.execute(select(DealPlaybookStage).where(DealPlaybookStage.playbook_id == playbook_id, DealPlaybookStage.stage_key == stage_key))
         s = r.scalar_one_or_none()
         if not s: return None
@@ -132,6 +133,9 @@ class DocumentValidationService:
 
 class DealHealthService:
     WEIGHTS = {"compliance": 0.30, "risk": 0.20, "sla": 0.20, "document": 0.15, "activity": 0.15}
+
+    def __init__(self, session: Any | None = None) -> None:
+        self.session = session
 
     async def calculate_health(self, deal_id: UUID, compliance_score: float = 0, risk_score: float = 0, sla_score: float = 100, document_score: float = 0, activity_score: float = 100) -> dict:
         score = (

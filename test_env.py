@@ -1,0 +1,11 @@
+import os
+os.environ['AUTOMATION_SCHEDULER_ENABLED'] = '1'
+os.environ['AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED'] = '1'
+os.environ['AUTOMATION_SCHEDULER_RECONCILIATION_ENABLED'] = '1'
+os.environ['AUTOMATION_EXECUTION_ENABLED'] = '0'
+os.environ['AUTOMATION_CLAIMING_ENABLED'] = '0'
+
+from backend.main import app
+print("App loaded successfully")
+print(f"SCHEDULER_ENABLED: {os.environ.get('AUTOMATION_SCHEDULER_ENABLED')}")
+print(f"LEADER_ELECTION_ENABLED: {os.environ.get('AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED')}")

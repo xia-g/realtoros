@@ -15,7 +15,7 @@ from backend.models.base import Base, UUIDMixin
 class ComplianceAudit(UUIDMixin, Base):
     __tablename__ = "compliance_audits"
 
-    deal_id: Mapped[UUID] = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), nullable=False, index=True)
+    deal_id: Mapped[UUID] = mapped_column(ForeignKey("app.deals.deal_id", ondelete="CASCADE"), nullable=False, index=True)
     correlation_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     audit_type: Mapped[str] = mapped_column(String(30), nullable=False, index=True)  # compliance | risk | workflow
     score: Mapped[float | None] = mapped_column(Float, nullable=True)

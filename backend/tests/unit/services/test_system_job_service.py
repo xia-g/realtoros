@@ -42,7 +42,11 @@ def make_job(**kwargs):
         created_at=None,
     )
     defaults.update(kwargs)
-    return MagicMock(**defaults)
+    name = defaults.pop("name", None)
+    job = MagicMock(**defaults)
+    if name is not None:
+        job.name = name  # MagicMock(name=...) names the mock itself, not the attr
+    return job
 
 
 class TestCreateJob:
@@ -50,7 +54,11 @@ class TestCreateJob:
         service.repo.create = AsyncMock(return_value=make_job())
         result = await service.create_job(name="test", task_type="cleanup")
         assert result is not None
+        # _serialize returns the row the repo produced, not the argument.
         assert result["name"] == "test_job"
+        service.repo.create.assert_awaited_once()
+        _, kwargs = service.repo.create.await_args
+        assert kwargs["name"] == "test"
 
     async def test_defaults(self, service):
         service.repo.create = AsyncMock(return_value=make_job(trigger="once"))

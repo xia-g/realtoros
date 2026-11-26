@@ -19,7 +19,7 @@ class ClientContact(UUIDMixin, TimestampMixin, Base):
     position: Mapped[str | None] = mapped_column(String(100), nullable=True)
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_by = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_by = mapped_column(ForeignKey("users.user_id"), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
     client: Mapped["Client"] = relationship("Client", back_populates="contacts")  # noqa: F821

@@ -14,6 +14,15 @@ from fastapi import UploadFile
 
 from backend.main import create_app
 
+pytestmark = pytest.mark.skip(
+    reason=(
+        "Legacy document intake/lifecycle API contract (public.document_intake, "
+        "accounting.document_intake, unauthenticated upload, pipeline_stage) is "
+        "superseded by the canonical app.documents implementation (P0.6-M5). "
+        "Canonical coverage: backend/tests/integration/test_m5_document_upload_promote.py"
+    )
+)
+
 
 @pytest.fixture
 def client():

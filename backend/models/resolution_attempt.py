@@ -32,7 +32,7 @@ class ResolutionAttempt(Base):
     )
     deal_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("deals.id"),
+        ForeignKey("app.deals.deal_id"),
         nullable=False,
     )
     resolver_type: Mapped[str] = mapped_column(String(20), nullable=False)

@@ -1,0 +1,186 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-11-21T09:54:15Z",
+  "updated_by": "hermes",
+  "data": {
+    "requirements": [
+      {
+        "requirement_id": "pr-arch-001",
+        "category": "architecture",
+        "description": "Canonical target architecture designed and approved",
+        "status": "completed",
+        "evidence": "TARGET_ARCHITECTURE.md, P0_2_TARGET_ARCHITECTURE.md",
+        "dependencies": [],
+        "blocker": "",
+        "responsible_task": "p0-architecture-assessment",
+        "_responsible_task_unresolved": "p0-architecture-assessment"
+      },
+      {
+        "category": "architecture",
+        "description": "Migration history disposition decided (Option B: canonical state-first)",
+        "status": "completed",
+        "evidence": "P0_2_TARGET_ARCHITECTURE.md Section on Migration History Disposition",
+        "dependencies": [
+          "pr-arch-001"
+        ],
+        "blocker": "",
+        "responsible_task": "p0-architecture-assessment",
+        "requirement_id": "pr-arch-002",
+        "_responsible_task_unresolved": "p0-architecture-assessment"
+      },
+      {
+        "category": "backend",
+        "description": "Backend modules aligned with canonical schema",
+        "status": "in_progress",
+        "evidence": "P0_2_TARGET_ARCHITECTURE.md Backend Alignment section",
+        "dependencies": [
+          "pr-arch-001"
+        ],
+        "blocker": "block-003 (migration forward reference)",
+        "responsible_task": "p0-5-project-memory",
+        "requirement_id": "pr-backend-001"
+      },
+      {
+        "category": "backend",
+        "description": "DSN guard allowlist includes staging target",
+        "status": "pending",
+        "evidence": "P0_2_TARGET_ARCHITECTURE.md Outstanding Blockers",
+        "dependencies": [],
+        "blocker": "block-002 (DSN guard excludes staging)",
+        "responsible_task": "staging-initialization",
+        "requirement_id": "pr-backend-002",
+        "_responsible_task_unresolved": "staging-initialization"
+      },
+      {
+        "category": "database",
+        "description": "Canonical database schema defined",
+        "status": "completed",
+        "evidence": "DATABASE_BLUEPRINT.md",
+        "dependencies": [],
+        "blocker": "",
+        "responsible_task": "p0-database-design",
+        "requirement_id": "pr-database-001",
+        "_responsible_task_unresolved": "p0-database-design"
+      },
+      {
+        "category": "database",
+        "description": "Seed data available for migration 068",
+        "status": "pending",
+        "evidence": "P0_2_TARGET_ARCHITECTURE.md Outstanding Blockers",
+        "dependencies": [
+          "pr-database-001"
+        ],
+        "blocker": "block-004 (seed data not available)",
+        "responsible_task": "staging-initialization",
+        "requirement_id": "pr-database-002",
+        "_responsible_task_unresolved": "staging-initialization"
+      },
+      {
+        "category": "frontend",
+        "description": "Frontend build passes with 0 type errors",
+        "status": "completed",
+        "evidence": "docs/project_status.md line 39",
+        "dependencies": [],
+        "blocker": "",
+        "responsible_task": "frontend-build",
+        "requirement_id": "pr-frontend-001",
+        "_responsible_task_unresolved": "frontend-build"
+      },
+      {
+        "category": "ai",
+        "description": "AI pipeline operational with OCR and LLM",
+        "status": "completed",
+        "evidence": "README.md AI stack section",
+        "dependencies": [],
+        "blocker": "",
+        "responsible_task": "ai-pipeline",
+        "requirement_id": "pr-ai-001",
+        "_responsible_task_unresolved": "ai-pipeline"
+      },
+      {
+        "category": "security",
+        "description": "Tenant isolation verified with organization_id boundary",
+        "status": "completed",
+        "evidence": "ADR-005/054 accepted, 87 tests passing",
+        "dependencies": [],
+        "blocker": "",
+        "responsible_task": "b02-p0-tenant-isolation",
+        "requirement_id": "pr-security-001"
+      },
+      {
+        "category": "compliance",
+        "description": "Deal compliance validation operational",
+        "status": "completed",
+        "evidence": "MCP deal governance tools",
+        "dependencies": [],
+        "blocker": "",
+        "responsible_task": "p55-deal-governance",
+        "requirement_id": "pr-compliance-001"
+      },
+      {
+        "category": "infrastructure",
+        "description": "Production deployment with NGINX reverse proxy",
+        "status": "pending",
+        "evidence": "docs/project_status.md lines 24-27",
+        "dependencies": [
+          "pr-backend-001",
+          "pr-frontend-001",
+          "pr-database-001"
+        ],
+        "blocker": "block-002 (DSN guard excludes staging)",
+        "responsible_task": "production-deployment",
+        "requirement_id": "pr-infrastructure-001",
+        "_responsible_task_unresolved": "production-deployment"
+      },
+      {
+        "category": "testing",
+        "description": "Test suite passing (183 regression + integration)",
+        "status": "completed",
+        "evidence": "docs/project_status.md line 18",
+        "dependencies": [],
+        "blocker": "",
+        "responsible_task": "testing-suite",
+        "requirement_id": "pr-testing-001",
+        "_responsible_task_unresolved": "testing-suite"
+      },
+      {
+        "category": "operations",
+        "description": "Operational runbooks defined (kill-switch, manual lease reclaim, DLQ reprocessing, rollback)",
+        "status": "completed",
+        "evidence": "B02_P1_PHASE4_P4_01_OPERATIONAL_READINESS_DISCOVERY.md",
+        "dependencies": [
+          "b02-p1-orchestrator-activation"
+        ],
+        "blocker": "",
+        "responsible_task": "b02-p1-orchestrator-activation-p4-01",
+        "requirement_id": "pr-operations-001",
+        "_responsible_task_unresolved": "b02-p1-orchestrator-activation-p4-01"
+      },
+      {
+        "category": "documentation",
+        "description": "Project Memory operational with state recovery",
+        "status": "in_progress",
+        "evidence": "P0_5_PROJECT_MEMORY_ARCHITECTURE.md, P0_5_PROJECT_EXECUTION_LEDGER_SCHEMA.md",
+        "dependencies": [
+          "pkg-governance-001"
+        ],
+        "blocker": "block-006 (MCP write interface not extended for Project Memory)",
+        "responsible_task": "p0-5-project-memory",
+        "requirement_id": "pr-documentation-001"
+      }
+    ],
+    "readiness": [
+      {
+        "requirement_id": "pr-pmt-1",
+        "category": "testing",
+        "description": "d",
+        "status": "completed",
+        "evidence": "t",
+        "dependencies": [],
+        "responsible_task": "pmt-test-1"
+      }
+    ],
+    "last_updated": "2026-11-21T00:00:00Z",
+    "updated_by": "hermes"
+  }
+}

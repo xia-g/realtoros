@@ -1,0 +1,95 @@
+%% Diagram: AI and Human Approval Boundaries
+%% L0-L5 autonomy levels + G1-G5 approval gates
+
+flowchart TB
+    subgraph L5["L5 Human-Only (AI Prohibited)"]
+        direction TB
+        L5A[Money Movement]
+        L5B[Legal Judgments]
+        L5C[Regulatory Filings]
+        L5D[Notarization]
+        L5E[Externally Consequential Acts]
+    end
+
+    subgraph L4["L4 AI Autonomous Within Policy"]
+        direction TB
+        L4A[Task Creation]
+        L4B[Reminder Sending]
+        L4C[Status Updates]
+    end
+
+    subgraph L3["L3 AI Execution With Prior Auth"]
+        direction TB
+        L3A[Rule-Based Actions]
+    end
+
+    subgraph L2["L2 AI Preparation"]
+        direction TB
+        L2A[Financial Intent Drafting]
+        L2B[Contract Field Extraction]
+        L2C[Document Classification]
+        L2D[Risk Scoring]
+    end
+
+    subgraph L1["L1 AI Recommendation"]
+        direction TB
+        L1A[Property Matching]
+        L1B[Risk Flags]
+        L1C[Document Classification]
+        L1D[Message Drafting]
+    end
+
+    subgraph L0["L0 Human Only"]
+        direction TB
+        L0A[Account Management]
+        L0B[Org/Team Management]
+        L0C[Process Definition]
+        L0D[Admin Actions]
+    end
+
+    subgraph G1["G1 Gate: Deal/Org/Task Approval"]
+        direction TB
+        G1A[Admin / Manager / Process Owner]
+    end
+
+    subgraph G2["G2 Gate: Document Validation"]
+        direction TB
+        G2A[Reviewer / Compliance Officer]
+    end
+
+    subgraph G3["G3 Gate: Financial Intent Approval"]
+        direction TB
+        G3A[Accountant / Manager]
+    end
+
+    subgraph G4["G4 Gate: Compliance Clearance"]
+        direction TB
+        G4A[Compliance Officer]
+    end
+
+    subgraph G5["G5 Gate: Human Exclusively"]
+        direction TB
+        G5A[Human Only - AI Prohibited]
+    end
+
+    L1 -->|human decides| G1
+    L2 -->|human reviews & approves| G2 & G3
+    L3 -->|pre-authorized| G1
+    L4 -->|policy-granted, auditable| G1
+    L5 -->|AI prohibited| G5
+
+    L1 -.->|recommendation| L2
+    L2 -.->|preparation| L3
+    L3 -.->|execution| L4
+
+    style L5 fill:#ffebee
+    style L4 fill:#e3f2fd
+    style L3 fill:#e3f2fd
+    style L2 fill:#f3e5f5
+    style L1 fill:#f3e5f5
+    style L0 fill:#e8f5e9
+    style G5 fill:#ffebee
+    style G1 fill:#fff3e0
+    style G2 fill:#fff3e0
+    style G3 fill:#fff3e0
+    style G4 fill:#fff3e0

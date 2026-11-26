@@ -24,7 +24,7 @@ class Client(UUIDMixin, TimestampMixin, Base):
     source: Mapped[str] = mapped_column(String(50), default="other", nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     tags: Mapped[list[str] | None] = mapped_column(ARRAY(String), default=list, nullable=True)
-    created_by = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_by = mapped_column(ForeignKey("users.user_id"), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
     contacts: Mapped[list["ClientContact"]] = relationship("ClientContact", back_populates="client", cascade="all, delete-orphan")  # noqa: F821

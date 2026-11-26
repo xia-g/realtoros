@@ -11,13 +11,19 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+
+from backend.accounting.db import get_dsn
+from backend.api.tenant_accounting import AccountingTenant, get_accounting_tenant
 
 router = APIRouter(prefix="/documents", tags=["Deal Resolution"])
 
 
 @router.post("/{document_id}/resolve")
-async def resolve_document(document_id: str):
+async def resolve_document(
+    document_id: str,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
     """Resolve document to existing deal or new deal.
 
     Returns ResolutionResult with:
@@ -33,16 +39,18 @@ async def resolve_document(document_id: str):
     import os
     import asyncpg
 
-    DSN = os.getenv("DATABASE_URL", "postgresql+asyncpg://realtoros:realtoros15!@127.0.0.1:5432/realtoros")
-    DSN = DSN.replace("+asyncpg", "")
+    # DSN comes from application settings only — never a hardcoded fallback with
+    # credentials in source (D1 security sweep).
+    DSN = get_dsn()
 
     pool = await asyncpg.create_pool(dsn=DSN, min_size=1, max_size=3)
     try:
         async with pool.acquire() as conn:
             # 1. Load document intake
             intake = await conn.fetchrow(
-                "SELECT id, classification, confidence, extracted_fields, file_name FROM accounting.document_intake WHERE id = $1",
-                document_id
+                "SELECT id, classification, confidence, extracted_fields, file_name "
+                "FROM accounting.document_intake WHERE id = $1 AND company_id = $2",
+                document_id, tenant.company_id,
             )
             if not intake:
                 raise HTTPException(status_code=404, detail="Document intake not found")
@@ -56,7 +64,7 @@ async def resolve_document(document_id: str):
                 fields = json.loads(intake["extracted_fields"]) if isinstance(intake["extracted_fields"], str) else intake["extracted_fields"]
 
             # 3. Build DocumentFingerprint
-            sys.path.insert(0, "/home/xiag/real-estate-os/services/accounting_binding")
+            sys.path.append("/home/xiag/real-estate-os/services/accounting_binding")
 
             from domain.property.property_identity import PropertyIdentity
             from domain.deal_resolution.fingerprint import DocumentFingerprint

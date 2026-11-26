@@ -11,7 +11,7 @@ from backend.models.base import Base, TimestampMixin, UUIDMixin
 class Stakeholder(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "stakeholders"
 
-    deal_id = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), nullable=False, index=True)
+    deal_id = mapped_column(ForeignKey("app.deals.deal_id", ondelete="CASCADE"), nullable=False, index=True)
     stakeholder_type = mapped_column(String(30), nullable=False, index=True)
     name = mapped_column(String(255), nullable=False)
     organization = mapped_column(String(255), nullable=True)

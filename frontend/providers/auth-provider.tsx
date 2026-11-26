@@ -1,14 +1,66 @@
 'use client'
-import { createContext, useContext, useEffect } from 'react'
-import { useAuthStore } from '@store/auth'
+import { createContext, useContext, useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { useAuthStore } from '@/store/auth'
+import type { AuthState } from '@/store/auth'
+import { session } from '@/lib/api'
 
 const AuthContext = createContext<ReturnType<typeof useAuthStore> | null>(null)
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const { user, token, isAuthenticated, login, logout } = useAuthStore()
-  return <AuthContext.Provider value={{ user, token, isAuthenticated, login, logout }}>
-    {children}
-  </AuthContext.Provider>
+  const store = useAuthStore()
+  const router = useRouter()
+  const [hydrated, setHydrated] = useState(false)
+
+  // Restore session from persisted store on mount; validate against backend.
+  useEffect(() => {
+    let mounted = true
+    const restore = async () => {
+      try {
+        store.setLoading(true)
+        // Read the persisted token directly from localStorage rather than
+        // store.token, because zustand persist rehydrates asynchronously and
+        // store.token is null on the first mount before rehydration completes.
+        // Using store.token here would falsely treat "not yet hydrated" as
+        // "logged out" and clear a valid session via store.logout().
+        const raw =
+          typeof window !== 'undefined'
+            ? localStorage.getItem('realtor-auth')
+            : null
+        const storedToken = raw ? JSON.parse(raw)?.state?.token : null
+        if (storedToken) {
+          await session()
+          // session() resolves → token still valid
+        } else {
+          store.logout()
+        }
+      } catch {
+        // 401 or network error → clear session
+        store.logout()
+      } finally {
+        if (mounted) {
+          store.setLoading(false)
+          setHydrated(true)
+        }
+      }
+    }
+    restore()
+    return () => {
+      mounted = false
+    }
+  }, [store, store.logout, store.setLoading])
+
+  if (!hydrated) {
+    return null
+  }
+
+  return (
+    <AuthContext.Provider value={store}>{children}</AuthContext.Provider>
+  )
 }
 
-export const useAuth = () => useContext(AuthContext) as ReturnType<typeof useAuthStore>
+export const useAuth = (): ReturnType<typeof useAuthStore> => {
+  const ctx = useContext(AuthContext)
+  if (!ctx) throw new Error('useAuth must be used within AuthProvider')
+  return ctx
+}

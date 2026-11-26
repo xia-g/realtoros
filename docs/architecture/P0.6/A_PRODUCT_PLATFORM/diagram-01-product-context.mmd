@@ -1,0 +1,99 @@
+%% Diagram 01: Product Context & System Context
+%% Platform scope, external actors, external systems, integration boundaries, trust boundaries
+
+flowchart TB
+    %% External actors
+    subgraph EXT["External Actors / Systems"]
+        direction TB
+        USER[Platform User<br/>Authenticated, authorized]
+        CLIENT[Client / Counterparty<br/>Controlled portal access]
+        PROVIDER[External Service Provider<br/>Notary, Bank, Inspector, Courier]
+        LISTING[Listing Portals]
+        BANK[Bank / Payment Provider<br/>Money movement]
+        ROSREESTR[Rosreestr / State Registry<br/>Property & ownership data]
+        LLM[LLM Provider<br/>Qwen2.5-32B localhost:8002]
+        OCR[OCRNode<br/>Tesseract 5 CPU-only rus+eng]
+    end
+
+    %% Platform boundary
+    subgraph PLATFORM["REALTOROS Platform Boundary"]
+        direction TB
+        subgraph CORE["Core Product Domains"]
+            ID[D1 Identity & Access]
+            ORG[D2 Organizations & Teams]
+            CRM[D3 CRM & Relationships]
+            CLIENT_DOM[D4 Clients & Counterparties]
+            PROP[D5 Property & Listing]
+            DEAL[D6 Deal & Transaction]
+            DOC[D7 Document Management]
+            OCR_DOM[D8 Document Intelligence & OCR]
+            FIN[D9 Financial Accounting]
+            TAX[D10 Russian Tax & Regulatory]
+            BPM[D11 Business Process Mgmt]
+            AUTO[D12 Workflow Automation]
+            AI[D13 AI Agents & AI Ops]
+            KB[D14 Knowledge Management]
+            ANALYTICS[D15 Analytics & Reporting]
+            RISK[D16 Risk Detection & Compliance]
+        end
+        subgraph SHARED["Shared Platform Services (A08)"]
+            SEARCH[S1 Unified Search]
+            NOTIF[S2 Notifications]
+            TASKS[S3 Tasks & Activities]
+            FILES[S4 File & Document Infra]
+            AUDIT[S5 Audit Trail]
+            WORKFLOW[S6 Workflow Engine]
+            PERM[S7 Permissions]
+            EVENTS[S8 Event & Integration]
+            REF[S9 Shared Reference Data]
+            KBR[S10 Knowledge Retrieval]
+            REPORT[S11 Reporting & Analytics]
+            AICTX[S12 AI Context Mgmt]
+        end
+        subgraph ADMIN["Platform Administration & Governance (D20)"]
+            ADMIN_T[D20 Admin & Governance]
+        end
+    end
+
+    %% External actor interactions
+    USER -->|UI / API| ID
+    USER -->|UI / API| ORG
+    USER -->|UI / API| CRM
+    USER -->|UI / API| DEAL
+    USER -->|UI / API| DOC
+    USER -->|UI / API| AI
+    CLIENT -->|Portal| CLIENT_DOM
+    CLIENT -->|Portal| DEAL
+    CLIENT -->|Portal| DOC
+    PROVIDER -->|Integration API| EVENTS
+    BANK -->|Payment notifications| EVENTS
+    BANK -->|Money movement| FIN
+    ROSREESTR -->|Data feed| EVENTS
+    ROSREESTR -->|Property data| PROP
+    LISTING -->|Outbound publication| EVENTS
+    LLM -->|Inference| AI
+    OCR -->|Text extraction| OCR_DOM
+
+    %% Trust boundaries
+    style EXT fill:#f9f,stroke:#333,stroke-width:2px
+    style PLATFORM fill:#e1f5fe,stroke:#01579b,stroke-width:3px
+    style USER fill:#e8f5e9,stroke:#2e7d32
+    style CLIENT fill:#e8f5e9,stroke:#2e7d32
+    style PROVIDER fill:#fff3e0,stroke:#ef6c00
+    style BANK fill:#fff3e0,stroke:#ef6c00
+    style ROSREESTR fill:#fff3e0,stroke:#ef6c00
+    style LLM fill:#f3e5f5,stroke:#7b1fa2
+    style OCR fill:#f3e5f5,stroke:#7b1fa2
+
+    linkStyle default stroke-width:2px,fill:none,stroke:#666
+    linkStyle 15,16,17,18 stroke:#ef6c00,stroke-width:3px
+
+    %% Legend
+    subgraph LEGEND["Trust Boundaries"]
+        direction LR
+        TB1[Platform <--> User: AuthN + AuthZ]
+        TB2[Platform <--> Client: Scoped to own data]
+        TB3[Platform <--> Provider: Integration-scoped]
+        TB4[Platform <--> Bank: Signed, reconciled]
+        TB5[Tenant <--> Tenant: Complete isolation]
+    end

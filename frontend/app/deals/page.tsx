@@ -41,10 +41,10 @@ export default function DealsPage() {
                       {deal.id?.slice(0, 8) || '—'}
                     </Link>
                   </td>
-                  <td className="p-3">{deal.deal_type || deal.type || '—'}</td>
-                  <td className="p-3">{deal.stage || '—'}</td>
+                  <td className="p-3">{deal.deal_type || '—'}</td>
+                  <td className="p-3">{deal.lifecycle_stage || deal.status || '—'}</td>
                   <td className="p-3">{deal.status || '—'}</td>
-                  <td className="p-3">{deal.client?.full_name || '—'}</td>
+                  <td className="p-3">{deal.title || deal.deal_number || '—'}</td>
                 </tr>
               ))}
             </tbody>

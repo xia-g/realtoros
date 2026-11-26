@@ -13,11 +13,34 @@ from .tools.project_tools import (
     search_project_memory as _search_project_memory,
     get_project_document as _get_project_document,
     domain_context as _domain_context,
-    create_task as _create_task,
-    list_tasks as _list_tasks,
-    update_task as _update_task,
-    update_project_status as _update_project_status,
+    create_task as _backlog_create_task,
+    list_tasks as _backlog_list_tasks,
+    update_task as _backlog_update_task,
+    update_project_status as _backlog_update_project_status,
     get_knowledge_revision,
+)
+
+from .tools.project_memory_tools import (
+    get_project_state as _pm_get_project_state,
+    get_architecture_packages as _pm_get_architecture_packages,
+    get_production_readiness as _pm_get_production_readiness,
+    get_blockers as _pm_get_blockers,
+    get_task as _pm_get_task,
+    list_tasks as _pm_list_tasks,
+    get_current_phase as _pm_get_current_phase,
+    get_next_task as _pm_get_next_task,
+    update_project_state as _pm_update_project_state,
+    create_task as _pm_create_task,
+    update_task_status as _pm_update_task_status,
+    update_task_progress as _pm_update_task_progress,
+    register_blocker as _pm_register_blocker,
+    resolve_blocker as _pm_resolve_blocker,
+    register_verification_evidence as _pm_register_verification_evidence,
+    record_agent_activity as _pm_record_agent_activity,
+    update_production_readiness as _pm_update_production_readiness,
+    export_project_state as _pm_export_project_state,
+    import_project_state as _pm_import_project_state,
+    DEFAULT_STORE as _pm_store,
 )
 
 from .tools.deal_tools import (
@@ -131,19 +154,19 @@ def domain_context(domain: str):
 @mcp.tool
 def create_task(title: str, description: str = "", category: str = "general", priority: str = "medium"):
     """Create a new task in the technical backlog."""
-    return _create_task(title, description, category, priority)
+    return _backlog_create_task(title, description, category, priority)
 
 
 @mcp.tool
 def list_tasks(status: str = "", category: str = ""):
     """List backlog tasks, optionally filtered by status or category."""
-    return _list_tasks(status, category)
+    return _backlog_list_tasks(status, category)
 
 
 @mcp.tool
 def update_task(task_id: str, status: str = ""):
     """Update a task's status (pending / in_progress / completed / cancelled)."""
-    return _update_task(task_id, status)
+    return _backlog_update_task(task_id, status)
 
 
 # ─── Project status tools ─────────────────────────────────
@@ -152,7 +175,7 @@ def update_task(task_id: str, status: str = ""):
 @mcp.tool
 def update_project_status(item: str, to_section: str):
     """Move an item from ## Pending to ## <to_section> → Completed."""
-    return _update_project_status(item, to_section)
+    return _backlog_update_project_status(item, to_section)
 
 
 # ─── Deal Governance tools (P5.5) ─────────────────────────
@@ -282,6 +305,133 @@ def get_blocked_work():
 def get_next_task():
     """Return the next recommended task from test/next-product-task.md."""
     return memory_tools.get_next_task()
+
+
+# ─── Project Memory tools (single source of truth) ────────
+# All current-state reads/writes use docs/project_memory/ via the safe
+# concurrent storage layer.
+
+@mcp.tool
+def pm_get_project_state():
+    """Return canonical project state from docs/project_memory/PROJECT_STATE.json."""
+    return _pm_get_project_state(_pm_store)
+
+
+@mcp.tool
+def pm_get_architecture_packages():
+    """Return architecture packages from docs/project_memory/ARCHITECTURE_PACKAGES.json."""
+    return _pm_get_architecture_packages(_pm_store)
+
+
+@mcp.tool
+def pm_get_production_readiness():
+    """Return production readiness requirements from docs/project_memory/PRODUCTION_READINESS.json."""
+    return _pm_get_production_readiness(_pm_store)
+
+
+@mcp.tool
+def pm_get_blockers():
+    """Return blockers from docs/project_memory/BLOCKERS.json."""
+    return _pm_get_blockers(_pm_store)
+
+
+@mcp.tool
+def pm_get_task(task_id: str):
+    """Return a single task by ID from docs/project_memory/WORK_ITEMS.json."""
+    return _pm_get_task(task_id, _pm_store)
+
+
+@mcp.tool
+def pm_list_tasks(status: str = ""):
+    """List tasks from docs/project_memory/WORK_ITEMS.json, optionally filtered by status."""
+    return _pm_list_tasks(status, _pm_store)
+
+
+@mcp.tool
+def pm_get_current_phase():
+    """Return current development phase from docs/project_memory/PROJECT_STATE.json."""
+    return _pm_get_current_phase(_pm_store)
+
+
+@mcp.tool
+def pm_get_next_task():
+    """Return the next recommended (highest-priority pending) task from WORK_ITEMS.json."""
+    return _pm_get_next_task(_pm_store)
+
+
+@mcp.tool
+def pm_update_project_state(field_updates: str):
+    """Atomically update fields of PROJECT_STATE.json (JSON string of field updates)."""
+    import json
+    updates = json.loads(field_updates) if isinstance(field_updates, str) else field_updates
+    return _pm_update_project_state(updates, store=_pm_store)
+
+
+@mcp.tool
+def pm_create_task(task_data: str):
+    """Create a new task in WORK_ITEMS.json (JSON string). Idempotent — rejects duplicate ID."""
+    import json
+    data = json.loads(task_data) if isinstance(task_data, str) else task_data
+    return _pm_create_task(data, store=_pm_store)
+
+
+@mcp.tool
+def pm_update_task_status(task_id: str, status: str):
+    """Atomically update a task's status in WORK_ITEMS.json."""
+    return _pm_update_task_status(task_id, status, store=_pm_store)
+
+
+@mcp.tool
+def pm_update_task_progress(task_id: str, progress_update: str):
+    """Record progress on a task in WORK_ITEMS.json (JSON string)."""
+    import json
+    data = json.loads(progress_update) if isinstance(progress_update, str) else progress_update
+    return _pm_update_task_progress(task_id, data, store=_pm_store)
+
+
+@mcp.tool
+def pm_register_blocker(blocker_data: str):
+    """Register a new blocker in BLOCKERS.json (JSON string)."""
+    import json
+    data = json.loads(blocker_data) if isinstance(blocker_data, str) else blocker_data
+    return _pm_register_blocker(data, store=_pm_store)
+
+
+@mcp.tool
+def pm_resolve_blocker(blocker_id: str, resolution: str):
+    """Mark a blocker resolved with a resolution description in BLOCKERS.json."""
+    return _pm_resolve_blocker(blocker_id, resolution, store=_pm_store)
+
+
+@mcp.tool
+def pm_register_verification_evidence(evidence_data: str):
+    """Register verification evidence in VERIFICATION_EVIDENCE.json (JSON string)."""
+    import json
+    data = json.loads(evidence_data) if isinstance(evidence_data, str) else evidence_data
+    return _pm_register_verification_evidence(data, store=_pm_store)
+
+
+@mcp.tool
+def pm_record_agent_activity(activity_data: str):
+    """Record an agent activity in AGENT_ACTIVITY.json (JSON string)."""
+    import json
+    data = json.loads(activity_data) if isinstance(activity_data, str) else activity_data
+    return _pm_record_agent_activity(data, store=_pm_store)
+
+
+@mcp.tool
+def pm_update_production_readiness(readiness_update: str):
+    """Atomically update production readiness requirements (JSON string)."""
+    import json
+    data = json.loads(readiness_update) if isinstance(readiness_update, str) else readiness_update
+    return _pm_update_production_readiness(data, store=_pm_store)
+
+
+@mcp.tool
+def pm_export_project_state(snapshot_id: str = ""):
+    """Export a consistent repository snapshot of all Project Memory files."""
+    return _pm_export_project_state(snapshot_id or None, store=_pm_store)
+
 
 
 if __name__ == "__main__":

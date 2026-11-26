@@ -22,7 +22,7 @@ class OrganizationProfileTable(Base):
     """
 
     __tablename__ = "organization_profiles"
-    __table_args__ = {"schema": "compliance"}
+    __table_args__ = {"schema": "compliance", "extend_existing": True}
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,

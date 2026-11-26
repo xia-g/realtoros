@@ -21,7 +21,13 @@ from backend.models.document import Document
 logger = get_logger(__name__)
 
 
-async def _load_document_from_intake(session, document_id: UUID) -> Document | None:
+class MissingTenantContextError(RuntimeError):
+    """Tenant-scoped read attempted without an organisation scope."""
+
+
+async def _load_document_from_intake(
+    session, document_id: UUID, *, organization_id: str
+) -> Document | None:
     """
     Load document from document_intake (temporary compatibility layer).
     
@@ -32,6 +38,11 @@ async def _load_document_from_intake(session, document_id: UUID) -> Document | N
     document_intake and writes to documents. This should be a separate
     module that implements the projection logic.
     """
+    if not str(organization_id or "").strip():
+        raise MissingTenantContextError(
+            f"tenant-scoped document read for {document_id} requires organization_id"
+        )
+
     row = await session.execute(
         text("""
             SELECT 
@@ -46,10 +57,16 @@ async def _load_document_from_intake(session, document_id: UUID) -> Document | N
                 'processed' AS status,
                 NOW() AS created_at
             FROM accounting.document_intake a
-            JOIN public.document_intake p ON p.checksum = a.file_hash
+            -- The accounting side must be tenant-scoped too: an identical file
+            -- (same checksum) can exist in several tenants, and a checksum-only
+            -- join would return a foreign tenant's row.
+            JOIN public.document_intake p
+              ON p.checksum = a.file_hash
+             AND a.company_id = CAST(:organization_id AS uuid)
             WHERE p.document_id = :doc_id
+              AND p.organization_id = CAST(:organization_id AS text)
         """),
-        {"doc_id": str(document_id)}
+        {"doc_id": str(document_id), "organization_id": organization_id}
     )
     row = row.mappings().first()
     

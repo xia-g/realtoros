@@ -4,7 +4,9 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from random import choice, randint, uniform, seed as set_seed
 set_seed(42)
-DSN = os.getenv("DATABASE_URL","postgresql+asyncpg://realtoros:realtoros15!@127.0.0.1:5432/realtoros").replace("+asyncpg","")
+from backend.config import settings
+
+DSN = settings.DATABASE_SYNC_URL
 FIRST_NAMES = ["Иван","Александр","Сергей","Андрей","Дмитрий","Максим","Евгений","Владимир","Михаил","Алексей",
                "Ольга","Елена","Наталья","Анна","Мария","Светлана","Екатерина","Татьяна","Ирина","Юлия"]
 LAST_NAMES = ["Иванов","Петров","Сидоров","Кузнецов","Попов","Смирнов","Волков","Фёдоров","Морозов","Новиков"]

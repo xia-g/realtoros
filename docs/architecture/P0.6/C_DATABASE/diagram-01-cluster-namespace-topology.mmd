@@ -1,0 +1,41 @@
+%% Diagram: Cluster & Namespace Topology
+%% Source of truth for C17 §2 — edit this file, then paste the block into C17.
+%% Render: mmdc -i diagram-01-cluster-namespace-topology.mmd -o diagram-01.svg
+
+flowchart TD
+    subgraph Cluster["PostgreSQL 17 Database Cluster (realtoros)"]
+        subgraph PublicSchema["Schema: public (Platform & Global Identity)"]
+            Users["users\n(Global platform accounts)"]
+            UserCreds["user_credentials\n(Argon2id hashes)"]
+            Tenants["tenants\n(Agency & Solo Realtor Tenants)"]
+            TenantConfig["tenant_configurations\n(Quotas & Tiers)"]
+            Users --> UserCreds
+            Tenants --> TenantConfig
+        end
+
+        subgraph AppSchema["Schema: app (Tenant-Scoped Core Domains - RLS FORCED)"]
+            Orgs["organizations\n(Agency Tenants)"]
+            Clients["clients\n(CRM Contacts)"]
+            Properties["properties\n(Real Estate Assets)"]
+            Deals["deals\n(Transactions)"]
+            Documents["documents\n(D7 Management)"]
+            ExtractedData["extracted_data_records\n(D8 Hybrid OCR)"]
+            Ledger["ledger_entries\n(D9 Immutable Accounting)"]
+            Tasks["tasks\n(D18 Activities)"]
+            AIAgents["ai_agents\n(D13 Operations)"]
+        end
+
+        subgraph OutboxSchema["Schema: outbox (Reliable Event Bus)"]
+            OutboxEvents["outbox_events\n(Range Partitioned Monthly)"]
+            DeadLetter["outbox_dead_letter\n(Failed Poison Messages)"]
+            OutboxEvents -.->|Max Retries Exceeded| DeadLetter
+        end
+
+        subgraph AuditSchema["Schema: audit (Immutable Compliance Log)"]
+            AuditRecords["audit_records\n(Range Partitioned Quarterly\nTamper-Proof Trigger)"]
+        end
+    end
+
+    Tenants -->|1:1 Isolation Boundary| AppSchema
+    Deals -->|Outbox Event Emission| OutboxEvents
+    AppSchema -->|Audit Change Trigger| AuditRecords

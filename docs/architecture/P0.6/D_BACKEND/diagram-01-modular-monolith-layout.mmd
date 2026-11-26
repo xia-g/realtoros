@@ -1,0 +1,39 @@
+flowchart TD
+    subgraph APP["FastAPI Application"]
+        ROUTER["Master Router (/api/v1)"]
+    end
+
+    subgraph PLATFORM["Platform Shared Kernel (backend/platform)"]
+        SESSION["Session & RLS Lifecycle"]
+        OUTBOX["Transactional Outbox Engine"]
+        AUDIT["Immutable Audit Logger"]
+        AUTH["Auth & RBAC Evaluator"]
+        AI_GW["AI Autonomy & HITL Gateway"]
+        ERR["RFC 7807 Error Handlers"]
+    end
+
+    subgraph DOMAINS["20 Authoritative Domain Modules (backend/domains)"]
+        D01["identity"]
+        D02["organization"]
+        D03["crm"]
+        D04["interaction"]
+        D05["property"]
+        D06["listing"]
+        D07["deal"]
+        D08["workflow"]
+        D09["document"]
+        D10["regulatory"]
+        D11["doc_intelligence"]
+        D12["settlement"]
+        D13["accounting"]
+        D14["knowledge"]
+        D15["ai_agents"]
+        D16["compliance"]
+        D17["communication"]
+        D18["scheduling"]
+        D19["integration"]
+        D20["platform_admin"]
+    end
+
+    ROUTER --> DOMAINS
+    DOMAINS --> PLATFORM

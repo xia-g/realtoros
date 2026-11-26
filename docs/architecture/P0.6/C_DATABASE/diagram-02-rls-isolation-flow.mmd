@@ -1,0 +1,31 @@
+%% Diagram: Multi-Tenancy Session Prologue and RLS Isolation Flow
+%% Source of truth for C17 §3 — edit this file, then paste the block into C17.
+%% Post-R1 semantics (C04 §3.3, §4.3, §6.1): bind_session prologue, then a
+%% permissive grant ANDed with a restrictive hardening policy.
+%% Render: mmdc -i diagram-02-rls-isolation-flow.mmd -o diagram-02.svg
+
+sequenceDiagram
+    autonumber
+    actor Client as Agent Browser / Mobile
+    participant API as FastAPI Backend Gateway
+    participant Pool as PgBouncer (Transaction Pool)
+    participant PG as PostgreSQL 17 Kernel (RLS)
+    participant DB as app.deals Table
+
+    Client->>API: HTTP Request (JWT Bearer + Tenant Context Header)
+    API->>API: Authenticate user, validate tenant membership (A09/B11)
+    API->>Pool: Checkout connection for one transaction
+    Pool->>PG: BEGIN;
+    API->>PG: SELECT app.bind_session(:tenant_id, :user_id, 'USER');
+    Note over PG: Sets app.current_tenant_id / current_user_id / current_actor_type<br/>transaction-local (set_config third arg = true)
+    API->>PG: SELECT * FROM app.deals WHERE deal_stage = 'INITIATION';
+    PG->>PG: tenant_isolation_allow (PERMISSIVE): tenant_id = app.require_tenant_id()
+    PG->>PG: tenant_isolation_hard (RESTRICTIVE): tenant_id IS NOT NULL
+    Note over PG: row_is_visible = grant OR-set AND hardening AND-set
+    PG->>DB: Index scan on the tenant-leading index
+    DB-->>PG: Tenant A rows only
+    PG-->>API: Result rows
+    API->>Pool: COMMIT;
+    Note over Pool,PG: Transaction ends; the three GUCs are discarded automatically.<br/>The pooled socket returns with NO tenant identity.
+    API-->>Client: JSON Response (zero cross-tenant leakage)
+    Note over API,PG: If bind_session is skipped, the policy expression raises<br/>42501 insufficient_privilege — a loud error, not an empty result.

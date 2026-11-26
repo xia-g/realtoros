@@ -96,6 +96,17 @@ class PropertyResolver:
                     ],
                 )
 
+        # Without any address or cadastral number there is nothing to identify the
+        # object: creating a placeholder property ("Адрес не указан") would attach
+        # a fake entity to a real deal. Refuse instead.
+        if not (address or cadastral_number):
+            return ResolutionResult(
+                status=ResolutionStatus.NOT_FOUND,
+                entity_id=None,
+                confidence="none",
+                evidence=[{"field": "property", "value": "missing address and cadastral_number"}],
+            )
+
         # Priority 3: Create new Property from profile
         result = await self._create_from_profile(
             cadastral_number=cadastral_number,
@@ -168,7 +179,10 @@ class PropertyResolver:
                 if cadastral_number
                 else f"Объект по адресу {address}" if address else "Новый объект (требуется ручной ввод)"
             ),
-            deal_type="buy",
+            # CHECK valid_deal_type allows sale|rent_short|rent_long|commercial.
+            # "buy" (the previous value) violated it, so no property could ever be
+            # auto-created on the current schema.
+            deal_type="sale",
             price=0,
         )
 

@@ -26,3 +26,21 @@ class DocumentReadyPayload:
     document_id: UUID
     profile: dict = field(default_factory=dict)
     source: str = "document.ready"
+    #: Trusted tenant taken from the emitting record (document_intake), not from
+    #: client input. Optional so events produced before this contract still parse;
+    #: consumers must fail closed when it is absent.
+    organization_id: str | None = None
+
+
+def resolve_organization_id(payload: "DocumentReadyPayload", metadata: dict | None = None) -> str:
+    """Resolve the tenant for a document.ready event.
+
+    Priority: payload field (emitted from the trusted DB row) → event metadata
+    written by the producer. Anything else yields an empty string, which callers
+    treat as "no tenant" and refuse to read.
+    """
+    for candidate in (getattr(payload, "organization_id", None), (metadata or {}).get("organization_id")):
+        value = str(candidate or "").strip()
+        if value:
+            return value
+    return ""

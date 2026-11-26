@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.dependencies import get_session
+from backend.api.tenant_accounting import AccountingTenant, get_accounting_tenant
 from backend.application.document_application_service import (
     DocumentApplicationService,
     DocumentResponse,
@@ -114,6 +115,7 @@ def _to_response(d: DocumentResponse) -> DocumentResponseModel:
 async def get_documents(
     deal_id: str,
     service: DocumentApplicationService = Depends(get_document_service),
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
 ) -> list[DocumentResponseModel]:
     """Get all documents attached to a deal.
 
@@ -121,7 +123,11 @@ async def get_documents(
     plus accounting.document_intake for promoted documents.
     Raises NotFoundError if deal doesn't exist — handled globally.
     """
-    docs = await service.get_documents(deal_id)
+    docs = await service.get_documents(
+        deal_id,
+        company_id=tenant.company_id,
+        organization_id=str(tenant.organization_id),
+    )
     return [_to_response(d) for d in docs]
 
 
@@ -130,6 +136,7 @@ async def attach_document(
     deal_id: str,
     body: AttachDocumentRequestModel,
     service: DocumentApplicationService = Depends(get_document_service),
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
 ) -> DocumentResponseModel:
     """Attach a document to a deal.
 
@@ -140,5 +147,7 @@ async def attach_document(
     doc = await service.attach_document(
         deal_id=deal_id,
         document_id=body.document_id,
+        company_id=tenant.company_id,
+        organization_id=str(tenant.organization_id),
     )
     return _to_response(doc)

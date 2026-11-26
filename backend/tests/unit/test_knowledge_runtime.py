@@ -111,6 +111,7 @@ class TestKnowledgeRuntimeService:
         return DocumentReadyPayload(
             document_id=uuid4(),
             profile={"status": "READY"},
+            organization_id=str(uuid4()),  # tenant contract (required for reads)
         )
 
     @pytest.mark.asyncio
@@ -118,17 +119,23 @@ class TestKnowledgeRuntimeService:
         self, service, sample_payload, mock_session, mock_session_factory
     ):
         """Happy path: document found -> graph sync -> embedding -> search log."""
-        # Mock document found
+        # Product contract: the tenant-scoped loader returns the document.
         mock_doc = MagicMock()
         mock_doc.id = sample_payload.document_id
+        mock_doc.document_id = str(sample_payload.document_id)
         mock_doc.title = "Test Document"
+        mock_doc.profile = {}
 
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = mock_doc
-        mock_session.execute.return_value = mock_result
+        # Chunk query result: empty list (no chunks for a fresh document).
+        chunk_result = MagicMock()
+        chunk_result.scalars.return_value.all.return_value = []
+        mock_session.execute = AsyncMock(return_value=chunk_result)
 
         # Mock GraphLifecycleService
         with patch(
+            "backend.services.knowledge_runtime.service._load_document_from_intake",
+            new=AsyncMock(return_value=mock_doc),
+        ), patch(
             "backend.services.knowledge_runtime.service.GraphLifecycleService"
         ) as mock_svc_cls:
             mock_svc = MagicMock()
@@ -166,11 +173,10 @@ class TestKnowledgeRuntimeService:
         self, service, sample_payload, mock_session
     ):
         """Document not found -> warning logged, no graph sync, no embedding."""
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_session.execute.return_value = mock_result
-
         with patch(
+            "backend.services.knowledge_runtime.service._load_document_from_intake",
+            new=AsyncMock(return_value=None),
+        ), patch(
             "backend.services.knowledge_runtime.service.GraphLifecycleService"
         ) as mock_svc_cls:
             await service.process(sample_payload)
@@ -326,7 +332,9 @@ class TestKnowledgeRuntimeConsumer:
             payload={
                 "document_id": str(uuid4()),
                 "profile": {"status": "READY"},
+                "organization_id": str(uuid4()),
             },
+            metadata={"producer": "document-lifecycle", "organization_id": str(uuid4())},
         )
 
     @pytest.mark.asyncio

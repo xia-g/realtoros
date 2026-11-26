@@ -3,7 +3,9 @@ import asyncio, asyncpg, uuid, json
 from datetime import datetime, timezone, timedelta
 from random import choice, randint, uniform
 
-DSN = "postgresql://realtoros:realtoros15!@127.0.0.1:5432/realtoros"
+from backend.config import settings
+
+DSN = settings.DATABASE_SYNC_URL
 DOC_TYPES = ['passport','contract','extract','deed','receipt','statement','report','other']
 
 async def seed():

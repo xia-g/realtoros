@@ -1,0 +1,147 @@
+%% Diagram: Aggregate Ownership Map
+%% Aggregate roots, owned entities, tenant ownership
+
+flowchart TD
+    subgraph A1["A-1 User (D1)"]
+        direction TB
+        U1[User] --> U2[Credential]
+        U1 --> U3[Session]
+        U1 --> U4[RecoveryToken]
+    end
+
+    subgraph A2["A-2 Organization (D2)"]
+        direction TB
+        O1[Organization] --> O2[Team]
+        O1 --> O3[Membership]
+        O1 --> O4[Invitation]
+        O1 --> O5[Delegation]
+    end
+
+    subgraph A3["A-3 Tenant (D20)"]
+        T1[Tenant]
+    end
+
+    subgraph A4["A-4 Client (D4)"]
+        direction TB
+        C1[Client] --> C2[ClientPreference]
+        C1 --> C3[QualificationHistory]
+    end
+
+    subgraph A5["A-5 Counterparty (D4)"]
+        CP[Counterparty]
+    end
+
+    subgraph A6["A-6 Relationship (D3)"]
+        direction TB
+        R1[Relationship] --> R2[Interaction]
+    end
+
+    subgraph A7["A-7 Property (D5)"]
+        direction TB
+        P1[Property] --> P2[Listing]
+        P1 --> P3[CadastralReference]
+    end
+
+    subgraph A8["A-8 Deal (D6)"]
+        direction TB
+        D1[Deal] --> D2[DealParty]
+        D1 --> D3[DealWorkflowInstance]
+    end
+
+    subgraph A9["A-9 Document (D7)"]
+        direction TB
+        DC1[Document] --> DC2[DocumentVersion]
+    end
+
+    subgraph A10["A-10 ExtractedData (D8)"]
+        ED[ExtractedData]
+    end
+
+    subgraph A11["A-11 FinancialIntent (D9)"]
+        FI[FinancialIntent]
+    end
+
+    subgraph A12["A-12 LedgerEntry (D9)"]
+        LE[LedgerEntry]
+    end
+
+    subgraph A13["A-13 TaxRegime (D10)"]
+        TR[TaxRegime]
+    end
+
+    subgraph A14["A-14 ComplianceCheckResult (D10)"]
+        CC[ComplianceCheckResult]
+    end
+
+    subgraph A15["A-15 RiskScore (D16)"]
+        RS[RiskScore]
+    end
+
+    subgraph A16["A-16 ProcessDefinition (D11)"]
+        direction TB
+        PD[ProcessDefinition] --> PD2[StageDefinition]
+        PD --> PD3[RoleAssignment]
+        PD --> PD4[SLADefinition]
+    end
+
+    subgraph A17["A-17 WorkflowTemplate (D11)"]
+        WT[WorkflowTemplate]
+    end
+
+    subgraph A18["A-18 AutomationRule (D12)"]
+        AR[AutomationRule]
+    end
+
+    subgraph A19["A-19 AIAgent (D13)"]
+        direction TB
+        AI1[AIAgent] --> AI2[AIAction]
+        AI1 --> AI3[AIApprovalGate]
+    end
+
+    subgraph A20["A-20 AIPolicy (D13)"]
+        AP[AIPolicy]
+    end
+
+    subgraph A21["A-21 KnowledgeArticle (D14)"]
+        KA[KnowledgeArticle]
+    end
+
+    subgraph A22["A-22 Metric (D15)"]
+        M[Metric]
+    end
+
+    subgraph A23["A-23 Notification (D17)"]
+        N[Notification]
+    end
+
+    subgraph A24["A-24 Task (D18)"]
+        direction TB
+        TK1[Task] --> TK2[Activity]
+        TK1 --> TK3[Reminder]
+    end
+
+    subgraph A25["A-25 IntegrationAdapter (D19)"]
+        IA[IntegrationAdapter]
+    end
+
+    subgraph A26["A-26 FeatureFlag (D20)"]
+        FF[FeatureFlag]
+    end
+
+    subgraph A27["A-27 AuditRecord (D20/S5)"]
+        AU[AuditRecord]
+    end
+
+    %% Tenant ownership badges
+    T1 -.->|tenant boundary| O1 & C1 & CP & P1 & D1 & DC1 & FI & LE & TR & CC & RS & PD & WT & AR & AI1 & KA & M & N & TK & IA & FF & AU
+
+    style A1 fill:#e3f2fd
+    style A2 fill:#e3f2fd
+    style A3 fill:#e8f5e9
+    style A8 fill:#fff3e0
+    style A9 fill:#fff3e0
+    style A10 fill:#fff3e0
+    style A11 fill:#fff3e0
+    style A12 fill:#fff3e0
+    style A13 fill:#fff3e0
+    style A19 fill:#f3e5f5

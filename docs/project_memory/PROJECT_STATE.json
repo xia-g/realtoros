@@ -1,0 +1,283 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-11-22T13:00:00Z",
+  "updated_by": "hermes",
+  "data": {
+    "project_id": "realtoros",
+    "project_name": "Real Estate OS",
+    "repository": "/home/xiag/real-estate-os",
+    "branch": "master",
+    "current_head": "faabf30fe6fead08088f83ba971ba4d154b3e109",
+    "current_phase": "P0.6-M5 Document Upload / Promote to Deal (COMPLETED \u2014 CONDITIONAL PASS)",
+    "overall_status": "active",
+    "last_updated": "2026-11-25T11:19:38.547901Z",
+    "current_architecture_baseline": "faabf30fe6fead08088f83ba971ba4d154b3e109",
+    "current_next_action": "blk-006 RESOLVED via OPTION B. All P0.6-A through P0.6-G-R1 tasks completed. No next task explicitly approved in WORK_ITEMS.json. Owner decision required to define next phase (candidate follow-ups: M4 Deal read/workflow view, M5 Document upload/promote to Deal \u2014 neither confirmed as approved task).",
+    "production_readiness_status": "not_ready",
+    "principles_registry": "docs/principles/REGISTRY.md",
+    "mcp_server": "real-estate-os/mcp/server/main.py",
+    "mcp_tools_count": 29,
+    "mcp_write_tools": [
+      "create_task",
+      "update_task",
+      "update_project_status"
+    ],
+    "project_memory_dir": "docs/project_memory/",
+    "architecture_package": {
+      "pkg-product-001": {
+        "package_name": "Product & Platform Architecture",
+        "status": "completed",
+        "phase": "P0.6-A",
+        "artifacts_dir": "docs/architecture/P0.6/A_PRODUCT_PLATFORM/",
+        "owner_approval_status": "approved"
+      },
+      "pkg-domain-001": {
+        "package_name": "Domain Architecture (P0.6-B Alignment & Consolidation)",
+        "status": "completed",
+        "phase": "P0.6-B",
+        "artifacts_dir": "docs/architecture/P0.6/B_DOMAIN/",
+        "owner_approval_status": "approved",
+        "owner_approval_date": "2026-11-22",
+        "independent_review_verdict": "CONDITIONAL PASS"
+      },
+      "pkg-database-002": {
+        "package_name": "Database Architecture (P0.6-C)",
+        "status": "completed",
+        "phase": "P0.6-C",
+        "artifacts_dir": "docs/architecture/P0.6/C_DATABASE/",
+        "owner_approval_status": "approved",
+        "owner_approval_date": "2026-11-22",
+        "independent_review_verdict": "PASS"
+      },
+      "pkg-backend-002": {
+        "package_name": "Backend Architecture (P0.6-D)",
+        "status": "completed",
+        "phase": "P0.6-D",
+        "artifacts_dir": "docs/architecture/P0.6/D_BACKEND/",
+        "implementation_dir": "docs/implementation/P0.6/D_BACKEND/",
+        "owner_approval_status": "pending_final_approval",
+        "independent_review_verdict": "CONDITIONAL PASS",
+        "m5_status": "CONDITIONAL PASS",
+        "m5_task": "p0-6-m5-document-upload-promote",
+        "m5_verdict": "CONDITIONAL PASS \u2014 browser E2E blocked by pre-existing AuthProvider.session() bug (M4 \u00a75.3)",
+        "m5_report": "docs/implementation/P0.6/M5/M5_FINAL_ACCEPTANCE_REPORT.md"
+      }
+    },
+    "database": "PostgreSQL 17.10 (disposable, /tmp/hermes-p03-pg-GedB/sock:55450)",
+    "alembic_head": "068_backfill_company_tax_regimes",
+    "phase_03_commit": "3fe18e8158c951706c7c90370057223223fb4103",
+    "backend_port": 8090,
+    "frontend_port": 3000,
+    "testing_suite": "183 passed",
+    "event_publisher_disabled": true,
+    "updated_by": "opencode",
+    "previous_phase": "P0.6-C Database Architecture Design (APPROVED 2026-11-22)",
+    "p0_6_c_review": {
+      "task_id": "p0-6-c-review",
+      "verdict": "FAIL",
+      "critical": 3,
+      "high": 13,
+      "medium": 16,
+      "low": 8,
+      "evidence": "ev-018",
+      "artifacts_dir": "docs/architecture/P0.6/C_DATABASE/independent_review/",
+      "package_approved": false,
+      "adr_status": "PROPOSED (unchanged)",
+      "package_d_ready": false
+    },
+    "p0_6_c_r1": {
+      "task_id": "p0-6-c-r1",
+      "verdict": "READY_FOR_SECOND_INDEPENDENT_REVIEW",
+      "findings_disposed": 40,
+      "unresolved_critical": 0,
+      "unresolved_high": 0,
+      "evidence": "ev-019",
+      "report": "docs/architecture/P0.6/C_DATABASE/R1_REMEDIATION_REPORT.md",
+      "execution_status": "NOT_EXECUTED",
+      "package_approved": false,
+      "adr_status": "PROPOSED (unchanged)",
+      "package_d_ready": false,
+      "recommended_next": "second independent review in 4 slices"
+    },
+    "p0_6_c_r2": {
+      "task_id": "p0-6-c-r2",
+      "verdict": "CONDITIONAL PASS",
+      "findings": {
+        "critical": 0,
+        "high": 2,
+        "medium": 2,
+        "low": 1
+      },
+      "evidence": "ev-020",
+      "artifacts_dir": "docs/architecture/P0.6/C_DATABASE/independent_review_r2/",
+      "package_approved": false,
+      "adr_status": "PROPOSED (pending owner approval)",
+      "package_d_ready": false,
+      "recommended_next": "Owner review and decision on Package C; Hermes reconciliation of C10 bootstrap script with normative architecture docs before Package D execution authorization."
+    },
+    "p0_6_c_r2_r": {
+      "task_id": "p0-6-c-r2-r",
+      "verdict": "READY_FOR_TARGETED_INDEPENDENT_RE-REVIEW",
+      "findings_remediated": [
+        "R2-NEW-01",
+        "R2-NEW-02",
+        "R2-NEW-03",
+        "R2-NEW-04",
+        "R2-NEW-05"
+      ],
+      "historical_drift_reconciled": [
+        "PC-TS-04",
+        "PC-TS-05",
+        "PC-PI-05",
+        "PC-OS-10"
+      ],
+      "evidence": "ev-021",
+      "report": "docs/architecture/P0.6/C_DATABASE/R2_R_REMEDIATION_REPORT.md",
+      "manifest_verified": "36/36 OK",
+      "package_approved": false,
+      "adr_status": "PROPOSED (pending owner approval)",
+      "package_d_ready": false,
+      "recommended_next": "Independent acceptance re-review of remediated C10 bootstrap script and updated contracts by Antigravity."
+    },
+    "p0_6_c_r2_rr": {
+      "task_id": "p0-6-c-r2-rr",
+      "verdict": "CONDITIONAL PASS",
+      "findings_fully_resolved": [
+        "R2-NEW-02",
+        "R2-NEW-03",
+        "R2-NEW-04",
+        "R2-NEW-05",
+        "PC-TS-04",
+        "PC-TS-05",
+        "PC-PI-05",
+        "PC-OS-10"
+      ],
+      "conditional_findings": [
+        "R2-NEW-01"
+      ],
+      "new_findings": [
+        "R2-RR-01"
+      ],
+      "evidence": "ev-022",
+      "artifacts_dir": "docs/architecture/P0.6/C_DATABASE/independent_review_r2_rr/",
+      "package_approved": false,
+      "adr_status": "PROPOSED (pending owner approval)",
+      "package_d_ready": false,
+      "recommended_next": "Owner decision on Package C Database Architecture baseline (ADR-P0.6-C-001 through ADR-P0.6-C-008). Upon owner approval, authorization of Phase P0.6-D Backend Architecture Alignment."
+    },
+    "p0_6_c_r2_r2": {
+      "task_id": "p0-6-c-r2-r2",
+      "verdict": "READY_FOR_INDEPENDENT_RE-REVIEW",
+      "functional_blocker_resolved": "R2-RR-01",
+      "findings_reconciled": [
+        "PC-PI-05",
+        "PC-OS-10",
+        "PC-TS-04",
+        "PC-TS-05",
+        "R2-NEW-01",
+        "R2-NEW-02",
+        "R2-NEW-03",
+        "R2-NEW-04",
+        "R2-NEW-05"
+      ],
+      "contracts_reconciled": "app.bind_session",
+      "traceability_reconciled": "27 aggregates -> 59 aggregate tables -> 67 logical tables -> 84 physical relations",
+      "evidence": "ev-023",
+      "report": "docs/architecture/P0.6/C_DATABASE/R2_R2_REMEDIATION_REPORT.md",
+      "manifest_verified": "41/41 OK",
+      "package_approved": true,
+      "adr_status": "APPROVED (Owner Decision P0.6-C, ev-024)",
+      "package_d_ready": true,
+      "superseded_by": "ev-024 (Owner Approval 2026-11-22)"
+    },
+    "package_d_ready": true,
+    "package_c_approval": {
+      "status": "APPROVED",
+      "package_id": "pkg-database-002",
+      "owner_approval_status": "approved",
+      "owner_approval_date": "2026-11-22",
+      "owner_decision": "\u041f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0430\u044e: \u0443\u0442\u0432\u0435\u0440\u0436\u0434\u0430\u044e Package C \u0438 ADR-P0.6-C-001..008. \u0420\u0430\u0437\u0440\u0435\u0448\u0430\u044e P0.6-D, \u0432\u043a\u043b\u044e\u0447\u0430\u044f Backend Architecture Implementation. \u042d\u0442\u043e \u043d\u0435 \u044f\u0432\u043b\u044f\u0435\u0442\u0441\u044f \u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043d\u0438\u0435\u043c \u043d\u0430 \u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u0438\u0435 \u043c\u0438\u0433\u0440\u0430\u0446\u0438\u0439 \u0438\u043b\u0438 DDL.",
+      "adrs_approved": [
+        "ADR-P0.6-C-001",
+        "ADR-P0.6-C-002",
+        "ADR-P0.6-C-003",
+        "ADR-P0.6-C-004",
+        "ADR-P0.6-C-005",
+        "ADR-P0.6-C-006",
+        "ADR-P0.6-C-007",
+        "ADR-P0.6-C-008"
+      ],
+      "package_d_ready": true,
+      "package_d_implementation_authorized": true,
+      "evidence": "ev-024",
+      "activity": "act-014"
+    },
+    "p0_6_d2_ar1": {
+      "task_id": "p0-6-d2-ar1",
+      "verdict": "CONDITIONAL PASS",
+      "findings": {
+        "critical": 0,
+        "high": 4,
+        "medium": 7,
+        "low": 1
+      },
+      "technical_findings_deferred_to_phase_e": [
+        "P0.6-D2-F01",
+        "P0.6-D2-F02",
+        "P0.6-D2-F03"
+      ],
+      "governance_finding_reconciled": "P0.6-D2-F04 (reconciled via ev-024 and act-014 as reviewer false positive)",
+      "evidence": "docs/implementation/P0.6/D_BACKEND/independent_review/P0_6_D2_INDEPENDENT_ACCEPTANCE_REPORT.md",
+      "package_status": "CONDITIONALLY ACCEPTED"
+    },
+    "pending_actions": [
+      "Execute E0: Environment & bootstrap setup",
+      "Execute E1-E2: Canonical DDL & 84 relations",
+      "Execute E3: RLS & session binding",
+      "Execute E4-E5: SQLAlchemy async models, 27 repositories, PostgresUnitOfWork",
+      "Execute E6: Audit triggers & immutability",
+      "Execute E7-E8: Outbox engine & consumer dedup",
+      "Execute E9: Integration & security testing",
+      "Execute E10: Acceptance reporting"
+    ],
+    "p0_6_e_full_implementation": {
+      "status": "COMPLETED",
+      "verdict": "READY_FOR_INDEPENDENT_ACCEPTANCE_REVIEW",
+      "evidence": "ev-031",
+      "relations_count": 84,
+      "integration_tests": "19 passed in 3.86s",
+      "target_tests": "51 passed in 4.74s",
+      "report": "docs/implementation/P0.6/E_DATABASE/P0_6_E_DATABASE_IMPLEMENTATION_REPORT.md",
+      "manifest": "docs/implementation/P0.6/E_DATABASE/EVIDENCE_MANIFEST.md"
+    },
+    "last_completed_task": "p0-6-f-api-postgres-integration (NOT accepted \u2014 blocked)",
+    "last_verification_evidence": "ev-035",
+    "git_head": "faabf30fe6fead08088f83ba971ba4d154b3e109",
+    "p0_6_f_forensic": {
+      "verdict": "FAIL_PREMISE_INVALID",
+      "evidence": "ev-035",
+      "blocker": "blk-006",
+      "artifact": "docs/implementation/P0.6/F_FORENSIC_FINDINGS.md",
+      "test_evidence_audit": "docs/implementation/P0.6/F_TEST_EVIDENCE_AUDIT.md",
+      "tests": {
+        "integration_app": 17,
+        "integration_database": 47,
+        "target": 32,
+        "combined_unique": 96,
+        "status": "pass_on_undeloyed_surface"
+      },
+      "remediated": [
+        "F3 actor_type SERVICE default",
+        "F7 fabricated NOT NULL defaults",
+        "F-02 actor attribution overridable by aggregate",
+        "F5 NullPool replaced pooling"
+      ],
+      "open": [
+        "F1 tested API not deployed",
+        "F2 in-memory state in backend.app path",
+        "F4 no DB tenant-membership validation",
+        "F6 fixture leakage residue"
+      ]
+    }
+  }
+}

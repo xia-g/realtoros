@@ -63,13 +63,21 @@ class UnauthorizedError(AppError):
 
 
 class LeadStateError(AppError):
-    def __init__(self, message: str = "Invalid lead state transition") -> None:
-        super().__init__(message=message, code="LEAD_STATE_ERROR", status_code=422)
+    def __init__(
+        self,
+        message: str = "Invalid lead state transition",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message=message, code="LEAD_STATE_ERROR", status_code=422, details=details)
 
 
 class DuplicateEntityError(AppError):
-    def __init__(self, message: str = "Entity already exists") -> None:
-        super().__init__(message=message, code="DUPLICATE_ENTITY", status_code=409)
+    def __init__(
+        self,
+        message: str = "Entity already exists",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message=message, code="DUPLICATE_ENTITY", status_code=409, details=details)
 
 
 class InvalidTransitionError(AppError):

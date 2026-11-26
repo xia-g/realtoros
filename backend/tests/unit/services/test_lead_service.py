@@ -113,11 +113,21 @@ class TestScoreLead:
 
 class TestQualify:
     async def test_qualify_lead(self, lead_service):
-        lead = make_lead(status="new")
+        # ADR-0013: new → contact_made → qualifying → qualified; a lead cannot
+        # jump from `new` straight to `qualified`.
+        lead = make_lead(status="qualifying")
         lead_service.lead_repo.get = AsyncMock(return_value=lead)
 
         result = await lead_service.qualify_lead(lead.id, uuid7())
         assert result.status == "qualified"
+
+    async def test_qualify_from_new_is_refused(self, lead_service):
+        from backend.core.exceptions.app_error import LeadStateError
+
+        lead = make_lead(status="new")
+        lead_service.lead_repo.get = AsyncMock(return_value=lead)
+        with pytest.raises(LeadStateError):
+            await lead_service.qualify_lead(lead.id, uuid7())
 
 
 class TestAssignLead:

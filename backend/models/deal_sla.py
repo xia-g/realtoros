@@ -11,7 +11,7 @@ from backend.models.base import Base, TimestampMixin, UUIDMixin
 class DealSLA(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "deal_slas"
 
-    deal_id = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), nullable=False, index=True)
+    deal_id = mapped_column(ForeignKey("app.deals.deal_id", ondelete="CASCADE"), nullable=False, index=True)
     stage_key = mapped_column(String(50), nullable=False, index=True)
     sla_type = mapped_column(String(30), nullable=False, default="stage")
     due_date = mapped_column(Date, nullable=False)

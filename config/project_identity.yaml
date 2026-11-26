@@ -1,0 +1,16 @@
+# Canonical Project Identity for RealtorOS
+# This file establishes the single canonical project identifier.
+# MCP is an INDEX/INTERFACE over this identity — NOT a new source of truth.
+
+project_id: realtoros              # ← CANONICAL — single source of truth
+project_name: Real Estate OS       # descriptive name (alias)
+repository: /home/xiag/real-estate-os  # canonical path
+mcp_name: RealEstateOS            # MCP server name (alias)
+
+aliases:                          # all valid alternatives (NOT canonical)
+  - RealEstateOS
+  - real-estate-os
+  - realtoros
+
+# CRITICAL: project_id ≠ project name ≠ repository name ≠ MCP name
+# These are four DIFFERENT concepts. Only project_id is canonical.

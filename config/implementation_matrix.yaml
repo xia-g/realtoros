@@ -1,0 +1,185 @@
+# Implementation Matrix for RealtorOS
+# Populated from actual evidence only.
+# MCP is an INDEX — does NOT create new truth. Derives from LEVELS 1-4.
+
+# RULES:
+# - ARCHITECTURAL evidence → ARCHITECTURAL status, NEVER proof of IMPLEMENTATION
+# - Code/migrations/tests → IMPLEMENTATION/TESTED only when actually verified
+# - Runtime facts → RUNTIME only after runtime verification
+# - Unknown remains UNKNOWN
+# - Architecture ≠ implementation → CONFLICT where applicable
+
+# STATUS VALUES:
+# - ARCHITECTURAL: accepted ADR, architecture doc, explicit decision
+# - IMPLEMENTED: verified in code
+# - PARTIAL: partially verified, gaps exist
+# - UNKNOWN: not verified either way
+# - CONFLICT: architecture says one thing, implementation another
+# - RUNTIME: verified at runtime/DB level
+# - TESTED: verified by test suite
+# - NOT_APPLICABLE: does not apply to this project/context
+
+
+# ===== CAPABILITY: Workflow =====
+workflow:
+  architectural_status: ACCEPTED          # ADR-042, ADR-020 accept workflow architecture
+  implementation_status: PARTIAL          # DealLifecycleService.transition() exists; manual mode; automation not wired
+  runtime_status: PARTIAL                 # Backend :8090 running; deals can be advanced manually; no automatic progression
+  test_status: PARTIAL                    # Unit tests exist for deal lifecycle; e2e limited
+  rollout_status: NOT_APPLICABLE          # STG-05 closed but runtime automation not enabled
+  evidence:
+    - ADR-042: Deal Lifecycle State Machine
+    - ADR-020: Deal Lifecycle Validation Contract
+    - deal_lifecycle_service.py: transition() method
+    - project_status.md: manual advancement pattern
+    - GAP: automation not wired
+
+# ===== CAPABILITY: Playbook =====
+playbook:
+  architectural_status: ACCEPTED          # ADR-042 defines playbook/deal lifecycle
+  implementation_status: PARTIAL          # B5 business automation exists; STG-05 CLOSED; but manual mode
+  runtime_status: PARTIAL                 # Frontend :3000; backend :8090; deals in system; no auto progression
+  test_status: PARTIAL                    # Tests exist; 1204 total suite includes B5 tests
+  rollout_status: NOT_APPLICABLE          # STG-05 CLOSED; but runtime not enabled
+  evidence:
+    - ADR-042: defines playbook/deal lifecycle
+    - rollout-plan.md: STG-05 CLOSED
+    - B5.0–B5.5 delivery chain: complete
+    - GAP: manual mode vs automatic
+
+# ===== CAPABILITY: Persistence =====
+persistence:
+  architectural_status: ACCEPTED          # migrations, DB schema conventions
+  implementation_status: PARTIAL          # 25 migrations applied; head 057; but automation tables not created at runtime
+  runtime_status: PARTIAL                 # DB: 100 clients, 50 properties, 30 deals, 212 documents; automation_tasks table NOT present
+  test_status: PARTIAL                    # 1204 test suite includes migration tests
+  rollout_status: NOT_APPLICABLE          # STG-05 CLOSED
+  evidence:
+    - alembic heads: 057_notification_delivery
+    - project_status.md: 25 migrations applied
+    - DB inspection: 100 clients, 50 properties, etc.
+    - GAP: automation_tasks table not created; only file-backed backlog in MCP
+
+# ===== CAPABILITY: Checkpoint =====
+checkpoint:
+  architectural_status: ACCEPTED          # ADR-043 §1.1, checkpoint.completed events
+  implementation_status: PARTIAL          # CheckpointService emits events; APScheduler core; cron-handlers registered but NOT scheduled (G4/G5 gap)
+  runtime_status: PARTIAL                 # checkpoint.completed events emitted; periodic tasks NOT running (not scheduled via schedule_job())
+  test_status: PARTIAL                    # Tests exist; 1204 total suite
+  rollout_status: NOT_APPLICABLE          # STG-05 CLOSED; but runtime periodicities not enabled
+  evidence:
+    - ADR-043 §1.1: checkpoint.completed events
+    - checkpoint_service.py: emits events
+    - main.py:270: register_task() without schedule_job()
+    - GAP: periodic scheduler not hooked
+
+# ===== CAPABILITY: SLA =====
+sla:
+  architectural_status: ACCEPTED          # ADR-043 §2.4, SLAService B4
+  implementation_status: PARTIAL          # SLAService creates SLA, emits sla.warning/sla.breached; SLA clock runs; SlaDeadline value object
+  runtime_status: PARTIAL                 # SLAService running; due_date comparison UTC; no AutomationScheduler tick to detect breach/overdue automatically
+  test_status: PARTIAL                    # 30/30 deadline tests pass; integration tests limited
+  rollout_status: NOT_APPLICABLE          # SLA tracking exists but automation not enabled
+  evidence:
+    - ADR-043 §2.4: SLAService B4
+    - sla_service.py: creates SLA, emits events
+    - deadline.py: SlaDeadline value object (exclusive next-day UTC)
+    - GAP: no AutomationScheduler tick for automatic breach detection
+
+# ===== CAPABILITY: Overdue Detection =====
+overdue_detection:
+  architectural_status: ACCEPTED          # ADR-043 defines overdue as part of SLA clock lifecycle
+  implementation_status: PARTIAL          # ADR-043 defines; G4/G5 gap: periodic scheduler not hooked to detect overdue
+  runtime_status: PARTIAL                 # SLAService computes progress; no automated overdue detection running
+  test_status: PARTIAL                    # GAP: no dedicated overdue detection tests beyond deadline tests
+  rollout_status: NOT_APPLICABLE          # STG-05 CLOSED; but runtime not enabled
+  evidence:
+    - ADR-043: overdue in SLA clock lifecycle
+    - GAP: G4/G5 — scheduler not hooked for periodic overdue detection
+
+# ===== CAPABILITY: sla.breached =====
+sla_breached:
+  architectural_status: ACCEPTED          # ADR-043 §2.5, event flow diagram
+  implementation_status: IMPLEMENTED        # SLAService emits sla.breached; sla_breach_consumer.py consumes it; CODE evidence: event emission
+  runtime_status: PARTIAL                 # Event emitted by SLAService; consumer registered but not proven running in current session
+  test_status: PARTIAL                    # 30/30 deadline tests pass; consumer test coverage limited
+  rollout_status: NOT_APPLICABLE          # SLA breach flows defined but automation not enabled
+  evidence:
+    - sla_breach_consumer.py: consumes sla.breached → escalation notification
+    - sla_service.py:147: emits sla.breached event
+    - ADR-043 §2.5: event flow diagram
+    - GAP: consumer not proven running at runtime
+
+# ===== CAPABILITY: Automation Consumer =====
+automation_consumer:
+  architectural_status: ACCEPTED          # ADR-043 §2.5, 6 supported events
+  implementation_status: PARTIAL          # 3 consumers: SLABreachConsumer, ComplianceCheckConsumer, CheckpointReminderConsumer; G4/G5 gaps: 6th consumer not fully wired; periodic scheduler not hooked
+  runtime_status: PARTIAL                 # 3 consumer tools in main.py; events emittable; consumers not proven running in current session
+  test_status: PARTIAL                    # 1040 automation+consumer tests passed (1204 total)
+  rollout_status: NOT_APPLICABLE          # STG-05 CLOSED; but runtime flags OFF
+  evidence:
+    - ADR-043 §2.5: 6 supported events
+    - automation_consumer.py: Reacts to domain events
+    - main.py:293: consumer readiness
+    - GAP: G4/G5 — scheduler not hooked; 3 of 6 fully wired
+
+# ===== CAPABILITY: automation.tasks =====
+automation_tasks:
+  architectural_status: ACCEPTED          # ADR-043 §2.2, task state machine (CAS)
+  implementation_status: UNKNOWN           # CRITICAL GAP: no persistent task tables at runtime; MCP create_task → backlog.json only; DB automation_tasks table NOT present
+  runtime_status: UNKNOWN                 # Backlog.json tasks exist in memory; no automation_tasks table in PostgreSQL
+  test_status: UNKNOWN                    # Task tool tests exist but use ephemeral backlog; no DB task tests
+  rollout_status: NOT_APPLICABLE          # STG-05 CLOSED; but no runtime task persistence
+  evidence:
+    - ADR-043 §2.2: task state machine (CAS)
+    - migrations 049-051: DDL for automation_tasks (not applied at runtime)
+    - main.py create_task: writes to backlog.json (file-backed, NOT DB)
+    - CRITICAL GAP: No persistent automation_tasks table at runtime
+
+# ===== CAPABILITY: Task API =====
+task_api:
+  architectural_status: PARTIAL           # ADR-043 §6 defines GET /api/v1/tasks, POST /api/v1/tasks/{id}/claim, POST /api/v1/tasks/{id}/complete
+  implementation_status: UNKNOWN           # MCP has list_tasks/create_task/update_task — ALL file-backed (backlog.json); no API endpoints verified at HTTP level
+  runtime_status: UNKNOWN                 # Backend running; no task API routes confirmed at HTTP level
+  test_status: PARTIAL                    # Unit tests for task tools exist
+  rollout_status: NOT_APPLICABLE          # STG-05 CLOSED; API not wired
+  evidence:
+    - ADR-043 §6: API contract {items,total,limit,offset}
+    - main.py task tools: all file-backed (backlog.json)
+    - GAP: no HTTP API routes verified
+
+# ===== CAPABILITY: Assignment =====
+assignment:
+  architectural_status: ACCEPTED          # ADR-043 §2.3, TaskOrchestrator.assign_task, assignment in Automation (not Workflow)
+  implementation_status: UNKNOWN           # Not implemented in code or MCP; automation_tasks table NOT created at runtime; no assignment mechanism
+  runtime_status: UNKNOWN                 # No assignment mechanism observed; concept exists in ADR but not code
+  test_status: UNKNOWN                    # No tests for assignment found
+  rollout_status: NOT_APPLICABLE          # STG-05 CLOSED; not enabled
+  evidence:
+    - ADR-043 §2.3: assignment in Automation, not Workflow
+    - TaskOrchestrator (concept, not yet in code)
+    - GAP: not implemented
+
+# ===== CAPABILITY: Claim =====
+claim:
+  architectural_status: ACCEPTED          # ADR-043 §2.3, POST /api/v1/tasks/{id}/claim pattern
+  implementation_status: UNKNOWN           # MCP has no claim tool; task assignment not implemented in current MCP
+  runtime_status: UNKNOWN                 # No claim mechanism observed; concept exists in ADR but not code
+  test_status: UNKNOWN                    # No tests for claim found
+  rollout_status: NOT_APPLICABLE          # STG-05 CLOSED; not enabled
+  evidence:
+    - ADR-043 §2.3: claim pattern defined
+    - GAP: not implemented in MCP or code
+
+# ===== CAPABILITY: Notifications =====
+notifications:
+  architectural_status: ACCEPTED          # ADR-043 §1.1, 3 consumer'а, NotificationService concept
+  implementation_status: PARTIAL          # 3 consumer'а registered; hardcoded system-user recipient; org only in payload JSONB; no configurable delivery
+  runtime_status: PARTIAL                 # Consumer tools exist; no actual delivery observed; notification flags ALL OFF per authorization
+  test_status: PARTIAL                    # 1204 test suite includes notification tests
+  rollout_status: NOT_APPLICABLE          # STG-05 CLOSED; delivery flags OFF per authorization
+  evidence:
+    - ADR-043 §1.1: 3 consumer'а, NotificationService concept
+    - main.py: 3 consumers registered
+    - GAP: hardcoded recipient; flags OFF
+

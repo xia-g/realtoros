@@ -42,10 +42,10 @@ class CostTracker:
         return None
 
     async def check_and_reserve(self, user_id: str, estimated_cost: float) -> bool:
+        uid = UUID(user_id) if user_id and len(user_id) == 36 else None
         repo = await self._repo()
         if repo and self.session:
             # PostgreSQL path: SELECT FOR UPDATE
-            uid = UUID(user_id) if user_id and len(user_id) == 36 else None
             try:
                 global_ok = await repo.reserve_and_check(None, estimated_cost * 0.5, self.global_budget)
                 if not global_ok:

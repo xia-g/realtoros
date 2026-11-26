@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "scope": "tests/mcp/",
+  "started_at": "2026-10-16T18:16:09Z",
+  "finished_at": "2026-10-16T18:16:40Z",
+  "status": "completed",
+  "exit_code": 1,
+  "git_head": "973f091324fe132c7bf7667a127db5b5276379d3",
+  "source_fingerprint": "0f05c613dc2ae2951bac565e36ac52e230f8bc274f3309d9ca1ce6bde230ef1e",
+  "source_fingerprint_scope": "mcp/server/**/*.py",
+  "report_present": true,
+  "report_fingerprint": "af27faefd648587a0333c648a409cc326354b3d852fa387a6f7cb4e1b7d0fe4e"
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "realtoros": {
+        "type": "local",
+        "command": [
+          "/home/xiag/real-estate-os/.venv/bin/python",
+          "/home/xiag/real-estate-os/run_mcp.py",
+          "stdio"
+        ],
+        "cwd": "/home/xiag/real-estate-os",
+        "timeout": {
+          "startup": 60000,
+          "catalog": 60000
+        }
+      }
+    }
+  }
+}

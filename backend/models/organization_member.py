@@ -63,14 +63,14 @@ class OrganizationMember(UUIDMixin, TimestampMixin, Base):
     organization_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey(
-            "compliance.organization_profiles.organization_id", ondelete="RESTRICT"
+            "app.organizations.organization_id", ondelete="RESTRICT"
         ),
         nullable=False,
-        comment="FK to compliance.organization_profiles — immutable (I19)",
+        comment="FK to app.organizations — immutable (I19)",
     )
     user_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="RESTRICT"),
+        ForeignKey("users.user_id", ondelete="RESTRICT"),
         nullable=False,
         comment="FK to users — immutable (I19)",
     )
@@ -113,13 +113,13 @@ class OrganizationMember(UUIDMixin, TimestampMixin, Base):
     # -- provenance (I26/§10 system actor) -------------------------------- #
     created_by: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
+        ForeignKey("users.user_id", ondelete="SET NULL"),
         nullable=True,
         comment="actor — NULL = system actor (I28)",
     )
     updated_by: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
+        ForeignKey("users.user_id", ondelete="SET NULL"),
         nullable=True,
     )
     source: Mapped[str] = mapped_column(

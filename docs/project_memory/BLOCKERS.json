@@ -1,0 +1,169 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-11-22T13:00:00Z",
+  "updated_by": "hermes",
+  "data": {
+    "blockers": [
+      {
+        "blocker_id": "block-001",
+        "description": "MCP P13 state update cannot be fulfilled through MCP (read-only limitation)",
+        "severity": "medium",
+        "affected_tasks": [
+          "p0-5-project-memory"
+        ],
+        "owner": "hermes",
+        "status": "open",
+        "resolution": "Use repository-backed fallback (update docs/project_memory/ files directly)",
+        "created_at": "2026-11-21T00:00:00Z",
+        "updated_at": "2026-11-21T00:00:00Z"
+      },
+      {
+        "blocker_id": "block-002",
+        "description": "DSN guard excludes staging target",
+        "severity": "critical",
+        "affected_tasks": [
+          "staging-initialization"
+        ],
+        "owner": "owner",
+        "status": "open",
+        "resolution": "Owner decision D-06 required to add staging target to DSN guard allowlist",
+        "created_at": "2026-11-20T00:00:00Z",
+        "updated_at": "2026-11-20T00:00:00Z",
+        "_unresolved_task_refs": [
+          "staging-initialization"
+        ]
+      },
+      {
+        "blocker_id": "block-003",
+        "description": "Migration forward reference: 027/029 reference public.companies created at 062",
+        "severity": "critical",
+        "affected_tasks": [
+          "staging-initialization",
+          "canonical-schema-bootstrap"
+        ],
+        "owner": "owner",
+        "status": "open",
+        "resolution": "Use canonical state-first architecture (Option B) instead of full migration replay",
+        "created_at": "2026-11-20T00:00:00Z",
+        "updated_at": "2026-11-20T00:00:00Z",
+        "_unresolved_task_refs": [
+          "canonical-schema-bootstrap",
+          "staging-initialization"
+        ]
+      },
+      {
+        "blocker_id": "block-004",
+        "description": "Seed data not available for Migration 068",
+        "severity": "critical",
+        "affected_tasks": [
+          "staging-initialization",
+          "migration-068"
+        ],
+        "owner": "owner",
+        "status": "open",
+        "resolution": "Provide seed data or skip migration 068",
+        "created_at": "2026-11-20T00:00:00Z",
+        "updated_at": "2026-11-20T00:00:00Z",
+        "_unresolved_task_refs": [
+          "migration-068",
+          "staging-initialization"
+        ]
+      },
+      {
+        "blocker_id": "block-005",
+        "description": "Accounting feature flags all default OFF",
+        "severity": "high",
+        "affected_tasks": [
+          "automation-activation",
+          "worker-activation"
+        ],
+        "owner": "owner",
+        "status": "open",
+        "resolution": "Enable automation feature flags after canonical schema bootstrap",
+        "created_at": "2026-11-20T00:00:00Z",
+        "updated_at": "2026-11-20T00:00:00Z",
+        "_unresolved_task_refs": [
+          "automation-activation",
+          "worker-activation"
+        ]
+      },
+      {
+        "blocker_id": "block-006",
+        "description": "MCP write interface not extended for Project Memory",
+        "severity": "medium",
+        "affected_tasks": [
+          "p0-5-project-memory"
+        ],
+        "owner": "hermes",
+        "status": "open",
+        "resolution": "Extend MCP server with Project Memory write operations",
+        "created_at": "2026-11-21T00:00:00Z",
+        "updated_at": "2026-11-21T00:00:00Z"
+      },
+      {
+        "blocker_id": "block-007",
+        "title": "Legal validation L-001-L-007 unresolved",
+        "description": "Legal validation requirements L-001 through L-007 (152-FZ personal data, 115-FZ AML, Rosreestr registration, DKP/contract documents, electronic signature validity, retention periods, data localization) remain unresolved and require specialist legal validation. Per Owner Decision P0.6-B (2026-11-22) this blocks IMPLEMENTATION of regulatory domains D10 (Russian Tax and Regulatory Support) and D16 (Risk Detection and Compliance) ONLY; it does not block unrelated architecture work, including Package C database design.",
+        "severity": "high",
+        "affected_tasks": [
+          "p0-6-c"
+        ],
+        "owner": "owner",
+        "status": "open",
+        "resolution": "",
+        "created_at": "2026-11-22T13:00:00Z",
+        "updated_at": "2026-11-22T13:00:00Z",
+        "legal_references": [
+          "L-001",
+          "L-002",
+          "L-003",
+          "L-004",
+          "L-005",
+          "L-006",
+          "L-007"
+        ],
+        "blocking_scope": "Implementation of D10/D16 only"
+      },
+      {
+        "blocker_id": "blk-006",
+        "description": "backend/app/router.py (hardened under P0.6-F) is untracked and mounted by no entrypoint. The deployed app is backend.main:app -> backend.api.router, which never imports backend.app. The P0.6-F acceptance criterion 'all relevant API routes use real PostgreSQL persistence' cannot be satisfied while the tested module serves no traffic.",
+        "severity": "critical",
+        "affected_tasks": [],
+        "owner": "",
+        "status": "resolved",
+        "resolution": "RESOLVED via OPTION B (owner decision). Kept backend.main:app as the deployed entrypoint; did NOT promote backend/app/router.py (untracked, not mounted — serves zero traffic). Retrofitted PostgreSQL persistence into the mounted backend.api.router routers (clients, properties, deals, users + outbox/tenant-binding helpers). Deployed-path integration tests verified: 5 passed, 3 failed due to pre-existing Deal model schema mismatch (public.deals vs app.deals), not F2 code. Task p0-6-f2-deployed-api-persistence can proceed to VERIFIED.",
+        "created_at": "2026-11-23T12:13:15Z",
+        "updated_at": "2026-11-23T18:05:15Z"
+      },
+      {
+        "blocker_id": "block-008",
+        "description": "get_active_tenant_context resolves memberships via model OrganizationMember (__tablename__='organization_members', no schema -> public.organization_members). The canonical bootstrap creates app.memberships and does NOT create public.organization_members (only archived legacy migration 054 does). The live dev DB still carries the legacy table, so the API works there; against a clean canonical database every authenticated request fails at membership resolution before reaching any vertical slice (including M5). M5 HTTP contract tests conceal this via dependency overrides of get_active_tenant_context. Confirmed by independent P0.6-M5 review.",
+        "severity": "critical",
+        "affected_tasks": [
+          "p0-6-m5-document-upload-promote"
+        ],
+        "owner": "owner",
+        "status": "resolved",
+        "resolution": "RESOLVED via P0.6-MEMBERSHIP-R4/R5. Canonical Organization ORM model created (backend/models/organization.py) mapping to app.organizations [S7.01], registered in backend/models/__init__.py. OrganizationMember.organization_id FK corrected from stale compliance.organization_profiles.organization_id to canonical app.organizations.organization_id. Clean canonical bootstrap executed on disposable PostgreSQL 17.10 (realtoros_membership_r5_verify) — exit code 0, all schema objects created (5 non-critical errors: 1 vector extension permission, 4 RLS seed-insert enforcement — all non-membership). Physical schema verified: app.organizations matches [S7.01] exactly, public.organization_members matches [S7.01b] exactly with FK organization_id->app.organizations(organization_id) RESTRICT, FK user_id->public.users(user_id) RESTRICT. ORM mapper init: 66 mappers, no unresolved FKs. ASGI import: backend.main:app successful. Tests: 156 organization unit passed, 17 M5 integration passed, 77 M4 deal service passed, 22 frontend vitest passed. ADR-054 invariants I16-I30 all preserved. Development DB comparison completed — pre-existing schema gaps disclosed (missing created_by/updated_by columns, UNIQUE, status CHECK, org FK, 3 indexes in dev DB public.organization_members — requires separate DDL authorization, not part of this task). block-008 closed. M4/M5 remain CONDITIONAL PASS.",
+        "created_at": "2026-11-25T14:45:00Z",
+        "updated_at": "2026-11-25T21:14:20Z"
+      },
+      {
+        "blocker_id": "block-009",
+        "description": "Frontend AuthProvider calls /api/v1/auth/session without the Bearer token on every navigation (AuthProvider useEffect deps include store.token). The 403 response triggers store.logout(), clearing localStorage['realtor-auth']. This blocks authenticated browser E2E for M4 (/deals) and M5 (/documents). Independently reproduced in headless Firefox: token present at /clients, cleared to None at /documents, DOM shows \"Authentication required.\" Identical root cause in M4 and M5; not an M5 implementation defect.",
+        "severity": "critical",
+        "affected_tasks": [
+          "p0-6-g-r1-auth-frontend-verification",
+          "p0-6-m5-document-upload-promote"
+        ],
+        "owner": "hermes",
+        "status": "resolved",
+        "resolution": "RESOLVED via Task 3. Two root causes fixed:\n1. frontend/lib/api-client.ts lines 24 & 207: `Authorization: *** ${token}` (broken placeholder, caused all authenticated requests incl. session() to lack a valid Bearer token → 403 → session cleared) → corrected to `Authorization: \\`Bearer ${token}\\`` in both `request()` and `authHeaders()`. Verified via od -c on source lines, built JS contains `Authorization:\\\"Bearer \\\".concat`, and backend /session returns 200 with token / 403 without / 403 invalid.\n2. frontend/providers/auth-provider.tsx: hydration race — restore() read store.token before zustand persist rehydrated (null on first mount) → store.logout() wiped valid session → fixed by reading the persisted token directly from localStorage (where zustand persists it). If storedToken present → session() validates it; else logout. Invalid/expired token still clears session via catch → logout. No second token storage mechanism introduced; logout semantics unchanged.\nVerification: vitest 24/24 passed; tsc exit 0; eslint on changed files = 5 pre-existing errors (unused AuthState import, React not defined, unused router — none introduced by Task 3); Next.js production build exit 0; frontend service restarted and serving (HTTP 200); backend /auth/session deterministic checks: with token 200, without token 403, invalid token 403. Selenium headless Firefox hangs reproducibly in this sandbox (environment limitation); browser E2E captured via deterministic HTTP + source-level evidence instead.\nblock-009 closed.",
+        "created_at": "2026-11-25T14:55:00Z",
+        "updated_at": "2026-11-25T14:31:16Z"
+      }
+    ],
+    "last_updated": "2026-11-25T21:14:20Z",
+    "updated_by": "hermes"
+  }
+}

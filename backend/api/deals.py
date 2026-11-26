@@ -4,6 +4,11 @@ Thin adapters: validate input → call DealApplicationService → return respons
 No business logic in routes (Freeze v2 I7).
 No raw SQL — all queries through DealRepository (Specification pattern).
 
+OPTION B path: backend.main:app mounts backend.api.router (this module).
+All DB-backed write routes bind tenant context (app.bind_session), attribute
+the authenticated actor, and stage outbox events atomically with business
+writes via the shared SQLAlchemy session.
+
 Endpoints:
   GET  /deals            — List deals with filtering, search, pagination
   GET  /deals/{id}       — Get deal by ID
@@ -13,12 +18,27 @@ Endpoints:
 from __future__ import annotations
 
 from datetime import date
-from uuid import UUID
+from typing import AsyncGenerator, Optional
+from uuid import UUID, uuid4
+from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
 
-from backend.api.dependencies import get_session
+from backend.api.dependencies import (
+    get_session,
+    get_current_user_or_403,
+    get_active_tenant_context,
+    TenantContext,
+)
+from backend.platform.database.tenant_binding import (
+    ActorContext,
+    bind_sqlalchemy_session,
+    clear_sqlalchemy_session,
+    stage_outbox_event_sqlalchemy,
+)
 from backend.application.deal_application_service import DealApplicationService
 from backend.application.dto import (
     DealFilters,
@@ -31,9 +51,9 @@ from backend.database import get_session as legacy_get_session  # noqa: F811
 router = APIRouter(tags=["Deals"])
 
 
-# ═══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 # Pydantic models for API (OpenAPI-annotated)
-# ═══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 
 
 class DealResponse(BaseModel):
@@ -43,6 +63,8 @@ class DealResponse(BaseModel):
 
     id: str = Field(..., description="Deal UUID", examples=["550e8400-e29b-41d4-a716-446655440000"])
     deal_type: str = Field(..., description="Deal type", examples=["purchase", "payment", "registration"])
+    deal_number: str | None = Field(None, description="Deal number", examples=["ДКП №123"])
+    deal_stage: str = Field(..., description="Deal stage", examples=["INITIATION", "VERIFICATION"])
     status: str = Field(
         ...,
         description="Current deal status (canonical: DealLifecycleService)",
@@ -110,17 +132,39 @@ class StatusTransitionResponseModel(BaseModel):
     allowed_next: list[str] = Field(default_factory=list, description="List of allowed next statuses")
 
 
-# ═══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 # Dependency injection
-# ═══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 
 
-async def get_deal_service(session=Depends(get_session)) -> DealApplicationService:
-    """FastAPI dependency — provides DealApplicationService."""
+async def get_bound_deal_session(
+    session: AsyncSession = Depends(get_session),
+    tenant: TenantContext = Depends(get_active_tenant_context),
+    user_id: str = Depends(get_current_user_or_403),
+) -> AsyncGenerator[AsyncSession, None]:
+    """Yield a SQLAlchemy session with tenant + actor context bound.
+
+    The session is committed/rolled back by get_session() in the outer
+    dependency; this dependency only adds the tenant/session binding
+    (and clears it on release).
+    """
+    actor = ActorContext(
+        tenant_id=tenant.organization_id,
+        user_id=UUID(user_id),
+        actor_type="USER",
+    )
+    await bind_sqlalchemy_session(session, actor)
+    try:
+        yield session
+    finally:
+        await clear_sqlalchemy_session(session)
+
+
+async def get_deal_service(session=Depends(get_bound_deal_session)) -> DealApplicationService:
+    """FastAPI dependency — provides DealApplicationService with bound tenant context."""
     from sqlalchemy.ext.asyncio import AsyncSession
 
     if not isinstance(session, AsyncSession):
-        # Fallback: use legacy get_session
         from backend.database import get_session as gs
 
         async for s in gs():
@@ -130,9 +174,9 @@ async def get_deal_service(session=Depends(get_session)) -> DealApplicationServi
     return DealApplicationService(session)
 
 
-# ═══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 # Helpers
-# ═══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 
 
 def _to_deal_response(dto) -> DealResponse:
@@ -140,6 +184,8 @@ def _to_deal_response(dto) -> DealResponse:
     return DealResponse(
         id=dto.id,
         deal_type=dto.deal_type,
+        deal_number=dto.deal_number,
+        deal_stage=dto.deal_stage,
         status=dto.status,
         lifecycle_stage=dto.lifecycle_stage,
         property_id=dto.property_id,
@@ -172,9 +218,9 @@ def _to_paginated_response(result: PaginatedDealResponse) -> PaginatedDealRespon
     )
 
 
-# ═══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 # Routes
-# ═══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 
 
 @router.get("", response_model=PaginatedDealResponseModel)
@@ -191,12 +237,7 @@ async def list_deals(
     search: str | None = Query(None, description="Full-text search (title, description, source)", examples=["ДКП №123"]),
     service: DealApplicationService = Depends(get_deal_service),
 ) -> PaginatedDealResponseModel:
-    """List deals with filtering, search, and pagination (B4 Phase 3).
-
-    All filters are optional. Combine them for precise queries.
-    Search covers title, description, and source fields (ILIKE).
-    Pagination: ``{"items": [...], "total": N, "limit": N, "offset": N}``
-    """
+    """List deals with filtering, search, and pagination (B4 Phase 3)."""
     filters = DealFilters(
         page=page,
         page_size=page_size,
@@ -235,20 +276,52 @@ async def get_deal(
 async def advance_deal_status(
     deal_id: str,
     body: StatusTransitionRequestModel,
-    service: DealApplicationService = Depends(get_deal_service),
+    session: AsyncSession = Depends(get_bound_deal_session),
+    tenant: TenantContext = Depends(get_active_tenant_context),
+    user_id: str = Depends(get_current_user_or_403),
 ) -> StatusTransitionResponseModel:
     """Advance a deal to the next status via the lifecycle state machine.
 
     Uses DealLifecycleService.transition() — the canonical source of truth
     for allowed transitions per ADR-042. Compliance gate is applied.
-    Raises AppError (INVALID_TRANSITION, TRANSITION_BLOCKED) — handled globally.
+    Stages a DEAL_STAGE_ADVANCED outbox event atomically with the status
+    change.
     """
-    dto = await service.advance_status(
-        deal_id=deal_id,
-        target=body.status,
-        actor=body.actor,
-        reason=body.reason,
+    actor = ActorContext(
+        tenant_id=tenant.organization_id,
+        user_id=UUID(user_id),
+        actor_type="USER",
     )
+    service = DealApplicationService(session)
+    try:
+        dto = await service.advance_status(
+            deal_id=deal_id,
+            target=body.status,
+            actor=body.actor,
+            reason=body.reason,
+        )
+    except AppError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # Stage the outbox event atomically within the same transaction that
+    # get_bound_deal_session will commit.
+    await stage_outbox_event_sqlalchemy(
+        session,
+        aggregate_type="Deal",
+        aggregate_id=UUID(dto.id),
+        event_type="DEAL_STAGE_ADVANCED",
+        payload={
+            "deal_id": dto.id,
+            "tenant_id": str(actor.tenant_id),
+            "target_status": body.status,
+            "reason": body.reason,
+        },
+        tenant_id=actor.tenant_id,
+        event_id=uuid4(),
+        occurred_at=datetime.now(timezone.utc),
+        causation_id=actor.user_id,
+    )
+
     return StatusTransitionResponseModel(
         id=dto.id,
         status=dto.status,

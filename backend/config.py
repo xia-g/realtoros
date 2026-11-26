@@ -142,6 +142,12 @@ class Settings(BaseSettings):
     ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE: int = 10
     # Maximum connections in worker dedicated asyncpg connection pool (bounded 2 to 50).
 
+    ACCOUNTING_EVENT_CUTOFF: str = "2026-11-14 00:00:00+00"
+    # Historical cutoff for accounting event processing eligibility.
+    # Events with created_at < this timestamp are excluded from all claim operations.
+    # Default preserves current effective cutoff. Must be a valid ISO 8601 timestamp with timezone.
+    # Changing this setting MUST NOT accidentally broaden processing scope.
+
     def validate_accounting_worker_config(self) -> None:
         """Fail-closed validation for accounting worker settings (Phase 2C & Phase 4)."""
         if (
@@ -222,6 +228,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"ACCOUNTING_WORKERS_ROLE must be 'competing' or 'leader_only', "
                 f"got {self.ACCOUNTING_WORKERS_ROLE!r}"
+            )
+
+        # Validate ACCOUNTING_EVENT_CUTOFF format
+        try:
+            from datetime import datetime
+            datetime.fromisoformat(self.ACCOUNTING_EVENT_CUTOFF.replace("Z", "+00:00"))
+        except (ValueError, AttributeError) as e:
+            raise ValueError(
+                f"ACCOUNTING_EVENT_CUTOFF must be a valid ISO 8601 timestamp with timezone, "
+                f"got {self.ACCOUNTING_EVENT_CUTOFF!r}: {e}"
             )
 
         # R-04: Single-process-per-container topology enforcement
@@ -310,6 +326,11 @@ class Settings(BaseSettings):
     STORAGE_BACKEND: str = "local"                 # 'local' | 's3' (FD-10)
     STORAGE_S3_WRITES_ENABLED: bool = False        # 0|1 (FD-10, FD-06)
     STORAGE_LEGACY_READ_FALLBACK_ENABLED: bool = True  # 0|1 (FD-10)
+
+    # Local root for canonical document binaries (P0.6-M5). Used only when the
+    # S3 write path is disabled (local mode). Empty -> fall back to the legacy
+    # upload root (/tmp/realtoros-uploads) so existing deployments keep working.
+    DOCUMENT_STORAGE_ROOT: str = ""
 
     # S3 connection settings — empty by default; supplied via env in real
     # deploys. The app startup probe (FD-06) only runs when

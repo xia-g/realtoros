@@ -1,0 +1,138 @@
+  001-business-events-append-only-compensating:
+    title: "ADR-001: Business Events как append-only журнал, отмена через компенсирующие события"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  002-runtime-business-facts-caching-invalidation:
+    title: "ADR-002: Runtime Business Facts, политика кэширования и инвалидации"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  003-rules-catalog-effective-dates-conflict-resolution:
+    title: "ADR-003: Rules Catalog с effective_from/effective_to, стратегия разрешения конфликтов Default Rules vs Organization Overrides"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  004-explainability-pipeline-reasoning-graph-llm-renderer:
+    title: "ADR-004: Explainability Pipeline — Dependency Report → Reasoning Graph → LLM Renderer"
+    status: "    str                       # ready | partial | not_ready | blocked"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  005-multi-organization-isolation:
+    title: "ADR-005: Multi-organization isolation — organization_id как обязательная граница"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  006-event-versioning-trace-provenance-cache-validation:
+    title: "ADR-006: Event Versioning, Rule Evaluation Trace, Task Provenance, Eligibility Cache, Rules Catalog Validation"
+    status: "    Literal[confirmed, missing, disputed, skipped]"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  010-rule-versioning:
+    title: "ADR-010: Rule Versioning — ComplianceRule → RuleVersion → EffectivePeriod"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  011-rule-storage:
+    title: "ADR-011: Rule Storage — YAML Defaults + Database Overrides"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  012-override-priority:
+    title: "ADR-012: Override Priority — LAW > MANUAL > IMPORT > DEFAULT"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  013-ledger-boundary:
+    title: "ADR-013: Ledger Boundary — Input Isolation"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  013-requirement-expression-ast:
+    title: "ADR-013: Requirement Expression AST — ALL/ANY/NOT/FACT Tree"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  014-rule-evaluation-trace:
+    title: "ADR-014: Rule Evaluation Trace — структурированное дерево результатов"
+    status: "    Literal[confirmed, missing, disputed, skipped]"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  014-tax-assignment-layer:
+    title: "ADR-014: Tax Assignment Layer — Separate from Ledger"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  015-duerule-model:
+    title: "ADR-015: DueRule Model — гибкий DSL для сроков"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  015-report-is-generated-artifact:
+    title: "ADR-015: Report — Generated Artifact, Not Business Logic"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  016-rules-resolver-architecture:
+    title: "ADR-016: RulesResolver Architecture — детерминированный merge Default + Override"
+    status: "UNKNOWN"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  020-deal-lifecycle:
+    title: "ADR-020: Deal Lifecycle Validation Contract — State Machine, Checkpoint Gating, Event Emission"
+    status: "Draft"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  030-append-only-vs-event-sourcing:
+    title: "ADR-030: Append-only Event Log vs Full Event Sourcing"
+    status: "Draft"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  042-deal-lifecycle-state-machine:
+    title: "ADR-042: Deal Lifecycle State Machine — two-tier canonical states, transition ownership"
+    status: "Accepted"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  043-automation-bounded-context:
+    title: "ADR-043: Automation Bounded Context — Task State, Scheduling, Idempotency, Escalation"
+    status: "Accepted"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  051-entity-resolution-contract:
+    title: "ADR-051: Entity Resolution Contract — Canonical Identity, Confidence Levels, Merge Policy, Ownership"
+    status: "Accepted"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  052-single-edge-writer:
+    title: "ADR-052: Single Edge Writer — KnowledgeEdgeWriter и Event-Driven Рёбра"
+    status: "Accepted"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---
+  054-organization-membership:
+    title: "ADR-054: Organization Membership — canonical user↔org membership"
+    status: "Accepted"
+    implementation_relevance: "MEDIUM"
+    automation_related: YES
+  ---

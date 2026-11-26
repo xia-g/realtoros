@@ -149,7 +149,7 @@ class PlaybookRepository:
                 stage_rows = await self._get_stages(playbook.id)
                 playbook.stage_map = {}
                 for sr in stage_rows:
-                    playbook.stage_map[sr.key] = sr
+                    playbook.stage_map[sr.stage_key] = sr
                 sla_rows = await self._get_slas(deal_id)
                 sla_by_stage: dict[str, SLA] = {
                     r.stage_key: SLA(
@@ -157,7 +157,6 @@ class PlaybookRepository:
                         stage_key=r.stage_key,
                         due_date=r.due_date,
                         status=r.status,
-                        progress=r.progress,
                     )
                     for r in sla_rows
                 }

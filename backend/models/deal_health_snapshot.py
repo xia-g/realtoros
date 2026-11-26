@@ -11,7 +11,7 @@ from backend.models.base import Base, UUIDMixin
 class DealHealthSnapshot(UUIDMixin, Base):
     __tablename__ = "deal_health_snapshots"
 
-    deal_id = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), nullable=False, index=True)
+    deal_id = mapped_column(ForeignKey("app.deals.deal_id", ondelete="CASCADE"), nullable=False, index=True)
     score = mapped_column(Float, nullable=False, default=0.0)
     compliance_score = mapped_column(Float, nullable=False, default=0.0)
     risk_score = mapped_column(Float, nullable=False, default=0.0)

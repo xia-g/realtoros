@@ -281,14 +281,23 @@ class DocumentRepository:
             if own_conn:
                 conn.close()
 
-    def get(self, document_id: str) -> Document | None:
-        """Get document by ID."""
+    def get(self, document_id: str, *, organization_id: str) -> Document | None:
+        """Get a document scoped to its tenant (fail closed without one).
+
+        Tenant identity is never optional here: a document id alone must not
+        grant access from any route.
+        """
+        if not organization_id:
+            raise ValueError("organization_id is required to read a document")
         import psycopg2
         import psycopg2.extras
         conn = self._connect()
         try:
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("SELECT * FROM document_intake WHERE document_id = %s", (document_id,))
+                cur.execute(
+                    "SELECT * FROM document_intake WHERE document_id = %s AND organization_id = %s",
+                    (document_id, organization_id),
+                )
                 row = cur.fetchone()
         finally:
             conn.close()

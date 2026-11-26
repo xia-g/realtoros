@@ -15,10 +15,28 @@ from uuid import uuid4
 
 import asyncpg
 
-from backend.accounting.db.pool import get_pool
+from backend.accounting.db.pool import get_pool, release_pool
+from backend.accounting.orchestrator.db import get_worker_pool, set_worker_pool_dsn
 from backend.accounting.orchestrator.exceptions import StaleLeaseError
 from backend.accounting.rules import get_registry
 from backend.accounting.metrics.collector import metrics
+
+
+# Allow test override of the pool used by recalculate
+_replay_pool_override: asyncpg.Pool | None = None
+
+
+def set_replay_pool(pool: asyncpg.Pool | None) -> None:
+    """Override the pool used by recalculate(). For testing only."""
+    global _replay_pool_override
+    _replay_pool_override = pool
+
+
+def _get_replay_pool() -> asyncpg.Pool:
+    """Get the pool to use for replay operations."""
+    if _replay_pool_override is not None:
+        return _replay_pool_override
+    return get_pool()
 
 
 @dataclass
@@ -42,7 +60,7 @@ async def recalculate(
     """Recalculate decision for an event using a fixed snapshot."""
     start = datetime.now(timezone.utc)
 
-    db_pool = pool or await get_pool()
+    db_pool = pool or _get_replay_pool()
     async with db_pool.acquire() as conn:
         # 1. Load event (only current version)
         event_row = await conn.fetchrow(

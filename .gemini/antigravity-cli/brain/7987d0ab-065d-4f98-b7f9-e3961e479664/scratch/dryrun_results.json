@@ -1,0 +1,278 @@
+{
+  "scrape_verification": {
+    "status": "PASS",
+    "health": "up",
+    "target_url": "http://127.0.0.1:8095/metrics",
+    "labels": {
+      "component": "worker",
+      "instance": "127.0.0.1:8095",
+      "job": "realtoros-accounting-workers-staging",
+      "subsystem": "accounting",
+      "tier": "staging"
+    },
+    "last_scrape": "2026-11-17T11:30:26.383362538+03:00"
+  },
+  "recording_rules_verification": {
+    "status": "PASS",
+    "evaluated_samples": 0,
+    "result": []
+  },
+  "AccountingWorkerTargetDown": {
+    "status": "PASS",
+    "firing_state": "firing",
+    "labels": {
+      "alertname": "AccountingWorkerTargetDown",
+      "component": "worker",
+      "instance": "127.0.0.1:8095",
+      "job": "realtoros-accounting-workers-staging",
+      "severity": "critical",
+      "subsystem": "accounting",
+      "tier": "staging"
+    },
+    "annotations": {
+      "description": "Scrape target for accounting workers at instance '127.0.0.1:8095' has been down for more than 1 minute.",
+      "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DOWN.md",
+      "summary": "Accounting worker metrics endpoint is unreachable"
+    },
+    "resolved": true
+  },
+  "AccountingWorkerHeartbeatFailure": {
+    "status": "PASS",
+    "firing_state": "firing",
+    "labels": {
+      "alertname": "AccountingWorkerHeartbeatFailure",
+      "component": "lease_manager",
+      "instance": "127.0.0.1:8095",
+      "job": "realtoros-accounting-workers-staging",
+      "severity": "warning",
+      "stage": "recognition",
+      "subsystem": "accounting",
+      "tier": "staging"
+    },
+    "annotations": {
+      "description": "Worker lease renewals are failing or triggering task cancellations (renewal failure rate: 5.038 failures/s).",
+      "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_HEARTBEAT_FAILURE.md",
+      "summary": "Sustained lease heartbeat renewals failure"
+    },
+    "resolved": true
+  },
+  "AccountingWorkerDatabaseErrors": {
+    "status": "PASS",
+    "firing_state": "firing",
+    "labels": {
+      "alertname": "AccountingWorkerDatabaseErrors",
+      "component": "database",
+      "instance": "127.0.0.1:8095",
+      "job": "realtoros-accounting-workers-staging",
+      "loop": "recognition",
+      "severity": "critical",
+      "subsystem": "accounting",
+      "tier": "staging"
+    },
+    "annotations": {
+      "description": "Database errors or unhandled worker exceptions exceed sustained operational threshold (current rate: 2.011 errors/s).",
+      "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DATABASE_ERRORS.md",
+      "summary": "Elevated database error rate in accounting worker pipeline"
+    },
+    "resolved": true
+  },
+  "AccountingWorkerDLQGrowth": {
+    "status": "PASS",
+    "firing_state": "firing",
+    "labels": {
+      "alertname": "AccountingWorkerDLQGrowth",
+      "component": "dlq",
+      "instance": "127.0.0.1:8095",
+      "job": "realtoros-accounting-workers-staging",
+      "severity": "warning",
+      "subsystem": "accounting",
+      "tier": "staging"
+    },
+    "annotations": {
+      "description": "Accounting pipeline is diverting unprocessable events to DLQ at 3.017 events/s.",
+      "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DLQ.md",
+      "summary": "Events are actively being routed to the Dead Letter Queue"
+    },
+    "resolved": true
+  },
+  "AccountingWorkerDLQOldestAge": {
+    "status": "PASS",
+    "firing_state": "firing",
+    "labels": {
+      "alertname": "AccountingWorkerDLQOldestAge",
+      "component": "dlq",
+      "instance": "127.0.0.1:8095",
+      "job": "realtoros-accounting-workers-staging",
+      "severity": "warning",
+      "subsystem": "accounting",
+      "tier": "staging"
+    },
+    "annotations": {
+      "description": "Oldest event in the accounting DLQ has been waiting for 5h 0m 0s without operator intervention.",
+      "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DLQ.md",
+      "summary": "Unhandled events present in Dead Letter Queue exceed 4 hours"
+    },
+    "resolved": true
+  },
+  "AccountingWorkerStaleLeaseSurge": {
+    "status": "PASS",
+    "firing_state": "firing",
+    "labels": {
+      "alertname": "AccountingWorkerStaleLeaseSurge",
+      "component": "lease_manager",
+      "instance": "127.0.0.1:8095",
+      "job": "realtoros-accounting-workers-staging",
+      "severity": "warning",
+      "subsystem": "accounting",
+      "tier": "staging"
+    },
+    "annotations": {
+      "description": "Worker leases are expiring and being reclaimed at 6.034 leases/s, indicating slow processing or worker hangs.",
+      "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_STALE_LEASES.md",
+      "summary": "Abnormal surge in worker stale lease expirations"
+    },
+    "resolved": true
+  },
+  "AccountingWorkerBacklogGrowth": {
+    "status": "PASS",
+    "firing_state": "firing",
+    "labels": {
+      "alertname": "AccountingWorkerBacklogGrowth",
+      "component": "orchestrator",
+      "severity": "warning",
+      "subsystem": "accounting"
+    },
+    "annotations": {
+      "description": "Total pending events across accounting queues has remained above 500 for over 10 minutes (current total: 755).",
+      "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_BACKLOG.md",
+      "summary": "Accounting event processing backlog exceeds safe operational threshold"
+    },
+    "resolved": true
+  },
+  "AccountingWorkerRetryExhaustion": {
+    "status": "PASS",
+    "firing_state": "firing",
+    "labels": {
+      "alertname": "AccountingWorkerRetryExhaustion",
+      "component": "retry_manager",
+      "instance": "127.0.0.1:8095",
+      "job": "realtoros-accounting-workers-staging",
+      "severity": "warning",
+      "subsystem": "accounting",
+      "tier": "staging"
+    },
+    "annotations": {
+      "description": "Events have failed all allowable retry attempts and transitioned to DLQ (5.02875 events exhausted retries in 5m).",
+      "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_RETRY_EXHAUSTION.md",
+      "summary": "Accounting events exhausted maximum retry attempts"
+    },
+    "resolved": true
+  },
+  "AccountingWorkerHighProcessingLatency": {
+    "status": "PASS",
+    "firing_state": "firing",
+    "labels": {
+      "alertname": "AccountingWorkerHighProcessingLatency",
+      "component": "orchestrator",
+      "severity": "warning",
+      "stage": "recognition",
+      "subsystem": "accounting"
+    },
+    "annotations": {
+      "description": "95th percentile event processing duration for stage 'recognition' exceeds 5 seconds (current p95: 9.75s).",
+      "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_BACKLOG.md",
+      "summary": "High p95 event processing latency in accounting workers"
+    },
+    "resolved": true
+  },
+  "AccountingWorkerHealthDegraded": {
+    "status": "PASS",
+    "firing_state": "firing",
+    "labels": {
+      "alertname": "AccountingWorkerHealthDegraded",
+      "component": "supervisor",
+      "instance": "127.0.0.1:8095",
+      "job": "realtoros-accounting-workers-staging",
+      "severity": "critical",
+      "status": "degraded",
+      "subsystem": "accounting",
+      "tier": "staging"
+    },
+    "annotations": {
+      "description": "Supervisor reports operational status 'degraded'. Workers are unable to process backlog normally.",
+      "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DOWN.md",
+      "summary": "Accounting subsystem operational health is degraded or blocked"
+    },
+    "resolved": true
+  },
+  "alertmanager_alerts_received": {
+    "status": "PASS",
+    "total_alerts": 0,
+    "sample_alerts": []
+  },
+  "webhook_notifications": {
+    "status": "PASS",
+    "total_received": 12,
+    "receivers_hit": [
+      "/webhook/warning",
+      "/webhook/critical"
+    ],
+    "sample_payload": {
+      "path": "/webhook/warning",
+      "timestamp": 1794904240.4145358,
+      "payload": {
+        "receiver": "staging-warning-sink",
+        "status": "firing",
+        "alerts": [
+          {
+            "status": "firing",
+            "labels": {
+              "alertname": "AccountingWorkerHeartbeatFailure",
+              "component": "lease_manager",
+              "instance": "127.0.0.1:8095",
+              "job": "realtoros-accounting-workers-staging",
+              "severity": "warning",
+              "stage": "recognition",
+              "subsystem": "accounting",
+              "tier": "staging"
+            },
+            "annotations": {
+              "description": "Worker lease renewals are failing or triggering task cancellations (renewal failure rate: 5.038 failures/s).",
+              "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_HEARTBEAT_FAILURE.md",
+              "summary": "Sustained lease heartbeat renewals failure"
+            },
+            "startsAt": "2026-11-17T08:30:39.406Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "generatorURL": "http://online-port.ru:9091/graph?g0.expr=rate%28accounting_lease_renewal_failures_total%5B5s%5D%29+%3E+0.05+or+increase%28accounting_heartbeat_cancellations_total%5B5s%5D%29+%3E+0&g0.tab=1",
+            "fingerprint": "5cf818ba2beea7fd"
+          }
+        ],
+        "groupLabels": {
+          "alertname": "AccountingWorkerHeartbeatFailure",
+          "job": "realtoros-accounting-workers-staging",
+          "severity": "warning",
+          "subsystem": "accounting"
+        },
+        "commonLabels": {
+          "alertname": "AccountingWorkerHeartbeatFailure",
+          "component": "lease_manager",
+          "instance": "127.0.0.1:8095",
+          "job": "realtoros-accounting-workers-staging",
+          "severity": "warning",
+          "stage": "recognition",
+          "subsystem": "accounting",
+          "tier": "staging"
+        },
+        "commonAnnotations": {
+          "description": "Worker lease renewals are failing or triggering task cancellations (renewal failure rate: 5.038 failures/s).",
+          "runbook_url": "deploy/monitoring/runbooks/ACCOUNTING_WORKER_HEARTBEAT_FAILURE.md",
+          "summary": "Sustained lease heartbeat renewals failure"
+        },
+        "externalURL": "http://online-port.ru:9094",
+        "version": "4",
+        "groupKey": "{}/{severity=\"warning\"}:{alertname=\"AccountingWorkerHeartbeatFailure\", job=\"realtoros-accounting-workers-staging\", severity=\"warning\", subsystem=\"accounting\"}",
+        "truncatedAlerts": 0
+      }
+    }
+  }
+}

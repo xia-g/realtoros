@@ -20,22 +20,20 @@ class TestAppError:
         assert err.code == "TEST_ERR"
         assert err.message == "Something went wrong"
         assert err.details == {}
-        assert err.metadata == {}
+        assert err.status_code == 500
 
-    def test_with_details_and_metadata(self):
+    def test_with_details(self):
         err = AppError(
             code="TEST_ERR",
             message="test",
             details={"field": "name"},
-            metadata={"trace_id": "abc"},
         )
         assert err.details == {"field": "name"}
-        assert err.metadata == {"trace_id": "abc"}
 
     def test_to_dict(self):
         err = AppError(code="ERR", message="msg", details={"key": "val"})
         d = err.to_dict()
-        assert d == {"code": "ERR", "message": "msg", "details": {"key": "val"}}
+        assert d == {"error": "ERR", "message": "msg", "details": {"key": "val"}}
 
     def test_serializable(self):
         import json
@@ -46,7 +44,7 @@ class TestAppError:
         err = AppError(code="REPR", message="repr test")
         r = repr(err)
         assert "AppError" in r
-        assert "REPR" in r
+        assert "repr test" in r
 
 
 class TestDerivedErrors:
@@ -91,10 +89,10 @@ class TestDerivedErrors:
         assert ValidationError().message == "Validation failed"
         assert NotFoundError().message == "Resource not found"
         assert ConflictError().message == "Resource conflict"
-        assert ForbiddenError().message == "Access forbidden"
+        assert ForbiddenError().message == "Access denied"
         assert UnauthorizedError().message == "Authentication required"
         assert LeadStateError().message == "Invalid lead state transition"
-        assert DuplicateEntityError().message == "Duplicate entity"
+        assert DuplicateEntityError().message == "Entity already exists"
 
     def test_exception_hierarchy(self):
         """All domain errors are also AppError."""

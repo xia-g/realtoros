@@ -1,0 +1,56 @@
+%% Diagram 04: End-to-End Business Flows
+%% Key business journeys showing data/responsibility flow across capabilities
+
+flowchart LR
+    subgraph J1["J1 Professional Onboarding"]
+        REG[Register account] --> PROF[Personal profile] --> WS[Personal workspace]
+    end
+
+    subgraph J2["J2 Organization Creation"]
+        ORG_REG[Register org] --> TENANT[Map to tenant] --> SETTINGS[Configure org] --> INVITE[Invite members] --> TEAMS[Set up teams]
+    end
+
+    subgraph J3["J4 Lead → J5 Qualification → J6 Relationship"]
+        LEAD[Create client record] --> INTERACT[Log interaction] --> QUALIFY[Qualification + KYC check] --> STAGE[Update relationship stage] --> TASK[Create follow-up task] --> NOTIFY[Notify team]
+    end
+
+    subgraph J4["J7 Property → J8 Matching → J9 Deal"]
+        PROP_INT[Intake property] --> DOC_UP[Upload docs] --> OCR[OCR + intelligence] --> VERIFY[Verify documents] --> LIST[Create listing] --> MATCH[AI match + agent review] --> DEAL_INIT[Create deal]
+    end
+
+    subgraph J5["J10 Negotiation → J11 Documents → J12 Financial"]
+        NEGO[Negotiation + coordination] --> DOC_PREP[Doc prep + OCR + review] --> RISK[Risk & compliance checks] --> FIN_INT[Record financial intent] --> POST[Posting rules + ledger] --> BANK[Bank payment + reconciliation]
+    end
+
+    subgraph J6["J13 Legal → J14 Completion → J15 Post-transaction → J16 Analysis"]
+        LEGAL[Legal & regulatory checks] --> COMPLETE[Transaction completion] --> ARCHIVE[Archive documents] --> FOLLOWUP[Post-transaction follow-up] --> DASH[Management analysis]
+    end
+
+    %% Cross-journey flow
+    J1 --> J2
+    J2 --> J3
+    J3 --> J4
+    J4 --> J5
+    J5 --> J6
+
+    %% Cross-cutting concerns
+    AUDIT[(Audit Trail<br/>all steps)] -.-> J1
+    AUDIT -.-> J3
+    AUDIT -.-> J4
+    AUDIT -.-> J5
+    AUDIT -.-> J6
+    NOTIF2[(Notifications<br/>all steps)] -.-> J3
+    NOTIF2 -.-> J4
+    NOTIF2 -.-> J5
+    AI2[(AI Assistance<br/>J8 match, J11 OCR, J12 financial<br/>with human approval)] -.-> J4
+    AI2 -.-> J5
+
+    style J1 fill:#f3e5f5,stroke:#7b1fa2
+    style J2 fill:#f3e5f5,stroke:#7b1fa2
+    style J3 fill:#e8f5e9,stroke:#2e7d32
+    style J4 fill:#e8f5e9,stroke:#2e7d32
+    style J5 fill:#fff3e0,stroke:#ef6c00
+    style J6 fill:#fff3e0,stroke:#ef6c00
+    style AUDIT fill:#ffebee,stroke:#c62828,stroke-dasharray: 5 5
+    style NOTIF2 fill:#e8eaf6,stroke:#3f51b5,stroke-dasharray: 5 5
+    style AI2 fill:#f3e5f5,stroke:#7b1fa2,stroke-dasharray: 5 5

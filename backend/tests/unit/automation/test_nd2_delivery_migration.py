@@ -69,17 +69,23 @@ def test_upgrade_and_downgrade_present():
     assert callable(module.downgrade)
 
 
-def test_no_other_migration_branches_from_057():
-    """Nothing else may continue the chain from 057 (single head)."""
+def test_057_has_a_single_linear_continuation():
+    """The chain must stay linear: at most one migration continues from 057.
+
+    A single child (currently ``058_document_storage_columns``) is correct — two
+    or more would mean a branch and therefore multiple heads.
+    """
+    children = []
     for path in MIGRATIONS_DIR.glob("*.py"):
-        if path.name.startswith("__") or path.name == MIGRATION_FILE:
+        if path.name.startswith("__"):
             continue
         module = _load(path.name)
         downs = module.down_revision
         if isinstance(downs, str):
             downs = [downs]
-        for down in downs or []:
-            assert down != REVISION, f"{path.name} references 057 as down_revision"
+        if REVISION in (downs or []):
+            children.append(path.name)
+    assert len(children) <= 1, f"057 has multiple children (branch): {sorted(children)}"
 
 
 # --------------------------------------------------------------------------- #

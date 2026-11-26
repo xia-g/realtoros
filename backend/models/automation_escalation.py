@@ -35,13 +35,13 @@ class AutomationEscalation(UUIDMixin, TimestampMixin, Base):
     # Org scope — snapshot of deals.organization_id at creation (I17/O1)
     organization_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     deal_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("deals.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("app.deals.deal_id", ondelete="SET NULL"), nullable=True
     )
     sla_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("deal_slas.id", ondelete="SET NULL"), nullable=True
     )
     escalated_to_user_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True
     )
     # Escalation level (1 = first level, policy registry S7)
     level: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")

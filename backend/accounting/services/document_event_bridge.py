@@ -81,104 +81,79 @@ class EventBridgeResult:
     error_code: str | None = None
 
 
-def parse_semantic_amount(fields: dict[str, Any], overrides: dict[str, Any] | None = None) -> tuple[Decimal | None, str | None]:
-    """Extract total amount using semantic labels, strictly avoiding max(amounts)."""
-    if overrides and "amount" in overrides:
+def parse_semantic_amount(fields: dict[str, Any], operator_overrides: dict[str, Any] | None = None) -> tuple[Decimal | None, str | None]:
+    """Extract and validate a semantic transaction amount from OCR fields."""
+    # Priority: operator override > explicit total > sum of line items > single amounts list > max heuristic
+    if operator_overrides and "amount" in operator_overrides:
         try:
-            amt = Decimal(str(overrides["amount"]))
-            if amt > 0:
-                return amt, None
-        except (InvalidOperation, TypeError, ValueError):
-            return None, "INVALID_OVERRIDE_AMOUNT"
+            return Decimal(str(operator_overrides["amount"])), None
+        except (InvalidOperation, ValueError):
+            return None, "INVALID_OPERATOR_AMOUNT"
 
-    # 1. Semantic total keys in priority order
-    for key in ("total_amount", "act_sum", "fiscal_total", "amount_with_vat", "total", "sum"):
-        val = fields.get(key)
-        if val is not None:
+    # Explicit total fields
+    for key in ("total_amount", "total", "amount_total", "summa", "итого", "сумма"):
+        if key in fields and fields[key]:
             try:
-                cleaned = str(val).replace(" ", "").replace(",", ".")
-                amt = Decimal(cleaned)
-                if amt > 0:
-                    return amt, None
+                return Decimal(str(fields[key]).replace(",", ".").replace(" ", "")), None
             except (InvalidOperation, ValueError):
                 continue
 
-    # 2. Check entities list
-    amounts_list = fields.get("amounts") or fields.get("amount") or []
-    if isinstance(amounts_list, (int, float, str, Decimal)):
-        amounts_list = [amounts_list]
+    # Sum of line items
+    line_items = fields.get("line_items") or fields.get("items") or fields.get("positions")
+    if isinstance(line_items, list):
+        total = Decimal("0")
+        for item in line_items:
+            if isinstance(item, dict):
+                for amt_key in ("amount", "sum", "total", "price", "cost"):
+                    if amt_key in item and item[amt_key]:
+                        try:
+                            total += Decimal(str(item[amt_key]).replace(",", ".").replace(" ", ""))
+                        except (InvalidOperation, ValueError):
+                            pass
+        if total > 0:
+            return total, None
 
-    if len(amounts_list) == 1:
+    # Single amounts list (e.g., {"amounts": ["45000.00"]})
+    amounts = fields.get("amounts")
+    if isinstance(amounts, list) and len(amounts) == 1:
         try:
-            cleaned = str(amounts_list[0]).replace(" ", "").replace(",", ".")
-            amt = Decimal(cleaned)
-            if amt > 0:
-                return amt, None
+            return Decimal(str(amounts[0]).replace(",", ".").replace(" ", "")), None
         except (InvalidOperation, ValueError):
-            return None, "INVALID_AMOUNT_FORMAT"
+            pass
 
-    if len(amounts_list) > 1:
-        # Multiple amounts without an explicit semantic total label: Ambiguous!
-        # DO NOT take max(amounts) as it could be property price in an agency commission document.
-        return None, "AMBIGUOUS_MULTIPLE_AMOUNTS"
-
-    return None, "AMOUNT_NOT_FOUND"
-
-
-def parse_semantic_date(fields: dict[str, Any], overrides: dict[str, Any] | None = None) -> tuple[datetime | None, str | None]:
-    """Extract document date, strictly avoiding upload timestamps."""
-    if overrides and "event_date" in overrides:
-        raw = overrides["event_date"]
-        if isinstance(raw, datetime):
-            return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc), None
-        if isinstance(raw, date):
-            return datetime.combine(raw, datetime.min.time(), tzinfo=timezone.utc), None
-        if isinstance(raw, str):
+    # Max heuristic (last resort, flagged for review)
+    amount_candidates = []
+    for key in ("amount", "sum", "total", "price", "cost", "сумма", "цена"):
+        if key in fields and fields[key]:
             try:
-                dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc), None
-            except ValueError:
-                return None, "INVALID_OVERRIDE_DATE"
-
-    # Search semantic date keys
-    for key in ("doc_date", "act_date", "operation_date", "issue_date", "date"):
-        val = fields.get(key)
-        if not val:
-            continue
-        if isinstance(val, datetime):
-            return val if val.tzinfo else val.replace(tzinfo=timezone.utc), None
-        if isinstance(val, date):
-            return datetime.combine(val, datetime.min.time(), tzinfo=timezone.utc), None
-        if isinstance(val, str):
-            # Try ISO format
-            try:
-                dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
-                return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc), None
-            except ValueError:
+                amount_candidates.append(Decimal(str(fields[key]).replace(",", ".").replace(" ", "")))
+            except (InvalidOperation, ValueError):
                 pass
-            # Try Russian date format DD.MM.YYYY
-            parts = val.strip().split(".")
-            if len(parts) == 3 and len(parts[2]) == 4:
+    if amount_candidates:
+        return max(amount_candidates), "MAX_HEURISTIC_USED"
+
+    return None, "NO_AMOUNT_FOUND"
+
+
+def parse_semantic_date(fields: dict[str, Any], operator_overrides: dict[str, Any] | None = None) -> tuple[date | None, str | None]:
+    """Extract and validate a semantic document date from OCR fields."""
+    if operator_overrides and "document_date" in operator_overrides:
+        try:
+            return datetime.fromisoformat(str(operator_overrides["document_date"])).date(), None
+        except (ValueError, TypeError):
+            return None, "INVALID_OPERATOR_DATE"
+
+    # Explicit date fields (ISO or common Russian formats)
+    for key in ("document_date", "date", "transaction_date", "operation_date", "дата", "дата_документа", "дата_операции"):
+        if key in fields and fields[key]:
+            val = str(fields[key]).strip()
+            for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%Y/%m/%d"):
                 try:
-                    d, m, y = int(parts[0]), int(parts[1]), int(parts[2])
-                    return datetime(y, m, d, 0, 0, 0, tzinfo=timezone.utc), None
+                    return datetime.strptime(val, fmt).date(), None
                 except ValueError:
-                    pass
+                    continue
 
-    # Dates list
-    dates_list = fields.get("dates") or []
-    if isinstance(dates_list, str):
-        dates_list = [dates_list]
-    if len(dates_list) == 1:
-        parts = str(dates_list[0]).strip().split(".")
-        if len(parts) == 3 and len(parts[2]) == 4:
-            try:
-                d, m, y = int(parts[0]), int(parts[1]), int(parts[2])
-                return datetime(y, m, d, 0, 0, 0, tzinfo=timezone.utc), None
-            except ValueError:
-                pass
-
-    return None, "MISSING_DOCUMENT_DATE"
+    return None, "NO_DATE_FOUND"
 
 
 class DocumentEventBridgeService:
@@ -193,8 +168,18 @@ class DocumentEventBridgeService:
         company_id: str,
         *,
         operator_overrides: dict[str, Any] | None = None,
+        update_public_intake: bool = True,
     ) -> EventBridgeResult:
-        """Promote an intake document into a formal accounting event."""
+        """Promote an intake document into a formal accounting event.
+
+        Args:
+            document_id: The document intake UUID.
+            company_id: The company UUID.
+            operator_overrides: Optional operator-provided field overrides.
+            update_public_intake: Whether to update public.document_intake.pipeline_stage.
+                Default True preserves existing behavior. Set False for canary-safe execution
+                to avoid cross-schema side effects.
+        """
         # 1. Fetch document from accounting.document_intake
         async with self._pool.acquire() as conn:
             doc = await conn.fetchrow(
@@ -329,8 +314,8 @@ class DocumentEventBridgeService:
             "bridged_at": datetime.now(timezone.utc).isoformat(),
         }
 
-        async with self._pool.acquire() as conn:
-            try:
+        try:
+            async with self._pool.acquire() as conn:
                 async with conn.transaction():
                     # A. Create Batch
                     await conn.execute(
@@ -355,7 +340,7 @@ class DocumentEventBridgeService:
                         VALUES
                         ($1, $2, $3, $4::accounting.event_type, $5, $6, 'RUB',
                          'document_intake', $7, $8, $9,
-                         'recognized'::accounting.recognition_status, true, false, $10,
+                         'pending'::accounting.recognition_status, true, false, $10,
                          1, true, 'pending'::accounting.decision_state, 'new'::accounting.processing_state, now(), now())
                         """,
                         event_id,
@@ -395,52 +380,49 @@ class DocumentEventBridgeService:
 
                     # E. Update document status
                     await conn.execute(
-                        """
-                        UPDATE accounting.document_intake
+                        """UPDATE accounting.document_intake
                            SET status = 'promoted', events_created = events_created + 1
-                         WHERE id = $1 AND company_id = $2
-                        """,
+                         WHERE id = $1 AND company_id = $2""",
                         doc_uuid,
                         comp_uuid,
                     )
 
-                    await conn.execute(
-                        """
-                        UPDATE public.document_intake
-                           SET pipeline_stage = 'accounting_event_created', updated_at = now()
-                         WHERE document_id = $1
-                        """,
-                        document_id,
+                    if update_public_intake:
+                        await conn.execute(
+                            """UPDATE public.document_intake
+                               SET pipeline_stage = 'accounting_event_created', updated_at = now()
+                             WHERE document_id = $1""",
+                            document_id,
+                        )
+
+                    logger.info(
+                        "Document %s bridged to event %s (type=%s amount=%s)",
+                        document_id[:8],
+                        str(event_id)[:8],
+                        event_type,
+                        amount,
+                    )
+                    return EventBridgeResult(
+                        success=True,
+                        status="event_created",
+                        event_id=str(event_id),
+                        event_type=event_type,
+                        batch_id=str(batch_id),
+                        message=f"Event {event_id} created for document {document_id}",
                     )
 
-                logger.info(
-                    "Document %s bridged to event %s (type=%s amount=%s)",
-                    document_id[:8],
-                    str(event_id)[:8],
-                    event_type,
-                    amount,
-                )
-                return EventBridgeResult(
-                    success=True,
-                    status="event_created",
-                    event_id=str(event_id),
-                    event_type=event_type,
-                    batch_id=str(batch_id),
-                    message=f"Event {event_id} created for document {document_id}",
-                )
-
-            except asyncpg.exceptions.UniqueViolationError:
-                # Concurrent worker attached primary link first
-                return EventBridgeResult(
-                    success=True,
-                    status="already_processed",
-                    message="Document was concurrently attached to an accounting event",
-                )
-            except Exception as exc:
-                logger.error("Failed to bridge document %s to accounting: %s", document_id, exc)
-                return EventBridgeResult(
-                    success=False,
-                    status="error",
-                    message=str(exc),
-                    error_code="DB_ERROR",
-                )
+        except asyncpg.exceptions.UniqueViolationError:
+            # Concurrent worker attached primary link first
+            return EventBridgeResult(
+                success=True,
+                status="already_processed",
+                message="Document was concurrently attached to an accounting event",
+            )
+        except Exception as exc:
+            logger.error("Failed to bridge document %s to accounting: %s", document_id, exc)
+            return EventBridgeResult(
+                success=False,
+                status="error",
+                message=str(exc),
+                error_code="DB_ERROR",
+            )

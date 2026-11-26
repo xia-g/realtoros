@@ -314,9 +314,41 @@ class TestAPI:
         assert isinstance(r["issues"], list)
 
     def test_playbook_count_5(self):
-        with open("backend/migrations/versions/020_add_deal_operations.py") as f:
-            c = f.read()
-        assert c.count("playbooks (") >= 5
+        """Migration 020 seeds exactly five canonical playbooks.
+
+        The definitions live in a Python list inserted by a loop, so a literal
+        substring count proves nothing. Parse the migration with AST and assert
+        the canonical code set — this catches missing, duplicated and renamed
+        definitions (a plain substring count cannot).
+        """
+        import ast
+        from pathlib import Path
+
+        src = Path("backend/migrations/versions/020_add_deal_operations.py").read_text(
+            encoding="utf-8"
+        )
+        playbooks = None
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, ast.Assign) and any(
+                getattr(t, "id", "") == "playbooks" for t in node.targets
+            ):
+                playbooks = ast.literal_eval(node.value)
+                break
+
+        assert playbooks is not None, "migration 020 must define a `playbooks` list"
+        codes = [pb[0] for pb in playbooks]
+        assert len(codes) == len(set(codes)), f"duplicate playbook codes: {codes}"
+        assert set(codes) == {
+            "residential-sale",
+            "mortgage",
+            "new-building",
+            "commercial",
+            "rental",
+        }, f"canonical playbook set drifted: {sorted(codes)}"
+        # Every definition must carry a deal_type and at least one stage.
+        for code, name, deal_type, stages in playbooks:
+            assert code and name and deal_type, f"incomplete playbook definition: {code}"
+            assert stages, f"playbook {code} has no stages"
 
 
 # ── SLA exposure (production router remediation, 2026-08-22) ──

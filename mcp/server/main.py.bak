@@ -1,0 +1,472 @@
+from fastmcp import FastMCP
+
+from .tools.project_tools import (
+    get_vision,
+    get_architecture,
+    get_entities,
+    get_roadmap,
+    get_project_status,
+    get_development_rules,
+    get_all_skills,
+    project_context,
+    search_project_docs,
+    domain_context as _domain_context,
+    create_task as _create_task,
+    list_tasks as _list_tasks,
+    update_task as _update_task,
+    update_project_status as _update_project_status,
+)
+
+from .tools.deal_tools import (
+    check_deal_completeness as _check_deal_completeness,
+    validate_document_package as _validate_document_package,
+    get_regulation as _get_regulation,
+    check_deal_status as _check_deal_status,
+    check_deal_risks as _check_deal_risks,
+    get_regulation_updates as _get_regulation_updates,
+    get_next_actions as _get_next_actions,
+)
+
+mcp = FastMCP(
+    name="RealEstateOS"
+)
+
+
+@mcp.tool
+def search_project(query: str):
+    return search_project_docs(query)
+
+@mcp.tool
+def project_vision():
+    return get_vision()
+
+
+@mcp.tool
+def project_architecture():
+    return get_architecture()
+
+
+@mcp.tool
+def project_entities():
+    return get_entities()
+
+
+@mcp.tool
+def project_roadmap():
+    return get_roadmap()
+
+
+@mcp.tool
+def project_status():
+    return get_project_status()
+
+
+@mcp.tool
+def development_rules():
+    return get_development_rules()
+
+
+@mcp.tool
+def all_skills():
+    return get_all_skills()
+
+
+@mcp.tool
+def project_context():
+    return project_context()
+
+
+@mcp.tool
+def domain_context(domain: str):
+    """Load domain-specific documentation bundle.
+
+    Args:
+        domain: Domain name (e.g. 'accounting', 'crm', 'deal', 'knowledge', 'auth')
+    """
+    return _domain_context(domain)
+
+
+# ─── Backlog tools ────────────────────────────────────────
+
+
+@mcp.tool
+def create_task(title: str, description: str = "", category: str = "general", priority: str = "medium"):
+    """Create a new task in the technical backlog."""
+    return _create_task(title, description, category, priority)
+
+
+@mcp.tool
+def list_tasks(status: str = "", category: str = ""):
+    """List backlog tasks, optionally filtered by status or category."""
+    return _list_tasks(status, category)
+
+
+@mcp.tool
+def update_task(task_id: str, status: str = ""):
+    """Update a task's status (pending / in_progress / completed / cancelled)."""
+    return _update_task(task_id, status)
+
+
+# ─── Project status tools ─────────────────────────────────
+
+
+@mcp.tool
+def update_project_status(item: str, to_section: str):
+    """Move an item from ## Pending to ## <to_section> → Completed."""
+    return _update_project_status(item, to_section)
+
+
+# ─── Deal Governance tools (P5.5) ─────────────────────────
+
+
+@mcp.tool
+def check_deal_completeness(deal_id: str, deal_type: str = "SALE_APARTMENT", completed_checkpoints: list[str] | None = None, uploaded_documents: list[str] | None = None):
+    """Check a deal's compliance completeness and return a score (0-100)."""
+    return _check_deal_completeness(deal_id, deal_type, completed_checkpoints, uploaded_documents)
+
+
+@mcp.tool
+def validate_document_package(deal_type: str, uploaded_documents: list[str]):
+    """Validate which required documents are missing for a deal type."""
+    return _validate_document_package(deal_type, uploaded_documents)
+
+
+@mcp.tool
+def get_regulation(query: str, min_trust: str = "COMMUNITY", limit: int = 5):
+    """Search regulations by query, filtered by minimum trust level."""
+    return _get_regulation(query, min_trust, limit)
+
+
+# ─── Deal Copilot tools (Sprint 5) ────────────────────────
+
+
+@mcp.tool
+def check_deal_status(deal_id: str, deal_type: str = "SALE_APARTMENT"):
+    """Check overall deal status including compliance score and risk assessment."""
+    return _check_deal_status(deal_id, deal_type)
+
+
+@mcp.tool
+def check_deal_risks(deal_id: str):
+    """Assess deal risks: ownership, minor owners, mortgage, restrictions."""
+    return _check_deal_risks(deal_id)
+
+
+@mcp.tool
+def get_regulation_updates(source: str = "", since_days: int = 7):
+    """Get recent regulation updates from Росреестр, ФНС, Минфин, etc."""
+    return _get_regulation_updates(source, since_days)
+
+
+@mcp.tool
+def get_next_actions(deal_id: str, deal_type: str = "SALE_APARTMENT"):
+    """Get recommended next actions for a deal based on compliance gaps and risks."""
+    return _get_next_actions(deal_id, deal_type)
+
+
+
+import json
+import yaml
+import subprocess
+from pathlib import Path
+from datetime import date
+
+# Helper to read files safely
+def _read_file_safe(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+def _read_yaml_safe(path: Path):
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8")), None
+    except FileNotFoundError:
+        return {}, "file not found"
+    except yaml.YAMLError as e:
+        return {}, f"invalid YAML: {e}"
+    except OSError as e:
+        return {}, f"OS error: {e}"
+
+def _read_json_safe(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), None
+    except FileNotFoundError:
+        return [], "file not found"
+    except json.JSONDecodeError as e:
+        return [], f"invalid JSON: {e}"
+    except OSError as e:
+        return [], f"OS error: {e}"
+
+def _extract_completed_from_status(status_content: str) -> list:
+    """Extract list items from sections whose header contains 'Completed'."""
+    completed = []
+    in_completed = False
+    for line in status_content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('#'):
+            # Header line: check if it denotes a completed section
+            if 'Completed' in stripped:
+                in_completed = True
+            else:
+                in_completed = False
+            continue
+        if in_completed and stripped.startswith('- '):
+            completed.append(stripped[2:].strip())
+    return completed
+
+def _extract_current_phase(mvp_content: str) -> str:
+    """Extract the first non-empty line under the '## Current' section."""
+    lines = mvp_content.splitlines()
+    in_current = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("## Current"):
+            in_current = True
+            continue
+        if in_current:
+            if stripped.startswith("## "):
+                break
+            if stripped:
+                return stripped
+    return "UNKNOWN"
+
+def _extract_completed_from_mvp(mvp_content: str) -> list:
+    """Extract sprint headings and bullet items from the '## Completed' section."""
+    completed = []
+    in_completed = False
+    for line in mvp_content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("## "):
+            if "Completed" in stripped:
+                in_completed = True
+            else:
+                in_completed = False
+            continue
+        if in_completed:
+            if stripped.startswith("### Sprint") or stripped.startswith("- "):
+                completed.append(stripped)
+    return completed
+
+# Get the root directory of the project (two levels up from this file)
+ROOT = Path(__file__).resolve().parents[2]
+
+# Paths to source files
+MVP_PATH = ROOT / "docs" / "roadmap" / "mvp.md"
+STATUS_PATH = ROOT / "docs" / "project_status.md"
+BACKLOG_PATH = ROOT / "docs" / "backlog.json"
+NEXT_TASK_PATH = ROOT / "test" / "next-product-task.md"
+
+# Now define the five new tools as @mcp.tool functions
+# Note: we assume the `mcp` object is already defined (from fastmcp import FastMCP; mcp = FastMCP(...))
+# We will use the existing `mcp` object.
+
+@mcp.tool
+def get_current_phase():
+    """Return the current development phase/sprint."""
+    mvp_content = _read_file_safe(MVP_PATH)
+    phase = _extract_current_phase(mvp_content) if mvp_content else "UNKNOWN"
+    if phase != "UNKNOWN":
+        details = f"Found in roadmap/mvp.md (Current section): {phase}"
+    else:
+        details = "No '## Current' section found in roadmap/mvp.md."
+    return {
+        "fact": "current_phase",
+        "source": "docs/roadmap/mvp.md, docs/project_status.md",
+        "source_type": "DOCUMENT",
+        "classification": "IMPLEMENTATION",
+        "status": "VERIFIED" if phase != "UNKNOWN" else "UNKNOWN",
+        "evidence": details,
+        "last_verified": date.today().isoformat(),
+        "data": {
+            "phase": phase,
+            "details": details,
+        }
+    }
+
+@mcp.tool
+def get_completed_work():
+    """Return completed work items from roadmap, status, and backlog."""
+    mvp_content = _read_file_safe(MVP_PATH)
+    status_content = _read_file_safe(STATUS_PATH)
+    backlog, backlog_err = _read_json_safe(BACKLOG_PATH)
+    completed_items = []
+    # Extract completed items from the '## Completed' section of the roadmap
+    if mvp_content:
+        for item in _extract_completed_from_mvp(mvp_content):
+            completed_items.append({"item": item, "source": "docs/roadmap/mvp.md"})
+    # Extract completed items from status file (only in Completed sections)
+    if status_content:
+        for item in _extract_completed_from_status(status_content):
+            completed_items.append({"item": item, "source": "docs/project_status.md"})
+    # Extract completed tasks from backlog (where status is "completed")
+    if isinstance(backlog, list):
+        for task in backlog:
+            if isinstance(task, dict) and task.get("status") == "completed":
+                completed_items.append({
+                    "item": task.get("title", "Untitled"),
+                    "source": "docs/backlog.json"
+                })
+    # Deduplicate by item and source (simple)
+    seen = set()
+    unique_completed = []
+    for item in completed_items:
+        key = (item["item"], item["source"])
+        if key not in seen:
+            seen.add(key)
+            unique_completed.append(item)
+    return {
+        "fact": "completed_work",
+        "source": "docs/roadmap/mvp.md, docs/project_status.md, docs/backlog.json",
+        "source_type": "DOCUMENT",
+        "classification": "IMPLEMENTATION",
+        "status": "VERIFIED" if unique_completed else "UNKNOWN",
+        "evidence": f"Found {len(unique_completed)} completed items across sources." + (f" Backlog read error: {backlog_err}" if backlog_err else ""),
+        "last_verified": date.today().isoformat(),
+        "data": {
+            "completed_items": unique_completed,
+            "count": len(unique_completed),
+        }
+    }
+
+@mcp.tool
+def get_remaining_tasks():
+    """Return outstanding tasks from the backlog (excluding completed/cancelled)."""
+    backlog, backlog_err = _read_json_safe(BACKLOG_PATH)
+    remaining = []
+    if isinstance(backlog, list):
+        for task in backlog:
+            if isinstance(task, dict):
+                status = task.get("status", "").lower()
+                if status not in ("completed", "cancelled", "done"):
+                    remaining.append({
+                        "id": task.get("id", ""),
+                        "title": task.get("title", ""),
+                        "description": task.get("description", ""),
+                        "status": task.get("status", ""),
+                        "priority": task.get("priority", ""),
+                        "category": task.get("category", ""),
+                        "source": "docs/backlog.json"
+                    })
+    return {
+        "fact": "remaining_tasks",
+        "source": "docs/backlog.json",
+        "source_type": "DOCUMENT",
+        "classification": "IMPLEMENTATION",
+        "status": "VERIFIED" if remaining else "UNKNOWN",
+        "evidence": f"Found {len(remaining)} remaining tasks in backlog." + (f" Backlog read error: {backlog_err}" if backlog_err else ""),
+        "last_verified": date.today().isoformat(),
+        "data": {
+            "remaining_tasks": remaining,
+            "count": len(remaining),
+        }
+    }
+
+@mcp.tool
+def get_blocked_work():
+    """Return blocked tasks and known implementation blockers."""
+    backlog, backlog_err = _read_json_safe(BACKLOG_PATH)
+    blocked_items = []
+    # Blocked tasks from backlog (where status is "blocked")
+    if isinstance(backlog, list):
+        for task in backlog:
+            if isinstance(task, dict) and task.get("status") == "blocked":
+                blocked_items.append({
+                    "item": task.get("title", "Untitled"),
+                    "source": "docs/backlog.json",
+                    "type": "task"
+                })
+    # Known architectural gaps from ADR-043 and other sources
+    # These are hardcoded based on the investigation; in a real system they would be sourced from ADRs or issue trackers.
+    architectural_gaps = [
+        {
+            "item": "Task persistence: no persistent DB automation_tasks table (only file-backed backlog.json)",
+            "source": "ADR-043 §2.2, implementation gap",
+            "type": "architecture"
+        },
+        {
+            "item": "Task API: no HTTP routes verified for task management (MCP tools file-backed only)",
+            "source": "ADR-043 §6",
+            "type": "architecture"
+        },
+        {
+            "item": "Assignment/claim mechanism not implemented in code or MCP",
+            "source": "ADR-043 §2.3",
+            "type": "architecture"
+        },
+        {
+            "item": "G4/G5 scheduler gaps: periodic jobs not scheduled (handlers registered but not scheduled)",
+            "source": "ADR-043 §2.6 audit",
+            "type": "scheduler"
+        },
+        {
+            "item": "ComplianceService session dependency blocks MCP deal tools",
+            "source": "ComplianceService() constructor requires session argument",
+            "type": "dependency"
+        }
+    ]
+    blocked_items.extend(architectural_gaps)
+    return {
+        "fact": "blocked_work",
+        "source": "docs/backlog.json, ADR-043, compliance service analysis",
+        "source_type": "DOCUMENT",
+        "classification": "IMPLEMENTATION",
+        "status": "DOCUMENTED" if blocked_items else "UNKNOWN",
+        "evidence": f"Found {len(blocked_items)} blocked items (architectural gaps are documented from ADR-043, not runtime-verified)." + (f" Backlog read error: {backlog_err}" if backlog_err else ""),
+        "last_verified": date.today().isoformat(),
+        "data": {
+            "blocked_items": blocked_items,
+            "count": len(blocked_items),
+        }
+    }
+
+@mcp.tool
+def get_next_task():
+    """Return the next recommended task from test/next-product-task.md."""
+    next_task_content = _read_file_safe(NEXT_TASK_PATH)
+    if not next_task_content:
+        return {
+            "fact": "next_task",
+            "source": "test/next-product-task.md",
+            "source_type": "DOCUMENT",
+            "classification": "IMPLEMENTATION",
+            "status": "UNKNOWN",
+            "evidence": "Next task file not found or empty.",
+            "last_verified": date.today().isoformat(),
+            "data": {}
+        }
+    # Extract the actual task from the 'Task:' line, fallback to first non-empty line.
+    task_name = "UNKNOWN"
+    for line in next_task_content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Task:"):
+            task_name = stripped[5:].strip()
+            break
+    if task_name == "UNKNOWN":
+        lines = [line.strip() for line in next_task_content.splitlines() if line.strip()]
+        task_name = lines[0] if lines else "UNKNOWN"
+    # The rest of the file can be used for current status, dependencies, etc.
+    # For simplicity, we'll extract sections if they exist, but we'll just put the whole content as current_status.
+    current_status = next_task_content
+    dependencies = []  # Could be parsed from the file if structured
+    acceptance_criteria = []  # Could be parsed
+    why = "The next task is taken directly from test/next-product-task.md, which is the authoritative source for the next recommended product task."
+    return {
+        "fact": "next_task",
+        "source": "test/next-product-task.md",
+        "source_type": "DOCUMENT",
+        "classification": "IMPLEMENTATION",
+        "status": "DOCUMENTED",
+        "evidence": f"Next task extracted from {NEXT_TASK_PATH.name}: {task_name}",
+        "last_verified": date.today().isoformat(),
+        "data": {
+            "task": task_name,
+            "source": str(NEXT_TASK_PATH.relative_to(ROOT)),
+            "current_status": current_status,
+            "dependencies": dependencies,
+            "acceptance_criteria": acceptance_criteria,
+            "why": why,
+        }
+    }
+if __name__ == "__main__":
+    mcp.run()

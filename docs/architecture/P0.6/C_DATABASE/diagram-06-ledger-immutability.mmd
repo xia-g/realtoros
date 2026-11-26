@@ -1,0 +1,24 @@
+%% Diagram: Double-Entry Ledger Immutability & Balance Verification
+%% Source of truth for C17 §7 — edit this file, then paste the block into C17.
+%% Render: mmdc -i diagram-06-ledger-immutability.mmd -o diagram-06.svg
+
+flowchart TD
+    Start["Application Financial Posting Call"] --> BeginTx["BEGIN TRANSACTION"]
+    BeginTx --> Bind["SELECT app.bind_session(...)"]
+    Bind --> Lock["Acquire advisory lock: pg_advisory_xact_lock(tenant_id)"]
+    Lock --> InsertEntry["INSERT INTO app.ledger_entries\n(ledger_entry_id, entry_number, description)"]
+    InsertEntry --> InsertLegs["INSERT INTO app.posting_legs\nDebit Leg: Account 51 (Bank) = 500,000 RUB\nCredit Leg: Account 62 (Client) = 500,000 RUB"]
+
+    InsertLegs --> CommitAttempt["COMMIT Attempted"]
+    CommitAttempt --> BalanceTrigger{"Deferred constraint trigger:\nSum(Debits) == Sum(Credits)?"}
+
+    BalanceTrigger -- "NO (Unbalanced)" --> Abort["RAISE EXCEPTION & ROLLBACK\n(Transaction Aborted)"]
+    BalanceTrigger -- "YES (Balanced)" --> CommitSuccess["Commit Succeeded\n(Entries Permanently Recorded)"]
+
+    subgraph TamperPrevention["Trigger Tamper Protection"]
+        MutationAttempt["Future UPDATE or DELETE Attempt"] --> TriggerCheck{"trg_ledger_entries_immutable\nFires"}
+        TriggerCheck --> RaiseError["RAISE EXCEPTION:\nLedger entries are strictly immutable (INV-038)"]
+    end
+
+    CommitSuccess --> PrivilegeLayer["Second layer: UPDATE, DELETE, TRUNCATE\nrevoked from app_runtime (C04 §10.2)"]
+    PrivilegeLayer --> NoSoftDelete["No deleted_at, no version column:\nsoft delete is an UPDATE and is impossible here"]

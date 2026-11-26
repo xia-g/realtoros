@@ -1,0 +1,58 @@
+%% Diagram: Core Conceptual Model
+%% Six core concepts + domain entities + relationships (non-conflated)
+
+erDiagram
+    USER ||--o{ MEMBERSHIP : "belongs to"
+    USER ||--o{ TEAM_MEMBERSHIP : "member of"
+    USER ||--|| PERSONAL_WORKSPACE : "owns"
+    USER }|--o{ ORGANIZATION_WORKSPACE : "accesses via"
+
+    ORGANIZATION ||--o{ MEMBERSHIP : "has"
+    ORGANIZATION ||--o{ TEAM : "contains"
+    ORGANIZATION ||--o{ ORGANIZATION_WORKSPACE : "owns"
+    ORGANIZATION ||--|| TENANT : "maps to"
+
+    TENANT ||--|{ RECORD : "isolates"
+
+    TEAM ||--o{ TEAM_MEMBERSHIP : "has"
+    TEAM ||--|| TEAM_WORKSPACE : "has"
+
+    ORGANIZATION ||--o{ CLIENT : "owns"
+    USER ||--o{ CLIENT : "owns (personal)"
+    ORGANIZATION ||--o{ COUNTERPARTY : "owns"
+    USER ||--o{ COUNTERPARTY : "owns (personal)"
+
+    RELATIONSHIP ||--|| USER : "agent"
+    RELATIONSHIP }|--|| CLIENT : "party"
+    RELATIONSHIP }|--|| COUNTERPARTY : "party"
+    INTERACTION ||--|| RELATIONSHIP : "logged in"
+
+    PROPERTY ||--|| ORGANIZATION : "owned by"
+    PROPERTY ||--|| USER : "owned by (personal)"
+    PROPERTY ||--o{ LISTING : "has"
+    PROPERTY ||--|| CADASTRAL_REF : "has"
+
+    LISTING ||--|| PROPERTY : "represents"
+
+    DEAL ||--o{ DEAL_PARTY : "has"
+    DEAL ||--|| PROPERTY : "references"
+    CLIENT ||--o{ DEAL_PARTY : "party in"
+    COUNTERPARTY ||--o{ DEAL_PARTY : "party in"
+    DEAL ||--o{ DOCUMENT : "links"
+
+    DOCUMENT ||--o{ DOCUMENT_VERSION : "versions"
+    DOCUMENT ||--o{ EXTRACTED_DATA : "produces"
+    EXTRACTED_DATA ||--|| DOCUMENT : "sourced from"
+
+    FINANCIAL_INTENT ||--|| DEAL : "for"
+    LEDGER_ENTRY ||--o{ FINANCIAL_INTENT : "posts"
+
+    AI_AGENT ||--o{ AI_ACTION : "performs"
+    AI_ACTION ||--o{ AI_APPROVAL_GATE : "requires"
+
+    KNOWLEDGE_ARTICLE }|--|| DOCUMENT : "synced from"
+
+    %% Legend
+    note "KEY: ||--o{ = one-to-many | ||--|| = one-to-one | }|--|| = many-to-one"
+    note "Six core concepts (never conflated): USER, ORGANIZATION, TENANT, WORKSPACE, TEAM, BUSINESS OWNERSHIP"
+    note "Non-conflated pairs: Property≠Listing, Client≠Contact, Deal≠Task/Workflow, Document≠ExtractedData"

@@ -159,6 +159,8 @@ class DealResponse:
     id: str
     deal_type: str
     status: str
+    deal_stage: str | None = None
+    deal_number: str | None = None
     lifecycle_stage: str | None = None
     property_id: str | None = None
     title: str = ""

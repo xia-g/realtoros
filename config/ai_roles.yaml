@@ -1,0 +1,834 @@
+version: 1.0.0
+created_at: '2026-10-09'
+cost_classes:
+  FREE:
+    description: Free / no-cost models
+    budget: '0.00'
+  LOW:
+    description: Low-cost models (pay-per-token, low rate)
+    budget: 0.01-0.05
+  MEDIUM:
+    description: Medium-cost models (standard tier)
+    budget: 0.05-0.20
+  HIGH:
+    description: High-cost models (premium tier)
+    budget: 0.20-0.50
+  PREMIUM:
+    description: Premium/enterprise models (highest quality)
+    budget: 0.50+
+providers:
+  nvidia_nim:
+    name: NVIDIA NIM
+    api_type: REST
+    notes: Enterprise inference endpoints
+  deepseek:
+    name: DeepSeek
+    api_type: REST
+    notes: Chinese LLM provider
+  glm:
+    name: GLM / Z.ai
+    api_type: REST
+    notes: Chinese LLM provider
+  google:
+    name: Google
+    api_type: REST
+    notes: Gemini, PaLM, etc.
+  aion_labs:
+    name: Aion Labs
+    api_type: REST
+    notes: Specialized inference
+  xai:
+    name: xAI / Grok
+    api_type: REST
+    notes: xAI models
+  cloudflare_workers:
+    name: Cloudflare Workers AI
+    api_type: REST
+    notes: Serverless inference
+  minimaxai:
+    name: MiniMaxAI
+    api_type: REST
+    notes: MiniMax models
+models:
+  nemotron-super:
+    provider: nvidia_nim
+    model: nemotron-3-super-120b-a12b
+    model_family: nemotron-3-super
+    cost_class: FREE
+    availability: confirmed
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+  glm-4-7:
+    provider: glm
+    model: glm-4.7
+    model_family: glm-4.7
+    cost_class: FREE
+    availability: unconfirmed
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+  glm-5-3:
+    provider: glm
+    model: glm-5.3
+    model_family: glm-5.3
+    cost_class: FREE
+    availability: unconfirmed
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+  deepseek-chat:
+    provider: deepseek
+    model: deepseek-chat
+    model_family: DeepSeek
+    cost_class: FREE
+    availability: unconfirmed
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+  deepseek-reasoner:
+    provider: deepseek
+    model: deepseek-reasoner
+    model_family: DeepSeek
+    cost_class: PAID
+    availability: unconfirmed
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+  glm-paid:
+    provider: glm
+    model: UNKNOWN
+    model_family: GLM-Paid
+    cost_class: PAID
+    availability: unknown
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+  minimax-m2-7:
+    provider: minimaxai
+    model: MiniMax-M2.7
+    model_family: MiniMax-M2.7
+    cost_class: FREE
+    availability: unconfirmed
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+  glm-5-3-flash:
+    provider: glm
+    model: GLM-5.3-Flash
+    model_family: GLM-5.3-Flash
+    cost_class: FREE
+    availability: unconfirmed
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+  gemini-flash:
+    provider: google
+    model: gemini-flash
+    model_family: Gemini
+    cost_class: FREE
+    availability: unconfirmed
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+  gemini-pro:
+    provider: google
+    model: gemini-pro
+    model_family: Gemini
+    cost_class: FREE
+    availability: unconfirmed
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+  grok:
+    provider: xai
+    model: grok
+    model_family: Grok
+    cost_class: FREE
+    availability: unconfirmed
+    capabilities:
+      coding: null
+      reasoning: null
+      agentic: null
+      tool_calling: null
+      long_context: null
+      research: null
+      devops: null
+      security: null
+    last_verified: '2026-10-09'
+roles:
+  coder:
+    description: Regular implementation of code, bugfixes, unit tests, refactoring,
+      local changes, CRUD/API implementation, simple migrations
+    task_levels:
+      L0:
+        description: Trivial (grep, formatting, simple search, status read)
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L1:
+        description: Routine (simple bugfix, unit test, config inspection)
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L2:
+        description: Engineering (feature implementation, integration, migration review)
+        cost_class: MEDIUM
+        models:
+          primary: nemotron-super
+          fallback: ''
+          paid_escalation: ''
+      L3:
+        description: Complex (backend, concurrency, runtime architecture, cross-module
+          changes)
+        cost_class: HIGH
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+      L4:
+        description: Critical (architectural change, production incident, security-critical
+          change, destructive operation)
+        cost_class: PREMIUM
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+    escalation_rules:
+    - architectural contradiction
+    - concurrency/race-condition uncertainty
+    - failure after two reasonable attempts
+    - inability to reproduce
+    - uncertainty between multiple root causes
+  senior_coder:
+    description: Complex backend, multiple related modules, concurrency, transaction
+      semantics, complex integration changes, code changes with architectural consequences
+    task_levels:
+      L0:
+        description: Trivial
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L1:
+        description: Routine
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L2:
+        description: Engineering
+        cost_class: MEDIUM
+        models:
+          primary: nemotron-super
+          fallback: ''
+          paid_escalation: ''
+      L3:
+        description: Complex
+        cost_class: HIGH
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+      L4:
+        description: Critical
+        cost_class: PREMIUM
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+    escalation_rules:
+    - architectural contradiction
+    - concurrency/race-condition uncertainty
+    - transaction semantics changes
+    - multi-module integration
+    - failure after two reasonable attempts
+  devops:
+    description: Linux, systemd, nginx, deployment, networking, TLS, Docker, environment,
+      runtime diagnostics, process/service management
+    task_levels:
+      L0:
+        description: Trivial (status read, simple grep)
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L1:
+        description: Routine (config inspection, simple deployment)
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L2:
+        description: Engineering (regular deployment, nginx config, TLS)
+        cost_class: MEDIUM
+        models:
+          primary: nemotron-super
+          fallback: ''
+          paid_escalation: ''
+      L3:
+        description: Complex (multi-service orchestration, runtime architecture)
+        cost_class: HIGH
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+      L4:
+        description: Critical (production incident, security-critical deployment,
+          data migration)
+        cost_class: PREMIUM
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+    escalation_rules:
+    - security-sensitive change
+    - destructive operation
+    - production incident
+    - concurrency/race-condition uncertainty
+    - failure after two reasonable attempts
+  architect:
+    description: Architecture, ADR, bounded contexts, system boundaries, contracts,
+      lifecycle, event architecture, data ownership, architectural trade-offs
+    task_levels:
+      L0:
+        description: Trivial
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L1:
+        description: Routine
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L2:
+        description: Engineering
+        cost_class: MEDIUM
+        models:
+          primary: nemotron-super
+          fallback: ''
+          paid_escalation: ''
+      L3:
+        description: Complex
+        cost_class: HIGH
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+      L4:
+        description: Critical (architectural contradiction, production incident, security-critical
+          change)
+        cost_class: PREMIUM
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+    escalation_rules:
+    - architectural contradiction
+    - unresolved evidence conflict
+    - production data risk
+    - destructive operation
+    - security-sensitive change
+    - migration affecting existing data
+    - uncertainty between multiple root causes
+  forensic:
+    description: Root cause analysis, investigation, code archaeology, repository
+      archaeology, runtime-vs-source reconciliation, evidence collection, contradiction
+      detection, classification UNKNOWN / CONFLICT / PROVEN
+    task_levels:
+      L0:
+        description: Trivial
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L1:
+        description: Routine
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L2:
+        description: Engineering
+        cost_class: MEDIUM
+        models:
+          primary: nemotron-super
+          fallback: ''
+          paid_escalation: ''
+      L3:
+        description: Complex
+        cost_class: HIGH
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+      L4:
+        description: Critical
+        cost_class: PREMIUM
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+    escalation_rules:
+    - architectural contradiction
+    - unresolved evidence conflict
+    - production data risk
+    - destructive operation
+    - security-sensitive change
+    - migration affecting existing data
+    - concurrency/race-condition uncertainty
+    - failure after two reasonable attempts
+    - inability to reproduce
+    - uncertainty between multiple root causes
+    - change affecting multiple bounded contexts
+    write_prohibited: true
+  qa:
+    description: Unit/integration/E2E testing, regression, acceptance criteria, test
+      design, negative cases, reproducibility, verification
+    task_levels:
+      L0:
+        description: Trivial
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L1:
+        description: Routine (simple test, unit test)
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L2:
+        description: Engineering (integration test, migration review)
+        cost_class: MEDIUM
+        models:
+          primary: nemotron-super
+          fallback: ''
+          paid_escalation: ''
+      L3:
+        description: Complex (E2E, regression suite, test design)
+        cost_class: HIGH
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+      L4:
+        description: Critical (test suite for architectural change, security regression,
+          destructive operation)
+        cost_class: PREMIUM
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+    escalation_rules:
+    - architectural contradiction
+    - inability to reproduce
+    - uncertainty between multiple root causes
+    - change affecting multiple bounded contexts
+  researcher:
+    description: Web research, vendor/API research, documentation discovery, technology
+      comparison, current model/provider research, evidence gathering
+    task_levels:
+      L0:
+        description: Trivial
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L1:
+        description: Routine (simple search, documentation read)
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L2:
+        description: Engineering (vendor research, API comparison)
+        cost_class: MEDIUM
+        models:
+          primary: nemotron-super
+          fallback: ''
+          paid_escalation: ''
+      L3:
+        description: Complex (comprehensive technology evaluation, evidence gathering)
+        cost_class: HIGH
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+      L4:
+        description: Critical (security-critical research, production incident research)
+        cost_class: PREMIUM
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+    escalation_rules:
+    - architectural contradiction
+    - security-sensitive research
+    - inability to reproduce
+    - uncertainty between multiple root causes
+  release_manager:
+    description: Change sequencing, gates, rollout, deployment readiness, stop/go
+      decisions, change scope enforcement, final verification checklist
+    task_levels:
+      L0:
+        description: Trivial
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L1:
+        description: Routine (checklist, status read)
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L2:
+        description: Engineering (rollout planning, gate enforcement)
+        cost_class: MEDIUM
+        models:
+          primary: nemotron-super
+          fallback: ''
+          paid_escalation: ''
+      L3:
+        description: Complex (multi-service rollout, runtime architecture)
+        cost_class: HIGH
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+      L4:
+        description: Critical (production incident, security-critical rollout, data
+          migration)
+        cost_class: PREMIUM
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+    escalation_rules:
+    - architectural contradiction
+    - security-sensitive change
+    - destructive operation
+    - production incident
+    - failure after two reasonable attempts
+    - change affecting multiple bounded contexts
+    write_prohibited: true
+  security_reviewer:
+    description: Secrets, authentication, authorization, network exposure, TLS, permissions,
+      attack surface, security regression
+    task_levels:
+      L0:
+        description: Trivial
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L1:
+        description: Routine (config inspection, simple review)
+        cost_class: FREE
+        models:
+          primary: nemotron-super
+          fallback: nemotron-super
+          paid_escalation: ''
+      L2:
+        description: Engineering (API security, TLS config, auth review)
+        cost_class: MEDIUM
+        models:
+          primary: nemotron-super
+          fallback: ''
+          paid_escalation: ''
+      L3:
+        description: Complex (network exposure, attack surface analysis)
+        cost_class: HIGH
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+      L4:
+        description: Critical (security regression, security-critical change, destructive
+          security operation)
+        cost_class: PREMIUM
+        models:
+          primary: nemotron-super
+          fallback: glm-5-3
+          paid_escalation: deepseek-reasoner
+    escalation_rules:
+    - security-sensitive change
+    - destructive operation
+    - production incident
+    - inability to reproduce
+    - uncertainty between multiple root causes
+    write_prohibited: true
+task_levels:
+  L0:
+    description: Trivial (grep, formatting, simple search, status read)
+    examples:
+    - grep
+    - formatting
+    - simple search
+    - read status
+    cost_class: FREE
+  L1:
+    description: Routine (simple bugfix, unit test, config inspection)
+    examples:
+    - simple bugfix
+    - unit test
+    - config inspection
+    cost_class: FREE
+  L2:
+    description: Engineering (feature implementation, integration, migration review)
+    examples:
+    - feature implementation
+    - integration
+    - migration review
+    cost_class: MEDIUM
+  L3:
+    description: Complex (backend, concurrency, runtime architecture, cross-module
+      changes)
+    examples:
+    - complex backend
+    - concurrency
+    - runtime architecture
+    - cross-module changes
+    cost_class: HIGH
+  L4:
+    description: Critical (architectural change, production incident, security-critical
+      change, destructive operation, unresolved architectural contradiction)
+    examples:
+    - architectural change
+    - production incident
+    - security-critical change
+    - data migration
+    - destructive operation
+    - unresolved architectural contradiction
+    cost_class: PREMIUM
+routing_policy:
+  default:
+    description: Cheapest suitable model for the task level
+    rule: Select the primary model from the role's task level config
+  escalation:
+    description: Escalate to stronger model when escalation rules are triggered
+    rule: When escalation rules are met, use the paid_escalation model if set, otherwise
+      fallback model
+  model_assignment:
+    description: Model assignment happens per role via model IDs
+    rule: "Do NOT auto-assign models \u2014 user must explicitly assign models to\
+      \ roles"
+escalation_policies:
+  automatic:
+  - architectural contradiction
+  - unresolved evidence conflict
+  - production data risk
+  - destructive operation
+  - security-sensitive change
+  - migration affecting existing data
+  - concurrency/race-condition uncertainty
+  - failure after two reasonable attempts
+  - inability to reproduce
+  - uncertainty between multiple root causes
+  - change affecting multiple bounded contexts
+  - task explicitly marked L3/L4
+  handoff_format:
+    description: Compact handoff format for escalation
+    structure:
+    - task
+    - current state
+    - evidence
+    - attempted actions
+    - failure
+    - remaining uncertainty
+    - exact decision required
+role_boundaries:
+  coder:
+    not_architect: true
+    not_devops: true
+    not_forensic: true
+    not_qa: true
+    not_release_manager: true
+    not_security_reviewer: true
+  senior_coder:
+    not_architect: true
+    not_devops: true
+    not_forensic: true
+    not_qa: true
+    not_release_manager: true
+    not_security_reviewer: true
+  devops:
+    not_architect: true
+    not_coder: true
+    not_forensic: true
+    not_qa: true
+    not_release_manager: true
+    not_security_reviewer: true
+  architect:
+    not_coder: true
+    not_devops: true
+    not_forensic: true
+    not_qa: true
+    not_release_manager: true
+    not_security_reviewer: true
+  forensic:
+    not_coder: true
+    not_architect: true
+    not_devops: true
+    not_qa: true
+    not_release_manager: true
+    not_security_reviewer: true
+    write_prohibited: true
+  qa:
+    not_coder: true
+    not_architect: true
+    not_devops: true
+    not_forensic: true
+    not_release_manager: true
+    not_security_reviewer: true
+  researcher:
+    not_source_of_truth: true
+  release_manager:
+    not_unrestricted: true
+    write_prohibited: true
+  security_reviewer:
+    not_unrestricted: true
+    write_prohibited: true
+authority_hierarchy:
+  1:
+    description: Accepted ADRs and design documents
+    source: docs/adr/
+  2:
+    description: Actual source code, migrations, APIs, tests
+    source: backend/, frontend/, test/
+  3:
+    description: Runtime/DB/deployed configuration
+    source: systemd, .env, PostgreSQL, nginx, MinIO
+  4:
+    description: Rollout/Product Pilot evidence
+    source: deployment logs, production metrics, feature flags
+  5:
+    description: MCP-derived context
+    source: MCP server main.py
+mandatory_header:
+  format: 'TASK ROLE: <ROLE>
+
+    TASK LEVEL: <L0-L4>
+
+    MODEL POLICY: <DEFAULT|ESCALATE>
+
+    WRITE AUTHORIZATION: <YES|NO>
+
+    RUNTIME IMPACT: <NONE|LOW|MEDIUM|HIGH|CRITICAL>
+
+    '
+  examples:
+  - 'TASK ROLE: DEVOPS
+
+    TASK LEVEL: L2
+
+    MODEL POLICY: DEFAULT
+
+    WRITE AUTHORIZATION: YES
+
+    RUNTIME IMPACT: MEDIUM
+
+    '
+  - 'TASK ROLE: FORENSIC
+
+    TASK LEVEL: L3
+
+    MODEL POLICY: DEFAULT
+
+    WRITE AUTHORIZATION: NO
+
+    RUNTIME IMPACT: NONE
+
+    '

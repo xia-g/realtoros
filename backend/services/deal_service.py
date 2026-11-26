@@ -5,9 +5,16 @@ Transactional status mutations are delegated to DealLifecycleService (ADR-020/AD
 
 from __future__ import annotations
 
+import json
 from uuid import UUID
 
+from backend.core.domain_events import (
+    EVENT_DEAL_CREATED,
+    EVENT_DEAL_UPDATED,
+    DomainEvent,
+)
 from backend.core.exceptions import InvalidTransitionError, NotFoundError, TransitionBlocked, ValidationError
+from backend.core.integration_event import EventAdapter
 from backend.core.logging import get_logger
 from backend.models.deal import Deal
 from backend.models.deal_participant import DealParticipant
@@ -24,6 +31,86 @@ class DealService:
         self.repo = deal_repository or DealRepository(session)
         compliance = ComplianceService(session)
         self._lifecycle = DealLifecycleService(session, compliance_service=compliance)
+
+    # ── Transactional-outbox emission (mirrors DealLifecycleService) ────────
+
+    async def _emit_deal_event(
+        self,
+        *,
+        event_type: str,
+        deal: Deal,
+        extra_payload: dict | None = None,
+    ) -> None:
+        """Enqueue a deal lifecycle event into event_outbox on the SAME session.
+
+        Contract identical to DealLifecycleService._emit_status_changed_event:
+        DomainEvent → EventAdapter.to_integration → raw SQL INSERT into
+        event_outbox (status='pending'), committed atomically with the deal
+        mutation by the caller's transaction. The GraphSyncConsumer (wired in
+        backend/main.py for deal.created/updated/deleted) upserts the
+        corresponding Knowledge Graph node from these events.
+        """
+        from sqlalchemy import text
+
+        payload = {
+            "deal_id": str(deal.id),
+            "organization_id": str(deal.organization_id) if deal.organization_id else None,
+            "deal_type": deal.deal_type,
+            "status": deal.status,
+            "title": deal.title,
+        }
+        if extra_payload:
+            payload.update(extra_payload)
+
+        domain_event = DomainEvent(
+            event_type=event_type,
+            entity_type="Deal",
+            entity_id=deal.id if isinstance(deal.id, UUID) else UUID(str(deal.id)),
+            payload=payload,
+        )
+
+        integration_event = EventAdapter.to_integration(
+            domain_event,
+            aggregate_type="Deal",
+            metadata={"producer": "deal-service"},
+        )
+
+        event_dict = integration_event.to_dict()
+        await self.session.execute(
+            text(
+                """
+                INSERT INTO event_outbox (
+                    id, event_type, aggregate_type, aggregate_id,
+                    payload, metadata, status
+                ) VALUES (
+                    :id, :event_type, :aggregate_type, :aggregate_id,
+                    :payload, :metadata, 'pending'
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET status = 'pending',
+                    metadata = EXCLUDED.metadata,
+                    created_at = NOW()
+                """
+            ),
+            {
+                "id": str(integration_event.event_id),
+                "event_type": integration_event.event_type,
+                "aggregate_type": integration_event.aggregate_type,
+                "aggregate_id": integration_event.aggregate_id,
+                "payload": json.dumps(event_dict, default=str),
+                "metadata": json.dumps(integration_event.metadata or {}, default=str),
+            },
+        )
+
+        logger.debug(
+            "deal_lifecycle_event_enqueued",
+            event_type=event_type,
+            deal_id=str(deal.id),
+            event_id=str(integration_event.event_id),
+            correlation_id=domain_event.correlation_id,
+        )
+
+    # ── CRUD ────────────────────────────────────────────────────────────────
 
     async def create_deal(
         self,
@@ -56,6 +143,13 @@ class DealService:
             self.session.add(participant)
 
         await self.session.flush()
+
+        await self._emit_deal_event(
+            event_type=EVENT_DEAL_CREATED,
+            deal=deal,
+            extra_payload={"participant_count": len(participants)},
+        )
+
         logger.info(
             "deal_created",
             deal_id=str(deal.id),
@@ -116,6 +210,11 @@ class DealService:
         deal = await self.repo.update(deal_id, property_id=property_id)
         if deal is None:
             raise NotFoundError(message=f"Deal {deal_id} not found")
+        await self._emit_deal_event(
+            event_type=EVENT_DEAL_UPDATED,
+            deal=deal,
+            extra_payload={"property_id": str(property_id)},
+        )
         logger.info("deal_property_attached", deal_id=str(deal_id), property_id=str(property_id))
         return deal
 
@@ -126,6 +225,11 @@ class DealService:
         participant = DealParticipant(deal_id=deal_id, client_id=client_id, role=role)
         self.session.add(participant)
         await self.session.flush()
+        await self._emit_deal_event(
+            event_type=EVENT_DEAL_UPDATED,
+            deal=deal,
+            extra_payload={"participant_added": str(client_id), "role": role},
+        )
         return participant
 
     async def remove_participant(self, deal_id: UUID, client_id: UUID) -> None:
@@ -142,6 +246,11 @@ class DealService:
             )
         await self.session.delete(participant)
         await self.session.flush()
+        await self._emit_deal_event(
+            event_type=EVENT_DEAL_UPDATED,
+            deal=await self.repo.get(deal_id),
+            extra_payload={"participant_removed": str(client_id)},
+        )
 
     async def close_deal(self, deal_id: UUID) -> Deal:
         return await self.change_status(deal_id, DealStatus.COMPLETED, actor="api")

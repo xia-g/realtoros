@@ -8,6 +8,7 @@ Prefix: /api/v1/regulations
 
 from __future__ import annotations
 
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -49,7 +50,12 @@ class ComplianceQuery(BaseModel):
 async def start_workflow(deal_id: UUID, body: StartWorkflowRequest, session: AsyncSession = Depends(get_session)):
     from backend.services.workflow_service import WorkflowService
     svc = WorkflowService(session)
-    wf = await svc.start_workflow(deal_id, body.workflow_type)
+    existing = await svc.get_workflow(deal_id)
+    if existing is not None and existing.status == "active":
+        # Idempotent start: return the existing active workflow instead of creating a duplicate
+        wf = existing
+    else:
+        wf = await svc.start_workflow(deal_id, body.workflow_type, playbook_code=body.playbook_code)
     return {"workflow_id": str(wf.id), "current_stage": wf.current_stage, "status": wf.status}
 
 

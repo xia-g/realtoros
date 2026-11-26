@@ -29,7 +29,9 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+
+from backend.api.tenant_accounting import AccountingTenant, get_accounting_tenant
 
 from backend.services.accounting.repository import AccountingRepository
 from backend.services.accounting.models import (
@@ -379,11 +381,15 @@ async def resolve_reconciliation(run_id: str, request: Request = None):
 
 
 @router.post("/documents/{document_id}/create-entry")
-async def create_entry_from_document(document_id: str, request: Request):
+async def create_entry_from_document(
+    document_id: str,
+    request: Request,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
     from backend.services.document_lifecycle import DocumentRepository
     from backend.config import settings
     doc_repo = DocumentRepository(dsn=settings.DATABASE_SYNC_URL)
-    doc = doc_repo.get(document_id)
+    doc = doc_repo.get(document_id, organization_id=tenant.company_id)
     if doc is None:
         raise HTTPException(status_code=404, detail=f"Document not found: {document_id}")
     profile = doc.profile or {}

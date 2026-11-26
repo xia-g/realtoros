@@ -24,7 +24,7 @@ from backend.accounting.orchestrator.workers import decision_worker, recognition
 logger = logging.getLogger("accounting.orchestrator.scheduler")
 
 
-async def poll_recognition(limit: int = 50) -> int:
+async def poll_recognition(limit: int = 50) -> list[dict]:
     """Poll and atomically claim NEW events, dispatching each to recognition worker."""
     events = await claim_recognition_batch(limit=limit)
     for event in events:
@@ -36,10 +36,10 @@ async def poll_recognition(limit: int = 50) -> int:
             )
         except Exception as e:
             logger.error("dispatch_recognition_error", extra={"event_id": event["id"], "error": str(e)})
-    return len(events)
+    return events
 
 
-async def poll_decision(limit: int = 50) -> int:
+async def poll_decision(limit: int = 50) -> list[dict]:
     """Poll and atomically claim READY_FOR_DECISION events, dispatching each to decision worker."""
     events = await claim_decision_batch(limit=limit)
     for event in events:
@@ -51,16 +51,19 @@ async def poll_decision(limit: int = 50) -> int:
             )
         except Exception as e:
             logger.error("dispatch_decision_error", extra={"event_id": event["id"], "error": str(e)})
-    return len(events)
+    return events
 
 
-async def poll_retry(limit: int = 50) -> int:
+async def poll_retry(limit: int = 50) -> list[dict]:
     """Poll and atomically claim FAILED events past retry time, resetting them to NEW."""
     events = await claim_retry_batch(limit=limit)
-    return len(events)
+    for event in events:
+        # Retry events are reset to NEW, no worker processing needed here
+        pass
+    return events
 
 
-async def poll_stale_leases(lease_timeout_sec: int = 300, limit: int = 50) -> int:
+async def poll_stale_leases(lease_timeout_sec: int = 300, limit: int = 50) -> list[dict]:
     """Poll and atomically reclaim expired worker leases (>300s), transitioning them to FAILED."""
     events = await reclaim_stale_leases(lease_timeout_sec=lease_timeout_sec, limit=limit)
-    return len(events)
+    return events

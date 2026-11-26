@@ -1,0 +1,143 @@
+"""Tests for Domain Repositories and PostgresUnitOfWork: CRUD, optimistic concurrency, and soft delete."""
+import random
+from uuid import uuid4
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
+
+from backend.domains.organization.models import Organization
+from backend.domains.crm.models import Client
+from backend.domains.property.models import Property
+from backend.domains.deal.models import Deal
+from backend.platform.database.postgres_repository import create_repository
+from backend.platform.database.postgres_uow import PostgresUnitOfWork
+from backend.platform.errors.base import ConcurrencyError
+
+@pytest.mark.asyncio
+async def test_uow_transactional_commit(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """Verify PostgresUnitOfWork commits state and outbox events atomically."""
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    user_a = seeded_tenants_and_users["user_a"]
+    org_id = uuid4()
+    rand_inn = f"77{random.randint(10000000, 99999999)}"
+
+    org = Organization(
+        id=org_id,
+        tenant_id=tenant_a,
+        version=1,
+        name="UOW Test Agency",
+        inn=rand_inn,
+    )
+
+    class TestEvent:
+        def __init__(self, t_id, agg_id):
+            self.event_id = uuid4()
+            self.tenant_id = t_id
+            self.aggregate_type = "Organization"
+            self.aggregate_id = agg_id
+            self.event_type = "OrganizationCreated"
+            self.event_version = "1.0.0"
+            self.payload = {"name": "UOW Test Agency"}
+
+    uow = PostgresUnitOfWork(session_factory=session_factory, tenant_id=tenant_a, user_id=user_a)
+    async with uow:
+        repo = create_repository(uow.session, Organization)
+        await repo.save(org)
+        uow.stage_event(TestEvent(tenant_a, org_id))
+        await uow.commit()
+
+    # Verify aggregate saved
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        repo = create_repository(session, Organization)
+        loaded = await repo.get_by_id(org_id)
+        assert loaded is not None
+        assert loaded.name == "UOW Test Agency"
+
+@pytest.mark.asyncio
+async def test_uow_rollback_on_exception(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """Verify PostgresUnitOfWork rolls back all changes if an exception occurs."""
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    user_a = seeded_tenants_and_users["user_a"]
+    org_id = uuid4()
+    rand_inn = f"77{random.randint(10000000, 99999999)}"
+
+    org = Organization(
+        id=org_id,
+        tenant_id=tenant_a,
+        version=1,
+        name="Rollback Agency",
+        inn=rand_inn,
+    )
+
+    try:
+        async with PostgresUnitOfWork(session_factory=session_factory, tenant_id=tenant_a, user_id=user_a) as uow:
+            repo = create_repository(uow.session, Organization)
+            await repo.save(org)
+            raise ValueError("Simulated unexpected failure during processing")
+    except ValueError:
+        pass
+
+    # Verify aggregate was NOT committed
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        repo = create_repository(session, Organization)
+        loaded = await repo.get_by_id(org_id)
+        assert loaded is None, "Rollback failed: aggregate was saved despite exception!"
+
+@pytest.mark.asyncio
+async def test_optimistic_concurrency_conflict(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """Verify optimistic concurrency control raises ConcurrencyError on stale version."""
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    user_a = seeded_tenants_and_users["user_a"]
+    org_id = uuid4()
+    rand_inn = f"77{random.randint(10000000, 99999999)}"
+
+    org = Organization(id=org_id, tenant_id=tenant_a, version=1, name="Original Name", inn=rand_inn)
+    async with PostgresUnitOfWork(session_factory=session_factory, tenant_id=tenant_a, user_id=user_a) as uow:
+        repo = create_repository(uow.session, Organization)
+        await repo.save(org)
+        await uow.commit()
+
+    # Attempt to save stale version 1
+    stale_update = Organization(id=org_id, tenant_id=tenant_a, version=1, name="Stale Update", inn=rand_inn)
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        repo = create_repository(session, Organization)
+        with pytest.raises(ConcurrencyError):
+            await repo.save(stale_update)
+
+@pytest.mark.asyncio
+async def test_soft_delete_and_retrieval(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """Verify soft deletion sets is_deleted and filters by default."""
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    user_a = seeded_tenants_and_users["user_a"]
+    org_id = uuid4()
+    rand_inn = f"77{random.randint(10000000, 99999999)}"
+
+    org = Organization(id=org_id, tenant_id=tenant_a, version=1, name="To Delete Agency", inn=rand_inn)
+    async with PostgresUnitOfWork(session_factory=session_factory, tenant_id=tenant_a, user_id=user_a) as uow:
+        repo = create_repository(uow.session, Organization)
+        await repo.save(org)
+        await repo.delete(org_id)
+        await uow.commit()
+
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        repo = create_repository(session, Organization)
+        assert await repo.get_by_id(org_id) is None
+        with_del = await repo.get_by_id(org_id, include_deleted=True)
+        assert with_del is not None
+        assert with_del.is_deleted is True

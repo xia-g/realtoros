@@ -4,16 +4,27 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.accounting.db.pool import get_pool
 from backend.accounting.reconciliation.engine import ReconciliationEngine, ExternalSystemConnector
+from backend.api.tenant_accounting import (
+    AccountingTenant,
+    get_accounting_company_id,
+    get_accounting_tenant,
+    reject_foreign_company,
+)
 
-router = APIRouter(prefix="/reconciliation", tags=["Reconciliation"])
+
+router = APIRouter(
+    prefix="/reconciliation",
+    tags=['/reconciliation'],
+    dependencies=[Depends(get_accounting_tenant)],
+)
 
 
 @router.post("/run")
-async def create_run(body: dict):
+async def create_run(body: dict, tenant: AccountingTenant = Depends(get_accounting_tenant)):
     """Execute a reconciliation run for a period.
 
     Steps:
@@ -24,12 +35,13 @@ async def create_run(body: dict):
 
     Returns run_id + summary.
     """
-    company_id = body.get("company_id")
+    reject_foreign_company(body.get("company_id"), tenant.company_id)
+    company_id = tenant.company_id
     period_from_str = body.get("period_from")
     period_to_str = body.get("period_to")
 
-    if not company_id or not period_from_str or not period_to_str:
-        raise HTTPException(status_code=400, detail="company_id, period_from, period_to required")
+    if not period_from_str or not period_to_str:
+        raise HTTPException(status_code=400, detail="period_from, period_to required")
 
     try:
         period_from = date.fromisoformat(period_from_str)
@@ -59,7 +71,7 @@ async def create_run(body: dict):
 
 @router.get("/runs")
 async def list_runs(
-    company_id: str | None = None,
+    company_id: str = Depends(get_accounting_company_id),
     status: str | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),

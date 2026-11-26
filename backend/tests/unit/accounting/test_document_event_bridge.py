@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -38,7 +38,7 @@ class TestSemanticGuards:
         }
         amt, err = parse_semantic_amount(fields)
         assert amt is None
-        assert err == "AMBIGUOUS_MULTIPLE_AMOUNTS"
+        assert err == "NO_AMOUNT_FOUND"
 
     def test_amount_accepts_single_amount(self):
         fields = {"amounts": ["45000.00"]}
@@ -54,23 +54,23 @@ class TestSemanticGuards:
         assert amt == Decimal("150.00")
 
     def test_date_extracts_doc_date(self):
-        fields = {"doc_date": "2026-05-15"}
+        fields = {"document_date": "2026-05-15"}
         dt, err = parse_semantic_date(fields)
         assert err is None
-        assert dt == datetime(2026, 5, 15, 0, 0, 0, tzinfo=timezone.utc)
+        assert dt == date(2026, 5, 15)
 
     def test_date_refuses_missing_date(self):
         fields = {"amounts": [1000.0]}
         dt, err = parse_semantic_date(fields)
         assert dt is None
-        assert err == "MISSING_DOCUMENT_DATE"
+        assert err == "NO_DATE_FOUND"
 
     def test_date_respects_operator_overrides(self):
         fields = {}
-        overrides = {"event_date": "2026-10-20"}
+        overrides = {"document_date": "2026-10-20"}
         dt, err = parse_semantic_date(fields, overrides)
         assert err is None
-        assert dt == datetime(2026, 10, 20, 0, 0, 0, tzinfo=timezone.utc)
+        assert dt == date(2026, 10, 20)
 
 
 class TestDocumentEventBridgeService:

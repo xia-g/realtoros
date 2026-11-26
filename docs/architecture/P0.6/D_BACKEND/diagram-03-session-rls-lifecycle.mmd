@@ -1,0 +1,20 @@
+sequenceDiagram
+    autonumber
+    actor Client as HTTP Client
+    participant API as FastAPI Router
+    participant Dep as get_tenant_context()
+    participant Mgr as TenantSessionManager
+    participant PG as PostgreSQL 17
+
+    Client->>API: Request (Bearer Token + X-Tenant-ID)
+    API->>Dep: Parse & Validate JWT Claims
+    Dep-->>API: TenantContext(tenant_id, user_id, actor_type)
+    API->>Mgr: Open Session(ctx)
+    Mgr->>PG: Checkout connection from pool
+    Mgr->>PG: BEGIN; SELECT app.bind_session(tenant_id, user_id, actor_type);
+    Note over PG: Transaction-local GUCs activated
+    Mgr-->>API: AsyncSession (Bound)
+    API->>API: Execute Command / Query
+    API->>Mgr: Commit
+    Mgr->>PG: COMMIT; (GUCs automatically reset)
+    API-->>Client: HTTP Response

@@ -1,0 +1,12 @@
+flowchart TD
+    subgraph MODULE["Domain Module (backend/domains/<name>)"]
+        API["Layer 4: API Transport (FastAPI Router, Pydantic Schemas)"]
+        APP["Layer 2: Application (Command/Query Handlers, DTOs, Use Cases)"]
+        DOMAIN["Layer 1: Core Domain (Entities, Invariants, Repository Protocols, Events)"]
+        INFRA["Layer 3: Infrastructure (SQLAlchemy ORM, Repository Impls, External Clients)"]
+    end
+
+    API --> APP
+    APP --> DOMAIN
+    INFRA --> DOMAIN
+    INFRA --> APP

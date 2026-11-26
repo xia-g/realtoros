@@ -1,0 +1,78 @@
+%% Diagram 05: AI Autonomy & Approval Boundaries
+%% Autonomy levels L0-L5 and action mode separation
+
+flowchart TB
+    subgraph LEVELS["AI Autonomy Levels"]
+        direction TB
+        L0[L0 Human Only<br/>AI observes/logs only]
+        L1[L1 AI Recommendation<br/>AI proposes, human decides & executes]
+        L2[L2 AI Preparation<br/>AI prepares draft, human reviews & approves]
+        L3[L3 AI Execution w/ Prior Auth<br/>AI executes pre-authorized action]
+        L4[L4 AI Autonomous within Policy<br/>AI executes within org-granted policy]
+        L5[L5 Human-Only Decision<br/>AI prohibited from acting]
+    end
+
+    subgraph ACTIONS["AI Action Modes"]
+        direction TB
+        REC[AI Recommendation<br/>Property matches, risk flags, doc classification]
+        PREP[AI Preparation<br/>Contract extraction, financial intent draft, message drafts]
+        EXEC[AI Execution w/ Prior Auth<br/>Task creation, reminders, status updates]
+        AUTO[AI Autonomous within Policy<br/>Auto-matching, auto-task creation from triggers]
+        HUMAN[Human-Only<br/>Legal judgments, money movement, regulatory filings, notarization]
+    end
+
+    subgraph GATES["Human Approval Gates"]
+        direction TB
+        G1[Reviewer approves OCR extraction]
+        G2[Agent selects & presents matches]
+        G3[Compliance officer reviews risk scoring]
+        G4[Human approves financial intent before posting]
+        G5[AI never: money, legal, regulatory, notary]
+    end
+
+    %% Level to action mapping
+    L0 --> HUMAN
+    L1 --> REC
+    L2 --> PREP
+    L3 --> EXEC
+    L4 --> AUTO
+    L5 --> HUMAN
+
+    %% Approval gates
+    REC --> G2
+    PREP --> G1
+    PREP --> G3
+    PREP --> G4
+    EXEC --> |pre-authorized| G4
+    AUTO --> |policy-granted| |auditable, revocable|
+
+    %% Risk classification
+    subgraph RISK["Risk Classification"]
+        direction TB
+        R_LOW[Low Risk<br/>Task creation, status updates, reminders] --> L3
+        R_LOW --> L4
+        R_MED[Medium Risk<br/>Document classification, property matching, message drafting] --> L1
+        R_MED --> L2
+        R_HIGH[High Risk<br/>Financial intent, contract extraction, compliance scoring] --> L2
+        R_CRIT[Critical Risk<br/>Money movement, legal judgments, regulatory filings, notarization] --> L5
+    end
+
+    %% Context & audit
+    CTX[(AI Context Management<br/>User + org + tenant + workspace scope)] --> L1
+    CTX --> L2
+    CTX --> L3
+    CTX --> L4
+    AUDIT2[(AI Audit Trail<br/>Attributable, auditable, governed)] -.-> L1
+    AUDIT2 -.-> L2
+    AUDIT2 -.-> L3
+    AUDIT2 -.-> L4
+
+    style LEVELS fill:#e1f5fe,stroke:#01579b,stroke-width:2px
+    style ACTIONS fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px
+    style GATES fill:#fff3e0,stroke:#ef6c00,stroke-width:2px
+    style RISK fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px
+    style CTX fill:#e8eaf6,stroke:#3f51b5
+    style AUDIT2 fill:#ffebee,stroke:#c62828,stroke-dasharray: 5 5
+
+    linkStyle default stroke-width:2px,fill:none,stroke:#666
+    linkStyle 10,11,12,13 stroke:#ef6c00,stroke-width:3px

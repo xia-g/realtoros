@@ -1,0 +1,266 @@
+# MCP Tool Classification — All 25+ Tools
+# Classified per contract v1 categories.
+# DO NOT delete, rename, or change behavior of existing tools.
+# DO NOT create the new canonical tools yet.
+
+total_tools: 25
+
+classification_scheme:
+  CORE_CONTEXT: tools providing core project context and identity
+  DOMAIN: tools providing domain model, architecture, entities
+  DEAL: tools deal governance, compliance, regulation
+  BACKLOG: tools backlog/task management
+  RUNTIME: tools for runtime/health (currently none)
+  LEGACY: tools from project-context-server (auxiliary)
+  DUPLICATE: overlapping functionality (none classified)
+  UNKNOWN: not yet classified (none)
+
+mcp_tools:
+
+# ===== CORE CONTEXT (3 tools) =====
+- name: "get_project_status()"
+  file: "project_tools.py"
+  classification: "CORE_CONTEXT"
+  source_reads: "docs/project_status.md"
+  authoritative_or_derived: "derived (reads doc, not code)"
+  overlap_with_canonical: "Low — MCP-specific context summary"
+
+- name: "get_all_skills()"
+  file: "project_tools.py"
+  classification: "CORE_CONTEXT"
+  source_reads: "docs/skills/*.md"
+  authoritative_or_derived: "derived (aggregates skill files)"
+  overlap_with_canonical: "Low — MCP-specific skill index"
+
+- name: "project_context()"
+  file: "project_tools.py"
+  classification: "CORE_CONTEXT"
+  source_reads: "All above aggregated (vision, architecture, entities, roadmap, status, rules, skills)"
+  authoritative_or_derived: "derived (composite of multiple sources)"
+  overlap_with_canonical: "Low — MCP-specific composite context"
+
+# ===== DOMAIN (18 tools) =====
+- name: "project_vision()"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "docs/vision/project_vision.md"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "project_architecture()"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "docs/architecture/system_architecture.md"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "project_entities()"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "docs/domain/entities.md"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "project_roadmap()"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "docs/roadmap/mvp.md"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "development_rules()"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "docs/development_rules.md"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "all_skills()"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "docs/skills/"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "domain_context()"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "docs/domain/"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "search_project_docs()"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "DOCS_DIR rglob *.md"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+# Domain sub-tools (8 tools from main.py integration)
+- name: "project_context"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "Aggregated project data"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "domain_context(domain: str)"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "docs/domain/ per-domain bundles"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "search_project(query: str)"
+  file: "project_tools.py"
+  classification: "DOMAIN"
+  source_reads: "DOCS_DIR rglob *.md"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+# Deal governance tools (7 tools from main.py + deal_tools.py)
+- name: "check_deal_completeness()"
+  file: "deal_tools.py"
+  classification: "DEAL"
+  source_reads: "Deal compliance logic"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Medium"
+
+- name: "validate_document_package()"
+  file: "deal_tools.py"
+  classification: "DEAL"
+  source_reads: "Document validation logic"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Medium"
+
+- name: "get_regulation()"
+  file: "deal_tools.py"
+  classification: "DEAL"
+  source_reads: "Regulation search by query + trust level"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Medium"
+
+- name: "check_deal_status()"
+  file: "deal_tools.py"
+  classification: "DEAL"
+  source_reads: "Deal status + risk assessment"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Medium"
+
+- name: "check_deal_risks()"
+  file: "deal_tools.py"
+  classification: "DEAL"
+  source_reads: "Ownership, minor owners, mortgage, restrictions"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Medium"
+
+- name: "get_regulation_updates()"
+  file: "deal_tools.py"
+  classification: "DEAL"
+  source_reads: "Recent reg updates from Росреестр/ФНС/Минфин"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Medium"
+
+- name: "get_next_actions()"
+  file: "deal_tools.py"
+  classification: "DEAL"
+  source_reads: "Recommended next actions for deal"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Medium"
+
+# Backlog/task tools (4 tools from main.py + project_tools.py)
+- name: "create_task()"
+  file: "project_tools.py"
+  classification: "BACKLOG"
+  source_reads: "docs/backlog.json (append)"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "list_tasks()"
+  file: "project_tools.py"
+  classification: "BACKLOG"
+  source_reads: "docs/backlog.json (filter)"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "update_task()"
+  file: "project_tools.py"
+  classification: "BACKLOG"
+  source_reads: "docs/backlog.json (update)"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+- name: "update_project_status()"
+  file: "project_tools.py"
+  classification: "BACKLOG"
+  source_reads: "docs/project_status.md (move Pending→Completed)"
+  authoritative_or_derived: "derived"
+  overlap_with_canonical: "Low"
+
+# ===== RUNTIME (0 tools) =====
+- name: "(none)"
+  file: "N/A"
+  classification: "RUNTIME"
+  source_reads: "N/A"
+  authoritative_or_derived: "N/A"
+  overlap_with_canonical: "None — STDIO transport, no health endpoint"
+
+# ===== LEGACY: project-context-server tools =====
+# These are NOT in /home/xiag/real-estate-os/mcp/ but in /home/xiag/projects/project-context-server/
+# They are auxiliary and should NOT be merged per contract boundary.
+
+- name: "list_projects()"
+  file: "/home/xiag/projects/project-context-server/server.py"
+  classification: "LEGACY"
+  source_reads: "PROJECTS dict + data/ dir"
+  authoritative_or_derived: "auxiliary (project switching context)"
+  overlap_with_canonical: "Auxiliary — separate from RealtorOS MCP"
+
+- name: "get_project_context(name)"
+  file: "/home/xiag/projects/project-context-server/server.py"
+  classification: "LEGACY"
+  source_reads: "Per-project context data"
+  authoritative_or_derived: "auxiliary"
+  overlap_with_canonical: "Auxiliary — separate MCP boundary"
+
+- name: "set_active_project(name)"
+  file: "/home/xiag/projects/project-context-server/server.py"
+  classification: "LEGACY"
+  source_reads: "Project switching mechanism"
+  authoritative_or_derived: "auxiliary"
+  overlap_with_canonical: "Auxiliary — boundary defined: project-context-server = generic switching; RealtorOS MCP = deep context"
+
+- name: "get_active_project()"
+  file: "/home/xiag/projects/project-context-server/server.py"
+  classification: "LEGACY"
+  source_reads: "Active project state"
+  authoritative_or_derived: "auxiliary"
+  overlap_with_canonical: "Auxiliary"
+
+- name: "read_project_file(name, path)"
+  file: "/home/xiag/projects/project-context-server/server.py"
+  classification: "LEGACY"
+  source_reads: "Project files by slug"
+  authoritative_or_derived: "auxiliary"
+  overlap_with_canonical: "Auxiliary"
+
+- name: "search_project_files(name, pattern)"
+  file: "/home/xiag/projects/project-context-server/server.py"
+  classification: "LEGACY"
+  source_reads: "Project files by slug + pattern"
+  authoritative_or_derived: "auxiliary"
+  overlap_with_canonical: "Auxiliary"
+
+- name: "get_routes(name)"
+  file: "/home/xiag/projects/project-context-server/server.py"
+  classification: "LEGACY"
+  source_reads: "API routes per project"
+  authoritative_or_derived: "auxiliary"
+  overlap_with_canonical: "Auxiliary"
+
+# ===== DUPLICATE (0 tools) =====
+# No tools classified as duplicate — all serve distinct purposes per analysis.
+
+# ===== UNKNOWN (0 tools) =====
+# No tools classified as unknown — all classified per categories above.
+

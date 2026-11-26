@@ -25,7 +25,7 @@ class DealCheckpoint(UUIDMixin, TimestampMixin, Base):
 
     __tablename__ = "deal_checkpoints"
 
-    deal_id: Mapped[UUID] = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), nullable=False, index=True)
+    deal_id = mapped_column(ForeignKey("app.deals.deal_id", ondelete="CASCADE"), nullable=False, index=True)
     stage: Mapped[str] = mapped_column(String(50), nullable=False)  # NEW, PREPARATION, SIGNING, REGISTRATION, CLOSED
     checkpoint_key: Mapped[str] = mapped_column(String(100), nullable=False)  # client_verified, agreement_draft, ...
     label: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -34,7 +34,7 @@ class DealCheckpoint(UUIDMixin, TimestampMixin, Base):
     is_completed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    completed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    completed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     deal: Mapped["Deal"] = relationship("Deal", back_populates="checkpoints")

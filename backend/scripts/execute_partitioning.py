@@ -77,10 +77,9 @@ $$ LANGUAGE plpgsql;
 
 
 async def main():
-    dsn = os.getenv(
-        "DATABASE_URL",
-        "postgresql://postgres:postgres@localhost:5432/real_estate_os",
-    )
+    from backend.config import settings
+
+    dsn = settings.DATABASE_SYNC_URL
 
     import asyncpg
 

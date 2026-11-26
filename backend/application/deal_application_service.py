@@ -1374,35 +1374,50 @@ class DealApplicationService:
 
 
 def _row_to_deal_response(row: dict) -> DealResponse:
-    """Convert a raw DB row to a DealResponse DTO."""
+    """Convert a canonical app.deals row to a DealResponse DTO.
+
+    Canonical columns (Package C / C10 S7.16):
+      deal_id, tenant_id, deal_number, deal_stage, property_id, lead_agent_id,
+      transaction_price, deposit_amount, commission_expected, commission_agreed,
+      target_closing_date, actual_closing_date, cancellation_reason, version,
+      created_at, created_by, updated_at, updated_by, deleted_at.
+    """
     return DealResponse(
         id=str(row["id"]),
         deal_type=row.get("deal_type", ""),
-        status=row.get("status", ""),
-        lifecycle_stage=row.get("lifecycle_stage"),
+        deal_number=row.get("deal_number", ""),
+        deal_stage=row.get("deal_stage", ""),
+        status=row.get("deal_stage", ""),
+        lifecycle_stage=row.get("deal_stage"),
         property_id=str(row["property_id"]) if row.get("property_id") else None,
-        title=row.get("title", ""),
-        description=row.get("description"),
-        price=float(row["price"]) if row.get("price") is not None else None,
-        price_currency=row.get("price_currency"),
-        commission=float(row["commission"]) if row.get("commission") is not None else None,
-        commission_percent=(
-            float(row["commission_percent"])
-            if row.get("commission_percent") is not None
+        title=row.get("deal_number", ""),
+        description=None,
+        price=float(row["transaction_price"]) if row.get("transaction_price") is not None else None,
+        price_currency=None,
+        commission=(
+            float(row["commission_expected"])
+            if row.get("commission_expected") is not None
             else None
         ),
+        commission_percent=None,
         deposit_amount=(
             float(row["deposit_amount"])
             if row.get("deposit_amount") is not None
             else None
         ),
-        start_date=row["start_date"].isoformat() if row.get("start_date") else None,
-        end_date=row["end_date"].isoformat() if row.get("end_date") else None,
-        closing_date=row["closing_date"].isoformat() if row.get("closing_date") else None,
-        source=row.get("source"),
-        notes=row.get("notes"),
+        start_date=row["target_closing_date"].isoformat()
+        if row.get("target_closing_date")
+        else None,
+        end_date=row["actual_closing_date"].isoformat()
+        if row.get("actual_closing_date")
+        else None,
+        closing_date=row["actual_closing_date"].isoformat()
+        if row.get("actual_closing_date")
+        else None,
+        source=None,
+        notes=row.get("cancellation_reason"),
         created_by=str(row["created_by"]) if row.get("created_by") else None,
-        organization_id=str(row["organization_id"]) if row.get("organization_id") else None,
+        organization_id=str(row["tenant_id"]) if row.get("tenant_id") else None,
         created_at=row["created_at"].isoformat() if row.get("created_at") else None,
         updated_at=row["updated_at"].isoformat() if row.get("updated_at") else None,
     )

@@ -1,0 +1,14 @@
+flowchart TD
+    AGENT["LLM Agent Tool Call"] --> GW["AI Execution Gateway"]
+    GW --> EVAL{"Check Autonomy Level (L0-L5)"}
+    
+    EVAL -->|"L0-L2: Routine / Read"| EXEC["Direct Tool Execution"]
+    EVAL -->|"L3-L4: Consequential"| GATE{"Human Gate (G1-G5) Required?"}
+    EVAL -->|"L5: Unsupervised Sensitive"| REJECT["Policy Rejection (HTTP 403)"]
+    
+    GATE -->|"No"| EXEC
+    GATE -->|"Yes"| SUSPEND["Create AgentActionApproval (PENDING)"]
+    SUSPEND --> QUEUE["Human Approval Queue (UI)"]
+    QUEUE --> DECIDE{"Human Review"}
+    DECIDE -->|"Grant"| RESUME["Resume Agent & Execute Tool"]
+    DECIDE -->|"Reject"| CANCEL["Abort Action & Return Rejection to Agent"]

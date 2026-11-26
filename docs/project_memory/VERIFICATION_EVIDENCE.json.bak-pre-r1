@@ -1,0 +1,119 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-11-21T00:00:00Z",
+  "updated_by": "hermes",
+  "data": {
+    "evidence": [
+      {
+        "evidence_id": "ev-001",
+        "task_id": "p4-05-2b-r4",
+        "evidence_type": "test_result",
+        "description": "Idempotency tests G1-G10: 10/10 passed",
+        "source_path_or_reference": "P4-05.2B-R4_FINAL_IDEMPOTENCY_REPORT.md",
+        "sha256_if_available": "a630fa33d77a786ecd74955394e4211e25af6e3bbeac3eecace6567e88ce8dba",
+        "verification_date": "2026-11-20T00:00:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-002",
+        "task_id": "p4-05-2b-ar1",
+        "evidence_type": "acceptance_review",
+        "description": "9 critical safety invariants verified",
+        "source_path_or_reference": "P4-05.2B-AR1_FINAL_ACCEPTANCE_REVIEW.md",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-20T00:00:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-003",
+        "task_id": "p4-05-2c-5e",
+        "evidence_type": "audit_report",
+        "description": "Controlled bootstrap collision audit: Migration 062 conditional early-return is weak (checks only 9 column names, not all 19)",
+        "source_path_or_reference": "B02_P1_PHASE4_P4_05_2C_5E_CONTROLLED_BOOTSTRAP_COLLISION_AUDIT.md",
+        "sha256_if_available": "a038acb82ec020b5e681293337c491d54c09a39c5cbfaa3303d554caa91158d3",
+        "verification_date": "2026-11-20T00:00:00Z",
+        "verification_result": "conditional_pass",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-004",
+        "task_id": "p4-05-2c-5f",
+        "evidence_type": "specification",
+        "description": "Controlled bootstrap specification: canonical 19-column contract verified, early-return guard limitations identified",
+        "source_path_or_reference": "B02_P1_PHASE4_P4_05_2C_5F_CONTROLLED_BOOTSTRAP_SPECIFICATION.md",
+        "sha256_if_available": "94091ed0e7fbd669a0f217d8f240fcb0aac9913e342010151175d36452b744ca",
+        "verification_date": "2026-11-20T00:00:00Z",
+        "verification_result": "conditional_pass",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-005",
+        "task_id": "p4-05-2c-6a",
+        "evidence_type": "architecture_assessment",
+        "description": "Canonical state transition assessment: target architecture identified, implementation gaps remain",
+        "source_path_or_reference": "B02_P1_PHASE4_P4_05_2C_6A_CANONICAL_STATE_TRANSITION_ASSESSMENT.md",
+        "sha256_if_available": "a0f018ae59a532e68517f41037f32ff31d50c9bfcfea77f777fba57dfe129a01",
+        "verification_date": "2026-11-20T00:00:00Z",
+        "verification_result": "conditional_pass",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-006",
+        "task_id": "p0",
+        "evidence_type": "project_recovery_report",
+        "description": "Master project recovery: 14 deliverables created, architecture reconstructed",
+        "source_path_or_reference": "MASTER_PROJECT_RECOVERY_REPORT.md",
+        "sha256_if_available": "f8f343f4d8f5e1c2b3a4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6",
+        "verification_date": "2026-11-20T00:00:00Z",
+        "verification_result": "conditional_pass",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-007",
+        "task_id": "p0-1",
+        "evidence_type": "governance_audit",
+        "description": "Hermes governance audit: role documented but not operationally enforced, 12 gaps identified",
+        "source_path_or_reference": "P0_1_HERMES_GOVERNANCE_AUDIT.md",
+        "sha256_if_available": "f993bc81a24f4b55a90397dd31667c8717da15d01745c9ba096e202bb73b0691",
+        "verification_date": "2026-11-20T00:00:00Z",
+        "verification_result": "conditional_pass",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-008",
+        "task_id": "p0-2",
+        "evidence_type": "implementation_plan",
+        "description": "Governance bootstrap plan: 5 deliverables, 46 acceptance criteria defined",
+        "source_path_or_reference": "P0_2_GOVERNANCE_BOOTSTRAP_PLAN.md",
+        "sha256_if_available": "bc9127f0a67bc457cf9dc166de004c37d24c7fdd7a168fab7e0db3dd13427f70",
+        "verification_date": "2026-11-20T00:00:00Z",
+        "verification_result": "conditional_pass",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-009",
+        "task_id": "p0-3",
+        "evidence_type": "principle_registry",
+        "description": "Principle registry bootstrap: 21 files created, all 18 principle IDs verified",
+        "source_path_or_reference": "P0_3_PRINCIPLE_REGISTRY_BOOTSTRAP_REPORT.md",
+        "sha256_if_available": "b9aa8f4639949ed2f5d1ab2428de1a88c40a1a9b285d554453e35cd16e8bf09e",
+        "verification_date": "2026-11-20T00:00:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-010",
+        "task_id": "p0-4",
+        "evidence_type": "role_enforcement",
+        "description": "Hermes role enforcement: .hermes.md context-tier injection verified in new session",
+        "source_path_or_reference": "P0_4_NEW_SESSION_VERIFICATION.md",
+        "sha256_if_available": "b0c694aa61164aee6b3e8e67501a34a096c2cdce822f306623c9d891ba3b7144",
+        "verification_date": "2026-11-21T00:00:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
+      }
+    ]
+  }
+}

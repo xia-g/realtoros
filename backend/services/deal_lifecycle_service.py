@@ -55,11 +55,11 @@ class DealLifecycleStage(StrEnum):
 
 # deals.status — legal/transactional dimension (ADR-020 §2.1.1)
 VALID_STATUS_TRANSITIONS: dict[str, list[str]] = {
-    DealStatus.INITIATED: [DealStatus.VERIFICATION],
-    DealStatus.VERIFICATION: [DealStatus.MORTGAGE, DealStatus.REGISTRATION],
-    DealStatus.MORTGAGE: [DealStatus.REGISTRATION],
-    DealStatus.REGISTRATION: [DealStatus.CLOSING],
-    DealStatus.CLOSING: [DealStatus.COMPLETED],
+    DealStatus.INITIATED: [DealStatus.VERIFICATION, DealStatus.CANCELLED],
+    DealStatus.VERIFICATION: [DealStatus.MORTGAGE, DealStatus.REGISTRATION, DealStatus.CANCELLED],
+    DealStatus.MORTGAGE: [DealStatus.REGISTRATION, DealStatus.CANCELLED],
+    DealStatus.REGISTRATION: [DealStatus.CLOSING, DealStatus.CANCELLED],
+    DealStatus.CLOSING: [DealStatus.COMPLETED, DealStatus.CANCELLED],
 }
 
 # Terminal states — no further transitions allowed
@@ -208,6 +208,29 @@ class DealLifecycleService:
             actor=actor,
             reason=reason,
         )
+
+        # ── P2-C.1: reconcile MCP knowledge state after deal status transition.
+        # Best-effort only: we are inside the caller-owned transaction, so an MCP
+        # import or runtime failure must never abort a legitimate transition or
+        # its outbox event. Lazy import avoids circular-import issues.
+        try:
+            from mcp.server.memory import reconcile_knowledge_state
+
+            reconcile_knowledge_state(
+                git_diff=None,
+                db_changes={
+                    "deals": "status_transitioned",
+                    "old_status": old_status,
+                    "new_status": target,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 — reconciliation must stay best-effort
+            # Identifier + type only: never exception text (may carry tenant data).
+            logger.warning(
+                "mcp_knowledge_reconcile_failed",
+                deal_id=str(deal.id),
+                error_type=type(exc).__name__,
+            )
 
         return deal
 

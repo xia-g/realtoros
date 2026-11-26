@@ -1,8 +1,11 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://ai.spcnn.ru'
 
-class ApiError extends Error {
-  constructor(public status: number, message: string) {
+export class ApiError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
     super(message)
+    this.status = status
     this.name = 'ApiError'
   }
 }
@@ -12,20 +15,23 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     ? JSON.parse(localStorage.getItem('realtor-auth') || '{}')?.state?.token
     : null
 
+  // Multipart uploads must let the browser set the boundary itself.
+  const isFormData =
+    typeof FormData !== 'undefined' && options?.body instanceof FormData
+
   const headers: HeadersInit = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...options?.headers,
   }
 
   const res = await fetch(`${API_URL}${path}`, { ...options, headers })
-
   if (!res.ok) {
     const body = await res.text()
     throw new ApiError(res.status, body || res.statusText)
   }
-
-  return res.json()
+  const text = await res.text()
+  return (text ? JSON.parse(text) : null) as T
 }
 
 export const api = {
@@ -34,7 +40,11 @@ export const api = {
     request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   put: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
+  patch: <T>(path: string, body?: unknown) =>
+    request<T>(path, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
   delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+  postForm: <T>(path: string, form: FormData) =>
+    request<T>(path, { method: 'POST', body: form }),
 }
 
 // ── API endpoints ──
@@ -174,4 +184,47 @@ export const endpoints = {
   obligation: (id: string) => `/api/v1/obligations/${id}`,
   obligationOverdue: '/api/v1/obligations/overdue',
   obligationTypes: '/api/v1/obligations/types',
+}
+
+// ── Auth helpers (P0 tenant contract) ─────────────────────────────────────
+// Every authenticated call goes through here: Bearer is mandatory, nothing is
+// silently retried without credentials, and multipart requests never set
+// Content-Type by hand (the browser must add the boundary).
+export function getAuthToken(): string | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return JSON.parse(localStorage.getItem('realtor-auth') || '{}')?.state?.token ?? null
+  } catch {
+    return null
+  }
+}
+
+export type AuthOptions = { organizationId?: string }
+
+function authHeaders(options: AuthOptions = {}): Record<string, string> {
+  const token = getAuthToken()
+  if (!token) throw new ApiError(401, 'AUTH_REQUIRED')
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
+  if (options.organizationId) headers['X-Organization-ID'] = options.organizationId
+  return headers
+}
+
+/** Authenticated fetch; returns the raw Response (caller decides how to read). */
+export async function authFetch(
+  path: string,
+  init: RequestInit = {},
+  options: AuthOptions = {},
+): Promise<Response> {
+  return fetch(`${API_URL}${path}`, { ...init, headers: authHeaders(options) })
+}
+
+/** Authenticated multipart upload — always throws ApiError on non-2xx. */
+export async function uploadMultipart<T = unknown>(
+  path: string,
+  formData: FormData,
+  options: AuthOptions = {},
+): Promise<T> {
+  const res = await authFetch(path, { method: 'POST', body: formData }, options)
+  if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText)
+  return res.json()
 }

@@ -1,0 +1,62 @@
+%% Diagram: Outbox Lease, Dedup and Per-Aggregate Sequence Flow
+%% Source of truth for C17 §9 — edit this file, then paste the block into C17.
+%% Covers the three mechanisms the consumer contract depends on: event identity
+%% (event_dedup), ordering (aggregate_sequences), and crash recovery (lease).
+%% Render: mmdc -i diagram-08-outbox-lease-dedup-sequence.mmd -o diagram-08.svg
+
+flowchart TD
+
+    subgraph Producer["Producer — one statement, one transaction (C08 §5)"]
+        P0["Aggregate UPDATE<br/>0 rows updated -> ROLLBACK, emit nothing"]
+        P1{"INSERT outbox.event_dedup (event_id)<br/>ON CONFLICT (event_id) DO NOTHING"}
+        P2["INSERT outbox.aggregate_sequences<br/>ON CONFLICT (aggregate_id) DO UPDATE<br/>last_seq = last_seq + 1"]
+        P3["INSERT outbox.outbox_events<br/>PK (occurred_at, event_id)<br/>aggregate_seq from P2"]
+        PDup["0 rows: duplicate submission suppressed.<br/>No sequence burned, no gap created."]
+        P0 --> P1
+        P1 -->|"new event_id"| P2
+        P1 -->|"already seen"| PDup
+        P2 --> P3
+    end
+
+    subgraph Lease["Dispatcher lease lifecycle (C08 §6)"]
+        L0["PENDING, attempts = 0, next_attempt_at <= now()"]
+        L1["claim_batch: status = PROCESSING,<br/>claimed_by, locked_until = now() + lease<br/>attempts UNCHANGED"]
+        L2["PUBLISHED: published_at set, lease cleared<br/>terminal"]
+        L3["Publish failed: attempts + 1,<br/>next_attempt_at = now() + 5s * 2^attempts (cap 1h)<br/>back to PENDING"]
+        L4["attempts reaches 5:<br/>status = DEAD_LETTER + archive row<br/>in the same transaction"]
+        L5["Lease expired sweep (advisory-lock single instance):<br/>attempts + 1, lease cleared, LAST_ERROR = LEASE_EXPIRED"]
+        L6["Replay (operator action):<br/>status = PENDING, attempts = 0, lease cleared,<br/>NO archive write"]
+        L0 --> L1
+        L1 -->|"broker ACK"| L2
+        L1 -->|"broker NACK"| L3
+        L1 -->|"worker dies, lease lapses"| L5
+        L3 --> L0
+        L5 -->|"attempts < 5"| L0
+        L5 -->|"attempts >= 5"| L4
+        L3 --> L4
+        L4 --> L6
+        L6 --> L0
+    end
+
+    subgraph Archive["Quarantine archive — one-way (C08 §2.4)"]
+        A1["outbox.outbox_dead_letter<br/>no unique constraint on event_id"]
+        A2["A replayed event that fails again<br/>creates a SECOND archive row (MAX_ATTEMPTS)"]
+        A1 --- A2
+    end
+
+    subgraph Consumer["Consumer obligations (C08 §11)"]
+        C1["Dedupe on event_id in the consumer's own table,<br/>same transaction as its state change"]
+        C2["Order on aggregate_seq, never occurred_at:<br/>track last_applied_seq per aggregate_id"]
+        C3{"Gap detected?"}
+        C4["Park out of order with a bounded wait and alert<br/>— a gap is a waiting condition, not an error"]
+        C5["Apply in order, advance last_applied_seq"]
+        C1 --> C2
+        C2 --> C3
+        C3 -->|"yes"| C4
+        C3 -->|"no"| C5
+    end
+
+    P3 -->|"at-least-once delivery"| C1
+    L2 -->|"broker"| C1
+    L4 --> A1
+    L5 -.->|"exhausted lease"| A1

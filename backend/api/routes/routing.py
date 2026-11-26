@@ -13,7 +13,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Request
+from backend.api.tenant_accounting import AccountingTenant, get_accounting_tenant
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from backend.services.routing.models import (
     RoutingEngine, RoutingDecision, RoutingResult,
@@ -61,14 +62,18 @@ def _serialize_decision(d: RoutingDecision) -> dict:
 
 
 @router.post("/documents/{document_id}/route")
-async def evaluate_routing(document_id: str, request: Request):
+async def evaluate_routing(
+    document_id: str,
+    request: Request,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
     """Evaluate routing for an analyzed document.
 
     Document must be in ANALYZED status.
     Returns RoutingDecision.
     """
     doc_repo = _get_doc_repo(request)
-    doc = doc_repo.get(document_id)
+    doc = doc_repo.get(document_id, organization_id=tenant.company_id)
     if doc is None:
         raise HTTPException(status_code=404, detail=f"Document not found: {document_id}")
 
@@ -154,11 +159,21 @@ async def get_routing_decision(decision_id: str, request: Request):
     decision = repo.get_decision(decision_id)
     if decision is None:
         raise HTTPException(status_code=404, detail=f"Decision not found: {decision_id}")
+
+    # Tenant ownership: the decision's document must belong to the caller.
+    doc_repo = _get_doc_repo(request)
+    doc = doc_repo.get(decision.document_id, organization_id=tenant.company_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail=f"Decision not found: {decision_id}")
     return _serialize_decision(decision)
 
 
 @router.post("/decisions/{decision_id}/override")
-async def override_routing_decision(decision_id: str, request: Request):
+async def override_routing_decision(
+    decision_id: str,
+    request: Request,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
     """Manually override a routing decision.
 
     Body: {"destination": "new_destination"}
@@ -171,6 +186,12 @@ async def override_routing_decision(decision_id: str, request: Request):
     repo = _get_repo(request)
     decision = repo.get_decision(decision_id)
     if decision is None:
+        raise HTTPException(status_code=404, detail=f"Decision not found: {decision_id}")
+
+    # Tenant ownership: the decision's document must belong to the caller.
+    doc_repo = _get_doc_repo(request)
+    doc = doc_repo.get(decision.document_id, organization_id=tenant.company_id)
+    if doc is None:
         raise HTTPException(status_code=404, detail=f"Decision not found: {decision_id}")
 
     old_destination = decision.destination
@@ -186,8 +207,7 @@ async def override_routing_decision(decision_id: str, request: Request):
     repo.save_decision(decision)
 
     # Update document
-    doc_repo = _get_doc_repo(request)
-    doc = doc_repo.get(decision.document_id)
+    doc = doc_repo.get(decision.document_id, organization_id=tenant.company_id)
     if doc:
         doc.status = "ROUTED"
         doc.pipeline_stage = f"routed_to_{new_destination}"

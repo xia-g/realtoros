@@ -56,11 +56,28 @@ pytestmark = pytest.mark.skipif(
 async def cleanup_worker_pool():
     import backend.accounting.orchestrator.db as orch_db
     import backend.accounting.db.pool as api_pool
+    from backend.accounting.replay.service import set_replay_pool
+    from backend.accounting.orchestrator.db import get_worker_pool
+    from backend.accounting.db.pool import set_pool_dsn
 
+    # Override worker pool DSN to use disposable database
+    orch_db.set_worker_pool_dsn(DSN)
     orch_db._lock = asyncio.Lock()
+    
+    # Override API pool DSN to use disposable database (for replay service)
+    set_pool_dsn(DSN)
+    
+    # Override replay pool to use disposable database
+    worker_pool = await get_worker_pool()
+    set_replay_pool(worker_pool)
+    
     yield
     await release_worker_pool()
     await api_pool.release_pool()
+    # Reset DSN override
+    orch_db.set_worker_pool_dsn(None)
+    set_pool_dsn(None)
+    set_replay_pool(None)
     orch_db._lock = asyncio.Lock()
 
 
@@ -110,6 +127,8 @@ async def _insert_test_event(
     updated_at_offset_sec: float = 0.0,
     created_at_offset_sec: float = 0.0,
     event_date: datetime | None = None,
+    is_synthetic: bool = False,
+    canary_batch_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
     event_id = uuid.uuid4()
     base_date = event_date or datetime.now(timezone.utc)
@@ -124,12 +143,14 @@ async def _insert_test_event(
             (id, company_id, batch_id, event_type, event_date, amount, currency,
              source_system, source_type, source_id, event_fingerprint,
              processing_state, decision_state, version, attempt_count, next_retry_at,
-             created_at, updated_at, is_current)
+             created_at, updated_at, is_current,
+             is_synthetic, canary_batch_id)
         VALUES
             ($1, $2, $3, 'client_payment', $4, $5, 'RUB',
              'bank', 'test', $6, $7,
              $8::accounting.processing_state, 'pending', $9, $10, $11,
-             $12, $13, true)
+             $12, $13, true,
+             $14, $15)
         """,
         event_id,
         company_id,
@@ -144,6 +165,8 @@ async def _insert_test_event(
         next_retry_at,
         created_at,
         updated_at,
+        is_synthetic,
+        canary_batch_id,
     )
     return event_id
 
@@ -368,8 +391,10 @@ async def test_recalculate_stale_lease_rollback(conn, test_batch):
     batch_id = test_batch["batch_id"]
     company_id = test_batch["company_id"]
 
+    # Use a fixed event_date after the cutoff (2026-11-14) and in a valid partition
+    event_date = datetime(2026, 11, 15, 12, 0, 0, tzinfo=timezone.utc)
     event_id = await _insert_test_event(
-        conn, company_id, batch_id, state="deciding", version=2
+        conn, company_id, batch_id, state="deciding", version=2, event_date=event_date
     )
 
     # Seed snapshot
@@ -378,7 +403,7 @@ async def test_recalculate_stale_lease_rollback(conn, test_batch):
         "event": {
             "id": str(event_id),
             "event_type": "client_payment",
-            "event_date": datetime.now(timezone.utc).isoformat(),
+            "event_date": event_date.isoformat(),
             "amount": 1000.0,
             "currency": "RUB",
             "source_system": "bank",
@@ -697,8 +722,8 @@ async def test_job_scheduler_dispatch_end_to_end(conn, test_batch):
 
     # 1. Test poll_recognition
     e1 = await _insert_test_event(conn, company_id, batch_id, state="new")
-    count_rec = await job_scheduler.poll_recognition(limit=10)
-    assert count_rec >= 1
+    rec_events = await job_scheduler.poll_recognition(limit=10)
+    assert len(rec_events) >= 1
 
     e1_row = await conn.fetchrow(
         "SELECT processing_state FROM accounting.accounting_event WHERE id = $1",
@@ -707,8 +732,8 @@ async def test_job_scheduler_dispatch_end_to_end(conn, test_batch):
     assert e1_row["processing_state"] == "ready_for_decision"
 
     # 2. Test poll_decision
-    count_dec = await job_scheduler.poll_decision(limit=10)
-    assert count_dec >= 1
+    dec_events = await job_scheduler.poll_decision(limit=10)
+    assert len(dec_events) >= 1
 
     e1_done = await conn.fetchrow(
         "SELECT processing_state, decision_state FROM accounting.accounting_event WHERE id = $1",
@@ -726,8 +751,8 @@ async def test_job_scheduler_dispatch_end_to_end(conn, test_batch):
         attempt_count=0,
         next_retry_at=datetime.now(timezone.utc) - timedelta(days=1),
     )
-    count_retry = await job_scheduler.poll_retry(limit=10)
-    assert count_retry >= 1
+    retry_events = await job_scheduler.poll_retry(limit=10)
+    assert len(retry_events) >= 1
 
     e2_row = await conn.fetchrow(
         "SELECT processing_state, decision_state FROM accounting.accounting_event WHERE id = $1",
@@ -739,8 +764,8 @@ async def test_job_scheduler_dispatch_end_to_end(conn, test_batch):
     e3 = await _insert_test_event(
         conn, company_id, batch_id, state="recognizing", version=2, updated_at_offset_sec=-310
     )
-    count_stale = await job_scheduler.poll_stale_leases(lease_timeout_sec=300, limit=10)
-    assert count_stale >= 1
+    stale_events = await job_scheduler.poll_stale_leases(lease_timeout_sec=300, limit=10)
+    assert len(stale_events) >= 1
 
     e3_row = await conn.fetchrow(
         "SELECT processing_state FROM accounting.accounting_event WHERE id = $1",

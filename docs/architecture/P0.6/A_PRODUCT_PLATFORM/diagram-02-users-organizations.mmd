@@ -1,0 +1,119 @@
+%% Diagram 02: User & Organization Relationships
+%% Six distinct concepts: User identity, Organization, Tenant, Workspace, Team, Business Ownership
+
+erDiagram
+    USER ||--o{ MEMBERSHIP : "holds"
+    USER ||--o{ PERSONAL_WS : "owns (1:1)"
+    USER ||--o{ TEAM_MEMBERSHIP : "member of"
+    ORGANIZATION ||--o{ MEMBERSHIP : "contains"
+    ORGANIZATION ||--o{ TEAM : "contains"
+    ORGANIZATION ||--o{ ORG_WS : "owns"
+    ORGANIZATION ||--|| TENANT : "maps to (1:1)"
+    TEAM ||--o{ TEAM_MEMBERSHIP : "has"
+    TENANT ||--o{ CLIENT : "isolates"
+    TENANT ||--o{ PROPERTY : "isolates"
+    TENANT ||--o{ DEAL : "isolates"
+    TENANT ||--o{ DOCUMENT : "isolates"
+    TENANT ||--o{ KNOWLEDGE : "isolates"
+    MEMBERSHIP ||--|| ROLE : "has"
+    TEAM_MEMBERSHIP ||--|| ROLE : "has"
+    ORG_WS ||--o{ ORG_WS_ACCESS : "grants"
+    MEMBERSHIP ||--o{ DELEGATION : "delegates via"
+
+    USER {
+        string user_id PK
+        string email
+        string name
+        string personal_profile
+    }
+
+    ORGANIZATION {
+        string organization_id PK
+        string legal_name
+        string tax_regime
+        string legal_form
+    }
+
+    TENANT {
+        string tenant_id PK
+        string organization_id FK
+    }
+
+    WORKSPACE {
+        string workspace_id PK
+        string owner_type "user or organization"
+        string owner_id FK
+        string workspace_type "personal or organizational"
+    }
+
+    TEAM {
+        string team_id PK
+        string organization_id FK
+        string team_name
+    }
+
+    MEMBERSHIP {
+        string membership_id PK
+        string user_id FK
+        string organization_id FK
+        string role_id FK
+    }
+
+    TEAM_MEMBERSHIP {
+        string team_membership_id PK
+        string user_id FK
+        string team_id FK
+    }
+
+    ROLE {
+        string role_id PK
+        string role_name "admin, manager, agent, viewer"
+    }
+
+    DELEGATION {
+        string delegation_id PK
+        string delegator_id FK
+        string delegatee_id FK
+        string scope
+        string valid_from
+        string valid_until
+    }
+
+    CLIENT {
+        string client_id PK
+        string tenant_id FK
+        string owner_id FK "organization or user"
+    }
+
+    PROPERTY {
+        string property_id PK
+        string tenant_id FK
+        string owner_id FK
+        string cadastral_number
+    }
+
+    DEAL {
+        string deal_id PK
+        string tenant_id FK
+        string owner_id FK
+    }
+
+    DOCUMENT {
+        string document_id PK
+        string tenant_id FK
+        string owner_id FK
+    }
+
+    KNOWLEDGE {
+        string knowledge_id PK
+        string tenant_id FK
+        string owner_id FK
+    }
+
+    %% Concept annotations
+    note for USER: "User identity — independent of any organization"
+    note for ORGANIZATION: "Organization — legal/business entity"
+    note for TENANT: "Tenant — data isolation boundary"
+    note for WORKSPACE: "Workspace — personal or organizational container"
+    note for TEAM: "Team — sub-grouping within organization"
+    note for MEMBERSHIP: "Multiple memberships supported"

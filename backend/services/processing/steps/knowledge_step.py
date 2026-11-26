@@ -232,6 +232,8 @@ async def execute_knowledge_step(
         "confidence": overall_confidence,
         "document_type": doc_type,
         "fields_count": len(fields),
+
         "graph_nodes": len(nodes),
+
         "graph_edges": len(edges),
     }

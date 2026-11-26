@@ -41,13 +41,21 @@ PlatformSettings, DomainConfigService, 180 URL routes, NGINX config, RBAC matrix
 ### Sprint UI-2 — Operations Console
 Next.js 15 frontend: CRM, Deal Workspace, Documents, AI Copilot, Admin Console
 
+### Program B — Accounting Core v5 & Operational Readiness (B02-P1)
+- Phase 0.3 / P0-D6: Tenant Isolation & Dual-Write Reconciliation (`3fe18e8`, `38c9846`)
+- Phase 1: Deal Accounting Bridge, Posting Rules & Company Onboarding (`e8c7bc8`, `8f2c5f5`, `d73f4c2`)
+- Phase 2: Orchestrator Architecture, Concurrency Locks & Supervised Loops (Phases 2A, 2B, 2C)
+- Phase 3: Prometheus Observability & Hardening (`59b68df`, `5b1909d`)
+- Phase 4: Operational Readiness Discovery (P4-01) & Chaos Testing (P4-02) Verified (100% pass)
+
 ## Current
 
-**MCP consolidation** — checkpoint locked on `master` through `dedd02f` (`docs/architecture/mcp-project-memory-evidence.md` §19). Static surfaces: stdio 29; HTTP catalog 46 = 37 registry + 9 unavailable; standard MCP-over-HTTP implemented (`81a5317`). Historical P3-A1 numbers (44/35/9, PID 1890113, `initialize -32601`) are SUPERSEDED. Branch A/S3 work remains uncommitted; positive ownership, admin mutation and publisher-on remain UNVERIFIED.
+**B02-P1 Phase 4 / P4-03 — Operational Staging Dry-Run & Monitoring Assets**:
+Authoring Prometheus scrape configurations, Alertmanager alert rules in `deploy/monitoring/`, worker batch size / pool tuning, and final pre-activation gate.
 
 ## Next
 
-- Consolidate Branch A/S3 work (owner-scoped, hunk-level)
-- Isolated staging: positive tenant ownership, admin mutation, publisher-on gate
-- Deployment to production
-- Performance tuning under load
+- Author monitoring assets (`prometheus.yml` scrape job, Alertmanager alert rules)
+- Operational staging dry-run on disposable cluster
+- Owner authorization gate for production activation (`ACCOUNTING_WORKERS_ENABLED=True`)
+- Deployment to production with NGINX reverse proxy

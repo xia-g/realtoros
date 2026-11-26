@@ -112,6 +112,9 @@ def _row_to_response(
 # ═══════════════════════════════════════════════════════════════════
 
 
+from backend.application.tenant_scope import ensure_tenant_owned  # noqa: F401 (re-export)
+
+
 class DocumentApplicationService:
     """Application service for Deal Documents.
 
@@ -125,7 +128,9 @@ class DocumentApplicationService:
 
     # ── Get documents ──────────────────────────────────────────────
 
-    async def get_documents(self, deal_id: str) -> list[DocumentResponse]:
+    async def get_documents(
+        self, deal_id: str, *, company_id: str, organization_id: str
+    ) -> list[DocumentResponse]:
         """Get all documents attached to a deal.
 
         Reads from public.documents joined with deal_document_packages
@@ -133,10 +138,13 @@ class DocumentApplicationService:
         Also reads from accounting.document_intake for documents
         promoted to this deal that don't yet have a public.documents entry.
         """
-        # Verify deal exists
+        # Verify deal exists AND belongs to the caller's tenant (fail closed).
         deal = await self._session.get(Deal, uuid.UUID(deal_id))
-        if deal is None:
-            raise NotFoundError(message=f"Deal {deal_id} not found")
+        ensure_tenant_owned(
+            getattr(deal, "organization_id", None),
+            organization_id=organization_id,
+            ref=deal_id,
+        )
 
         documents: list[DocumentResponse] = []
 
@@ -149,8 +157,8 @@ class DocumentApplicationService:
                     d.file_name, d.file_path, d.file_size, d.mime_type,
                     d.deal_id, d.created_at, d.updated_at,
                     dp.id AS package_id,
-                    dp.document_role,
-                    dp.requirement_status,
+                    dr.document_type AS document_role,
+                    dp.status AS requirement_status,
                     dp.requirement_id,
                     dp.verified,
                     dp.attached_at,
@@ -162,7 +170,7 @@ class DocumentApplicationService:
                     ON dp.document_id = d.id AND dp.deleted_at IS NULL
                 LEFT JOIN document_requirements dr
                     ON dr.id = dp.requirement_id
-                WHERE d.deal_id = :deal_id
+                WHERE d.deal_id = CAST(:deal_id AS uuid)
                   AND d.deleted_at IS NULL
                 ORDER BY d.created_at DESC
                 """
@@ -199,30 +207,35 @@ class DocumentApplicationService:
             text(
                 """
                 SELECT
-                    document_id AS id,
+                    id AS id,
                     classification AS document_type,
-                    COALESCE(file_name, document_id::text) AS title,
+                    COALESCE(file_name, id::text) AS title,
                     'ANALYZED' AS status,
                     COALESCE(file_name, '') AS file_name,
                     '' AS file_path,
                     0 AS file_size,
                     'application/octet-stream' AS mime_type,
-                    :deal_id_str AS deal_id,
+                    CAST(:deal_id_str AS text) AS deal_id,
                     created_at,
                     created_at AS updated_at
                 FROM accounting.document_intake
-                WHERE promoted_deal_id = :deal_id_str
-                  AND document_id NOT IN (
+                WHERE promoted_deal_id = CAST(:deal_id_str AS uuid)
+                  AND company_id = CAST(:company_id AS uuid)
+                  AND id::text NOT IN (
                       SELECT COALESCE(dp.document_id::text, '')
                       FROM deal_document_packages dp
-                      WHERE dp.deal_id = :deal_id AND dp.deleted_at IS NULL
+                      WHERE dp.deal_id = CAST(:deal_id AS uuid) AND dp.deleted_at IS NULL
                   )
                 ORDER BY created_at DESC
                 """
             ),
-            {"deal_id": uuid.UUID(deal_id), "deal_id_str": deal_id},
+            {
+                "deal_id": uuid.UUID(deal_id),
+                "deal_id_str": deal_id,
+                "company_id": company_id,
+            },
         )
-        intake_rows = result.mappings().all()
+        intake_rows = intake_result.mappings().all()
 
         for row in intake_rows:
             row_dict = dict(row)
@@ -237,7 +250,12 @@ class DocumentApplicationService:
     # ── Attach document ────────────────────────────────────────────
 
     async def attach_document(
-        self, deal_id: str, document_id: str
+        self,
+        deal_id: str,
+        document_id: str,
+        *,
+        company_id: str,
+        organization_id: str,
     ) -> DocumentResponse:
         """Attach a document to a deal.
 
@@ -245,10 +263,31 @@ class DocumentApplicationService:
         Queries document_requirements to find a matching requirement by document type.
         Uses canonical public.document_intake for document metadata.
         """
-        # Verify deal exists
+        # Verify deal exists AND belongs to the caller's tenant (fail closed).
         deal = await self._session.get(Deal, uuid.UUID(deal_id))
-        if deal is None:
-            raise NotFoundError(message=f"Deal {deal_id} not found")
+        ensure_tenant_owned(
+            getattr(deal, "organization_id", None),
+            organization_id=organization_id,
+            ref=deal_id,
+        )
+
+        # Document ownership is proven in SQL before the ORM row is touched:
+        # public.documents carries no tenant column, the intake tables do.
+        owned = await self._session.execute(
+            text(
+                """
+                SELECT 1 FROM public.document_intake
+                 WHERE document_id = :doc_id AND organization_id = :org
+                UNION ALL
+                SELECT 1 FROM accounting.document_intake
+                 WHERE id::text = :doc_id AND company_id = :company
+                LIMIT 1
+                """
+            ),
+            {"doc_id": document_id, "org": organization_id, "company": company_id},
+        )
+        if owned.first() is None:
+            raise NotFoundError(message=f"Document {document_id} not found")
 
         # Find the document — try public.documents first, then accounting.document_intake
         doc = await self._session.get(Document, uuid.UUID(document_id))
@@ -271,9 +310,9 @@ class DocumentApplicationService:
             intake_result = await self._session.execute(
                 text(
                     "SELECT classification, file_name FROM accounting.document_intake "
-                    "WHERE document_id = :doc_id"
+                    "WHERE id = CAST(:doc_id AS uuid) AND company_id = CAST(:company_id AS uuid)"
                 ),
-                {"doc_id": document_id},
+                {"doc_id": document_id, "company_id": company_id},
             )
             intake_row = intake_result.mappings().first()
             if intake_row is None:

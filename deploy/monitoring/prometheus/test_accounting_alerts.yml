@@ -1,0 +1,240 @@
+rule_files:
+  - /home/xiag/real-estate-os/deploy/monitoring/prometheus/accounting-worker-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Test A-01: AccountingWorkerTargetDown (for: 1m)
+  - interval: 1m
+    input_series:
+      - series: 'up{job="realtoros-accounting-workers-staging", instance="127.0.0.1:8095"}'
+        values: '1 0 0 0 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AccountingWorkerTargetDown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: AccountingWorkerTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              subsystem: accounting
+              component: worker
+              job: realtoros-accounting-workers-staging
+              instance: "127.0.0.1:8095"
+            exp_annotations:
+              summary: "Accounting worker metrics endpoint is unreachable"
+              description: "Scrape target for accounting workers at instance '127.0.0.1:8095' has been down for more than 1 minute."
+              runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DOWN.md"
+      - eval_time: 4m
+        alertname: AccountingWorkerTargetDown
+        exp_alerts: []
+
+  # Test A-02: AccountingWorkerHeartbeatFailure (for: 2m)
+  - interval: 1m
+    input_series:
+      - series: 'accounting_lease_renewal_failures_total{reason="database_error"}'
+        values: '0 0 0 0 0 10 20 30 40 50 60 70'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AccountingWorkerHeartbeatFailure
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AccountingWorkerHeartbeatFailure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              subsystem: accounting
+              component: lease_manager
+              reason: database_error
+            exp_annotations:
+              summary: "Sustained lease heartbeat renewals failure"
+              description: "Worker lease renewals are failing or triggering task cancellations (renewal failure rate: 133.3m failures/s)."
+              runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_HEARTBEAT_FAILURE.md"
+
+  # Test A-03: AccountingWorkerDatabaseErrors (for: 2m)
+  - interval: 1m
+    input_series:
+      - series: 'accounting_events_failed_total{stage="recognition", reason="database_error"}'
+        values: '0 0 0 0 0 20 40 60 80 100 120 140'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AccountingWorkerDatabaseErrors
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AccountingWorkerDatabaseErrors
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              subsystem: accounting
+              component: database
+              stage: recognition
+              reason: database_error
+            exp_annotations:
+              summary: "Elevated database error rate in accounting worker pipeline"
+              description: "Database errors or unhandled worker exceptions exceed sustained operational threshold (current rate: 266.7m errors/s)."
+              runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DATABASE_ERRORS.md"
+
+  # Test A-04: AccountingWorkerDLQGrowth (for: 1m)
+  - interval: 1m
+    input_series:
+      - series: 'accounting_dlq_events_routed_total'
+        values: '0 0 5 10 15 15'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AccountingWorkerDLQGrowth
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: AccountingWorkerDLQGrowth
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              subsystem: accounting
+              component: dlq
+            exp_annotations:
+              summary: "Events are actively being routed to the Dead Letter Queue"
+              description: "Accounting pipeline is diverting unprocessable events to DLQ at 33.33m events/s."
+              runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DLQ.md"
+
+  # Test A-05: AccountingWorkerDLQOldestAge (for: 5m)
+  - interval: 1m
+    input_series:
+      - series: 'accounting_dlq_oldest_event_age_seconds'
+        values: '0 0 15000 15000 15000 15000 15000 15000 15000 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AccountingWorkerDLQOldestAge
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: AccountingWorkerDLQOldestAge
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              subsystem: accounting
+              component: dlq
+            exp_annotations:
+              summary: "Unhandled events present in Dead Letter Queue exceed 4 hours"
+              description: "Oldest event in the accounting DLQ has been waiting for 4h 10m 0s without operator intervention."
+              runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DLQ.md"
+      - eval_time: 9m
+        alertname: AccountingWorkerDLQOldestAge
+        exp_alerts: []
+
+  # Test A-06: AccountingWorkerStaleLeaseSurge (for: 3m)
+  - interval: 1m
+    input_series:
+      - series: 'accounting_leases_expired_total'
+        values: '0 0 0 0 0 20 40 60 80 100 120 140'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AccountingWorkerStaleLeaseSurge
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: AccountingWorkerStaleLeaseSurge
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              subsystem: accounting
+              component: lease_manager
+            exp_annotations:
+              summary: "Abnormal surge in worker stale lease expirations"
+              description: "Worker leases are expiring and being reclaimed at 333.3m leases/s, indicating slow processing or worker hangs."
+              runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_STALE_LEASES.md"
+
+  # Test A-07: AccountingWorkerBacklogGrowth (for: 10m)
+  - interval: 1m
+    input_series:
+      - series: 'accounting_backlog_events{queue="new"}'
+        values: '600+0x15 0'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AccountingWorkerBacklogGrowth
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: AccountingWorkerBacklogGrowth
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              subsystem: accounting
+              component: orchestrator
+            exp_annotations:
+              summary: "Accounting event processing backlog exceeds safe operational threshold"
+              description: "Total pending events across accounting queues has remained above 500 for over 10 minutes (current total: 600)."
+              runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_BACKLOG.md"
+      - eval_time: 16m
+        alertname: AccountingWorkerBacklogGrowth
+        exp_alerts: []
+
+  # Test A-08: AccountingWorkerRetryExhaustion (for: 1m)
+  - interval: 1m
+    input_series:
+      - series: 'accounting_retries_exhausted_total'
+        values: '0 0 2 2 2'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AccountingWorkerRetryExhaustion
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: AccountingWorkerRetryExhaustion
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              subsystem: accounting
+              component: retry_manager
+            exp_annotations:
+              summary: "Accounting events exhausted maximum retry attempts"
+              description: "Events have failed all allowable retry attempts and transitioned to DLQ (2 events exhausted retries in 5m)."
+              runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_RETRY_EXHAUSTION.md"
+
+  # Test A-09: AccountingWorkerHighProcessingLatency (for: 5m)
+  - interval: 1m
+    input_series:
+      - series: 'accounting_event_processing_duration_seconds_bucket{stage="recognition", le="0.005"}'
+        values: '0 0 0 0 0 0 0 0'
+      - series: 'accounting_event_processing_duration_seconds_bucket{stage="recognition", le="1.0"}'
+        values: '0 0 0 0 0 0 0 0'
+      - series: 'accounting_event_processing_duration_seconds_bucket{stage="recognition", le="10.0"}'
+        values: '0 10 20 30 40 50 60 70'
+      - series: 'accounting_event_processing_duration_seconds_bucket{stage="recognition", le="+Inf"}'
+        values: '0 10 20 30 40 50 60 70'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AccountingWorkerHighProcessingLatency
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: AccountingWorkerHighProcessingLatency
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              subsystem: accounting
+              component: orchestrator
+              stage: recognition
+            exp_annotations:
+              summary: "High p95 event processing latency in accounting workers"
+              description: "95th percentile event processing duration for stage 'recognition' exceeds 5 seconds (current p95: 9.55s)."
+              runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_BACKLOG.md"
+
+  # Test A-10: AccountingWorkerHealthDegraded (for: 1m)
+  - interval: 1m
+    input_series:
+      - series: 'accounting_worker_health_status{status="degraded"}'
+        values: '0 1 1 1 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AccountingWorkerHealthDegraded
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: AccountingWorkerHealthDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              subsystem: accounting
+              component: supervisor
+              status: degraded
+            exp_annotations:
+              summary: "Accounting subsystem operational health is degraded or blocked"
+              description: "Supervisor reports operational status 'degraded'. Workers are unable to process backlog normally."
+              runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DOWN.md"
+      - eval_time: 4m
+        alertname: AccountingWorkerHealthDegraded
+        exp_alerts: []

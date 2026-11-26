@@ -18,6 +18,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 
 # Add services/accounting_binding to path for domain/application/infrastructure imports
+# NOTE: this root must lead sys.path for `domain.*` imports below. Prepending it
+# also shadows first-party `backend.application.*` for later imports — a known
+# cross-module hazard tracked in the acceptance report.
 _services_root = Path(__file__).resolve().parents[3] / "services" / "accounting_binding"
 if str(_services_root) not in sys.path:
     sys.path.insert(0, str(_services_root))

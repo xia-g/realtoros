@@ -1,0 +1,16 @@
+import os
+import sys
+sys.path.insert(0, 'backend')
+from backend.config import settings
+
+print("=== Direct config test ===")
+print(f"SCHEDULER_ENABLED: {settings.AUTOMATION_SCHEDULER_ENABLED}")
+print(f"LEADER_ELECTION_ENABLED: {settings.AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED}")
+print(f"RECONCILIATION_ENABLED: {settings.AUTOMATION_SCHEDULER_RECONCILIATION_ENABLED}")
+
+# Test with env override
+os.environ['AUTOMATION_SCHEDULER_ENABLED'] = '1'
+os.environ['AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED'] = '1'
+print("=== With env override ===")
+print(f"SCHEDULER_ENABLED: {settings.AUTOMATION_SCHEDULER_ENABLED}")
+print(f"LEADER_ELECTION_ENABLED: {settings.AUTOMATION_SCHEDULER_LEADER_ELECTION_ENABLED}")

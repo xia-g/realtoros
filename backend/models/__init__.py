@@ -25,6 +25,7 @@ __all__ = [
     "Lead",
     "LeadEvent",
     "Notification",
+    "Organization",
     "DocumentChunk",
     "Embedding",
     "GraphNode",
@@ -50,6 +51,7 @@ __all__ = [
 
 from backend.models.notification import Notification
 from backend.models.notification_delivery_attempt import NotificationDeliveryAttempt
+from backend.models.organization import Organization
 from backend.models.system_job import SystemJob
 
 from backend.models.automation_task import AutomationTask

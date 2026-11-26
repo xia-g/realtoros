@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.accounting.db.pool import get_pool
 from backend.accounting.models.enums import TaxRegisterType
@@ -15,8 +15,19 @@ from backend.accounting.tax.replay import TaxReplay
 from backend.accounting.tax.period import TaxPeriodResolver
 from backend.accounting.tax.explain import TaxExplainer
 from backend.accounting.tax.optimize_routes import router as optimize_router
+from backend.api.tenant_accounting import (
+    AccountingTenant,
+    get_accounting_company_id,
+    get_accounting_tenant,
+    reject_foreign_company,
+)
 
-router = APIRouter(prefix="/tax", tags=["Tax"])
+
+router = APIRouter(
+    prefix="/tax",
+    tags=['/tax'],
+    dependencies=[Depends(get_accounting_tenant)],
+)
 
 router.include_router(optimize_router, prefix="", tags=["Tax Optimization"])
 
@@ -89,7 +100,7 @@ async def list_policies(
 
 @router.get("/assignments")
 async def list_assignments(
-    company_id: str | None = None,
+    company_id: str = Depends(get_accounting_company_id),
     ledger_line_id: str | None = None,
     register_type: str | None = None,
     is_current: bool | None = None,
@@ -136,12 +147,13 @@ async def list_assignments(
 
 
 @router.post("/assignments/batch")
-async def assign_entry(body: dict):
+async def assign_entry(body: dict, tenant: AccountingTenant = Depends(get_accounting_tenant)):
     """Assign ALL ledger lines of an entry to tax registers."""
     entry_id = body.get("entry_id")
-    company_id = body.get("company_id")
-    if not entry_id or not company_id:
-        raise HTTPException(status_code=400, detail="entry_id and company_id required")
+    reject_foreign_company(body.get("company_id"), tenant.company_id)
+    company_id = tenant.company_id
+    if not entry_id:
+        raise HTTPException(status_code=400, detail="entry_id required")
 
     engine = TaxAssignmentEngine()
 
@@ -177,7 +189,7 @@ async def assign_entry(body: dict):
 
 @router.get("/registers")
 async def list_registers(
-    company_id: str | None = None,
+    company_id: str = Depends(get_accounting_company_id),
     tax_period_id: str | None = None,
     register_type: str | None = None,
     is_current: bool | None = None,
@@ -251,12 +263,13 @@ async def get_register(register_id: str):
 
 
 @router.post("/registers/generate")
-async def generate_registers(body: dict):
+async def generate_registers(body: dict, tenant: AccountingTenant = Depends(get_accounting_tenant)):
     """Generate tax registers for a period from existing assignments."""
-    company_id = body.get("company_id")
+    reject_foreign_company(body.get("company_id"), tenant.company_id)
+    company_id = tenant.company_id
     tax_period_id = body.get("tax_period_id")
-    if not company_id or not tax_period_id:
-        raise HTTPException(status_code=400, detail="company_id and tax_period_id required")
+    if not tax_period_id:
+        raise HTTPException(status_code=400, detail="tax_period_id required")
 
     pool = await get_pool()
     async with pool.acquire() as conn:
@@ -301,14 +314,15 @@ async def generate_registers(body: dict):
 
 
 @router.post("/recalculate")
-async def recalculate(body: dict):
+async def recalculate(body: dict, tenant: AccountingTenant = Depends(get_accounting_tenant)):
     """Recalculate tax assignments and regenerate registers."""
-    company_id = body.get("company_id")
+    reject_foreign_company(body.get("company_id"), tenant.company_id)
+    company_id = tenant.company_id
     tax_period_id = body.get("tax_period_id")
     tax_policy_version = body.get("tax_policy_version")
 
-    if not company_id or not tax_period_id:
-        raise HTTPException(status_code=400, detail="company_id and tax_period_id required")
+    if not tax_period_id:
+        raise HTTPException(status_code=400, detail="tax_period_id required")
 
     replay = TaxReplay()
     try:
@@ -334,7 +348,7 @@ async def recalculate(body: dict):
 
 @router.get("/periods")
 async def list_periods(
-    company_id: str | None = None,
+    company_id: str = Depends(get_accounting_company_id),
     status: str | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),

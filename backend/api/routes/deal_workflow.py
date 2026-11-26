@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.dependencies import get_session
@@ -22,6 +23,13 @@ from backend.application.workflow_application_service import (
     WorkflowSLA,
     WorkflowStage,
 )
+from backend.core.exceptions.app_error import NotFoundError
+from backend.models.deal import Deal
+from backend.services.checkpoint_repository import CheckpointRepository
+from backend.services.checkpoint_service import CheckpointService
+from backend.services.deal_lifecycle_service import DealLifecycleService
+from backend.services.playbook_repository import PlaybookRepository
+from uuid import UUID
 
 router = APIRouter(
     prefix="/deals/{deal_id}/workflow",
@@ -220,3 +228,67 @@ async def advance_workflow(
         lifecycle_stage=result.lifecycle_stage,
         allowed_next=result.allowed_next_status,
     )
+
+
+@router.get("/checkpoint", tags=["Deal Workflow"])
+async def get_checkpoint_status(deal_id: str, session: AsyncSession = Depends(get_session)):
+    """
+    Get checkpoint status for a deal.
+    Returns list of incomplete checkpoints with due dates from SLA.
+    """
+    from backend.services.checkpoint_repository import CheckpointRepository
+    from backend.services.checkpoint_service import CheckpointService
+    from backend.services.playbook_repository import PlaybookRepository
+    from backend.services.deal_lifecycle_service import DealLifecycleService
+    from backend.models.deal import Deal
+    from uuid import UUID
+
+    # Load the deal
+    result = await session.execute(select(Deal).where(Deal.id == UUID(deal_id)))
+    deal = result.scalar_one_or_none()
+    if not deal:
+        raise NotFoundError(f"Deal {deal_id} not found")
+
+    checkpoint_repo = CheckpointRepository(session)
+    playbook_repo = PlaybookRepository(session)
+    lifecycle_service = DealLifecycleService(session)
+    checkpoint_service = CheckpointService(session, playbook_repo, lifecycle_service, checkpoint_repo)
+
+    incomplete = await checkpoint_service.missing_checkpoints(deal)
+
+    checkpoints = []
+    for cp in incomplete:
+        checkpoints.append({
+            "stage": cp.stage,
+            "due_date": None,  # DealCheckpoint model doesn't have due_date directly
+            "status": "completed" if cp.is_completed else "pending",
+        })
+
+    return {"deal_id": deal_id, "checkpoints": checkpoints}
+
+
+@router.post("/check_overdue", tags=["Deal Workflow"])
+async def trigger_checkpoint_deadline_check(deal_id: str, actor: str = "system", session: AsyncSession = Depends(get_session)):
+    """
+    Trigger SLA scan for a deal.
+    Emits sla.breached event if deadlines are breached.
+    """
+    from backend.services.sla_service import SLAService
+    from backend.services.playbook_repository import PlaybookRepository
+    from backend.models.deal import Deal
+    from uuid import UUID
+
+    # Load the deal
+    result = await session.execute(select(Deal).where(Deal.id == UUID(deal_id)))
+    deal = result.scalar_one_or_none()
+    if not deal:
+        raise NotFoundError(f"Deal {deal_id} not found")
+
+    playbook_repo = PlaybookRepository(session)
+    sla_service = SLAService(session, playbook_repo)
+    breach_occurred = await sla_service.check_overdue(deal)
+
+    if breach_occurred:
+        return {"message": "SLA breach event emitted", "deal_id": deal_id}
+    else:
+        return {"message": "No breach detected", "deal_id": deal_id}

@@ -13,7 +13,9 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from backend.api.tenant_accounting import AccountingTenant, get_accounting_tenant
 
 from backend.services.processing.pipeline import PipelineOrchestrator
 from backend.services.processing.steps.ocr_step import execute_ocr_step
@@ -43,15 +45,20 @@ def _get_doc_repo(request: Request):
 
 
 @router.post("/pipelines/start/{document_id}")
-async def start_pipeline(document_id: str, request: Request):
+async def start_pipeline(
+    document_id: str,
+    request: Request,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
     """Start document processing pipeline.
 
-    Document must be in ACCEPTED status.
+    Document must be in ACCEPTED status and belong to the caller's tenant.
     Returns pipeline_id for status polling.
     """
     doc_repo = _get_doc_repo(request)
-    doc = doc_repo.get(document_id)
+    doc = doc_repo.get(document_id, organization_id=tenant.company_id)
     if doc is None:
+        # Same answer whether the document is missing or foreign: no disclosure.
         raise HTTPException(status_code=404, detail=f"Document not found: {document_id}")
 
     if doc.status != "ACCEPTED":
@@ -128,7 +135,11 @@ async def start_pipeline(document_id: str, request: Request):
                 integration_event = EventAdapter.to_integration(
                     domain_event,
                     aggregate_type="Document",
-                    metadata={"producer": "document-lifecycle"},
+                    # Tenant comes from the document row (authoritative).
+                    metadata={
+                        "producer": "document-lifecycle",
+                        "organization_id": str(getattr(doc, "organization_id", "") or ""),
+                    },
                 )
 
                 # Save document + enqueue outbox in ONE transaction
@@ -174,10 +185,19 @@ async def start_pipeline(document_id: str, request: Request):
 
 
 @router.get("/pipelines/{pipeline_id}")
-async def get_pipeline_status(pipeline_id: str, request: Request):
+async def get_pipeline_status(
+    pipeline_id: str,
+    request: Request,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
     """Get pipeline status with step details."""
     orch = _get_orch(request)
     pipeline = orch.get_pipeline(pipeline_id)
+    if pipeline is not None:
+        # Tenant ownership: the pipeline's document must belong to the caller.
+        doc = _get_doc_repo(request).get(pipeline.document_id, organization_id=tenant.company_id)
+        if doc is None:
+            raise HTTPException(status_code=404, detail=f"Pipeline not found: {pipeline_id}")
     if pipeline is None:
         raise HTTPException(status_code=404, detail=f"Pipeline not found: {pipeline_id}")
 
@@ -204,12 +224,21 @@ async def get_pipeline_status(pipeline_id: str, request: Request):
 
 
 @router.post("/pipelines/{pipeline_id}/retry")
-async def retry_pipeline(pipeline_id: str, request: Request):
+async def retry_pipeline(
+    pipeline_id: str,
+    request: Request,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
     """Retry a failed pipeline."""
     from backend.services.processing.models import transition_pipeline
 
     orch = _get_orch(request)
     pipeline = orch.get_pipeline(pipeline_id)
+    if pipeline is not None:
+        # Tenant ownership: the pipeline's document must belong to the caller.
+        doc = _get_doc_repo(request).get(pipeline.document_id, organization_id=tenant.company_id)
+        if doc is None:
+            raise HTTPException(status_code=404, detail=f"Pipeline not found: {pipeline_id}")
     if pipeline is None:
         raise HTTPException(status_code=404, detail=f"Pipeline not found: {pipeline_id}")
 

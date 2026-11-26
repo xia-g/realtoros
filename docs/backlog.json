@@ -210,11 +210,11 @@
     "id": "b02-p1-orchestrator-activation",
     "title": "P1 Orchestration: Activate Accounting Core v5 job scheduler & tax period onboarding",
     "description": "Register and start Accounting Core v5 orchestrator workers (poll_recognition, poll_decision) in backend/main.py lifecycle. Implement tenant tax period onboarding (accounting.tax_regime and initial open accounting.tax_period) so PostingEngine.evaluate() does not crash on missing periods.",
-    "status": "pending",
+    "status": "completed",
     "category": "accounting",
     "priority": "high",
     "created_at": "2026-10-21T20:45:00Z",
-    "updated_at": "2026-10-21T20:45:00Z"
+    "updated_at": "2026-11-17T07:31:09.587712+00:00"
   },
   {
     "id": "b02-p2-ocr-review-routes",
@@ -305,5 +305,65 @@
     "priority": "high",
     "created_at": "2026-11-12T14:05:00Z",
     "updated_at": "2026-11-12T14:30:00Z"
+  },
+  {
+    "id": "b9eb86c7-fb21-4e31-87ab-4424f5e379bd",
+    "title": "B02-P1 Phase 3A: Accounting Engine Observability & Prometheus Instrumentation",
+    "description": "PrometheusAccountingExporter wired to GET /metrics, 19 metrics registered, cardinality guards and forbidden tokens implemented. Committed to master as 59b68df.",
+    "status": "completed",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-11-17T07:31:20.253089+00:00",
+    "updated_at": "2026-11-17T07:31:24.048571+00:00"
+  },
+  {
+    "id": "9af7c004-3c16-45cc-b39f-8637139992b2",
+    "title": "B02-P1 Phase 3B: Observability Hardening & Defect Remediation",
+    "description": "Remediated PostgreSQL 17 FILTER clause syntax in backlog query, default dict in health snapshot, config indentation, and test fixture DSN resolution. Committed to master as 5b1909d.",
+    "status": "completed",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-11-17T07:31:28.985467+00:00",
+    "updated_at": "2026-11-17T07:31:40.161880+00:00"
+  },
+  {
+    "id": "57c9088c-1346-4cb9-95ec-1ce1a98afd7a",
+    "title": "B02-P1 Phase 4 / P4-01: Operational Readiness Discovery",
+    "description": "Comprehensive 10-domain operational readiness assessment of accounting workers subsystem, runbooks, and failure-mode validation plan. Delivered report B02_P1_PHASE4_P4_01_OPERATIONAL_READINESS_DISCOVERY.md.",
+    "status": "completed",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-11-17T07:31:49.061896+00:00",
+    "updated_at": "2026-11-17T07:31:57.099545+00:00"
+  },
+  {
+    "id": "10421c40-200d-4d0a-aa1d-5c972164fee2",
+    "title": "B02-P1 Phase 4 / P4-02: Accounting Workers Failure-Mode & Chaos Testing",
+    "description": "Executed 6 chaos scenarios against disposable staging PostgreSQL (SIGKILL, DB outage, lease expiry, 5-worker concurrent race with 100 events, 1000-event backlog surge, poison pill DLQ). 100% passed. Delivered report B02_P1_PHASE4_P4_02_FAILURE_MODE_TESTING.md.",
+    "status": "completed",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-11-17T07:32:01.391466+00:00",
+    "updated_at": "2026-11-17T07:32:04.799290+00:00"
+  },
+  {
+    "id": "d06e84e4-7d15-4bce-b684-e443bcc0531c",
+    "title": "B02-P1 Phase 4 / P4-03: Operational Staging Dry-Run & Monitoring Assets",
+    "description": "Author Prometheus scrape configs and Alertmanager alert rules in deploy/monitoring/, verify end-to-end operational dry-run on staging, tune batch size to 15 and worker pool to 10 connections.",
+    "status": "completed",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-11-17T07:32:11.121285+00:00",
+    "updated_at": "2026-11-17T08:18:06.171850+00:00"
+  },
+  {
+    "id": "4cf1d0c6-1575-430b-af53-e68a6318dba6",
+    "title": "B02-P1 Phase 4 / P4-04: Configuration Hardening & Performance Tuning",
+    "description": "Perform operational configuration hardening for accounting workers (tuning BATCH_SIZE, exponential backoff jitter calibration, worker connection pool sizing) and performance validation under sustained load before production readiness authorization.",
+    "status": "pending",
+    "category": "accounting",
+    "priority": "high",
+    "created_at": "2026-11-17T08:18:14.035637+00:00",
+    "updated_at": "2026-11-17T08:18:14.035637+00:00"
   }
 ]

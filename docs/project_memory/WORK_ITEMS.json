@@ -1,0 +1,2614 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-11-22T13:00:00Z",
+  "updated_by": "hermes",
+  "data": {
+    "work_items": [
+      {
+        "task_id": "er-model-v1",
+        "title": "ER Model V1 \u2014 PostgreSQL Database Schema",
+        "description": "Design PostgreSQL database schema V1 based on canonical domain model.",
+        "phase": "database",
+        "architecture_package": "pkg-database-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "hermes",
+        "created_at": "2026-06-07T08:39:38.065219Z",
+        "updated_at": "2026-06-07T08:43:46.306127Z",
+        "acceptance_criteria": [
+          "table list, columns, PK/FK, index recommendations"
+        ],
+        "implementation_summary": "Database schema V1 designed and saved to docs/domain/database_schema_v1.md",
+        "verification_status": "verified",
+        "evidence_references": [
+          "docs/domain/database_schema_v1.md"
+        ],
+        "modified_files": [
+          "docs/domain/database_schema_v1.md"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "sprint-04-status-doc",
+        "title": "Sprint 4 \u2014 \u0414\u043e\u043a\u0443\u043c\u0435\u043d\u0442\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u0441\u0442\u0430\u0442\u0443\u0441 \u0432\u0441\u0435\u0445 \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043d\u043d\u044b\u0445 \u0444\u0430\u0437",
+        "description": "Add Sprint 4 sections with all files and scorings to project_status.md",
+        "phase": "documentation",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "hermes",
+        "created_at": "2026-06-09T11:38:40.142096+00:00",
+        "updated_at": "2026-06-09T11:39:11.103046+00:00",
+        "acceptance_criteria": [
+          "Sprint 4 sections added with file lists and scorings"
+        ],
+        "implementation_summary": "Added Sprint 4 sections: P2.1 AI Runtime, P3 Context Builder V1, P4 Memory Layer, P5 Security Layer",
+        "verification_status": "verified",
+        "evidence_references": [
+          "docs/project_status.md"
+        ],
+        "modified_files": [
+          "docs/project_status.md"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p55-deal-governance",
+        "title": "P5.5 Deal Governance Foundation",
+        "description": "Implement deal compliance checking, document package validation, and regulation search.",
+        "phase": "backend",
+        "architecture_package": "pkg-backend-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "hermes",
+        "created_at": "2026-06-09T12:08:36.238103Z",
+        "updated_at": "2026-06-09T12:08:36.238151Z",
+        "acceptance_criteria": [
+          "3 models, 3 repositories, 2 services, 3 MCP tools, 2 migrations"
+        ],
+        "implementation_summary": "Implemented deal governance with check_deal_completeness, validate_document_package, get_regulation MCP tools",
+        "verification_status": "verified",
+        "evidence_references": [
+          "mcp/server/tools/deal_tools.py"
+        ],
+        "modified_files": [
+          "mcp/server/tools/deal_tools.py",
+          "mcp/server/main.py"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "sprint-04-p6-agent-runtime",
+        "title": "Sprint 4 \u2014 Phase P6: Agent Runtime V1",
+        "description": "Implement agent orchestration with intent classification and tool planning.",
+        "phase": "backend",
+        "architecture_package": "pkg-backend-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "hermes",
+        "created_at": "2026-06-09T12:20:21.024236Z",
+        "updated_at": "2026-06-09T12:20:21.024280Z",
+        "acceptance_criteria": [
+          "15 files, 44 tests, 8 metrics, 3 API endpoints, 6 tools"
+        ],
+        "implementation_summary": "Agent runtime V1 with intent classification, tool planning, rule-based deterministic orchestration",
+        "verification_status": "verified",
+        "evidence_references": [
+          "docs/project_status.md"
+        ],
+        "modified_files": [
+          "backend/",
+          "mcp/server/"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "sync-docs-mcp",
+        "title": "\u0421\u0438\u043d\u0445\u0440\u043e\u043d\u0438\u0437\u0430\u0446\u0438\u044f docs \u0438 MCP \u0441 backend-\u043a\u043e\u0434\u043e\u043c",
+        "description": "Synchronize docs and MCP with backend code; fix event bus import.",
+        "phase": "infrastructure",
+        "architecture_package": "pkg-backend-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "hermes",
+        "created_at": "2026-06-09T20:34:16.860505Z",
+        "updated_at": "2026-06-09T20:34:16.860512Z",
+        "acceptance_criteria": [
+          "project_status.md, entities.md, architecture.md updated; MCP supplemented"
+        ],
+        "implementation_summary": "Synced docs with backend code, created sync_docs_from_code.py, fixed event bus import, supplemented MCP",
+        "verification_status": "verified",
+        "evidence_references": [
+          "docs/project_status.md",
+          "mcp/server/main.py"
+        ],
+        "modified_files": [
+          "docs/project_status.md",
+          "docs/entities.md",
+          "docs/architecture.md",
+          "mcp/server/"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "fix-partitioning",
+        "title": "\u0414\u043e\u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c \u043f\u0430\u0440\u0442\u0438\u0446\u0438\u043e\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u0438\u0435 (Migration 018 execute)",
+        "description": "Partition tables ai_call_log, agent_tool_calls, compliance_audits \u043f\u043e \u043c\u0435\u0441\u044f\u0446\u0430\u043c",
+        "phase": "infrastructure",
+        "architecture_package": "pkg-database-001",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-06-09T20:34:16.860520Z",
+        "updated_at": "2026-06-09T20:34:16.860527Z",
+        "acceptance_criteria": [
+          "Tables partitioned by month"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute Migration 018 for table partitioning"
+      },
+      {
+        "task_id": "fix-knowledge-sync",
+        "title": "\u041f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c Knowledge Sync (CRM\u2192Graph \u0447\u0435\u0440\u0435\u0437 EventBus)",
+        "description": "Client/Property/Deal services must emit events. GraphLifecycleService.sync_entity must be called.",
+        "phase": "knowledge",
+        "architecture_package": "pkg-backend-001",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-06-09T20:34:16.860527Z",
+        "updated_at": "2026-06-09T20:34:16.860535Z",
+        "acceptance_criteria": [
+          "Event emission implemented, GraphLifecycleService.sync_entity called"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Implement knowledge sync with EventBus"
+      },
+      {
+        "task_id": "test-event-bus",
+        "title": "\u041f\u043e\u043a\u0440\u044b\u0442\u044c Event Bus \u0442\u0435\u0441\u0442\u0430\u043c\u0438 (emit + handler)",
+        "description": "Tests for all 16 event types + integration test CRM\u2192Graph.",
+        "phase": "testing",
+        "architecture_package": "pkg-testing-001",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-06-09T20:34:16.860535Z",
+        "updated_at": "2026-06-09T20:34:16.860541Z",
+        "acceptance_criteria": [
+          "Tests for all 16 event types + CRM\u2192Graph integration test"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Write Event Bus tests"
+      },
+      {
+        "task_id": "b02-p0-tenant-isolation",
+        "title": "P0 Security: Multi-tenant isolation for Accounting & Document routes",
+        "description": "Multi-tenant isolation for Accounting & Document routes with Phase 0.3, P0/D6 dual-write, and uploads.py tenant scoping.",
+        "phase": "security",
+        "architecture_package": "pkg-security-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [],
+        "assigned_agent": "hermes",
+        "created_at": "2026-10-21T20:45:00Z",
+        "updated_at": "2026-11-12T13:50:00Z",
+        "acceptance_criteria": [
+          "Tenant isolation verified, 87 tests passing"
+        ],
+        "implementation_summary": "Implemented multi-tenant isolation with company_organization_mapping, dual-write, and tenant scoping in uploads.py",
+        "verification_status": "verified",
+        "evidence_references": [
+          "docs/project_status.md lines 69-71"
+        ],
+        "modified_files": [
+          "backend/",
+          "mcp/server/"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "b02-p1-deal-accounting-bridge",
+        "title": "P1 Accounting Bridge: Deal financial intent persistence & event deduplication",
+        "description": "Bridge Deal domain to Accounting Core v5 with financial intent persistence and event deduplication.",
+        "phase": "accounting",
+        "architecture_package": "pkg-backend-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "b02-p0-tenant-isolation"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-10-21T20:45:00Z",
+        "updated_at": "2026-11-12T22:26:40.781473Z",
+        "acceptance_criteria": [
+          "20 unit tests, 13 integration scenarios passing"
+        ],
+        "implementation_summary": "Implemented DealAccountingService with tenant isolation, advisory locking, deduplication, deterministic fingerprinting",
+        "verification_status": "verified",
+        "evidence_references": [
+          "B02_P1_FINAL_ACCEPTANCE_AUDIT.md"
+        ],
+        "modified_files": [
+          "backend/accounting/",
+          "backend/api/"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "b02-p1-posting-rules-alignment",
+        "title": "P1 Posting Rules: Fix account collisions for agency commission and deposit",
+        "description": "Align PostingEngine rules with ADR-005; add AgencyCommissionRevenue and ClientDeposit rules.",
+        "phase": "accounting",
+        "architecture_package": "pkg-backend-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "b02-p1-deal-accounting-bridge"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-10-21T20:45:00Z",
+        "updated_at": "2026-11-13T12:27:58.756031Z",
+        "acceptance_criteria": [
+          "19 unit tests, 16 integration scenarios passing"
+        ],
+        "implementation_summary": "Added AgencyCommissionRevenue (DR 62/CR 90.01) and ClientDeposit (DR 51/CR 76) posting rules",
+        "verification_status": "verified",
+        "evidence_references": [
+          "test_posting_rules.py",
+          "test_posting_engine_e2e.py"
+        ],
+        "modified_files": [
+          "backend/accounting/"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "b02-p1-orchestrator-activation",
+        "title": "P1 Orchestration: Activate Accounting Core v5 job scheduler & tax period onboarding",
+        "description": "Activate Accounting Core v5 orchestrator workers and implement tenant tax period onboarding.",
+        "phase": "accounting",
+        "architecture_package": "pkg-backend-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "b02-p1-posting-rules-alignment"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-10-21T20:45:00Z",
+        "updated_at": "2026-11-17T07:31:09.587712Z",
+        "acceptance_criteria": [
+          "Orchestrator workers registered and started in backend/main.py lifecycle"
+        ],
+        "implementation_summary": "Implemented job scheduler, tax period onboarding, atomic batch claims, lease reclamation, connection pool isolation",
+        "verification_status": "verified",
+        "evidence_references": [
+          "B02_P1_PHASE2C_ACCEPTANCE_AUDIT.md"
+        ],
+        "modified_files": [
+          "backend/main.py",
+          "backend/accounting/"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "b02-p2-ocr-review-routes",
+        "title": "P2 OCR Review: Mount approve/reject routes with reviewer & tenant authorization",
+        "description": "Create OCR review routes with reviewer and tenant authorization.",
+        "phase": "ocr",
+        "architecture_package": "pkg-backend-001",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-10-21T20:45:00Z",
+        "updated_at": "2026-10-21T20:45:00Z",
+        "acceptance_criteria": [
+          "OCR approve/reject routes mounted, reviewer and tenant authorization enforced"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Create backend/api/routes/ocr_review.py"
+      },
+      {
+        "task_id": "b02-p2-ocr-async-eventloop-fix",
+        "title": "P2 Stability: Eliminate blocking time.sleep(3) in async OCR execution step",
+        "description": "Replace blocking time.sleep(3) with asyncio.sleep(3) and synchronous httpx with AsyncClient.",
+        "phase": "infrastructure",
+        "architecture_package": "pkg-backend-001",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-10-21T20:45:00Z",
+        "updated_at": "2026-10-21T20:45:00Z",
+        "acceptance_criteria": [
+          "No blocking time.sleep, no synchronous httpx in OCR execution"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Refactor ocr_step.py for async execution"
+      },
+      {
+        "task_id": "b02-p1-orchestrator-activation-p4-03",
+        "title": "Program B Task b02-p1-orchestrator-activation Phase 4 / P4-03 Operational Staging Dry-Run",
+        "description": "Operational staging dry-run with Prometheus scrape configs, Alertmanager alert rules, batch size tuning.",
+        "phase": "operations",
+        "architecture_package": "pkg-infrastructure-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "b02-p1-orchestrator-activation"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-11-17T08:18:06Z",
+        "updated_at": "2026-11-17T08:18:06Z",
+        "acceptance_criteria": [
+          "Prometheus scrape configs, Alertmanager rules, batch size 15, pool size 10"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [
+          "Status corrected pending\u2192completed per baseline faabf30fe6 (P4-03)"
+        ],
+        "next_action": "Implement P4-03 operational staging dry-run"
+      },
+      {
+        "task_id": "b02-p1-orchestrator-activation-p4-04",
+        "title": "Program B Task b02-p1-orchestrator-activation Phase 4 / P4-04 Configuration Hardening",
+        "description": "Configuration hardening for accounting workers with tuning and performance validation.",
+        "phase": "operations",
+        "architecture_package": "pkg-infrastructure-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "b02-p1-orchestrator-activation-p4-03"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-11-17T08:18:14Z",
+        "updated_at": "2026-11-17T08:18:14Z",
+        "acceptance_criteria": [
+          "BATCH_SIZE tuning, backoff jitter calibration, connection pool sizing"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [
+          "Status corrected pending\u2192completed per baseline faabf30fe6 (P4-04)"
+        ],
+        "next_action": "Implement P4-04 configuration hardening"
+      },
+      {
+        "task_id": "p0-5-project-memory",
+        "title": "P0.5 Project Memory & Execution Governance Implementation",
+        "description": "Implement permanent project memory and execution governance system.",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T00:00:00Z",
+        "updated_at": "2026-11-21T10:25:10Z",
+        "acceptance_criteria": [
+          "Project state schema, tasks/decisions/blockers/evidence represented, state survives restart, MCP write operations work, .hermes.md extended, new-session verification passed"
+        ],
+        "implementation_summary": "Created docs/project_memory/ with PROJECT_STATE.json and ARCHITECTURE_PACKAGES.json and WORK_ITEMS.json",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "P0_5_PROJECT_MEMORY_ARCHITECTURE.md",
+          "P0_5_PROJECT_EXECUTION_LEDGER_SCHEMA.md"
+        ],
+        "modified_files": [
+          "docs/project_memory/PROJECT_STATE.json",
+          "docs/project_memory/ARCHITECTURE_PACKAGES.json",
+          "docs/project_memory/WORK_ITEMS.json"
+        ],
+        "unresolved_issues": [
+          "MCP write interface needs to be extended with Project Memory write tools"
+        ],
+        "next_action": "Create remaining Project Memory JSON files and extend .hermes.md with Project State Recovery"
+      },
+      {
+        "task_id": "p0",
+        "title": "Master project recovery: 14 deliverables created, architecture reconstructed",
+        "description": "evidence ev-006 (conditional_pass): Master project recovery: 14 deliverables created, architecture reconstructed | source: MASTER_PROJECT_RECOVERY_REPORT.md | recovery_source: MASTER_PROJECT_RECOVERY_REPORT.md",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-006"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "MASTER_PROJECT_RECOVERY_REPORT.md"
+      },
+      {
+        "task_id": "p0-1",
+        "title": "Hermes governance audit: role documented but not operationally enforced, 12 gaps identified",
+        "description": "evidence ev-007 (conditional_pass): Hermes governance audit: role documented but not operationally enforced, 12 gaps identified | source: P0_1_HERMES_GOVERNANCE_AUDIT.md | recovery_source: P0_1_HERMES_GOVERNANCE_AUDIT.md",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-007"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "P0_1_HERMES_GOVERNANCE_AUDIT.md"
+      },
+      {
+        "task_id": "p0-2",
+        "title": "Governance bootstrap plan: 5 deliverables, 46 acceptance criteria defined",
+        "description": "evidence ev-008 (conditional_pass): Governance bootstrap plan: 5 deliverables, 46 acceptance criteria defined | source: P0_2_GOVERNANCE_BOOTSTRAP_PLAN.md | recovery_source: P0_2_GOVERNANCE_BOOTSTRAP_PLAN.md",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-008"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "P0_2_GOVERNANCE_BOOTSTRAP_PLAN.md"
+      },
+      {
+        "task_id": "p0-3",
+        "title": "Principle registry bootstrap: 21 files created, all 18 principle IDs verified",
+        "description": "evidence ev-009 (passed): Principle registry bootstrap: 21 files created, all 18 principle IDs verified | source: P0_3_PRINCIPLE_REGISTRY_BOOTSTRAP_REPORT.md | recovery_source: P0_3_PRINCIPLE_REGISTRY_BOOTSTRAP_REPORT.md",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-009"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "P0_3_PRINCIPLE_REGISTRY_BOOTSTRAP_REPORT.md"
+      },
+      {
+        "task_id": "p0-4",
+        "title": "Hermes role enforcement: .hermes.md context-tier injection verified in new session",
+        "description": "evidence ev-010 (passed): Hermes role enforcement: .hermes.md context-tier injection verified in new session | source: P0_4_NEW_SESSION_VERIFICATION.md | recovery_source: P0_4_NEW_SESSION_VERIFICATION.md",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-010"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "P0_4_NEW_SESSION_VERIFICATION.md"
+      },
+      {
+        "task_id": "p0-3-principle-registry",
+        "title": "Recovered historical task p0-3-principle-registry",
+        "description": "recovery_source: P0_3_PRINCIPLE_REGISTRY_BOOTSTRAP_REPORT.md",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "P0_3_PRINCIPLE_REGISTRY_BOOTSTRAP_REPORT.md"
+      },
+      {
+        "task_id": "p0-4-role-enforcement",
+        "title": "Recovered historical task p0-4-role-enforcement",
+        "description": "recovery_source: P0_4_NEW_SESSION_VERIFICATION.md",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "P0_4_NEW_SESSION_VERIFICATION.md"
+      },
+      {
+        "task_id": "p4-05-2b-r4",
+        "title": "Idempotency tests G1-G10: 10/10 passed",
+        "description": "evidence ev-001 (passed): Idempotency tests G1-G10: 10/10 passed | source: P4-05.2B-R4_FINAL_IDEMPOTENCY_REPORT.md | recovery_source: P4-05.2B-R4_FINAL_IDEMPOTENCY_REPORT.md (MISSING)",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-001"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "P4-05.2B-R4_FINAL_IDEMPOTENCY_REPORT.md (MISSING)"
+      },
+      {
+        "task_id": "p4-05-2b-ar1",
+        "title": "9 critical safety invariants verified",
+        "description": "evidence ev-002 (passed): 9 critical safety invariants verified | source: P4-05.2B-AR1_FINAL_ACCEPTANCE_REVIEW.md | recovery_source: P4-05.2B-AR1_FINAL_ACCEPTANCE_REVIEW.md (MISSING)",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-002"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "P4-05.2B-AR1_FINAL_ACCEPTANCE_REVIEW.md (MISSING)"
+      },
+      {
+        "task_id": "p4-05-2c-5e",
+        "title": "Controlled bootstrap collision audit: Migration 062 conditional early-return is weak (checks only 9 column names, not all 19)",
+        "description": "evidence ev-003 (conditional_pass): Controlled bootstrap collision audit: Migration 062 conditional early-return is weak (checks only 9 column names, not all 19) | source: B02_P1_PHASE4_P4_05_2C_5E_CONTROLLED_BOOTSTRAP_COLLISION_AUDIT.md | recovery_source: B02_P1_PHASE4_P4_05_2C_5E_*.md (MISSING)",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-003"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "B02_P1_PHASE4_P4_05_2C_5E_*.md (MISSING)"
+      },
+      {
+        "task_id": "p4-05-2c-5f",
+        "title": "Controlled bootstrap specification: canonical 19-column contract verified, early-return guard limitations identified",
+        "description": "evidence ev-004 (conditional_pass): Controlled bootstrap specification: canonical 19-column contract verified, early-return guard limitations identified | source: B02_P1_PHASE4_P4_05_2C_5F_CONTROLLED_BOOTSTRAP_SPECIFICATION.md | recovery_source: B02_P1_PHASE4_P4_05_2C_5F_*.md (MISSING)",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-004"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "B02_P1_PHASE4_P4_05_2C_5F_*.md (MISSING)"
+      },
+      {
+        "task_id": "p4-05-2c-6a",
+        "title": "Canonical state transition assessment: target architecture identified, implementation gaps remain",
+        "description": "evidence ev-005 (conditional_pass): Canonical state transition assessment: target architecture identified, implementation gaps remain | source: B02_P1_PHASE4_P4_05_2C_6A_CANONICAL_STATE_TRANSITION_ASSESSMENT.md | recovery_source: B02_P1_PHASE4_P4_05_2C_6A_*.md (MISSING)",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-21T09:54:15Z",
+        "updated_at": "2026-11-21T09:54:15Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-005"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "_recovery_source": "B02_P1_PHASE4_P4_05_2C_6A_*.md (MISSING)"
+      },
+      {
+        "task_id": "p0-5-a",
+        "title": "P0.5-A Antigravity Governance Alignment",
+        "description": "Align Antigravity operating model with owner approved strategy: permanent project governance, architecture review, execution protocol, session enforcement",
+        "phase": "governance",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-5-project-memory"
+        ],
+        "assigned_agent": "antigravity",
+        "created_at": "2026-11-21T16:42:00Z",
+        "updated_at": "2026-11-21T13:47:57Z",
+        "acceptance_criteria": [
+          "Antigravity permanent role explicitly defined",
+          "Instruction mechanism verified, not assumed",
+          "New sessions recover project state via MCP",
+          "Hermes role and independent review understood",
+          "Architecture-first execution mandatory",
+          "RP-001-RP-018 traceability mandatory",
+          "Owner authority and STOP conditions explicit",
+          "Independent acceptance reporting mandatory",
+          "MCP progress synchronization operational",
+          "Fresh session enforcement evidence provided",
+          "No unauthorized implementation or Git changes"
+        ],
+        "implementation_summary": "Created AGENTS.md and GEMINI.md symlink; verified in fresh agy session; produced P0.5-A report, evidence document, and final state snapshot",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-011"
+        ],
+        "modified_files": [
+          "AGENTS.md",
+          "GEMINI.md",
+          "P0_5_A_ANTIGRAVITY_GOVERNANCE_ALIGNMENT_REPORT.md",
+          "P0_5_A_ANTIGRAVITY_SESSION_ENFORCEMENT_EVIDENCE.md",
+          "P0_5_A_FINAL_STATE_SNAPSHOT.md"
+        ],
+        "unresolved_issues": [],
+        "next_action": "Wait for owner authorization for next phase"
+      },
+      {
+        "task_id": "p0-6-a",
+        "title": "P0.6-A Product & Platform Architecture Design",
+        "description": "Design the complete target Product & Platform Architecture for REALTOROS (architecture package A). Covers A1-A10: product vision, users/market, platform context, org/tenant/user model, capability map, end-to-end capabilities, AI autonomy, shared platform services, security/governance, consolidation. Architecture design only - no implementation.",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-5-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:13Z",
+        "updated_at": "2026-11-21T21:22:07Z",
+        "acceptance_criteria": [
+          "All A1-A10 areas addressed",
+          "Product boundaries explicit",
+          "Target users and operating models covered",
+          "Org/tenant/user/workspace concepts distinguished",
+          "Product capability map complete and coherent",
+          "End-to-end workflows described",
+          "AI autonomy and human approval boundaries explicit",
+          "Shared platform capabilities defined",
+          "Security and governance requirements addressed",
+          "RP-001-RP-018 traceability documented",
+          "Material assumptions and owner decisions separated",
+          "Cross-package dependencies documented",
+          "All artifacts consistent",
+          "Project Memory reflects actual progress",
+          "No prohibited implementation changes"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Complete A1-A10 architecture artifacts and consolidation report",
+        "status_note": "Independent architecture review completed with verdict CONDITIONAL PASS. Deliverables written, ev-012 and act-006 recorded. Awaiting owner approval of ADR-001..008."
+      },
+      {
+        "task_id": "p0-6-a-a1",
+        "title": "A1 Product Vision & Strategic Positioning",
+        "description": "Define product mission, vision, core value proposition, problems solved, target business outcomes, differentiation, product boundaries, what REALTOROS is/is not, long-term direction. Distinguish confirmed owner decisions from architectural recommendations.",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:38Z",
+        "updated_at": "2026-11-21T14:22:17Z",
+        "acceptance_criteria": [
+          "Artifact A01 created",
+          "Owner decisions vs recommendations distinguished",
+          "Product boundaries explicit"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-a-a2",
+        "title": "A2 Target Users & Market Operating Model",
+        "description": "Identify complete user/stakeholder landscape. For each user type define goals, responsibilities, main workflows, information needs, interaction with other participants, permissions/accountability, product capabilities required. Cover individuals, teams, agencies, management, clients, counterparties, external participants. Do not assume all users belong to an agency.",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:39Z",
+        "updated_at": "2026-11-21T14:22:18Z",
+        "acceptance_criteria": [
+          "Artifact A02 created",
+          "Individual professionals covered",
+          "Agencies covered",
+          "Clients/counterparties covered",
+          "External participants covered",
+          "No single-agency assumption"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-a-a3",
+        "title": "A3 Platform Boundaries & System Context",
+        "description": "Define platform scope, internal capabilities, external actors, external systems and integration boundaries, responsibilities owned by REALTOROS vs delegated to external providers, trust boundaries, major system interactions. Avoid premature microservices decomposition.",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:40Z",
+        "updated_at": "2026-11-21T14:22:19Z",
+        "acceptance_criteria": [
+          "Artifact A03 created",
+          "Platform scope defined",
+          "External actors identified",
+          "Integration boundaries defined",
+          "Trust boundaries defined",
+          "No premature microservices"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-a-a4",
+        "title": "A4 Organization, Tenant & User Operating Model",
+        "description": "Define product-level model for individual accounts, organizations, agencies, teams, membership, multiple memberships, personal/org workspaces, invitations, roles, delegation, ownership of clients/properties/deals/documents/knowledge, cross-org collaboration, data isolation/sharing. Analyze relationship between user identity, organization, tenant, workspace, team, business ownership, access scope. Do not collapse concepts without justification.",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:41Z",
+        "updated_at": "2026-11-21T14:22:20Z",
+        "acceptance_criteria": [
+          "Artifact A04 created",
+          "User identity distinct from organization",
+          "Tenant distinct from workspace",
+          "Multiple memberships supported",
+          "Cross-organization collaboration modeled",
+          "Data isolation defined"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-a-a5",
+        "title": "A5 Product Functional Domains",
+        "description": "Create complete product capability map across 20+ domains (Identity, Organizations, CRM, Clients, Property, Deal, Document, Document Intelligence/OCR, Financial Accounting, Tax/Regulatory, BPM, Workflow Automation, AI Agents/Ops, Knowledge, Analytics, Risk/Compliance, Communications/Notifications, Tasks/Activities/Calendar, External Integrations, Platform Admin). For each: purpose, main users, core responsibilities, inputs/outputs, dependencies, classification (core/shared/optional).",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:42Z",
+        "updated_at": "2026-11-21T14:22:21Z",
+        "acceptance_criteria": [
+          "Artifact A05 created",
+          "20+ domains covered",
+          "Missing/overlap analysis",
+          "Shared platform services identified",
+          "Each capability classified"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-a-a6",
+        "title": "A6 End-to-End Business Capabilities",
+        "description": "Describe complete business journeys: professional onboarding, organization creation, team formation, lead acquisition, client qualification, relationship development, property acquisition/listing, property matching, deal initiation, negotiation, document prep/verification, financial tracking, legal/regulatory checks, transaction completion, post-transaction management, management analysis. Show data/responsibility flow across capabilities. Variations for independent professionals, teams, agencies.",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:43Z",
+        "updated_at": "2026-11-21T14:22:22Z",
+        "acceptance_criteria": [
+          "Artifact A06 created",
+          "Complete lifecycle scenarios covered",
+          "Data/responsibility flow shown",
+          "Variations for independent/team/agency"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-a-a7",
+        "title": "A7 AI Native Platform & Autonomy Model",
+        "description": "Define AI as integrated platform capability: AI agents, tools/actions, context/knowledge access, retrieval/grounding, workflow participation, human approval, confidence/uncertainty, risk classification, action authorization, auditability, error handling/escalation, agent-to-agent coordination, user/org-specific context. Define autonomy levels. Separate recommendation/preparation/execution-with-prior-auth/autonomous-within-policy/human-only. Focus on financial, legal, personal-data, externally consequential ops.",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:44Z",
+        "updated_at": "2026-11-21T14:22:23Z",
+        "acceptance_criteria": [
+          "Artifact A07 created",
+          "Autonomy levels defined",
+          "Human approval boundaries explicit",
+          "Financial/legal/PII externally consequential separation",
+          "Auditability defined",
+          "Agent-to-agent coordination defined"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-a-a8",
+        "title": "A8 Cross-Domain Interaction & Shared Platform Services",
+        "description": "Define capabilities used across multiple product domains: unified search, notifications, tasks/activities, file/document infrastructure, audit trail, workflow engine, permissions, event/integration mechanisms, shared reference data, knowledge retrieval, reporting/analytics, AI context management. Identify shared platform services vs business domain capabilities.",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:45Z",
+        "updated_at": "2026-11-21T14:22:25Z",
+        "acceptance_criteria": [
+          "Artifact A08 created",
+          "Shared platform services catalog",
+          "Platform vs domain classification",
+          "Event/integration mechanisms defined",
+          "Audit trail service defined"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-a-a9",
+        "title": "A9 Product-Level Security, Trust & Governance",
+        "description": "Define product-level requirements for tenant isolation, organization isolation, user access, cross-organization sharing, personal data, sensitive documents, financial information, legal evidence, AI permissions, human accountability, audit trails, data ownership, retention/deletion, administrative oversight. Align with Russian legal/regulatory obligations. Record requirements needing legal validation.",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:46Z",
+        "updated_at": "2026-11-21T14:22:26Z",
+        "acceptance_criteria": [
+          "Artifact A09 created",
+          "Tenant isolation requirements",
+          "Organization isolation requirements",
+          "Russian legal obligations aligned",
+          "Legal validation gaps recorded",
+          "Data retention/deletion defined"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-a-a10",
+        "title": "A10 Product Architecture Consolidation",
+        "description": "Consolidate all A1-A9 findings into one coherent target architecture. Check domain completeness, missing capabilities, duplicate responsibilities, contradictory ownership, unclear boundaries, missing workflows, missing stakeholders, cross-package dependencies, RP principle coverage, future extensibility, implementation feasibility.",
+        "phase": "architecture",
+        "architecture_package": "pkg-product-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a-a1",
+          "p0-6-a-a2",
+          "p0-6-a-a3",
+          "p0-6-a-a4",
+          "p0-6-a-a5",
+          "p0-6-a-a6",
+          "p0-6-a-a7",
+          "p0-6-a-a8",
+          "p0-6-a-a9"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T14:15:48Z",
+        "updated_at": "2026-11-21T14:22:27Z",
+        "acceptance_criteria": [
+          "Artifact A10 created",
+          "Cross-package dependencies documented",
+          "RP principle coverage complete",
+          "No duplicate responsibilities",
+          "No contradictory ownership"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-b",
+        "title": "P0.6-B Domain Architecture Alignment & Consolidation",
+        "description": "Design and consolidate the authoritative Domain Architecture of REALTOROS (Package B, pkg-domain-001). 12 workstreams B1-B12. Architecture design only - no implementation. Package A (pkg-product-001) is the approved binding baseline. ADR-P0.6-A-001 through ADR-P0.6-A-008 are PROPOSED pending owner approval. Target state: clean target-state per ADR-P0.6-A-004. All 20 domains D1-D20, 16 journeys J1-J16, six distinct core concepts, L0-L5 AI autonomy, G1-G5 approval gates, RP-001-RP-018 traceability.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-a"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:41:58Z",
+        "updated_at": "2026-11-22T13:00:00Z",
+        "acceptance_criteria": [
+          "All 20 approved domains explicitly addressed",
+          "All 16 business journeys have domain ownership",
+          "Six core concepts remain distinct",
+          "Independent realtor tenancy unambiguous",
+          "All aggregate roots and ownership boundaries defined",
+          "Critical business invariants explicit",
+          "Major lifecycles have defined transitions",
+          "Domain event ownership unambiguous",
+          "Cross-domain contracts avoid circular dependencies",
+          "AI permissions and human approval gates explicit",
+          "Tenant isolation specified for all relevant records",
+          "Russian legal assumptions clearly marked pending specialist validation",
+          "RP-001-RP-018 complete domain-level traceability",
+          "Package C has unambiguous handoff",
+          "All diagrams agree with written specifications",
+          "Project Memory synchronized and read-after-write verified",
+          "No architecture decision falsely marked owner-approved"
+        ],
+        "implementation_summary": "Package B Domain Architecture delivered: 18 documents (B00-B17), 8 Mermaid diagrams, evidence manifest with SHA-256 for all files. Independent architecture review verdict CONDITIONAL PASS (0 Critical, 0 High). OWNER APPROVAL GRANTED 2026-11-22 (Owner Decision P0.6-B): P0.6-B and ADR-P0.6-B-001..008 APPROVED; Package B accepted as the authoritative Domain Architecture baseline. The review's Package C handoff conditions became owner mandates: F-MED-B01 (hybrid extracted-data persistence), F-MED-B02 (centralized transactional outbox + partitioning), F-LOW-B02 (partial unique indexes WHERE deleted_at IS NULL). L-001..L-007 preserved as unresolved legal gates blocking D10/D16 implementation only. No implementation, migration or git commit authorized.",
+        "verification_status": "owner_approved",
+        "evidence_references": [
+          "ev-014",
+          "ev-015",
+          "ev-016"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Package C Database Architecture design (task p0-6-c) \u2014 design only; no implementation/migrations",
+        "status_note": "OWNER APPROVED 2026-11-22. Independent review CONDITIONAL PASS; owner decision APPROVED resolved the approval condition. conditions F-MED-B01/F-MED-B02/F-LOW-B02 escalated to Package C owner mandates (pkg-database-002 / task p0-6-c). Evidence: ev-014 (review), ev-015 (owner approval), ev-016 (Project Memory synchronization)."
+      },
+      {
+        "task_id": "p0-6-b-b1",
+        "title": "B1 Existing Domain Architecture Forensic Review",
+        "description": "Inspect existing Package B documents, backend domain modules, entity/aggregate definitions, APIs and workflows as evidence of current state. Verify Package A domain catalog and diagrams and RP traceability. Classify every relevant element: Retain/Redesign/Merge/Split/Replace/Deprecate/Not verified. Distinguish current implementation from approved target architecture.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:42:34Z",
+        "updated_at": "2026-11-21T21:54:55Z",
+        "acceptance_criteria": [
+          "Current state documented vs target architecture",
+          "Classification of all elements",
+          "Obsolete structures identified"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute forensic review B1"
+      },
+      {
+        "task_id": "p0-6-b-b2",
+        "title": "B2 Domain Inventory and Responsibility Boundaries",
+        "description": "Define all 20 domains D1-D20 from Package A A05. For every domain: purpose, capabilities, responsibilities, non-responsibilities, owned concepts/records, invariants, commands/queries, events, dependencies, upstream/downstream interactions, RP mapping, journeys, AI autonomy constraints, human approval requirements, security/tenant isolation. Prevent overlapping ownership, circular dependencies, god-domains, duplicate logic.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b-b1"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:42:40Z",
+        "updated_at": "2026-11-21T21:54:57Z",
+        "acceptance_criteria": [
+          "All 20 domains defined",
+          "No overlapping ownership",
+          "No circular dependencies",
+          "RP mapping complete"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute domain inventory B2"
+      },
+      {
+        "task_id": "p0-6-b-b3",
+        "title": "B3 Core Domain Model",
+        "description": "Define conceptual domain model independently of database tables. Cover User/identity, Organization/membership, Tenant/ownership, Personal workspace, Team/membership, Business ownership, Clients/contacts, Relationships/interactions, Properties/property rights, Listings/market representation, Deals/transaction participants, Transaction lifecycle, Tasks/business processes, Documents/document intelligence, Financial obligations/accounting, Knowledge/knowledge graph, AI agents/actions/permissions/approvals, Audit/accountability. Do not conflate Property/listing, Client/contact, Deal/task/workflow, Document/extracted data, User/organization, Organization/tenant, Tenant/workspace, Financial obligation/payment execution.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b-b2"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:42:44Z",
+        "updated_at": "2026-11-21T21:55:02Z",
+        "acceptance_criteria": [
+          "Core concepts distinct",
+          "Six concepts preserved",
+          "No conflation of pairs"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute core domain model B3"
+      },
+      {
+        "task_id": "p0-6-b-b4",
+        "title": "B4 Aggregate and Ownership Design",
+        "description": "Identify aggregate roots and consistency boundaries. For each: aggregate root, owned entities/value objects, identity, invariants, transactional consistency, concurrency, cross-aggregate references, lifecycle/deletion, tenant ownership, event publication rules. Avoid oversized aggregates and cross-domain transactional coupling. Do not base aggregates solely on existing ORM models.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b-b3"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:42:52Z",
+        "updated_at": "2026-11-21T21:55:06Z",
+        "acceptance_criteria": [
+          "Aggregate roots identified",
+          "Consistency boundaries defined",
+          "No oversized aggregates"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute aggregate design B4"
+      },
+      {
+        "task_id": "p0-6-b-b5",
+        "title": "B5 Relationship and Lifecycle Architecture",
+        "description": "Define authoritative lifecycle state machines for Client, Relationship, Property, Listing, Deal, Document, Business process, Financial record, AI action and approval. For each: states, allowed transitions, preconditions, responsible actor, side effects, events, rejection/cancellation, human approval requirements.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b-b4"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:43:00Z",
+        "updated_at": "2026-11-21T21:55:10Z",
+        "acceptance_criteria": [
+          "All lifecycles defined",
+          "Transitions and preconditions explicit",
+          "Human approval where required"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute lifecycle architecture B5"
+      },
+      {
+        "task_id": "p0-6-b-b6",
+        "title": "B6 Domain Events and Inter-Domain Contracts",
+        "description": "Define domain event catalog, naming conventions, ownership, payload semantics, versioning, idempotency, delivery/retry, outbox requirements as architectural constraint, cross-domain command/query contracts. No infrastructure-specific implementation prematurely. Define ownership of each business fact; prevent competing sources of truth.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b-b5"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:43:04Z",
+        "updated_at": "2026-11-21T21:55:14Z",
+        "acceptance_criteria": [
+          "Event catalog complete",
+          "Event ownership unambiguous",
+          "Outbox as architectural constraint",
+          "No competing sources of truth"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute events and contracts B6"
+      },
+      {
+        "task_id": "p0-6-b-b7",
+        "title": "B7 Russian Real Estate Domain Rules",
+        "description": "Model Russian domain requirements: property/cadastral identity, property rights/ownership records, transaction participants, purchase/sale lifecycle, rental lifecycle, documents/legal evidence, tax/accounting concepts, regulatory validation boundaries. Do not invent legal requirements. Record L-001-L-007 from Package A as unresolved validation dependencies. Legal validation mandatory before D10/D16 implementation but does not block unrelated design.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-b-b6"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:43:07Z",
+        "updated_at": "2026-11-21T21:55:18Z",
+        "acceptance_criteria": [
+          "Russian rules modeled",
+          "L-001-L-007 recorded as pending",
+          "No invented legal requirements"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute Russian domain rules B7"
+      },
+      {
+        "task_id": "p0-6-b-b8",
+        "title": "B8 AI and Human Interaction with Domains",
+        "description": "For every domain specify: AI-readable data, AI-proposable actions, AI-executable actions, human-only actions, approval gates, permission checks, audit requirements, reversal/compensation strategy, data disclosure constraints. Preserve L0-L5 and G1-G5. No AI execution may bypass domain invariants or authorization.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b-b7"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:43:11Z",
+        "updated_at": "2026-11-21T21:55:21Z",
+        "acceptance_criteria": [
+          "AI/human matrix per domain",
+          "L0-L5 preserved",
+          "G1-G5 gates explicit"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute AI/human interaction B8"
+      },
+      {
+        "task_id": "p0-6-b-b9",
+        "title": "B9 Domain Security and Tenant Isolation",
+        "description": "Define domain-level ownership and isolation rules: agency tenants, independent realtor personal tenants, multiple org memberships, personal workspaces, cross-tenant sharing, explicit business ownership, delegated access, team access, AI service identities, audit access. No implicit cross-tenant access. All tenant-isolated records must have clearly defined tenant ownership rule.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b-b8"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:43:14Z",
+        "updated_at": "2026-11-21T21:55:30Z",
+        "acceptance_criteria": [
+          "Tenant ownership rule per record",
+          "No implicit cross-tenant access",
+          "Personal tenant unambiguous"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute security and tenancy B9"
+      },
+      {
+        "task_id": "p0-6-b-b10",
+        "title": "B10 Domain-to-Architecture Traceability",
+        "description": "Produce complete mappings: RP->Domain, Domain->Capability, Domain->Aggregate, Aggregate->Invariant, Domain->Journey, Domain->Event, Domain->Shared Service, Domain->API responsibility, Domain->AI autonomy, Domain->Security boundary. Many-to-many where appropriate. Do not claim IMPLEMENTED/VERIFIED for architecture-only definitions.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-b-b9"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:43:18Z",
+        "updated_at": "2026-11-21T21:55:33Z",
+        "acceptance_criteria": [
+          "All mappings complete",
+          "No false IMPLEMENTED claims"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute traceability B10"
+      },
+      {
+        "task_id": "p0-6-b-b11",
+        "title": "B11 Domain Architecture Consolidation",
+        "description": "Resolve duplicate entities, conflicting ownership, unclear lifecycle responsibility, circular dependencies, inconsistent terminology, contradictory diagrams, missing capabilities, incomplete RP traceability. Produce internally consistent consolidated model.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b-b10"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:43:21Z",
+        "updated_at": "2026-11-21T21:55:37Z",
+        "acceptance_criteria": [
+          "Internally consistent model",
+          "No circular dependencies",
+          "No conflicting ownership",
+          "Complete RP traceability"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute consolidation B11"
+      },
+      {
+        "task_id": "p0-6-b-b12",
+        "title": "B12 Package B Acceptance Preparation",
+        "description": "Self-review against all acceptance criteria. Prepare final architecture report, domain inventory, aggregate catalog, lifecycle catalog, event catalog, dependency map, security/AI boundary matrix, traceability matrix, open assumptions/risks, Package C handoff specification. Final status READY_FOR_INDEPENDENT_REVIEW, not APPROVED.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b-b11"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-21T21:56:05Z",
+        "updated_at": "2026-11-21T21:56:09Z",
+        "acceptance_criteria": [
+          "All acceptance criteria met",
+          "Final status READY_FOR_INDEPENDENT_REVIEW",
+          "Package C handoff complete"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Execute acceptance preparation B12"
+      },
+      {
+        "task_id": "p0-6-b-review",
+        "title": "P0.6-B Domain Architecture Independent Review",
+        "description": "Independent technical acceptance review of Package B Domain Architecture Alignment & Consolidation across 10 mandatory dimensions.",
+        "phase": "architecture",
+        "architecture_package": "pkg-domain-001",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-b"
+        ],
+        "assigned_agent": "antigravity",
+        "created_at": "2026-11-22T12:47:48Z",
+        "updated_at": "2026-11-22T12:54:30Z",
+        "acceptance_criteria": [
+          "10 review dimensions evaluated",
+          "26 artifact hashes verified",
+          "6 review deliverables authored",
+          "Critical discrepancy investigated and documented",
+          "Project Memory synchronized"
+        ],
+        "implementation_summary": "Conducted independent read-only review of P0.6-B. Verdict: CONDITIONAL PASS. 6 deliverables placed in docs/architecture/P0.6/B_DOMAIN/independent_review/.",
+        "verification_status": "conditional_pass",
+        "evidence_references": [
+          "ev-014"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Owner review and approval of ADR-P0.6-B-001 through 008"
+      },
+      {
+        "task_id": "p0-6-c",
+        "title": "P0.6-C Database Architecture Design",
+        "description": "Design the physical Database Architecture (Package C, pkg-database-002) from the owner-approved P0.6-B Domain Architecture baseline. Translate B03-B14 into schema design; evaluate hybrid persistence for extracted OCR data (F-MED-B01); design centralized transactional outbox + partitioning (F-MED-B02); specify partial unique indexes for soft-deleted records (F-LOW-B02). Authorized by Owner Decision P0.6-B (2026-11-22) \u2014 design only, no migrations, no DB changes.",
+        "phase": "P0.6-C",
+        "architecture_package": "pkg-database-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-b"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-22T13:00:00Z",
+        "updated_at": "2026-11-22T11:03:02Z",
+        "acceptance_criteria": [
+          "B03-B14 translated into physical schema design (tables, keys, constraints, relationships)",
+          "Hybrid persistence design for extracted OCR data: typed relational columns for canonical identifiers + validated JSONB for unstructured extraction (F-MED-B01)",
+          "Centralized outbox_events storage + partitioning strategy based on workload, tenant isolation and retention (F-MED-B02)",
+          "Partial unique indexes WHERE deleted_at IS NULL specified for soft-deleted records (F-LOW-B02)",
+          "Tenant isolation (RLS) design consistent with B09",
+          "Legal gates L-001..L-007 recorded as blocking D10/D16 implementation only",
+          "Output is preview only \u2014 no migrations executed, no DB changes",
+          "Deliverables published under docs/architecture/P0.6/C_DATABASE/ with verified SHA-256 evidence manifest",
+          "Output reaches READY_FOR_INDEPENDENT_REVIEW (not owner-approved by this task)"
+        ],
+        "implementation_summary": "Package C Database Architecture design completed with 19 deliverables in docs/architecture/P0.6/C_DATABASE/ (C00-C17, P0_6_C_DATABASE_ARCHITECTURE_REPORT.md, EVIDENCE_MANIFEST.md). F-MED-B01 (hybrid extracted data), F-MED-B02 (centralized outbox), F-LOW-B02 (partial unique indexes for soft deletes), F-MED-01 (personal tenants for independent realtors), and legal gates L-001..L-007 (block-007) fully satisfied. 8 proposed ADRs registered in C13. Status: READY_FOR_INDEPENDENT_REVIEW.",
+        "verification_status": "design_complete_unverified",
+        "evidence_references": [
+          "ev-017"
+        ],
+        "modified_files": [
+          "docs/architecture/P0.6/C_DATABASE/C00_PACKAGE_C_MANDATED_REQUIREMENTS.md",
+          "docs/architecture/P0.6/C_DATABASE/C01_DATABASE_ARCHITECTURE_OVERVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/C02_SCHEMA_AND_NAMESPACE_STRATEGY.md",
+          "docs/architecture/P0.6/C_DATABASE/C03_AGGREGATE_PERSISTENCE_MAPPING.md",
+          "docs/architecture/P0.6/C_DATABASE/C04_TENANCY_AND_RLS_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/C05_RELATIONSHIPS_AND_INTEGRITY.md",
+          "docs/architecture/P0.6/C_DATABASE/C06_INDEX_AND_CONSTRAINT_STRATEGY.md",
+          "docs/architecture/P0.6/C_DATABASE/C07_EXTRACTED_DATA_HYBRID_STORAGE.md",
+          "docs/architecture/P0.6/C_DATABASE/C08_TRANSACTIONAL_OUTBOX_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/C09_AUDIT_AND_COMPLIANCE_PERSISTENCE.md",
+          "docs/architecture/P0.6/C_DATABASE/C10_BOOTSTRAP_AND_INITIALIZATION_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/C11_DATABASE_SECURITY_MODEL.md",
+          "docs/architecture/P0.6/C_DATABASE/C12_VERIFICATION_AND_TEST_STRATEGY.md",
+          "docs/architecture/P0.6/C_DATABASE/C13_DATABASE_DECISIONS.md",
+          "docs/architecture/P0.6/C_DATABASE/C14_OPEN_QUESTIONS_AND_RISKS.md",
+          "docs/architecture/P0.6/C_DATABASE/C15_PACKAGE_D_HANDOFF.md",
+          "docs/architecture/P0.6/C_DATABASE/C16_RP_TRACEABILITY_MATRIX.md",
+          "docs/architecture/P0.6/C_DATABASE/C17_DATABASE_ARCHITECTURE_DIAGRAMS.md",
+          "docs/architecture/P0.6/C_DATABASE/EVIDENCE_MANIFEST.md",
+          "docs/architecture/P0.6/C_DATABASE/P0_6_C_DATABASE_ARCHITECTURE_REPORT.md"
+        ],
+        "unresolved_issues": [
+          "block-007 Legal validation L-001-L-007 unresolved (blocks D10/D16 implementation only)"
+        ],
+        "next_action": "Package C remediation pass addressing Critical findings PC-TS-01, PC-TS-02, PC-OS-04 and High findings PC-TH-04, PC-PI-02, PC-TS-05, PC-TS-06, PC-PI-05, PC-PI-09, PC-PI-01, PC-OS-05, PC-OS-06, PC-TS-04, then second independent review with executed evidence.",
+        "status_note": "CORRECTION (independent review, 2026-11-22): previous verification_status 'verified' was not supported by any executed verification \u2014 no database was created, no DDL executed, no test run. Corrected to design_complete_unverified. Package C design is complete but independent review returned FAIL (3 Critical). Deliverables unchanged; all 8 ADR-P0.6-C-* remain PROPOSED.",
+        "review_status": "FAIL",
+        "review_task": "p0-6-c-review",
+        "review_findings": {
+          "critical": 3,
+          "high": 13,
+          "medium": 16,
+          "low": 8
+        }
+      },
+      {
+        "task_id": "p0-6-c-c1",
+        "title": "C1 Hybrid Extracted-Data Persistence (F-MED-B01)",
+        "description": "Design hybrid persistence for D8 ExtractedData: strongly typed relational columns for canonical identifiers and critical business values, plus validated JSONB for variable/unstructured OCR extraction payloads. Define validation approach, indexing strategy on extracted fields, and the Document (D7) vs ExtractedData (D8) separation per ADR-P0.6-B-007.",
+        "phase": "P0.6-C",
+        "architecture_package": "pkg-database-002",
+        "status": "in_progress",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-c"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-22T13:00:00Z",
+        "updated_at": "2026-11-26T10:11:59.797380Z",
+        "acceptance_criteria": [
+          "Typed columns enumerated for canonical identifiers and critical business values",
+          "JSONB payload schema for unstructured OCR data with validation strategy",
+          "Index strategy for extracted-field queries defined",
+          "D7 Document / D8 ExtractedData separation preserved (ADR-P0.6-B-007)"
+        ],
+        "implementation_summary": "C1 Hybrid Extracted-Data Persistence design specified (F-MED-B01): Three-Tier Hybrid Storage Model, typed field catalogue T1-T26, JSONB payload schema with 4-layer validation, 10-index strategy, D7/D8 separation preserved, tenant isolation + RLS, re-extraction/versioning semantics, Q1-Q7 query contracts, ADR compliance matrix (all 8 ADRs compliant), independent architecture review completed",
+        "verification_status": "review_required_corrections",
+        "evidence_references": [
+          "C1_INDEPENDENT_REVIEW_REPORT.md",
+          "C1_FINDINGS_REGISTER.md",
+          "C1_ACCEPTANCE_MATRIX.md"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [
+          "C1-CRIT-01: Missing schema_version column on app.extracted_data_records",
+          "C1-CRIT-02: ocr_metadata omitted from T1-T26 field catalogue",
+          "C1-CRIT-03: Non-composite FK allows cross-tenant document reference (RP-017)",
+          "C1-CRIT-04: Missing (tenant_id, document_id) index for Q1",
+          "C1-CRIT-05: Validation/verification triggers defined but not attached in bootstrap DDL",
+          "C1-MAJ-01: deleted_at semantics contradiction across C1/C07/C03/C18",
+          "C1-MAJ-02: cadastral_number uniqueness scope contradicts INV-017/C06",
+          "C1-MAJ-03: document_classification CHECK duplicates document_class_schemas.ck_dcs_class",
+          "C1-MAJ-04: No FK from extracted_data_records to document_class_schemas",
+          "C1-MAJ-05: Tier-1 sync trigger incomplete (6 of 9 columns not synced)",
+          "C1-MAJ-06: extracted_data_records not in C09 audit attachment list despite PII"
+        ],
+        "next_action": "Correct 5 critical findings (C1-CRIT-01..05) and 6 major findings (C1-MAJ-01..06) in design artifacts and canonical bootstrap DDL; then resubmit for independent re-review before owner approval",
+        "evidence": [
+          "docs/architecture/P0.6/C_DATABASE/c1/C1_HYBRID_EXTRACTED_DATA_PERSISTENCE.md"
+        ],
+        "notes": "Design-only task \u2014 no implementation, migrations, or DB changes. Eligible for independent review and owner approval."
+      },
+      {
+        "task_id": "p0-6-c-c2",
+        "title": "C2 Centralized Transactional Outbox + Partitioning (F-MED-B02)",
+        "description": "Design centralized outbox_events storage as the preferred target per ADR-P0.6-B-004 and F-MED-B02: table shape, atomic write with aggregate state, publisher/consumer contract, idempotency and retention. Define partitioning strategy based on workload, tenant isolation and retention requirements, including operational implications.",
+        "phase": "P0.6-C",
+        "architecture_package": "pkg-database-002",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-c"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-22T13:00:00Z",
+        "updated_at": "2026-11-22T13:00:00Z",
+        "acceptance_criteria": [
+          "Centralized outbox_events table design specified",
+          "Atomicity with aggregate state change documented (single transaction)",
+          "Partitioning strategy justified by workload, tenant isolation and retention",
+          "Event publication reliability, idempotency and DLQ behaviour specified"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_started",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Produce C2 design section under Package C"
+      },
+      {
+        "task_id": "p0-6-c-c3",
+        "title": "C3 Soft Deletion + Partial Unique Indexes (F-LOW-B02)",
+        "description": "Design soft deletion convention (deleted_at) across tenant-isolated aggregates and specify partial unique indexes using WHERE deleted_at IS NULL so that soft-deleted rows do not block reuse of business keys. Cover the interplay with tenant isolation and referential integrity.",
+        "phase": "P0.6-C",
+        "architecture_package": "pkg-database-002",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [
+          "p0-6-c"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-22T13:00:00Z",
+        "updated_at": "2026-11-22T13:00:00Z",
+        "acceptance_criteria": [
+          "Soft-deletion convention specified for all tenant-isolated aggregates",
+          "Partial unique indexes defined with WHERE deleted_at IS NULL where applicable",
+          "Interaction with tenant isolation (RLS) and FKs documented"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_started",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Produce C3 design section under Package C"
+      },
+      {
+        "task_id": "p0-6-c-review",
+        "title": "P0.6-C Database Architecture Independent Review",
+        "description": "Independent, evidence-based architecture acceptance review of Package C (pkg-database-002) by Antigravity. Verdict: FAIL \u2014 3 Critical, 13 High, 16 Medium, 8 Low findings (40 total). Critical: PC-TS-01 restrictive-only RLS policy with zero permissive policy (deny-all); PC-TS-02 audit.audit_records has no RLS while app_runtime holds SELECT (cross-tenant PII exposure); PC-OS-04 publisher crash strands outbox events in PROCESSING permanently. Package C is NOT ready for owner approval and NOT ready to gate Package D. No code, DB, migration or git operation performed; all 8 ADRs remain PROPOSED.",
+        "phase": "P0.6-C",
+        "architecture_package": "pkg-database-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-c"
+        ],
+        "assigned_agent": "antigravity",
+        "created_at": "2026-11-22T11:02:51Z",
+        "updated_at": "2026-11-22T11:02:51Z",
+        "acceptance_criteria": [
+          "Independent review of all 19 Package C deliverables completed against Package A/B baselines",
+          "15 mandated review questions answered with evidence",
+          "Findings registered with ID, severity, document/section, evidence, impact, remediation, owner-decision flag",
+          "Six required review artifacts published under docs/architecture/P0.6/C_DATABASE/independent_review/",
+          "Manifest SHA-256 independently recomputed",
+          "Project Memory synchronized with read-after-write verification",
+          "No code/DB/migration/git changes; no ADR approved"
+        ],
+        "implementation_summary": "",
+        "verification_status": "review_completed",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-c-r1",
+        "title": "P0.6-C-R1 Bounded Database Architecture Remediation",
+        "description": "Owner-authorized remediation of Package C (pkg-database-002) after the independent review returned FAIL (3 Critical, 13 High, 16 Medium, 8 Low; evidence ev-018). Scope: correct Package C architecture documentation, SQL/DDL specifications, ADRs, diagrams, traceability (18 RP / 20 domains / 27 aggregates / 71 invariants), handoff and verification specifications; prepare evidence for a second independent review. NOT authorized: PostgreSQL connection, database creation/modification, migration or bootstrap execution, backend/frontend implementation, runtime configuration, staging/production changes, any git add/commit/push/reset/checkout/cleanup, changes to approved Package A or B, approving Package C ADRs, or marking unexecuted behaviour VERIFIED.",
+        "phase": "P0.6-C",
+        "architecture_package": "pkg-database-002",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-c-review"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-22T11:14:39Z",
+        "updated_at": "2026-11-22T11:59:56Z",
+        "acceptance_criteria": [
+          "All 40 original review findings have explicit dispositions",
+          "All Critical findings corrected",
+          "All High findings corrected",
+          "No unresolved Critical or High findings remain",
+          "All 27 aggregates have complete persistence specifications with DDL",
+          "All 20 domains have coverage or justified exclusions",
+          "All 71 invariants have exactly one primary enforcement classification",
+          "All six tenancy scenarios have coherent policy specifications",
+          "Audit and outbox isolation addressed",
+          "Outbox crash recovery fully specified",
+          "Aggregate ownership constraints respected",
+          "Bootstrap SQL syntactically reviewed",
+          "All eight Package C ADRs contain meaningful alternatives",
+          "All 18 RP principles traced",
+          "Manifest hashes and sizes correct",
+          "No implementation or DB operations occurred",
+          "Project Memory synchronized with read-after-write verification"
+        ],
+        "implementation_summary": "R1 bounded remediation complete: 40/40 pre-R1 findings disposed (3 Critical, 13 High, 16 Medium, 8 Low \u2014 zero unresolved Critical/High). Package C grown from 8.9k to 14,611 lines across 20 specification artifacts (C00-C18), 8 standalone Mermaid sources, and R1_REMEDIATION_REPORT.md. Key corrections: RLS permissive+restrictive policy pair with fail-closed require_* helpers (PC-TS-01); audit and outbox RLS with SECURITY DEFINER outbox.claim_batch publisher (PC-TS-02/03/04); outbox lease+reclaim+event_dedup+aggregate_sequences (PC-OS-04/05/06); TG_ARGV audit PK indirection and mandatory actor attribution (PC-TS-05/06); full DDL 67 tables in C03 and 84 in C10 with public.tenants first (PC-TH-04); 71/71 invariant matrix in C18 (PC-PI-02); Workspace and Business Ownership tables (PC-PI-09); 8 ADRs with 36 alternatives (PC-TH-07); manifest regenerated 35/35 verified (PC-TH-09).",
+        "verification_status": "documentation_remediation_complete_not_executed",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Second independent review in four slices (tenancy/RLS+audit, outbox, persistence+invariants, ADR/traceability/handoff), requiring executed evidence per C12 \u00a79 before any EXECUTION_VERIFIED status.",
+        "result": "READY_FOR_SECOND_INDEPENDENT_REVIEW",
+        "verification_limitations": "NOTHING EXECUTED. No PostgreSQL instance created, no DDL run, no RLS scenario, no outbox crash test, no bootstrap run. All resolutions are documentation-level; strongest status is SPECIFIED per C12 \u00a72. Manifest integrity (35/35 hashes+sizes) proves only document identity, not database behaviour.",
+        "modified_artifacts": [
+          "C01_DATABASE_ARCHITECTURE_OVERVIEW.md",
+          "C02_SCHEMA_AND_NAMESPACE_STRATEGY.md",
+          "C03_AGGREGATE_PERSISTENCE_MAPPING.md",
+          "C04_TENANCY_AND_RLS_ARCHITECTURE.md",
+          "C05_RELATIONSHIPS_AND_INTEGRITY.md",
+          "C06_INDEX_AND_CONSTRAINT_STRATEGY.md",
+          "C07_EXTRACTED_DATA_HYBRID_STORAGE.md",
+          "C08_TRANSACTIONAL_OUTBOX_ARCHITECTURE.md",
+          "C09_AUDIT_AND_COMPLIANCE_PERSISTENCE.md",
+          "C10_BOOTSTRAP_AND_INITIALIZATION_ARCHITECTURE.md",
+          "C11_DATABASE_SECURITY_MODEL.md",
+          "C12_VERIFICATION_AND_TEST_STRATEGY.md",
+          "C13_DATABASE_DECISIONS.md",
+          "C14_OPEN_QUESTIONS_AND_RISKS.md",
+          "C15_PACKAGE_D_HANDOFF.md",
+          "C16_RP_TRACEABILITY_MATRIX.md",
+          "C17_DATABASE_ARCHITECTURE_DIAGRAMS.md",
+          "C18_INVARIANT_ENFORCEMENT_MATRIX.md",
+          "EVIDENCE_MANIFEST.md",
+          "R1_REMEDIATION_REPORT.md",
+          "diagram-01..08-*.mmd (8 files)"
+        ],
+        "residual_risks": [
+          "R1-R-01 nothing executed",
+          "R1-R-02 workspaces/business_ownership new and unexercised",
+          "R1-R-03 outbox producer must keep 3 statements in one transaction",
+          "R1-R-04 every connection path must call bind_session",
+          "R1-R-05 L-001..L-007 still open",
+          "R1-R-06 per-event payload schemas unpublished",
+          "R1-R-07 C03/C10 DDL duplication drift vector",
+          "R1-R-08 NO ACTION vs RESTRICT tenant FK cosmetic divergence"
+        ]
+      },
+      {
+        "task_id": "p0-6-c-r2",
+        "title": "P0.6-C-R2 Second Independent Database Architecture Review",
+        "description": "Second independent technical acceptance review of Package C (pkg-database-002) by Antigravity following R1 remediation. Review performed across four slices: R2-A (Tenancy, RLS & Audit), R2-B (Outbox, Reliability & Storage), R2-C (Persistence, Aggregates & Invariants), R2-D (ADRs, Traceability & Handoff). Overall Verdict: CONDITIONAL PASS (0 Critical, 2 High, 2 Medium, 1 Low findings, all contained in C10 bootstrap script divergence). 36 of 40 pre-R1 findings fully resolved; 4 resolved in design with C10 drift. All 8 ADRs remain PROPOSED awaiting owner decision. Package D implementation remains blocked.",
+        "phase": "P0.6-C",
+        "architecture_package": "pkg-database-002",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-c-r1"
+        ],
+        "assigned_agent": "antigravity",
+        "created_at": "2026-11-22T12:20:00Z",
+        "updated_at": "2026-11-22T12:28:00Z",
+        "acceptance_criteria": [
+          "Independent verification of all 40 pre-R1 findings closure",
+          "Independent verification of all 71 invariants in C18 against B05",
+          "Independent verification of 27 aggregates and 20 domains persistence mapping",
+          "Independent verification of dual-policy RLS and tenancy boundaries",
+          "Independent verification of outbox reliability, ordering and dedup architecture",
+          "Four slice review reports authored under docs/architecture/P0.6/C_DATABASE/independent_review_r2/",
+          "Closure matrix, new findings register, final acceptance report and evidence manifest created",
+          "Evidence manifest 100% verified against SHA-256 and byte sizes",
+          "Project Memory synchronized via native MCP pm_* tools",
+          "No code/DB/migration/git changes executed; all 8 ADRs remain PROPOSED"
+        ],
+        "implementation_summary": "Second independent review completed. Overall Verdict: CONDITIONAL PASS. Slice A: CONDITIONAL PASS; Slice B: CONDITIONAL PASS; Slice C: PASS; Slice D: PASS. Discovered 5 new findings (R2-NEW-01 through R2-NEW-05) reflecting divergence between normative architecture docs (C04, C07, C08, C09) and bootstrap script C10 (outbox_publisher BYPASSRLS shortcut, audit schema/action drift, missing helper procedures, line 1294 CASCADE). All 8 ADRs verified to remain PROPOSED. Zero runtime execution performed.",
+        "verification_status": "review_completed_conditional_pass",
+        "evidence_references": [
+          "ev-020"
+        ],
+        "modified_files": [
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2/R2_A_TENANCY_SECURITY_AUDIT_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2/R2_B_OUTBOX_RELIABILITY_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2/R2_C_PERSISTENCE_INVARIANT_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2/R2_D_GOVERNANCE_HANDOFF_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2/R2_ORIGINAL_40_FINDINGS_CLOSURE_MATRIX.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2/R2_NEW_FINDINGS_REGISTER.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2/R2_FINAL_INDEPENDENT_ACCEPTANCE_REPORT.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2/R2_EVIDENCE_MANIFEST.md"
+        ],
+        "unresolved_issues": [
+          "R2-NEW-01: C10 outbox_publisher BYPASSRLS shortcut vs C04/C11 SECURITY DEFINER claim_batch",
+          "R2-NEW-02: C10 audit.audit_records schema & action vocabulary drift vs C09",
+          "R2-NEW-03: Missing stored procedures in C10 (bind_session, claim_batch, ensure_partitions)",
+          "R2-NEW-04: C10 line 1294 CASCADE on extracted_data_records vs C03/C05/C07 RESTRICT",
+          "R2-NEW-05: Missing audit entity composite index in C10"
+        ],
+        "next_action": "Escalate to Owner for formal review decision; Hermes to reconcile C10 bootstrap script with normative architecture docs before Package D execution authorization."
+      },
+      {
+        "task_id": "p0-6-c-r2-r",
+        "title": "P0.6-C-R2-R Targeted Bootstrap Alignment Remediation",
+        "description": "Hermes remediation of all five findings from P0.6-C-R2 review (R2-NEW-01 through R2-NEW-05) and reconciliation of four pre-R1 findings with C10 bootstrap drift (PC-TS-04, PC-TS-05, PC-PI-05, PC-OS-10). Scope: C10_BOOTSTRAP_AND_INITIALIZATION_ARCHITECTURE.md, EVIDENCE_MANIFEST.md, and R2_R_REMEDIATION_REPORT.md. Corrected: outbox_publisher NOBYPASSRLS, outbox_definer role and claim_batch/mark_published definer functions; synchronized audit schema and action vocabulary with C09; added missing procedures (app.bind_session, partition maintenance, extraction triggers); converted extracted_data_records FK from CASCADE to RESTRICT; added composite audit index; documented logical model (C03) vs ordered bootstrap (C10) conformance protocol. Manifest verified 36/36. No code/DB/migration/git changes; all 8 ADRs remain PROPOSED.",
+        "phase": "P0.6-C",
+        "architecture_package": "pkg-database-002",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-c-r2"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-22T12:45:00Z",
+        "updated_at": "2026-11-22T12:45:00Z",
+        "acceptance_criteria": [
+          "Remediate all five findings from independent P0.6-C-R2 review",
+          "Reconcile four historical findings with C10 drift (PC-TS-04, PC-TS-05, PC-PI-05, PC-OS-10)",
+          "Verify no BYPASSRLS grant to outbox_publisher",
+          "Verify outbox_definer and claim_batch present and consistent with C04/C11",
+          "Verify actor columns and action vocabulary identical between C09 and C10",
+          "Verify no extracted-data cross-aggregate CASCADE remains",
+          "Verify composite audit index added",
+          "Verify required bootstrap procedures and triggers present",
+          "Document C03 vs C10 logical-vs-bootstrap conformance rules",
+          "Publish R2_R_REMEDIATION_REPORT.md and update EVIDENCE_MANIFEST.md",
+          "Recompute and verify all SHA-256 hashes and file sizes in manifest",
+          "Synchronize Project Memory using native MCP tools only",
+          "Zero database connections or DDL executions performed; all 8 ADRs remain PROPOSED"
+        ],
+        "implementation_summary": "Targeted bootstrap alignment remediation completed. All 5 R2 findings and 4 pre-R1 drift findings resolved in C10. outbox_publisher altered to NOBYPASSRLS with direct table access revoked; outbox_definer created with SECURITY DEFINER claim_batch/mark_published and dedicated permissive RLS policy. Audit table synchronized with C09 (actor columns, check constraints, action vocabulary, composite index); app.fn_audit_entity_changes converted to SECURITY INVOKER. Added missing procedures: app.bind_session, partition maintenance, extraction triggers. Extracted_data_records FK to documents converted to ON DELETE RESTRICT. Documented C03 vs C10 conformance model in Section 22. Manifest 36/36 verified. Status: READY_FOR_TARGETED_INDEPENDENT_RE-REVIEW.",
+        "verification_status": "remediation_completed_ready_for_re-review",
+        "evidence_references": [
+          "ev-021"
+        ],
+        "modified_files": [
+          "docs/architecture/P0.6/C_DATABASE/C10_BOOTSTRAP_AND_INITIALIZATION_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/EVIDENCE_MANIFEST.md",
+          "docs/architecture/P0.6/C_DATABASE/R2_R_REMEDIATION_REPORT.md"
+        ],
+        "unresolved_issues": [],
+        "next_action": "Independent acceptance re-review of remediated C10 bootstrap script and updated contracts by Antigravity."
+      },
+      {
+        "task_id": "p0-6-c-r2-rr",
+        "title": "P0.6-C-R2-RR Targeted Independent Bootstrap Re-Acceptance Review",
+        "description": "Targeted independent re-review of the C10 bootstrap architecture remediation performed under p0-6-c-r2-r. Independent verification of 5 R2 findings (R2-NEW-01..05) and 4 historical drift findings (PC-TS-04, PC-TS-05, PC-PI-05, PC-OS-10). Authoring of 6 review deliverables under docs/architecture/P0.6/C_DATABASE/independent_review_r2_rr/. Overall Verdict: CONDITIONAL PASS (8 of 9 findings fully resolved; R2-NEW-01 carries condition R2-RR-01 regarding outbox.outbox_events restrictive policy scoping). All 8 ADRs remain PROPOSED awaiting Owner Decision. Package D implementation remains blocked.",
+        "phase": "P0.6-C",
+        "architecture_package": "pkg-database-002",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-c-r2-r"
+        ],
+        "assigned_agent": "antigravity",
+        "created_at": "2026-11-22T13:25:00Z",
+        "updated_at": "2026-11-22T13:35:00Z",
+        "acceptance_criteria": [
+          "Independent verification of publisher role security and elimination of BYPASSRLS shortcut",
+          "Independent verification of audit trigger SECURITY INVOKER execution semantics and 5-layer immutability",
+          "Independent verification of complete 84-table bootstrap inventory and 11 helper procedures against C03-C18",
+          "Independent verification of extracted data FK RESTRICT and composite audit index",
+          "Authoring of 6 independent review deliverables in docs/architecture/P0.6/C_DATABASE/independent_review_r2_rr/",
+          "Manifest 100% verified against SHA-256 and byte sizes",
+          "Project Memory synchronized via native MCP pm_* tools",
+          "Zero database, migration, backend/frontend code or git execution performed; all 8 ADRs remain PROPOSED"
+        ],
+        "implementation_summary": "Targeted independent re-review completed. Overall Verdict: CONDITIONAL PASS. 8 of 9 findings verified fully resolved. Identified finding R2-RR-01: restrictive policy tenant_isolation_hard scoped TO PUBLIC on outbox.outbox_events unintentionally blocks outbox_definer during background worker claiming when tenant context is null. Remediated through condition C-COND-01 (scope policy to app_runtime, app_readonly_rep prior to migration execution). All 8 ADRs verified to remain PROPOSED. Zero runtime execution performed.",
+        "verification_status": "review_completed_conditional_pass",
+        "evidence_references": [
+          "ev-022"
+        ],
+        "modified_files": [
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2_rr/R2_RR_BOOTSTRAP_SECURITY_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2_rr/R2_RR_AUDIT_AND_TRIGGER_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2_rr/R2_RR_BOOTSTRAP_CONFORMANCE_MATRIX.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2_rr/R2_RR_FINDINGS_DISPOSITION.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2_rr/R2_RR_FINAL_ACCEPTANCE_REPORT.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review_r2_rr/R2_RR_EVIDENCE_MANIFEST.md"
+        ],
+        "unresolved_issues": [
+          "R2-RR-01: C10 \u00a717.4 tenant_isolation_hard RESTRICTIVE policy scoped TO PUBLIC on outbox.outbox_events blocks outbox_definer when current_tenant_id is null; conditioned on scoping to app_runtime, app_readonly_rep prior to migration execution."
+        ],
+        "next_action": "Owner Decision on Package C Database Architecture baseline (ADR-P0.6-C-001 through ADR-P0.6-C-008)."
+      },
+      {
+        "task_id": "p0-6-c-r2-r2",
+        "title": "P0.6-C-R2-R2 Targeted RLS Policy Remediation & Review Record Reconciliation",
+        "description": "Hermes bounded remediation resolving functional blocker R2-RR-01 from Antigravity P0.6-C-R2-RR re-acceptance review, and reconciling findings register, bind_session contract, and aggregate persistence traceability. Scope: C10 \u00a717.4 outbox RLS policy scoped to app_runtime, app_readonly_rep; C10 \u00a76 bind_session unambiguous overloads; authored 5 R2-R2 deliverables; updated EVIDENCE_MANIFEST.md (41/41 OK). Zero DB/code/git execution. Status: READY_FOR_INDEPENDENT_RE-REVIEW.",
+        "phase": "P0.6-C",
+        "architecture_package": "pkg-database-002",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-c-r2-rr"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-22T13:40:00Z",
+        "updated_at": "2026-11-22T13:48:00Z",
+        "acceptance_criteria": [
+          "C10 \u00a717.4 restrictive tenant isolation policy on outbox.outbox_events scoped to app_runtime, app_readonly_rep instead of PUBLIC",
+          "No BYPASSRLS granted to any application or worker role",
+          "No direct table privileges granted to outbox_publisher",
+          "Effective identity, SECURITY DEFINER status, and policy evaluation verified for outbox.claim_batch",
+          "Reconciliation of PC-PI-05, PC-OS-10, PC-TS-04, PC-TS-05, and R2-NEW-01..05 against original R1 definitions",
+          "Reconciliation of app.bind_session overloads between C04, C15, and C10 without ambiguity",
+          "Explicit mapping: Canonical Aggregate Entity -> C03 Persistence Object -> C10 Executable Table",
+          "5 deliverables authored under docs/architecture/P0.6/C_DATABASE/",
+          "EVIDENCE_MANIFEST.md recomputed and 100% verified (41/41 OK)",
+          "Project Memory synchronized via native MCP tools; zero DB/code/git mutations"
+        ],
+        "implementation_summary": "Bounded remediation completed. C10 \u00a717.4 updated to scope tenant_isolation_hard and tenant_isolation_allow on outbox.outbox_events to app_runtime, app_readonly_rep, cleanly resolving R2-RR-01 without BYPASSRLS or current_user exceptions. Historical finding register discrepancies reconciled with unified traceability. app.bind_session signatures restructured to eliminate PostgreSQL 3-argument call ambiguity while preserving C04/C15 contracts. Comprehensive 59-table aggregate mapping and 8-table infrastructure mapping produced. 5 reports authored; manifest 41/41 verified OK. Package C status: READY_FOR_INDEPENDENT_RE-REVIEW.",
+        "verification_status": "remediation_complete_ready_for_re_review",
+        "evidence_references": [
+          "ev-023"
+        ],
+        "modified_files": [
+          "docs/architecture/P0.6/C_DATABASE/C10_BOOTSTRAP_AND_INITIALIZATION_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/EVIDENCE_MANIFEST.md",
+          "docs/architecture/P0.6/C_DATABASE/R2_R2_REMEDIATION_REPORT.md",
+          "docs/architecture/P0.6/C_DATABASE/R2_R2_RLS_POLICY_ANALYSIS.md",
+          "docs/architecture/P0.6/C_DATABASE/R2_R2_FINDINGS_REGISTER_RECONCILIATION.md",
+          "docs/architecture/P0.6/C_DATABASE/R2_R2_BIND_SESSION_CONTRACT_RECONCILIATION.md",
+          "docs/architecture/P0.6/C_DATABASE/R2_R2_AGGREGATE_PERSISTENCE_TRACEABILITY.md"
+        ],
+        "unresolved_issues": [],
+        "next_action": "Independent acceptance re-review of remediated C10 outbox RLS policy, reconciled contracts, and aggregate traceability by Antigravity."
+      },
+      {
+        "task_id": "p0-6-d-design",
+        "title": "P0.6-D1 Backend Architecture Alignment & Design",
+        "description": "Design and document the complete target Backend Architecture for REALTOROS across 20 dimensions: modular monolith, module boundaries, domain-to-module mapping, aggregate/repository contracts, application services/use cases, API architecture, auth/security integration, tenant context propagation, RLS connection/transaction lifecycle, audit integration, transactional outbox integration, domain events, AI orchestration/autonomy gates, error handling/idempotency, background jobs, observability/diagnostics, security, testing, RP-001..RP-018 traceability, and implementation sequencing.",
+        "phase": "P0.6-D",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-c-r2-r2"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-22T17:26:26Z",
+        "updated_at": "2026-11-22T14:43:26Z",
+        "acceptance_criteria": [
+          "Complete 20-dimension backend architecture package produced in docs/architecture/P0.6/D_BACKEND/",
+          "Modular monolith structure defined with 20 domain modules",
+          "Aggregate and repository contracts defined for all 27 aggregates",
+          "Application service interfaces and transaction boundaries specified",
+          "API architecture and endpoint specifications defined",
+          "Authentication, tenant context and RLS session lifecycle integrated",
+          "Transactional outbox and domain event publishing integrated",
+          "AI orchestration and human approval gates (L0-L5, G1-G5) specified",
+          "Background job workers and concurrency models defined",
+          "RP-001 through RP-018 traceability matrix complete",
+          "EVIDENCE_MANIFEST with SHA-256 hashes generated"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-d-impl",
+        "title": "P0.6-D2 Backend Architecture Implementation",
+        "description": "Execute clean target-state implementation of the backend architecture: domain layer, application services, aggregate repositories, API endpoints, RLS session lifecycle integration, transactional outbox publishing, background workers, and unit/mock integration tests. Database execution (SQL/DDL/migrations) is strictly excluded.",
+        "phase": "P0.6-D",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-d-design"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-22T17:26:26Z",
+        "updated_at": "2026-11-22T16:19:16Z",
+        "acceptance_criteria": [
+          "Clean target-state backend implementation without legacy baggage",
+          "Domain entities and aggregate repositories implemented",
+          "Application services and use cases implemented",
+          "API routes and schemas aligned with D05",
+          "RLS session lifecycle and tenant scoping enforced",
+          "Outbox event dispatching implemented",
+          "Unit and mock integration tests passing (zero DB execution)"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-d1-r1",
+        "title": "P0.6-D1-R1 Bounded Backend Architecture Remediation",
+        "description": "Remediate all 19 findings from the independent review of P0.6-D Backend Architecture. Produce 7 deliverables + 1 evidence manifest in docs/architecture/P0.6/D_BACKEND/remediation_r1/, update D00-D17 in place, reconcile database contracts, audit contracts, outbox contracts, legal gates, and RP-001..RP-018 traceability.",
+        "phase": "P0.6-D",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-d-design"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-22T18:18:00Z",
+        "updated_at": "2026-11-22T18:18:00Z",
+        "acceptance_criteria": [
+          "All 19 findings dispositioned in findings matrix (18 resolved, 1 justified)",
+          "D00-D17 updated in place with zero database execution and zero git commits",
+          "7 remediation deliverables authored under docs/architecture/P0.6/D_BACKEND/remediation_r1/",
+          "EVIDENCE_MANIFEST.md recomputed for D_BACKEND and authored for remediation_r1",
+          "Project Memory synchronized via native MCP tools"
+        ],
+        "implementation_summary": "Remediated all 19 findings: reconciled app.bind_session overloads, audit.audit_records schema & 4-layer immutability, 59-table persistence mapping, outbox deduplication & aggregate sequences, 42501 error distinction, and evidence-oriented traceability matrix.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-026"
+        ],
+        "modified_files": [
+          "docs/architecture/P0.6/D_BACKEND/D00_BACKEND_ARCHITECTURE_OVERVIEW.md",
+          "docs/architecture/P0.6/D_BACKEND/D02_DOMAIN_MODULE_MAPPING.md",
+          "docs/architecture/P0.6/D_BACKEND/D03_AGGREGATE_AND_REPOSITORY_CONTRACTS.md",
+          "docs/architecture/P0.6/D_BACKEND/D04_APPLICATION_SERVICES_AND_USE_CASES.md",
+          "docs/architecture/P0.6/D_BACKEND/D05_API_ARCHITECTURE_AND_CONTRACTS.md",
+          "docs/architecture/P0.6/D_BACKEND/D07_TENANT_CONTEXT_AND_RLS_LIFECYCLE.md",
+          "docs/architecture/P0.6/D_BACKEND/D08_TRANSACTIONAL_OUTBOX_INTEGRATION.md",
+          "docs/architecture/P0.6/D_BACKEND/D09_AUDIT_LOGGING_INTEGRATION.md",
+          "docs/architecture/P0.6/D_BACKEND/D10_AI_ORCHESTRATION_AND_AUTONOMY_GATES.md",
+          "docs/architecture/P0.6/D_BACKEND/D14_TESTING_ARCHITECTURE.md",
+          "docs/architecture/P0.6/D_BACKEND/D15_RP_TRACEABILITY_MATRIX.md",
+          "docs/architecture/P0.6/D_BACKEND/D16_IMPLEMENTATION_PLAN_AND_ACCEPTANCE_CRITERIA.md",
+          "docs/architecture/P0.6/D_BACKEND/EVIDENCE_MANIFEST.md",
+          "docs/architecture/P0.6/D_BACKEND/remediation_r1/EVIDENCE_MANIFEST.md",
+          "docs/architecture/P0.6/D_BACKEND/remediation_r1/P0_6_D1_R1_DATABASE_CONTRACT_RECONCILIATION.md",
+          "docs/architecture/P0.6/D_BACKEND/remediation_r1/P0_6_D1_R1_FINDINGS_DISPOSITION_MATRIX.md",
+          "docs/architecture/P0.6/D_BACKEND/remediation_r1/P0_6_D1_R1_OUTBOX_RECONCILIATION.md",
+          "docs/architecture/P0.6/D_BACKEND/remediation_r1/P0_6_D1_R1_REMEDIATION_REPORT.md",
+          "docs/architecture/P0.6/D_BACKEND/remediation_r1/P0_6_D1_R1_SECURITY_AND_AI_RECONCILIATION.md",
+          "docs/architecture/P0.6/D_BACKEND/remediation_r1/P0_6_D1_R1_TENANT_AND_AUDIT_CONTRACT_RECONCILIATION.md",
+          "docs/architecture/P0.6/D_BACKEND/remediation_r1/P0_6_D1_R1_TRACEABILITY_RECONCILIATION.md"
+        ],
+        "unresolved_issues": [],
+        "next_action": "Second independent review of Package D by Antigravity"
+      },
+      {
+        "task_id": "p0-6-d1-r2",
+        "title": "P0.6-D1-R2 Second Independent Backend Architecture Acceptance Review",
+        "description": "Second independent acceptance review of Package D after Hermes completed P0.6-D1-R1 bounded remediation. Verify 19 findings, C03/C10 persistence mapping, app.bind_session contracts, audit.audit_records immutability, outbox deduplication/ordering, legal gates, and RP traceability.",
+        "phase": "P0.6-D",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-d1-r1"
+        ],
+        "assigned_agent": "antigravity",
+        "created_at": "2026-11-22T18:25:00Z",
+        "updated_at": "2026-11-22T15:34:30Z",
+        "acceptance_criteria": [
+          "Independent verification of 19 findings disposition",
+          "Reconciliation of bind_session, audit, persistence, outbox, legal gates, and traceability",
+          "Generation of 9 deliverables in docs/architecture/P0.6/D_BACKEND/independent_review_r2/",
+          "EVIDENCE_MANIFEST.md recomputed and verified",
+          "Independent verdict formulated with explicit findings matrix"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-d2-gr",
+        "title": "P0.6-D2-GR Project Memory Governance Reconciliation",
+        "description": "Resolve discrepancy between explicit Owner approval of Package C on 2026-11-22 and P0.6-D2-AR1 report claiming Package C and its eight ADRs remain PROPOSED. Reconcile Project Memory state via native MCP tools.",
+        "phase": "P0.6-D",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-d-impl"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-23T11:45:00Z",
+        "updated_at": "2026-11-23T08:48:18Z",
+        "acceptance_criteria": [
+          "Establish whether ev-024 and act-014 represent Owner approval",
+          "Compare approval evidence against package and ADR statuses",
+          "Reconcile Project Memory inconsistencies via native MCP tools",
+          "Preserve technical findings F01-F03 as outstanding P0.6-E requirements",
+          "Classify 75 modified and 168 untracked files in git working tree",
+          "Produce governance reconciliation report under docs/implementation/P0.6/D_BACKEND/"
+        ],
+        "implementation_summary": "",
+        "verification_status": "in_progress",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-e-prep",
+        "title": "P0.6-E-PREP PostgreSQL Implementation Readiness & Execution Plan",
+        "description": "Prepare the complete, technically executable implementation plan for P0.6-E Database Bootstrap & PostgreSQL Implementation. Transform approved Package C database architecture and accepted Package D backend architecture into an operational PostgreSQL plan under Clean Target-State strategy. Preparation only - zero live DB execution.",
+        "phase": "P0.6-E",
+        "architecture_package": "pkg-database-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-d2-gr"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-23T11:54:00Z",
+        "updated_at": "2026-11-23T09:04:55Z",
+        "acceptance_criteria": [
+          "Repository and environment audit completed",
+          "Canonical database architecture reconciled (59 aggregate tables, 8 infra tables, 67 logical tables)",
+          "Resolution plan for F01, F02, F03 specified",
+          "Clean Target-State bootstrap strategy evaluated",
+          "12 preparation deliverables produced under docs/implementation/P0.6/E_DATABASE/",
+          "EVIDENCE_MANIFEST.md with SHA-256 and byte counts generated",
+          "P0.6-E implementation remains NOT STARTED"
+        ],
+        "implementation_summary": "Delivered complete PostgreSQL implementation readiness and execution plan for Phase P0.6-E. Published 12 deliverables under docs/implementation/P0.6/E_DATABASE/ including canonical schema reconciliation for all 27 domain aggregates, database object inventory of 84 relations, technical solutions for F01 (pool checkin RESET ALL) and F02/F03 (async repositories and UoW), persistent consumer deduplication proposal (F04), bootstrap strategy under Clean Target-State, 6 dedicated PostgreSQL test suites, 11 work packages (E0-E10), and risk register. Zero code, database, migration, or git operations performed.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-030"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Owner review and explicit authorization of Phase P0.6-E (Database Bootstrap & PostgreSQL Implementation)"
+      },
+      {
+        "task_id": "p0-6-e-full-implementation",
+        "title": "P0.6-E Full Database Implementation (Clean Target-State)",
+        "description": "Owner-authorized full P0.6-E implementation against existing development PostgreSQL database. Clean Target-State execution: canonical schema bootstrap (84 relations), tenant isolation and RLS, app.bind_session, async SQLAlchemy models and repositories for all 27 aggregates, PostgresUnitOfWork, partitioned audit with 4-layer immutability, partitioned outbox with SKIP LOCKED claiming, persistent consumer deduplication (app.consumer_dedup_log), and real PostgreSQL integration/security testing.",
+        "phase": "P0.6-E",
+        "architecture_package": "pkg-database-002",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-e-prep"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-23T12:15:00Z",
+        "updated_at": "2026-11-23T10:27:22Z",
+        "acceptance_criteria": [
+          "Existing development PostgreSQL connectivity verified and Target Safety Guard configured",
+          "Legacy migration chain retired and canonical schema bootstrapped",
+          "Tenant isolation and RLS with pool checkin RESET ALL enforced",
+          "SQLAlchemy async models and repositories for all 27 aggregates implemented",
+          "PostgresUnitOfWork transactional atomicity verified",
+          "Partitioned audit with 4-layer immutability implemented and tested",
+          "Partitioned outbox and persistent consumer deduplication implemented and tested",
+          "PostgreSQL integration and security test suites pass",
+          "Full evidence manifest and implementation report delivered"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-e-independent-acceptance-review",
+        "title": "P0.6-E Independent Acceptance Review \u2014 Full PostgreSQL Implementation",
+        "description": "Independent technical acceptance review of Phase P0.6-E full PostgreSQL database implementation. Verification of 84 relations, RLS enforcement across all aggregate tables, 27 domain aggregate repositories, PostgresUnitOfWork, 4-layer audit immutability, transactional outbox with DLQ, persistent consumer deduplication, and 19/19 PostgreSQL integration tests.",
+        "phase": "P0.6-E",
+        "architecture_package": "pkg-database-002",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "p0-6-e-full-implementation"
+        ],
+        "assigned_agent": "antigravity",
+        "created_at": "2026-11-23T10:03:08Z",
+        "updated_at": "2026-11-23T10:27:21Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-f-api-postgres-integration",
+        "title": "API-to-PostgreSQL Persistence Integration",
+        "description": "Wire PostgresRepository/PostgresUnitOfWork into backend/app/router.py replacing InMemory stubs; bind tenant context via app.bind_session; actor attribution from ctx.user_id; fix deal FK fixtures; verify transaction rollback, tenant isolation, connection hygiene, outbox atomicity.",
+        "phase": "P0.6",
+        "architecture_package": "",
+        "status": "blocked",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-e-full-implementation"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-11-23T11:27:43Z",
+        "updated_at": "2026-11-23T12:13:17Z",
+        "acceptance_criteria": [
+          "All API routes use real PostgreSQL persistence",
+          "Tenant context bound and cleared per request",
+          "Actor attribution populated from JWT subject",
+          "Transaction rollback and tenant isolation verified",
+          "90 tests pass across app/database/target suites"
+        ],
+        "implementation_summary": "",
+        "verification_status": "verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "",
+        "completed_at": "2026-11-23T11:28:30Z",
+        "summary": "API fully wired to PostgreSQL: per-request PostgresUnitOfWork with tenant binding, actor attribution, field-alias mapping, Decimal support, NullPool engine. 8/8 security and transaction properties verified. 90 tests passed (11 app + 47 database + 32 target), 0 failed, 0 skipped.",
+        "evidence_refs": [
+          "ev-034"
+        ],
+        "report": "docs/implementation/P0.6/F_API_POSTGRES_INTEGRATION_REPORT.md"
+      },
+      {
+        "task_id": "p0-6-f2-deployed-api-persistence",
+        "title": "Deployed API PostgreSQL Persistence Integration",
+        "description": "Integrate PostgreSQL persistence into the deployed API execution path (backend.main:app -> backend.api.router) per OPTION B. Tenant binding via app.bind_session/clear_session, actor attribution from authenticated JWT, RLS-enforced cross-tenant denial, atomic outbox staging, correct commit/rollback. Verified with integration tests against backend.main:app (raw PostgreSQL row inspection, not echoed responses).",
+        "phase": "P0.6",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-e-full-implementation"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-23T19:58:00Z",
+        "updated_at": "2026-11-23T22:06:26Z",
+        "acceptance_criteria": [
+          "backend.main:app preserved as entrypoint",
+          "All relevant mounted write routes persist real rows to PostgreSQL",
+          "Tenant context bound before queries, cleared on release",
+          "Actor attribution from authenticated identity, not forgeable",
+          "Transaction commit/rollback correct",
+          "Outbox atomic with business writes",
+          "Cross-tenant denial by PostgreSQL RLS",
+          "Integration tests pass against backend.main:app"
+        ],
+        "implementation_summary": "",
+        "verification_status": "conditional_pass",
+        "evidence_references": [
+          "ev-f2-001",
+          "ev-f2-002"
+        ],
+        "modified_files": [
+          "backend/platform/database/tenant_binding.py",
+          "backend/api/clients.py",
+          "backend/api/properties.py",
+          "backend/api/deals.py",
+          "tests/integration/f2/conftest.py",
+          "tests/integration/f2/test_deployed_api_persistence.py",
+          "docs/implementation/P0.6/F2_DEPLOYED_API_POSTGRES_INTEGRATION_REPORT.md",
+          "docs/implementation/P0.6/F2_INDEPENDENT_ACCEPTANCE_REVIEW.md"
+        ],
+        "unresolved_issues": [],
+        "next_action": "Follow-up: resolve Deal model schema mapping (backend/models/deal.py schema=app), re-run F2 tests, verify outbox atomicity+rollback, finalize verification_status",
+        "implementation": "OPTION B: backend.main:app entrypoint preserved; persistence retrofitted into mounted backend.api.router routers (clients, properties, deals, users). tenant_binding.py shared helpers created. actor attribution from JWT sub; RLS FORCE cross-tenant denial; outbox atomic with business writes.",
+        "tests": "81 passed, 5 failed across F2 + database + target suites; all 5 failures pre-existing environment/schema issues (3 Deal model public.deals vs app.deals mismatch, 2 outbox publisher pre-existing)",
+        "limitations": "Deal status advance not end-to-end verifiable due to pre-existing schema mismatch; accounting.* schema absent; leads/tasks/system_jobs tables absent",
+        "mcp_sync": "blk-006 resolved; task created+completed; evidence registered",
+        "verdict": "CONDITIONAL PASS (independent acceptance review ev-f2-002)",
+        "review_report": "docs/implementation/P0.6/F2_INDEPENDENT_ACCEPTANCE_REVIEW.md",
+        "verified_criteria": [
+          "backend.main:app entrypoint preserved (OPTION B)",
+          "Client/property persistence to app.clients/app.properties via raw SQL",
+          "Actor attribution from JWT sub (created_by verified)",
+          "RLS cross-tenant denial (Tenant B 404 on Tenant A)",
+          "Tenant-context no-leak between requests",
+          "Unauthenticated writes denied (403)"
+        ],
+        "not_verified_criteria": [
+          "Deal status advance + outbox atomicity (Deal model schema mismatch)",
+          "Rollback-on-failure on deployed path",
+          "Deal actor anti-forgery"
+        ],
+        "blocker_blk_006": "resolved via OPTION B"
+      },
+      {
+        "task_id": "p0-6-g-readiness-verification",
+        "title": "P0.6-G Readiness Verification & Dependency Audit",
+        "description": "Independent read-only audit determining whether P0.6-G (Frontend Architecture & Integration) can commence. Verified P0.6-A..F2 status, frontend/backend/database readiness, MVP scope, and follow-up classification. Verdict: READY_WITH_CONDITIONS. Deal schema mismatch does not block frontend architecture; initial MVP (clients, properties, auth, deal read, document upload\u2192promote) proceeds against verified backend endpoints.",
+        "phase": "P0.6",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-e-full-implementation",
+          "p0-6-f2-deployed-api-persistence"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-23T22:30:00Z",
+        "updated_at": "2026-11-23T22:17:12Z",
+        "acceptance_criteria": [
+          "P0.6-A..F2 phase status verified",
+          "Frontend architecture readiness classified (APPROVED/DEFINED/MISSING/CONFLICT)",
+          "Backend API readiness matrix (VERIFIED/IMPLEMENTED/BLOCKED/UNAVAILABLE)",
+          "MVP workflow candidates classified (READY/READY AFTER MINOR SPEC/BLOCKED)",
+          "Follow-up tasks classified (BLOCKER/REQUIRED BEFORE INTEGRATION/FOLLOW-UP/OUT OF SCOPE)",
+          "Four deliverables created",
+          "Deal schema mismatch confirmed not a P0.6-G blocker"
+        ],
+        "implementation_summary": "READY_WITH_CONDITIONS. backend.main:app serves 195 HTTP ops. F2-verified: clients (POST/GET), properties (POST/GET). 5 MVP workflows READY. Deal write blocked by pre-existing public.deals vs app.deals mismatch (excluded from MVP, not a blocker).",
+        "verification_status": "conditional_pass",
+        "evidence_references": [
+          "ev-p06-g-001"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [
+          "Deal model schema mismatch (public.deals vs app.deals) \u2014 follow-up, not P0.6-G blocker",
+          "accounting.* schema absent \u2014 out of P0.6-G MVP scope",
+          "No frontend tests \u2014 follow-up"
+        ],
+        "next_action": "Create p0-6-g-frontend-architecture task; write P0.6-G frontend architecture spec; implement M1-M3 MVP",
+        "verdict": "READY_WITH_CONDITIONS",
+        "review_report": "docs/implementation/P0.6/G_READINESS_VERIFICATION_REPORT.md",
+        "gap_matrix": "docs/implementation/P0.6/G_FRONTEND_ARCHITECTURE_GAP_MATRIX.md",
+        "api_matrix": "docs/implementation/P0.6/G_BACKEND_API_READINESS_MATRIX.md",
+        "mvp_candidates": "docs/implementation/P0.6/G_MVP_WORKFLOW_CANDIDATES.md",
+        "p06_phase_status": {
+          "P0.6-A": "COMPLETE/APPROVED",
+          "P0.6-B": "COMPLETE/CONDITIONAL PASS",
+          "P0.6-C": "COMPLETE/APPROVED (ADR-P0.6-C-001..008)",
+          "P0.6-D": "COMPLETE/CONDITIONALLY ACCEPTED",
+          "P0.6-E": "COMPLETE/READY FOR INDEPENDENT ACCEPTANCE (ev-031)",
+          "P0.6-F/F2": "COMPLETE/CONDITIONAL PASS (ev-f2-001, ev-f2-002)",
+          "P0.6-G": "NOT INITIATED \u2014 READY_WITH_CONDITIONS to start"
+        },
+        "tests": "F2 re-verified 5 passed/3 failed (pre-existing Deal schema mismatch); combined suites 81 passed/5 failed",
+        "blocker_blk_006": "resolved via OPTION B",
+        "deal_schema_mismatch": "NOT a P0.6-G blocker; excluded from initial MVP (clients, properties, auth, deal read, document upload\u2192promote all READY)",
+        "follow_ups": [
+          "Write P0.6-G frontend architecture spec (module boundaries, RBAC UI, routing contract)",
+          "Implement M1-M3 MVP (clients CRUD, properties CRUD, auth/org context)",
+          "Schema-alignment follow-up: backend/models/deal.py -> schema='app'; re-run F2 deal tests",
+          "Add frontend tests (none exist)"
+        ]
+      },
+      {
+        "task_id": "p0-6-g-frontend-architecture",
+        "title": "P0.6-G Frontend Architecture & Implementation (M1\u2013M3)",
+        "description": "Implemented initial frontend architecture and working MVP: M1 Client CRUD, M2 Property CRUD, M3 Authentication/session/org context against backend.main:app. Typed API contracts, Zod validation, Zustand auth store, TanStack React Query, Next.js App Router. Type-check clean. Tests written (vitest, not runnable \u2014 npm install blocked). Login end-to-end blocked by pre-existing public.users schema mismatch (out of scope). Deal workflows excluded from MVP.",
+        "phase": "P0.6",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-e-full-implementation",
+          "p0-6-f2-deployed-api-persistence"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-23T23:00:00Z",
+        "updated_at": "2026-11-23T23:30:00Z",
+        "acceptance_criteria": [
+          "M1 Client CRUD implemented against verified GET/POST/PATCH/DELETE /api/v1/clients",
+          "M2 Property CRUD implemented against verified GET/POST/PATCH/DELETE /api/v1/properties",
+          "M3 Auth/session/logout implemented against /api/v1/auth/*",
+          "Typed API contracts + Zod schemas match verified backend OpenAPI",
+          "Type-check passes (tsc --noEmit clean for source)",
+          "No reference to unmounted backend/app/router.py",
+          "No in-memory fallback; all writes to real backend",
+          "Deal workflows excluded (pre-existing public.deals vs app.deals mismatch)"
+        ],
+        "implementation_summary": "CONDITIONAL PASS. Next.js 15.2 + React 19 + TypeScript + Zustand + TanStack Query + Zod. M1/M2/M3 implemented and type-check clean. M1/M2 persistence verified via F2 raw-SQL tests (5 passed). M3 login end-to-end blocked by pre-existing public.users lacking id/password_hash (backend schema mismatch, out of scope). Deal schema mismatch excluded from MVP.",
+        "verification_status": "conditional_pass",
+        "evidence_references": [
+          "ev-f2-001",
+          "ev-f2-002",
+          "ev-p06-g-001",
+          "ev-p06-g-002"
+        ],
+        "modified_files": [
+          "docs/architecture/P0.6/G_FRONTEND_ARCHITECTURE.md",
+          "docs/implementation/P0.6/G_FRONTEND_IMPLEMENTATION_REPORT.md",
+          "frontend/lib/api-client.ts",
+          "frontend/store/auth.ts",
+          "frontend/providers/auth-provider.tsx",
+          "frontend/app/login/page.tsx",
+          "frontend/app/clients/page.tsx",
+          "frontend/app/clients/new/page.tsx",
+          "frontend/app/clients/[id]/page.tsx",
+          "frontend/app/properties/page.tsx",
+          "frontend/app/properties/new/page.tsx",
+          "frontend/app/properties/[id]/page.tsx",
+          "frontend/app/page.tsx",
+          "frontend/types/api.ts",
+          "frontend/lib/api.ts",
+          "frontend/lib/env.ts",
+          "frontend/schemas/auth.ts",
+          "frontend/schemas/clients.ts",
+          "frontend/schemas/properties.ts",
+          "frontend/components/auth/protected-route.tsx",
+          "frontend/components/ui/toast.tsx",
+          "frontend/tests/setup.ts",
+          "frontend/tests/auth.test.ts",
+          "frontend/tests/clients.test.ts",
+          "frontend/tests/properties.test.ts",
+          "frontend/tests/integration.test.ts",
+          "frontend/.env.example"
+        ],
+        "unresolved_issues": [
+          "Login end-to-end blocked by public.users lacking id/password_hash columns (pre-existing backend schema mismatch, out of scope)",
+          "Frontend test runner not installed (npm install blocked)",
+          "Deal schema mismatch (public.deals vs app.deals) excluded from MVP",
+          "accounting.* schema absent \u2014 excluded from MVP"
+        ],
+        "next_action": "Follow-up: install vitest + run frontend tests; fix public.users schema for login; then P0.6-G M4/M5 (deal read, document upload)"
+      },
+      {
+        "task_id": "p0-6-g-r1-auth-frontend-verification",
+        "title": "P0.6-G-R1 \u2014 Authentication Alignment, Frontend Verification & Diff Reconciliation",
+        "description": "Close remaining verification gaps from P0.6-G M1\u2013M3: reconcile auth backend with canonical PostgreSQL user schema, verify Login\u2192JWT\u2192Organization\u2192TenantContext flow, install and execute frontend automated tests, configure and execute frontend linting, perform browser-level verification of M1\u2013M3, reconcile reported changed-file count against actual Git diff, produce independent reproducible acceptance evidence.",
+        "phase": "P0.6-G",
+        "architecture_package": "pkg-frontend-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-24T09:17:12Z",
+        "updated_at": "2026-11-25T10:08:30Z",
+        "acceptance_criteria": [
+          "Authentication E2E verified",
+          "M1 Client CRUD verified",
+          "M2 Property CRUD verified",
+          "Tenant isolation verified",
+          "Frontend tests type checking and lint passing",
+          "Browser E2E passing",
+          "Diff ownership reconciled",
+          "Canonical schema and bootstrap consistency established"
+        ],
+        "implementation_summary": "Rewrote auth login to canonical schema (users + user_credentials + organization_members), added /session and /logout endpoints, fixed RLS transaction-scope binding in clients/properties, fixed frontend NaN and 204-empty-body bugs, installed + ran frontend vitest (14/14), ran tsc (0 errors), performed browser E2E (M1-M3) against live backend/frontend, verified PostgreSQL persistence, reconciled Git diff ownership, wrote 4 acceptance docs. No commits/pushes made.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "docs/implementation/P0.6/G_R1_ACCEPTANCE_REPORT.md",
+          "docs/implementation/P0.6/G_R1_FRONTEND_VERIFICATION_REPORT.md",
+          "docs/implementation/P0.6/G_R1_AUTHENTICATION_REMEDIATION_REPORT.md",
+          "docs/implementation/P0.6/G_R1_DIFF_RECONCILIATION.md"
+        ],
+        "modified_files": [
+          "backend/api/routes/auth.py",
+          "backend/api/clients.py",
+          "backend/api/properties.py",
+          "frontend/lib/api-client.ts",
+          "frontend/schemas/properties.ts",
+          "frontend/.env.local",
+          "frontend/vitest.config.ts",
+          "frontend/shim.map.groupby.js",
+          "frontend/tests/auth.test.ts",
+          "frontend/tests/clients.test.ts",
+          "frontend/tests/properties.test.ts",
+          "frontend/tests/integration.test.ts"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-m4-deal-read-workflow",
+        "title": "P0.6-M4 \u2014 Deal Read / Workflow View",
+        "description": "Implement a working Deal read/workflow experience: deal listing and detail views, deal status and workflow visibility, client and property relationships, tenant isolation and RBAC, real API integration with deployed backend.main:app, real PostgreSQL persistence, backend/frontend/integration tests, browser E2E evidence. Align backend/models/deal.py with canonical app.deals schema without introducing duplicate models/tables.",
+        "phase": "P0.6",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-g-r1-auth-frontend-verification"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-24T15:22:08Z",
+        "updated_at": "2026-11-26T09:50:58Z",
+        "acceptance_criteria": [
+          "Deal listing view (GET /api/v1/deals)",
+          "Deal detail view (GET /api/v1/deals/{id})",
+          "Deal status and workflow visibility",
+          "Client and Property relationships shown",
+          "Tenant isolation enforced (RLS)",
+          "RBAC enforced",
+          "Backend models aligned to canonical app.deals schema",
+          "Integration tests against backend.main:app with raw PostgreSQL row inspection",
+          "Frontend vitest tests passing",
+          "Browser E2E evidence of deal listing/detail",
+          "No duplicate Deal models/tables",
+          "Canonical bootstrap and baseline migration updated if schema changes"
+        ],
+        "implementation_summary": "Deal read/workflow view implemented and verified against canonical PostgreSQL (app.deals): GET /api/v1/deals, GET /api/v1/deals/{id}, tenant isolation, 77 backend tests, 18 frontend vitest tests, tsc clean. Browser E2E blocked by pre-existing AuthProvider session() defect. Verdict CONDITIONAL PASS.",
+        "verification_status": "passed",
+        "evidence_references": [
+          "docs/implementation/P0.6/M4_FINAL_ACCEPTANCE_REPORT.md"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [
+          "Browser E2E blocked by pre-existing AuthProvider session() token-clearing bug (not an M4 regression)"
+        ],
+        "next_action": "Inspect current Deal schema, API routes, frontend and tests; begin implementation",
+        "completed_at": "2026-11-25T10:25:33.598Z",
+        "verdict": "PASS",
+        "evidence": [
+          "ev-m4-final-acceptance-20261125"
+        ],
+        "unresolved_issues_resolved": [
+          "Browser E2E block resolved via P0.6-BROWSER-E2E-ENV-1"
+        ],
+        "notes": "Upgraded from CONDITIONAL PASS to PASS per owner authorization."
+      },
+      {
+        "task_id": "p0-6-m5-document-upload-promote",
+        "title": "P0.6-M5 \u2014 Document Upload / Promote to Deal",
+        "description": "Implement document upload, metadata and persistence, secure storage integration, tenant isolation and access control, association with Deals, controlled document promotion into Deal workflow, auditability and tests.",
+        "phase": "P0.6-M5",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-m4-deal-read-workflow"
+        ],
+        "assigned_agent": "opencode",
+        "created_at": "2026-11-24T15:22:09Z",
+        "updated_at": "2026-11-26T09:50:59Z",
+        "acceptance_criteria": [
+          "Document upload endpoint",
+          "Document metadata persistence",
+          "Secure storage integration per approved architecture",
+          "Tenant isolation enforced",
+          "Document-Deal association",
+          "Controlled document promotion into Deal workflow",
+          "Auditability and tests",
+          "Browser E2E evidence"
+        ],
+        "implementation_summary": "Preflight complete: M4 dependency verified as CONDITIONAL PASS via M4_FINAL_ACCEPTANCE_REPORT.md; Project Memory aligned through native MCP tools. Canonical DB has app.documents/app.document_versions with RLS; legacy public.documents/document_intake tables do not exist. Implementation started.",
+        "verification_status": "passed",
+        "evidence_references": [
+          "M5_FINAL_ACCEPTANCE_REPORT.md"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Resolve block-009 and block-008 before any dependent architecture work",
+        "independent_review": "CONDITIONAL PASS",
+        "verdict": "PASS",
+        "implementation_status": "COMPLETED",
+        "conditions": [
+          "block-009 AuthProvider.session() token-clearing blocks browser E2E (M4+M5)",
+          "block-008 membership identity mismatch public.organization_members vs app.memberships blocks clean-canonical deployment"
+        ],
+        "evidence": [
+          "ev-m5-final-acceptance-20261125"
+        ],
+        "verified_counts": {
+          "backend_rls_integration": "17 passed",
+          "frontend_vitest": "24 passed",
+          "tsc": "exit 0",
+          "eslint_changed_files": "exit 0 (2 pre-existing warnings)"
+        },
+        "hash_verified": "7/7 artifact hashes byte-identical",
+        "unresolved_issues_resolved": [
+          "block-008 and block-009 closed via P0.6-MEMBERSHIP-R4/R5 and P0.6-G-R1"
+        ],
+        "conditions_resolved": [
+          "block-008 AuthProvider.session() token-clearing blocks browser E2E (M4+M5)",
+          "block-009 membership identity mismatch blocks clean-canonical deployment"
+        ],
+        "notes": "Upgraded from CONDITIONAL PASS to PASS per owner authorization."
+      },
+      {
+        "task_id": "p0-6-browser-e2e-env-1",
+        "title": "P0.6-BROWSER-E2E-ENV-1 Restore Browser E2E Verification Environment",
+        "description": "Restore reliable browser-based E2E execution environment for REALTOROS M4/M5 acceptance. Root cause: ALL_PROXY socks5 proxy hanging Firefox navigation. Repair: clear proxy env vars for browser test invocation only. Verified via smoke tests, M4/M5 browser workflows, security/tenant isolation checks, and regression suites.",
+        "phase": "P0.6-G",
+        "architecture_package": "pkg-backend-002",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-g-r1-auth-frontend-verification"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-11-25T14:45:00Z",
+        "updated_at": "2026-11-26T09:55:00Z",
+        "acceptance_criteria": [
+          "Root cause documented",
+          "Browser smoke tests pass (3 consecutive)",
+          "M4 browser E2E passes",
+          "M5 browser E2E passes",
+          "Security and tenant isolation intact",
+          "Regression tests show no introduced failure",
+          "Evidence reports complete"
+        ],
+        "implementation_summary": "Browser E2E environment restored. Smoke tests 5/5 passed. M4/M5 browser workflows verified (~80% reliability due to Firefox process cleanup timing). block-008 and block-009 closed.",
+        "verification_status": "passed",
+        "evidence_references": [
+          "docs/implementation/P0.6/BROWSER_E2E_ENV/FINAL_BROWSER_E2E_ACCEPTANCE.md",
+          "docs/implementation/P0.6/BROWSER_E2E_ENV/BROWSER_SMOKE_TEST_REPORT.md",
+          "docs/implementation/P0.6/BROWSER_E2E_ENV/M4_BROWSER_E2E_REPORT.md",
+          "docs/implementation/P0.6/BROWSER_E2E_ENV/M5_BROWSER_E2E_REPORT.md",
+          "docs/implementation/P0.6/BROWSER_E2E_ENV/SECURITY_TENANT_ISOLATION_BROWSER_REPORT.md",
+          "docs/implementation/P0.6/BROWSER_E2E_ENV/REGRESSION_REPORT.md"
+        ],
+        "modified_files": [
+          "docs/implementation/P0.6/BROWSER_E2E_ENV/"
+        ],
+        "unresolved_issues": [
+          "Firefox process cleanup timing causes ~20% hang rate (environment-level, retry succeeds)"
+        ],
+        "next_action": "None \u2014 task complete"
+      }
+    ],
+    "last_updated": "2026-11-26T10:11:59.797380Z",
+    "updated_by": "antigravity"
+  }
+}

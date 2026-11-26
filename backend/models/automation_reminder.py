@@ -42,13 +42,13 @@ class AutomationReminder(UUIDMixin, TimestampMixin, Base):
     # Org scope — snapshot of deals.organization_id at creation (I17/O1)
     organization_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     deal_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("deals.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("app.deals.deal_id", ondelete="SET NULL"), nullable=True
     )
     task_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("automation.automation_tasks.id", ondelete="SET NULL"), nullable=True
     )
     recipient_user_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True
     )
     reminder_type: Mapped[str] = mapped_column(String(50), nullable=False)
     # Deterministic idempotency key (ID1): reminder:{reminder_type}:{deal_id}:{stage_key}:{trigger_event_id}

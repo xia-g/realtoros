@@ -1,0 +1,21 @@
+flowchart LR
+    subgraph TX["Primary Business Transaction"]
+        AGG["Aggregate Root State Update"] --> UOW["Unit of Work Commit"]
+        UOW -->|"Atomic Insert"| OUTBOX["outbox.outbox_events (Status: PENDING)"]
+    end
+
+    subgraph DAEMON["Outbox Publisher Daemon (outbox_publisher)"]
+        CLAIM["outbox.claim_batch(50, 30)"] --> DISPATCH["Event Dispatcher"]
+        DISPATCH --> MARK["outbox.mark_published(event_id)"]
+    end
+
+    subgraph SUBSCRIBERS["Event Subscribers"]
+        S1["Domain Event Consumer"]
+        S2["Notification Worker"]
+        S3["Audit Logger"]
+    end
+
+    OUTBOX --> CLAIM
+    DISPATCH --> S1
+    DISPATCH --> S2
+    DISPATCH --> S3

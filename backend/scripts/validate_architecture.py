@@ -51,7 +51,7 @@ async def startup_health_check() -> list[str]:
     try:
         import asyncpg
         from backend.config import settings
-        dsn = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/real_estate_os")
+        dsn = __import__("backend.config", fromlist=["settings"]).settings.DATABASE_SYNC_URL
         conn = await asyncpg.connect(dsn)
         # Migration check
         row = await conn.fetchrow("SELECT version_num FROM alembic_version ORDER BY version_num DESC LIMIT 1")

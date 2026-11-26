@@ -105,11 +105,32 @@ def _legacy_allowed_roots(settings: Settings) -> list:
     from pathlib import Path
 
     roots = []
+    override = getattr(settings, "DOCUMENT_STORAGE_ROOT", "") or ""
+    if override.strip():
+        roots.append(Path(override.strip()))
     data_dir = getattr(settings, "DATA_DIR", None)
     if data_dir:
         roots.append(Path(data_dir) / "uploads")
     roots.append(Path("/tmp/realtoros-uploads"))
     return roots
+
+
+def build_local_write_adapter(settings: Settings):
+    """Return a *write-enabled* LocalStorageAdapter for local-only mode.
+
+    Used by the canonical document upload path (P0.6-M5) when the S3 write
+    path is disabled. Kept in this composition root so storage selection
+    remains in one place (FD-09); the adapter itself enforces path safety and
+    atomic writes. Never used when S3 writes are enabled (FD-05).
+    """
+    from backend.infrastructure.storage.local import LocalStorageAdapter
+
+    return LocalStorageAdapter(_legacy_allowed_roots(settings), allow_writes=True)
+
+
+def local_upload_root(settings: Settings):
+    """Return the primary local root for canonical document binaries."""
+    return _legacy_allowed_roots(settings)[0]
 
 
 async def probe_storage(settings: Settings) -> None:

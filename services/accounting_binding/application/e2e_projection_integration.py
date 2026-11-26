@@ -137,7 +137,11 @@ def run_v21_e2e_pipeline(pipeline_result: dict) -> dict:
     Returns summary dict with all stages for debug/logging.
     """
     import sys
-    sys.path.insert(0, "/home/xiag/real-estate-os/services/accounting_binding")
+    # Append, never prepend: this package ships a top-level ``application``
+    # package that would otherwise shadow first-party ``backend.application.*``.
+    _ab_root = "/home/xiag/real-estate-os/services/accounting_binding"
+    if _ab_root not in sys.path:
+        sys.path.append(_ab_root)
 
     from projection.projection_registry import ProjectionRegistry
     from projection.build_plan import BuildPlan

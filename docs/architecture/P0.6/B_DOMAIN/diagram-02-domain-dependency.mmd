@@ -1,0 +1,57 @@
+%% Diagram: Domain Dependency Graph
+%% D1-D20 dependency graph (acyclic, D7<->D8 is event-driven feedback loop)
+
+flowchart LR
+    D1["D1 Identity"]
+    D2["D2 Organizations"]
+    D3["D3 CRM"]
+    D4["D4 Clients"]
+    D5["D5 Property"]
+    D6["D6 Deal"]
+    D7["D7 Documents"]
+    D8["D8 OCR/Intel"]
+    D9["D9 Accounting"]
+    D10["D10 Tax/Reg"]
+    D11["D11 BPM"]
+    D12["D12 Automation"]
+    D13["D13 AI Agents"]
+    D14["D14 Knowledge"]
+    D15["D15 Analytics"]
+    D16["D16 Risk/Compliance"]
+    D17["D17 Notifications"]
+    D18["D18 Tasks"]
+    D19["D19 Integrations"]
+    D20["D20 Admin/Gov"]
+
+    D2 --> D1
+    D3 --> D1 & D2 & D4
+    D4 --> D1 & D2 & D3 & D10
+    D5 --> D1 & D2 & D10 & D19
+    D6 --> D1 & D2 & D3 & D4 & D5 & D7 & D10 & D11
+    D7 --> D1 & D2 & D6 & D8
+    D8 --> D7
+    D9 --> D1 & D2 & D6 & D10 & D19
+    D10 --> D1 & D2 & D6 & D9
+    D11 --> D1 & D2
+    D12 --> D1 & D2 & D6 & D11
+    D13 --> D1 & D2 & D7 & D8 & D14
+    D14 --> D1 & D2 & D7 & D8
+    D15 --> D1 & D2 & D6 & D9
+    D16 --> D1 & D2 & D6 & D7 & D10
+    D17 --> D1 & D2 & D6 & D12
+    D18 --> D1 & D2 & D6 & D12
+    D19 --> D1 & D2 & D5 & D9 & D10
+    D20 -.->|audit consumer| D1 & D2 & D3 & D4 & D5 & D6 & D7 & D8 & D9 & D10 & D11 & D12 & D13 & D14 & D15 & D16 & D17 & D18 & D19
+
+    %% D7 <-> D8 is event-driven feedback loop (intentional exception, documented in B08)
+    linkStyle 13 stroke:#ff9800,stroke-width:2px,stroke-dasharray: 5 5
+    linkStyle 14 stroke:#ff9800,stroke-width:2px,stroke-dasharray: 5 5
+
+    style D1 fill:#e3f2fd
+    style D2 fill:#e3f2fd
+    style D6 fill:#fff3e0
+    style D7 fill:#fff3e0
+    style D8 fill:#fff3e0
+    style D9 fill:#fff3e0
+    style D13 fill:#f3e5f5
+    style D20 fill:#e8f5e9

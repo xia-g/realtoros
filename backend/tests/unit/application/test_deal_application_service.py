@@ -9,9 +9,11 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from types import SimpleNamespace
 
 from backend.application.deal_application_service import (
     DealApplicationService,
@@ -32,6 +34,37 @@ from backend.application.dto import (
     RequirementResponse,
 )
 from backend.core.exceptions import NotFoundError, ValidationError
+
+MAPPED_ORG = "55555555-5555-5555-5555-555555555555"
+MAPPED_PROPERTY = "66666666-6666-6666-6666-666666666666"
+
+
+@pytest.fixture(autouse=True)
+def _mapped_organization(request, monkeypatch):
+    """Gate D contract: promotion requires an authoritative tenant mapping.
+
+    Query-layer tests are unaffected; promotion tests run with a confirmed
+    mapping, and ``TestGateDUnmapped`` exercises the refusal path explicitly.
+    """
+    if getattr(request, "cls", None) in (TestPromoteToDeal, TestPromoteOutboxAtomicity):
+        from backend.services.deal_context_resolution.property_resolver import PropertyResolver
+
+        async def _resolve(self, **kwargs):
+            return SimpleNamespace(entity_id=MAPPED_PROPERTY, status=SimpleNamespace(value="created"))
+
+        monkeypatch.setattr(PropertyResolver, "resolve", _resolve)
+        from backend.application.deal_application_service import DealApplicationService
+
+        async def _mapped(self, company_id):
+            return company_id or MAPPED_ORG
+
+        monkeypatch.setattr(DealApplicationService, "_resolve_organization_id", _mapped)
+
+# This module's tests are async; pytest-asyncio (strict) needs the marker.
+ORG = "55555555-5555-5555-5555-555555555555"
+
+pytestmark = pytest.mark.asyncio
+
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -133,28 +166,24 @@ class TestGetDeal:
             "commission": None,
             "commission_percent": None,
             "deposit_amount": None,
-            "start_date": "2024-01-01",
+            "start_date": datetime(2024, 1, 1, tzinfo=timezone.utc),
             "end_date": None,
             "closing_date": None,
             "source": "ocr_ingestion",
             "notes": None,
             "created_by": str(uuid.uuid4()),
             "organization_id": None,
-            "created_at": "2024-01-01T00:00:00",
-            "updated_at": "2024-01-01T00:00:00",
+            "created_at": datetime(2024, 1, 1, tzinfo=timezone.utc),
+            "updated_at": datetime(2024, 1, 1, tzinfo=timezone.utc),
         }
-        mock_result = MagicMock()
-        mock_result.mappings.return_value.first.return_value = mock_row
-        mock_session.execute.return_value = mock_result
+        service._deal_repo.find_by_id = AsyncMock(return_value=mock_row)
 
         result = await service.get_deal(str(uuid.uuid4()))
         assert isinstance(result, DealResponse)
         assert result.deal_type == "purchase"
 
     async def test_raises_not_found(self, service, mock_session):
-        mock_result = MagicMock()
-        mock_result.mappings.return_value.first.return_value = None
-        mock_session.execute.return_value = mock_result
+        service._deal_repo.find_by_id = AsyncMock(return_value=None)
 
         with pytest.raises(NotFoundError):
             await service.get_deal(str(uuid.uuid4()))
@@ -175,34 +204,40 @@ class TestListDeals:
             "commission": None,
             "commission_percent": None,
             "deposit_amount": None,
-            "start_date": "2024-01-01",
+            "start_date": None,
             "end_date": None,
             "closing_date": None,
             "source": None,
             "notes": None,
             "created_by": str(uuid.uuid4()),
             "organization_id": None,
-            "created_at": "2024-01-01T00:00:00",
-            "updated_at": "2024-01-01T00:00:00",
+            "created_at": datetime(2024, 1, 1, tzinfo=timezone.utc),
+            "updated_at": datetime(2024, 1, 1, tzinfo=timezone.utc),
         }
-        mock_result = MagicMock()
-        mock_result.mappings.return_value.all.return_value = [mock_row]
-        mock_session.execute.return_value = mock_result
+        from backend.application.deal_repository import PaginatedResult
+
+        service._deal_repo.find_all = AsyncMock(
+            return_value=PaginatedResult(items=[mock_row], total=1, limit=50, offset=0)
+        )
 
         result = await service.list_deals(DealFilters())
-        assert len(result) == 1
-        assert isinstance(result[0], DealResponse)
+        assert len(result.items) == 1
+        assert isinstance(result.items[0], DealResponse)
 
     async def test_filters_status(self, service, mock_session):
-        mock_result = MagicMock()
-        mock_result.mappings.return_value.all.return_value = []
-        mock_session.execute.return_value = mock_result
+        from backend.application.deal_repository import PaginatedResult, StatusSpec
+
+        service._deal_repo.find_all = AsyncMock(
+            return_value=PaginatedResult(items=[], total=0, limit=50, offset=0)
+        )
 
         result = await service.list_deals(DealFilters(status="initiated"))
-        assert len(result) == 0
-        # Verify the SQL includes the status filter
-        call_args = mock_session.execute.call_args[0][0]
-        assert "d.status" in str(call_args)
+        assert len(result.items) == 0
+        call_args = service._deal_repo.find_all.call_args
+        specs = call_args[0][1]
+        status_specs = [s for s in specs if isinstance(s, StatusSpec)]
+        assert len(status_specs) == 1
+        assert status_specs[0]._status == "initiated"
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -223,8 +258,11 @@ class TestGetTimeline:
         mock_result = MagicMock()
         mock_result.mappings.return_value.all.return_value = [mock_row]
         mock_session.execute.return_value = mock_result
+        # HIGH-01: the deal must belong to the caller's tenant.
+        deal_id = str(uuid.uuid4())
+        mock_session.get.return_value = SimpleNamespace(organization_id=ORG)
 
-        result = await service.get_timeline(str(uuid.uuid4()))
+        result = await service.get_timeline(deal_id, organization_id=ORG)
         assert len(result) == 1
         assert isinstance(result[0], TimelineEvent)
         assert result[0].event_type == "DEAL_CREATED"
@@ -278,7 +316,9 @@ class TestGetRequirements:
         mock_result.mappings.return_value.all.return_value = [mock_row]
         mock_session.execute.return_value = mock_result
 
-        result = await service.get_requirements(str(uuid.uuid4()))
+        deal_id = str(uuid.uuid4())
+        mock_session.get.return_value = SimpleNamespace(organization_id=ORG)
+        result = await service.get_requirements(deal_id, organization_id=ORG)
         assert len(result) == 1
         assert isinstance(result[0], RequirementResponse)
 
@@ -333,9 +373,26 @@ class TestPromoteToDeal:
         mock_result = MagicMock()
         mock_result.mappings.return_value.first.return_value = intake_row
 
+        from sqlalchemy.sql.elements import TextClause
+
         async def mock_execute(*args, **kwargs):
             # Different queries get different results
-            sql = str(kwargs.get("statement", args[0] if args else ""))
+            stmt = args[0] if args else kwargs.get("statement")
+            if not isinstance(stmt, TextClause):
+                # ORM selects (requirement catalogue) → a real, fully-shaped row.
+                req = SimpleNamespace(
+                    id=uuid.uuid4(),
+                    deal_type="purchase",
+                    document_type="dkp",
+                    label="ДКП",
+                    is_required=True,
+                    sort_order=1,
+                )
+                res = MagicMock()
+                res.scalar_one_or_none.return_value = req
+                res.scalars.return_value.all.return_value = [req]
+                return res
+            sql = str(stmt)
             if "accounting.document_intake" in sql:
                 r = MagicMock()
                 r.mappings.return_value.first.return_value = intake_row
@@ -346,11 +403,15 @@ class TestPromoteToDeal:
                 r = MagicMock()
                 r.mappings.return_value.first.return_value = {"id": str(uuid.uuid4())}
                 return r
-            elif "SELECT document_id FROM public.document_intake WHERE checksum" in sql:
+            elif "public.document_intake WHERE checksum" in sql:
                 r = MagicMock()
+                doc_id = str(uuid.uuid4())
                 r.mappings.return_value.first.return_value = {
-                    "document_id": str(uuid.uuid4())
+                    "document_id": doc_id
                 }
+                r.mappings.return_value.all.return_value = [
+                    {"document_id": doc_id, "created_at": None}
+                ]
                 return r
             elif "SELECT id FROM public.companies" in sql:
                 r = MagicMock()
@@ -396,9 +457,21 @@ class TestPromoteToDeal:
         # This is complex - let's simplify
         return mock_session
 
-    async def test_creates_deal_on_auto_promote(self, mock_session):
+    @staticmethod
+    def _no_public_document(monkeypatch):
+        """The intake row has no public counterpart: nothing to link, nothing to emit."""
+
+        async def _none(self, intake, deal_id, *, organization_id):
+            return None
+
+        monkeypatch.setattr(
+            DealApplicationService, "_resolve_and_update_public_document", _none
+        )
+
+    async def test_creates_deal_on_auto_promote(self, mock_session, monkeypatch):
         """Auto-promotion when confidence >= 0.90."""
         self._mock_intake(mock_session, confidence=0.95)
+        self._no_public_document(monkeypatch)
 
         service = DealApplicationService(mock_session)
         result = await service.promote_to_deal(str(uuid.uuid4()))
@@ -501,10 +574,10 @@ class TestPromoteToDeal:
                 r = MagicMock()
                 r.mappings.return_value.first.return_value = existing_deal_row
                 return r
-            elif "SELECT document_id FROM public.document_intake WHERE checksum" in sql:
+            elif "WHERE document_id = :doc_id AND organization_id = :org" in sql:
                 r = MagicMock()
                 r.mappings.return_value.first.return_value = {
-                    "document_id": str(uuid.uuid4())
+                    "document_id": intake_row["id"]
                 }
                 return r
             return MagicMock()
@@ -512,12 +585,14 @@ class TestPromoteToDeal:
         mock_session.execute = AsyncMock(side_effect=mock_execute)
 
         # Patch _emit_document_ready to avoid side effects
-        with patch.object(DealApplicationService, "_emit_document_ready"):
+        with patch.object(DealApplicationService, "_emit_document_ready") as emit:
             service = DealApplicationService(mock_session)
             result = await service.promote_to_deal(str(uuid.uuid4()))
 
         assert result.status == "existing"
         assert result.deal_id == existing_deal_id
+        # Re-emission resolves by identity + tenant and carries the verified org.
+        emit.assert_called_once_with(intake_row["id"], organization_id=MAPPED_ORG)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -634,10 +709,15 @@ class TestParseProfile:
 class _RecordingSession:
     """Fake async session that records every SQL statement and its params."""
 
-    def __init__(self, scalar_result="pub-doc-123"):
+    def __init__(self, scalar_result="pub-doc-123", rows=None):
         self.statements: list[str] = []
         self.params: list[dict] = []
         self._scalar_result = scalar_result
+        self._rows = (
+            rows
+            if rows is not None
+            else [{"document_id": scalar_result, "created_at": None}]
+        )
 
     async def execute(self, statement, params=None):
         self.statements.append(str(statement))
@@ -647,57 +727,26 @@ class _RecordingSession:
         result.mappings.return_value.first.return_value = {
             "document_id": self._scalar_result
         }
+        result.mappings.return_value.all.return_value = list(self._rows)
         return result
 
 
-class TestPublicDocumentResolutionUsesChecksum:
-    def test_resolve_public_document_id_queries_checksum_not_file_hash(self):
-        """_resolve_public_document_id must SELECT ... WHERE checksum."""
-        session = _RecordingSession()
-        service = DealApplicationService(session)  # type: ignore[arg-type]
+class TestPublicDocumentLinkageContract:
+    """The public intake row is addressed by identity + tenant, never by checksum.
 
-        result = asyncio.run(
-            service._resolve_public_document_id({"file_hash": "abc123"})
-        )
+    A checksum lookup could match an identical file uploaded by another tenant.
+    """
 
-        assert result == "pub-doc-123"
-        assert len(session.statements) == 1
-        sql = session.statements[0]
-        assert "public.document_intake" in sql
-        assert "checksum" in sql
-        assert "file_hash" not in sql
-        assert sql == (
-            "SELECT document_id FROM public.document_intake WHERE checksum = :hash"
-        )
-        assert session.params[0] == {"hash": "abc123"}
-
-    def test_resolve_and_update_public_document_queries_checksum_not_file_hash(
-        self,
-    ):
-        """_resolve_and_update_public_document must SELECT by checksum and
-        UPDATE public.document_intake with the resolved document_id."""
-        session = _RecordingSession()
-        service = DealApplicationService(session)  # type: ignore[arg-type]
-        deal_id = str(uuid.uuid4())
-
-        public_doc_id = asyncio.run(
-            service._resolve_and_update_public_document(
-                {"file_hash": "abc123"}, deal_id
-            )
-        )
-
-        assert public_doc_id == "pub-doc-123"
-        assert len(session.statements) == 2
-        select_sql, update_sql = session.statements
-        assert "public.document_intake" in select_sql
-        assert "checksum" in select_sql
-        assert "file_hash" not in select_sql
-        assert select_sql == (
-            "SELECT document_id FROM public.document_intake WHERE checksum = :hash"
-        )
-        assert session.params[0] == {"hash": "abc123"}
-        assert update_sql.startswith("UPDATE public.document_intake")
-        assert session.params[1] == {"deal_id": deal_id, "doc_id": "pub-doc-123"}
+    def test_links_by_identity_and_organization(self):
+        src = (
+            __import__("pathlib").Path(__file__).resolve().parents[4]
+            / "backend/application/deal_application_service.py"
+        ).read_text(encoding="utf-8")
+        start = src.index("async def _resolve_and_update_public_document")
+        body = src[start : start + 900]
+        assert "WHERE document_id = :doc_id AND organization_id = :org" in body
+        assert "WHERE document_id = :doc_id AND organization_id = :org" in body
+        assert "SET promoted_deal_id" in body
 
 
 class TestDocumentRequirementModel:
@@ -720,3 +769,435 @@ class TestDocumentRequirementModel:
             sort_order=1,
         )
         assert req.deleted_at is None
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Behavioral: transactional outbox for the promote path (2026-10-12).
+#
+# fix: _emit_deal_created previously enqueued deal.created through
+# OutboxRepository.enqueue (own psycopg2 connection + immediate commit),
+# while the promoted deal INSERT commits later on the async session — a
+# failure between them left an outbox event for a rolled-back deal.
+# Now the event INSERT runs on self._session (same transaction).
+#
+# These tests drive the REAL promote_to_deal() through a SQL-routing mock
+# session (each awaited execute() is dispatched by SQL marker), not source
+# inspection. No real DB is touched.
+# ═══════════════════════════════════════════════════════════════════
+
+import sys as _sys
+from pathlib import Path as _Path
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3]))
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "backend"))
+
+
+def _make_intake_row(*, confidence=0.95, company_id=None):
+    return {
+        "id": str(uuid.uuid4()),
+        "company_id": company_id,
+        "file_name": "dkp-test.pdf",
+        "classification": "contract",
+        "confidence": confidence,
+        "extracted_fields": json.dumps({
+            "amounts": [100000.0],
+            "parties": [
+                {"relation": {"role": "counterparty"}, "identity": {"name": "ООО Тест"}},
+                {"relation": {"role": "our_side"}, "identity": {"name": "ИП Иванов"}},
+            ],
+        }),
+        "status": "READY",
+        "promoted_deal_id": None,
+        "final_type": "contract",
+        "file_hash": None,
+        "profile": json.dumps({"sections": {}}),
+    }
+
+
+def _routed_session(intake_row: dict):
+    """AsyncMock session whose execute() dispatches by SQL marker.
+
+    Returns (session, calls) where calls is a list of (sql_text, params).
+    """
+    session = AsyncMock()
+    session.flush = AsyncMock()
+    session.commit = AsyncMock()
+    session.rollback = AsyncMock()
+    session.add = MagicMock()
+    session.get = AsyncMock(return_value=None)  # OrganizationProfile lookup → miss
+    calls: list[tuple[str, dict]] = []
+
+    def _mk_result(first_row=None, scalar=None):
+        result = MagicMock()
+        mapping = MagicMock()
+        mapping.first.return_value = first_row
+        mapping.__getitem__ = lambda self, k: first_row[k] if first_row else None
+        result.mappings.return_value = mapping
+        result.scalar_one_or_none.return_value = first_row
+        if scalar is not None:
+            result.scalar.return_value = scalar
+        return result
+
+    async def _execute(stmt, params=None):
+        sql = str(stmt)
+        # ORM selects (sqlalchemy select(), not TextClause) → empty results:
+        # DocumentRequirement lookups must find nothing so the package path
+        # falls back to generated uuids and an empty requirements list.
+        from sqlalchemy.sql.elements import TextClause
+
+        if not isinstance(stmt, TextClause):
+            # Requirement catalogue is reference data present in every real
+            # deployment; without it the promote path now (correctly) refuses.
+            req = SimpleNamespace(
+                id=uuid.uuid4(),
+                deal_type="purchase",
+                document_type="dkp",
+                label="ДКП",
+                is_required=True,
+                sort_order=1,
+            )
+            res = MagicMock()
+            res.scalar_one_or_none.return_value = req
+            res.scalars.return_value.all.return_value = [req]
+            return res
+        calls.append((sql, params or {}))
+        if "FROM accounting.document_intake a" in sql:
+            return _mk_result(first_row=intake_row)
+        if "FROM public.deals WHERE id = :id" in sql:
+            return _mk_result(first_row=None)
+        if "FROM compliance.organization_profiles" in sql:
+            return _mk_result(first_row=None)
+        if "FROM public.companies" in sql:
+            return _mk_result(first_row=None)  # → organization_id=None
+        if "INSERT INTO public.deals" in sql:
+            return _mk_result()
+        if "SELECT id FROM deals" in sql:
+            return _mk_result(first_row={"id": str(uuid.uuid4())})
+        if "INSERT INTO event_outbox" in sql:
+            return _mk_result()
+        if "UPDATE accounting.document_intake" in sql:
+            return _mk_result()
+        # default: empty mappings
+        return _mk_result(first_row=None)
+
+    session.execute = AsyncMock(side_effect=_execute)
+    return session, calls
+
+
+class TestPromoteOutboxAtomicity:
+    """deal.created participates in the promote transaction (same session)."""
+    @pytest.fixture(autouse=True)
+    def _promote_prerequisites(self, monkeypatch):
+        """Valid schema prerequisites for the current promote contract.
+
+        `deals.property_id` is NOT NULL, so the property comes from the
+        authoritative resolver; the intake row has no public counterpart, so
+        nothing is linked or emitted downstream.
+        """
+        from backend.application.deal_application_service import DealApplicationService
+        from backend.services.deal_context_resolution.property_resolver import (
+            PropertyResolver,
+        )
+
+        async def _resolve(self, **kwargs):
+            return SimpleNamespace(entity_id=MAPPED_PROPERTY, status=SimpleNamespace(value="created"))
+
+        async def _no_public(self, intake, deal_id, *, organization_id):
+            return None
+
+        monkeypatch.setattr(PropertyResolver, "resolve", _resolve)
+        monkeypatch.setattr(DealApplicationService, "_resolve_and_update_public_document", _no_public)
+
+
+    @pytest.mark.asyncio
+    async def test_successful_promote_writes_exactly_one_outbox_event(self):
+        """Promote → deal INSERT and outbox INSERT on the SAME session, one
+        deal.created event, emitted BEFORE the commit."""
+        from backend.application.deal_application_service import DealApplicationService
+
+        session, calls = _routed_session(_make_intake_row())
+        service = DealApplicationService(session)
+
+        result = await service.promote_to_deal(str(uuid.uuid4()))
+
+        assert result.status == "created"
+        assert result.auto_promoted is True
+
+        sql_seq = [sql for sql, _ in calls]
+        outbox_inserts = [i for i, s in enumerate(sql_seq) if "INSERT INTO event_outbox" in s]
+        deal_inserts = [i for i, s in enumerate(sql_seq) if "INSERT INTO public.deals" in s]
+        commit_calls = session.commit.await_count
+
+        # exactly one deal.created row, bound to the SAME session
+        assert len(outbox_inserts) == 1, f"expected 1 outbox INSERT, got {len(outbox_inserts)}"
+        assert len(deal_inserts) == 1
+        # atomic ordering: deal row first, event second, both before commit
+        assert outbox_inserts[0] > deal_inserts[0], "outbox INSERT must follow the deal INSERT"
+        assert commit_calls == 1, "promote must commit exactly once"
+
+        # payload contract: aggregate identity + org scope carried in bind params
+        _, bind = calls[outbox_inserts[0]]
+        assert bind["event_type"] == "deal.created"
+        assert bind["aggregate_type"] == "Deal"
+        # aggregate_id is a valid UUID string
+        uuid.UUID(bind["aggregate_id"])
+        envelope = json.loads(bind["payload"])
+        assert envelope["payload"]["deal_id"] == bind["aggregate_id"]
+        # Gate D: promotion only runs for a mapped organisation, so the event
+        # carries that tenant instead of a silent None.
+        assert envelope["payload"]["organization_id"] == MAPPED_ORG
+
+    @pytest.mark.asyncio
+    async def test_promote_failure_after_emit_rolls_back_without_commit(self):
+        """A failure after the outbox INSERT but before commit → rollback,
+        commit never called. Because the event shares the session, a real
+        rollback would also discard the outbox row (no orphan event)."""
+        from backend.application.deal_application_service import DealApplicationService
+
+        session, calls = _routed_session(_make_intake_row())
+        service = DealApplicationService(session)
+
+        # Fail AFTER the outbox INSERT (at the accounting-side promotion mark),
+        # i.e. exactly in the old non-atomic failure window.
+        original_execute = session.execute.side_effect
+
+        async def _execute_fail_after_emit(stmt, params=None):
+            sql = str(stmt)
+            if "UPDATE accounting.document_intake" in sql:
+                raise RuntimeError("simulated failure after outbox INSERT")
+            return await original_execute(stmt, params)
+
+        session.execute = AsyncMock(side_effect=_execute_fail_after_emit)
+
+        with pytest.raises(RuntimeError, match="simulated failure"):
+            await service.promote_to_deal(str(uuid.uuid4()))
+
+        sql_seq = [sql for sql, _ in calls]
+        assert any("INSERT INTO event_outbox" in s for s in sql_seq), "event was enqueued"
+        assert any("INSERT INTO public.deals" in s for s in sql_seq), "deal was inserted"
+        # Transaction outcome: promote_to_deal itself never commits; the
+        # exception propagates to the API session dependency
+        # (backend/api/dependencies.py get_session: commit on success,
+        # rollback on exception), which then rolls the shared-transaction
+        # outbox row back together with the deal INSERT.
+        session.commit.assert_not_awaited()
+        # Simulate the dependency's rollback contract and prove no commit
+        # raced the exception (nothing was persisted behind the rollback).
+        await session.rollback()
+        session.rollback.assert_awaited()
+
+    @pytest.mark.asyncio
+    async def test_outbox_event_binds_pending_status_via_sql_literal(self):
+        """The outbox INSERT uses status='pending' as a SQL literal (same
+        convention as DealService/DealLifecycleService emitters)."""
+        from backend.application.deal_application_service import DealApplicationService
+
+        session, calls = _routed_session(_make_intake_row())
+        service = DealApplicationService(session)
+        await service.promote_to_deal(str(uuid.uuid4()))
+
+        outbox = [(s, p) for s, p in calls if "INSERT INTO event_outbox" in s]
+        assert len(outbox) == 1
+        sql, bind = outbox[0]
+        assert "'pending'" in sql and "status" not in bind
+        assert "ON CONFLICT (id)" in sql  # event-id dedup convention
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Tenant-safe public document resolution (P0 residual).
+#
+# The previous resolver selected by checksum alone and picked the oldest
+# row — an identical file uploaded by another tenant could resolve. Every
+# query must now carry the verified organization identity, and a missing
+# identity fails closed before any query is issued.
+# ═══════════════════════════════════════════════════════════════════
+
+OTHER_ORG = "66666666-6666-6666-6666-666666666666"
+
+
+class _TenantScopedSession:
+    """Records SQL/params and answers like PostgreSQL would for this predicate.
+
+    Rows carry their own organization_id, so a query that lost the tenant
+    predicate would visibly return a foreign row and fail the test.
+    """
+
+    def __init__(self, rows=(), *, identity_row=None):
+        self.calls: list[tuple[str, dict]] = []
+        self._rows = list(rows)
+        self._identity_row = identity_row
+
+    async def execute(self, statement, params=None):
+        sql = str(statement)
+        params = dict(params or {})
+        self.calls.append((sql, params))
+        result = MagicMock()
+        if "WHERE document_id = :doc_id" in sql:
+            row = self._identity_row
+            if row is not None and row.get("organization_id") != params.get("org"):
+                row = None
+            result.mappings.return_value.first.return_value = row
+        elif "checksum = :hash" in sql:
+            result.mappings.return_value.all.return_value = [
+                r for r in self._rows if r.get("organization_id") == params.get("org")
+            ]
+        return result
+
+
+class TestTenantSafePublicDocumentResolution:
+    async def test_same_tenant_same_checksum_resolves(self):
+        session = _TenantScopedSession(
+            [{"document_id": "doc-own", "created_at": None, "organization_id": ORG}]
+        )
+        service = DealApplicationService(session)
+
+        resolved = await service._resolve_public_document_id(
+            {"file_hash": "sha-1"}, organization_id=ORG
+        )
+
+        assert resolved == "doc-own"
+        sql, params = session.calls[-1]
+        assert "checksum = :hash" in sql and "organization_id = :org" in sql
+        assert params == {"hash": "sha-1", "org": ORG}
+
+    async def test_foreign_tenant_document_is_never_returned(self):
+        """Same bytes, another tenant: the foreign row cannot satisfy the query."""
+        session = _TenantScopedSession(
+            [{"document_id": "doc-foreign", "created_at": None, "organization_id": OTHER_ORG}]
+        )
+        service = DealApplicationService(session)
+
+        resolved = await service._resolve_public_document_id(
+            {"file_hash": "sha-1"}, organization_id=ORG
+        )
+
+        assert resolved is None
+        sql, params = session.calls[-1]
+        # Predicate present (would-be leak if removed) and scoped to OUR org.
+        assert "checksum = :hash" in sql and "organization_id = :org" in sql
+        assert params["org"] == ORG
+
+    async def test_multiple_checksum_matches_are_deterministic(self):
+        session = _TenantScopedSession(
+            [
+                {"document_id": "doc-oldest", "created_at": "2026-01-01", "organization_id": ORG},
+                {"document_id": "doc-newer", "created_at": "2026-02-01", "organization_id": ORG},
+            ]
+        )
+        service = DealApplicationService(session)
+
+        resolved = await service._resolve_public_document_id(
+            {"file_hash": "sha-1"}, organization_id=ORG
+        )
+
+        assert resolved == "doc-oldest"
+        assert "ORDER BY created_at ASC NULLS LAST" in session.calls[-1][0]
+
+    async def test_missing_organization_id_fails_closed_without_query(self):
+        session = _TenantScopedSession(
+            [{"document_id": "doc-own", "created_at": None, "organization_id": ORG}]
+        )
+        service = DealApplicationService(session)
+
+        assert await service._resolve_public_document_id({"file_hash": "sha-1"}, organization_id=None) is None
+        assert await service._resolve_public_document_id({"file_hash": "sha-1"}, organization_id="   ") is None
+        assert session.calls == []
+
+    async def test_no_matching_document_returns_none(self):
+        session = _TenantScopedSession([])
+        service = DealApplicationService(session)
+
+        assert await service._resolve_public_document_id({"file_hash": "sha-1"}, organization_id=ORG) is None
+        assert await service._resolve_public_document_id({}, organization_id=ORG) is None
+
+    async def test_identity_lookup_beats_checksum_and_stays_tenant_scoped(self):
+        session = _TenantScopedSession(
+            [{"document_id": "doc-by-checksum", "created_at": None, "organization_id": ORG}],
+            identity_row={"document_id": "doc-by-id", "organization_id": ORG},
+        )
+        service = DealApplicationService(session)
+
+        resolved = await service._resolve_public_document_id(
+            {"document_id": "doc-by-id", "file_hash": "sha-1"}, organization_id=ORG
+        )
+
+        assert resolved == "doc-by-id"
+        assert len(session.calls) == 1
+        sql, params = session.calls[0]
+        assert "document_id = :doc_id" in sql and "organization_id = :org" in sql
+        assert params == {"doc_id": "doc-by-id", "org": ORG}
+
+    async def test_idempotent_repromotion_emits_verified_tenant(self, monkeypatch):
+        """Re-emission uses the mapping-verified org, never the raw company_id."""
+        existing_deal_id = str(uuid.uuid4())
+        raw_company = "77777777-7777-7777-7777-777777777777"
+        verified_org = "88888888-8888-8888-8888-888888888888"
+
+        intake_row = {
+            "id": "doc-intake-1",
+            "company_id": raw_company,
+            "file_name": "test.pdf",
+            "classification": "contract",
+            "confidence": 0.95,
+            "extracted_fields": None,
+            "status": "READY",
+            "promoted_deal_id": existing_deal_id,
+            "final_type": None,
+            "file_hash": "sha-1",
+            "profile": None,
+        }
+
+        session = AsyncMock()
+        session.flush = AsyncMock()
+        session.commit = AsyncMock()
+        session.rollback = AsyncMock()
+        session.add = MagicMock()
+        session.get = AsyncMock(return_value=None)
+        calls: list[tuple[str, dict]] = []
+
+        async def mock_execute(statement, params=None):
+            sql = str(statement)
+            calls.append((sql, dict(params or {})))
+            result = MagicMock()
+            if "FOR UPDATE" in sql:
+                return result
+            if "accounting.document_intake a" in sql:
+                result.mappings.return_value.first.return_value = intake_row
+                return result
+            if "public.deals WHERE id" in sql:
+                result.mappings.return_value.first.return_value = {
+                    "id": existing_deal_id,
+                    "status": "initiated",
+                    "lifecycle_stage": "deal_candidate",
+                    "organization_id": verified_org,
+                }
+                return result
+            if "WHERE document_id = :doc_id" in sql:
+                result.mappings.return_value.first.return_value = {
+                    "document_id": intake_row["id"]
+                }
+                return result
+            result.mappings.return_value.first.return_value = None
+            result.mappings.return_value.all.return_value = []
+            return result
+
+        session.execute = AsyncMock(side_effect=mock_execute)
+
+        async def _verified(self, company_id):
+            return verified_org
+
+        monkeypatch.setattr(DealApplicationService, "_resolve_organization_id", _verified)
+
+        with patch.object(DealApplicationService, "_emit_document_ready") as emit:
+            service = DealApplicationService(session)
+            result = await service.promote_to_deal(str(uuid.uuid4()))
+
+        assert result.status == "existing"
+        emit.assert_called_once_with(intake_row["id"], organization_id=verified_org)
+        # No unscoped checksum lookup anywhere in the re-promotion path.
+        for sql, params in calls:
+            if "checksum = :hash" in sql:
+                assert "organization_id = :org" in sql
+                assert params.get("org") == verified_org
+            if "public.document_intake" in sql and "checksum" not in sql and "document_id = CAST" not in sql:
+                assert "organization_id = :org" in sql

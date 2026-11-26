@@ -52,6 +52,18 @@ class KnowledgeRuntimeService:
         If embedding fails, graph node is already saved (acceptable for Phase 1).
         """
         document_id = payload.document_id
+        # Only the contract field counts: profile is caller-supplied data and must
+        # not be able to define the tenant.
+        organization_id = str(getattr(payload, "organization_id", None) or "").strip()
+        if not organization_id:
+            # Fail closed: a tenant-scoped read without an organisation scope is
+            # refused instead of silently scanning every tenant.
+            logger.error(
+                "knowledge_runtime_missing_tenant",
+                document_id=str(document_id),
+                message="payload.organization_id is required",
+            )
+            return
 
         logger.info(
             "knowledge_runtime_processing_start",
@@ -60,7 +72,9 @@ class KnowledgeRuntimeService:
 
         # Step 1-3: Load document, chunks, sync graph (own transaction)
         async with self._session_factory() as session:
-            doc = await self._load_document(session, document_id)
+            doc = await self._load_document(
+                session, document_id, organization_id=organization_id
+            )
             if doc is None:
                 logger.warning(
                     "knowledge_runtime_document_not_found",
@@ -125,9 +139,18 @@ class KnowledgeRuntimeService:
         self,
         session: AsyncSession,
         document_id: UUID,
+        *,
+        organization_id: str,
     ) -> Document | None:
-        """Load a document by ID from document_intake (temporary compatibility layer)."""
-        return await _load_document_from_intake(session, document_id)
+        """Load a document by ID from document_intake (temporary compatibility layer).
+
+        ``company_id`` scopes the read to one tenant. Callers that run inside a
+        tenant context MUST pass it; pipeline entry points without tenant context
+        are a documented gap (D1), not a silent bypass.
+        """
+        return await _load_document_from_intake(
+            session, document_id, organization_id=organization_id
+        )
 
     async def _ensure_chunks(
         self,

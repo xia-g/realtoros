@@ -118,19 +118,23 @@ class TestSchemaReproducibility:
 
 class TestD1TenantIsolation:
     def test_promote_route_requires_authentication(self):
-        from backend.api.routes.promote_to_deal import router
+        # P0.6-M5: canonical document→deal route (app.documents).
+        from backend.api.routes.documents import router
 
         app = FastAPI()
-        app.include_router(router)
+        app.include_router(router, prefix="/documents")
         client = TestClient(app)
-        resp = client.post("/documents/00000000-0000-0000-0000-000000000001/promote-to-deal")
+        resp = client.post(
+            "/documents/00000000-0000-0000-0000-000000000001/promote-to-deal",
+            json={"deal_id": "00000000-0000-0000-0000-000000000002"},
+        )
         assert resp.status_code == 403, resp.text
 
     def test_bind_route_requires_authentication(self):
-        from backend.api.routes.promote_to_deal import router
+        from backend.api.routes.documents import router
 
         app = FastAPI()
-        app.include_router(router)
+        app.include_router(router, prefix="/documents")
         client = TestClient(app)
         resp = client.post(
             "/documents/00000000-0000-0000-0000-000000000001/bind-to-deal/"

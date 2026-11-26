@@ -14,14 +14,14 @@ from backend.models.base import Base, TimestampMixin, UUIDMixin
 class DealDocumentPackage(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "deal_document_packages"
 
-    deal_id: Mapped[UUID] = mapped_column(ForeignKey("deals.id", ondelete="CASCADE"), nullable=False, index=True)
+    deal_id = mapped_column(ForeignKey("app.deals.deal_id", ondelete="CASCADE"), nullable=False, index=True)
     requirement_id: Mapped[UUID] = mapped_column(ForeignKey("document_requirements.id", ondelete="CASCADE"), nullable=False)
     document_id: Mapped[UUID | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="missing")
-    attached_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    attached_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     attached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     verified: Mapped[bool] = mapped_column(default=False, nullable=False)
-    verified_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    verified_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

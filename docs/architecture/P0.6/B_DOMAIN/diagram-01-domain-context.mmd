@@ -1,0 +1,74 @@
+%% Diagram: Domain Context Map
+%% Platform scope, domains, external actors, integration boundaries
+
+flowchart TD
+    subgraph Platform["REALTOROS Platform (Russian Real Estate Market)"]
+        direction TB
+        
+        subgraph CoreDomains["Core Domains D1-D20"]
+            direction LR
+            D1["D1 Identity<br/>Accounts & Access"]
+            D2["D2 Organizations,<br/>Agencies & Teams"]
+            D3["D3 CRM &<br/>Relationships"]
+            D4["D4 Clients &<br/>Counterparties"]
+            D5["D5 Property &<br/>Listing Management"]
+            D6["D6 Deal &<br/>Transaction Mgmt"]
+            D7["D7 Document<br/>Management"]
+            D8["D8 Document<br/>Intelligence & OCR"]
+            D9["D9 Financial<br/>Accounting"]
+            D10["D10 Russian Tax<br/>& Regulatory"]
+            D11["D11 Business<br/>Process Mgmt"]
+            D12["D12 Workflow<br/>Automation"]
+            D13["D13 AI Agents<br/>& AI Ops"]
+            D14["D14 Knowledge<br/>Management"]
+            D15["D15 Analytics<br/>& Reporting"]
+            D16["D16 Risk Detection<br/>& Compliance"]
+        end
+        
+        subgraph SharedServices["Shared Platform Services S1-S12"]
+            direction LR
+            S1["S1 Unified Search"]
+            S2["S2 Notifications"]
+            S3["S3 Tasks & Activities"]
+            S4["S4 File & Document<br/>Infrastructure"]
+            S5["S5 Audit Trail"]
+            S6["S6 Workflow Engine"]
+            S7["S7 Permissions"]
+            S8["S8 Event & Integration<br/>Mechanisms"]
+            S9["S9 Shared Reference Data"]
+            S10["S10 Knowledge Retrieval"]
+            S11["S11 Reporting & Analytics"]
+            S12["S12 AI Context Mgmt"]
+        end
+    end
+
+    subgraph External["External Actors & Systems"]
+        direction TB
+        User["User<br/>(Natural Person)"]
+        OrgAdmin["Organization Admin"]
+        Agent["Agent / Realtor"]
+        Client["Client / Counterparty<br/>(Portal View)"]
+        Notary["Notary<br/>(External)"]
+        Bank["Bank<br/>(External)"]
+        Rosreestr["Rosreestr<br/>(External)"]
+        Portal["Listing Portals<br/>(External)"]
+        LLM["LLM Qwen2.5-32B<br/>(llama.cpp, localhost:8002)"]
+        OCR["OCRNode Tesseract 5<br/>(CPU-only, rus+eng)"]
+    end
+
+    CoreDomains -.->|consume| SharedServices
+    SharedServices -.->|provide| CoreDomains
+    
+    User -->|authenticate| D1
+    OrgAdmin -->|manage| D2
+    Agent -->|operate| D3 & D4 & D5 & D6
+    Client -->|view| D6 & D7
+    Notary -->|notarize| D6
+    Bank -->|payment notify| D9
+    Rosreestr -->|ownership data| D16
+    Portal -->|listing publish| D5
+    LLM -->|AI inference| D13
+    OCR -->|text extraction| D8
+
+    style Platform fill:#e1f5fe,stroke:#01579b,stroke-width:2px
+    style External fill:#fff3e0,stroke:#e65100,stroke-width:2px

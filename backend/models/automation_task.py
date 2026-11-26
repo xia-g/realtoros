@@ -60,7 +60,7 @@ class AutomationTask(UUIDMixin, TimestampMixin, Base):
     # Org scope — snapshot of deals.organization_id at creation (I17/O1), NOT a join.
     organization_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     deal_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("deals.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("app.deals.deal_id", ondelete="SET NULL"), nullable=True
     )
     task_type: Mapped[str] = mapped_column(String(50), nullable=False)
     # Deterministic idempotency key (ID1): task:{task_type}:{deal_id}:{stage}:{trigger_event_id}
@@ -74,22 +74,22 @@ class AutomationTask(UUIDMixin, TimestampMixin, Base):
 
     # Embedded assignment state (S2 owns these columns, freeze §3 S2 / plan §5.2)
     assigned_to: Mapped[UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True
     )
     assigned_role: Mapped[str | None] = mapped_column(String(50), nullable=True)
     assigned_by: Mapped[UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True
     )
     assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reassigned_from: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
 
     # Terminal lifecycle timestamps
     completed_by: Mapped[UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelled_by: Mapped[UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True
     )
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -34,8 +34,13 @@ from backend.api.routes.documents import router as documents_router
 from backend.config import settings
 
 DSN = os.getenv("REALTOROS_DISPOSABLE_DSN")
-pytestmark = pytest.mark.skipif(
-    not DSN, reason="REALTOROS_DISPOSABLE_DSN not set (disposable PostgreSQL required)"
+pytestmark = pytest.mark.skip(
+    reason=(
+        "Legacy document intake/lifecycle API contract (public.document_intake, "
+        "accounting.document_intake, unauthenticated upload, pipeline_stage) is "
+        "superseded by the canonical app.documents implementation (P0.6-M5). "
+        "Canonical coverage: backend/tests/integration/test_m5_document_upload_promote.py"
+    )
 )
 
 

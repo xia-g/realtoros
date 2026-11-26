@@ -1,0 +1,43 @@
+%% Diagram: RLS Policy Pair — permissive grant + restrictive hardening
+%% Source of truth for C17 §8 — edit this file, then paste the block into C17.
+%% This is the PC-TS-01 correction: a RESTRICTIVE-only policy set grants nothing,
+%% because the OR over an empty permissive set is false.
+%% Render: mmdc -i diagram-07-rls-policy-pair.mmd -o diagram-07.svg
+
+flowchart TD
+    Q["Query issued as app_runtime on a tenant-scoped table"] --> Eval{"PostgreSQL policy evaluation"]
+
+    Eval --> Perm{"PERMISSIVE policies with USING<br/>tenant_isolation_allow"}
+    Eval --> Restr{"RESTRICTIVE policies with USING<br/>tenant_isolation_hard"}
+
+    Perm -->|"OR over the permissive set"| PermRes["grant = true or false"]
+    Restr -->|"AND over the restrictive set"| RestrRes["harden = true or false"]
+
+    PermRes --> Combine{"row_is_visible =<br/>grant AND harden"}
+    RestrRes --> Combine
+
+    Combine -->|"both true"| Visible["Row returned: this tenant only"]
+    Combine -->|"either false"| Hidden["Row not visible: no error"]
+
+    subgraph Unbound["Missing context — fail closed, loudly"]
+        NoBind["bind_session never called"] --> Require["app.require_tenant_id() raises<br/>42501 insufficient_privilege"]
+        Require --> Err["Statement fails. NOT an empty result set."]
+    end
+
+    subgraph Empty["Pre-R1 defect, shown for contrast"]
+        RestrictiveOnly["AS RESTRICTIVE only, zero PERMISSIVE"] --> DenyAll["OR over empty set = false<br/>every row denied"]
+        DenyAll --> Silent["SELECT returned 0 rows with no error:<br/>scenarios 1, 2 and 5 could not pass"]
+    end
+
+    subgraph Writes["Write path uses WITH CHECK, not USING"]
+        Ins["INSERT with tenant_id = other tenant"] --> Check["new_row_allowed = permissive OR-set AND restrictive AND-set"]
+        Check --> Bad["42501 new row violates row-level security policy"]
+    end
+
+    subgraph Audit["audit.audit_records — different family (C04 §7)"]
+        AIns["audit_append_allow: PERMISSIVE FOR INSERT<br/>TO app_runtime, audit_logger"]
+        ASel["audit_read_allow: PERMISSIVE FOR SELECT<br/>TO app_runtime, app_readonly_rep"]
+        AHard["tenant_isolation_hard: RESTRICTIVE FOR ALL<br/>TO PUBLIC"]
+    end
+
+    Visible --> PolicyCount["Conformance gate: exactly 2 policies per app table,<br/>3 on audit. 1 permissive + 1 restrictive is the floor."]

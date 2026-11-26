@@ -1,0 +1,75 @@
+%% Diagram: Core Entity-Relationship Diagram (Major Aggregates)
+%% Source of truth for C17 §4 — edit this file, then paste the block into C17.
+%% Render: mmdc -i diagram-03-core-entity-relationship.mmd -o diagram-03.svg
+
+erDiagram
+    public_users ||--o{ app_memberships : "has"
+    public_tenants ||--o{ app_organizations : "owns"
+    public_tenants ||--o{ app_clients : "scopes"
+    public_tenants ||--o{ app_properties : "scopes"
+    public_tenants ||--o{ app_deals : "scopes"
+
+    app_organizations ||--o{ app_memberships : "contains"
+    app_organizations ||--o{ app_teams : "contains"
+
+    app_properties ||--o{ app_listings : "has"
+    app_properties ||--o{ app_cadastral_references : "contains"
+
+    app_deals ||--o{ app_deal_parties : "involves"
+    app_deals ||--o{ app_documents : "references"
+    app_deals ||--o{ app_financial_intents : "generates"
+    app_deals }o--|| app_properties : "targets"
+
+    app_documents ||--o{ app_document_versions : "versions"
+    app_documents ||--o{ app_extracted_data_records : "analyzed_by"
+
+    app_extracted_data_records ||--o{ app_extracted_field_items : "contains"
+
+    app_financial_intents ||--o| app_ledger_entries : "posts_to"
+    app_ledger_entries ||--o{ app_posting_legs : "balanced_by"
+
+    public_users {
+        uuid user_id PK
+        varchar email UK
+        varchar phone
+        varchar first_name
+        varchar last_name
+        boolean is_active
+    }
+
+    app_properties {
+        uuid property_id PK
+        uuid tenant_id FK
+        varchar cadastral_number UK
+        varchar property_type
+        varchar status
+        text address_raw
+        numeric total_area
+    }
+
+    app_deals {
+        uuid deal_id PK
+        uuid tenant_id FK
+        varchar deal_number UK
+        varchar deal_stage
+        uuid property_id FK
+        uuid lead_agent_id FK
+        numeric transaction_price
+    }
+
+    app_ledger_entries {
+        uuid ledger_entry_id PK
+        uuid tenant_id FK
+        varchar entry_number UK
+        timestamptz entry_date
+        text description
+        boolean is_reversal
+    }
+
+    app_posting_legs {
+        uuid leg_id PK
+        uuid ledger_entry_id FK
+        varchar account_code
+        varchar direction
+        numeric amount
+    }

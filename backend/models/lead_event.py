@@ -34,16 +34,16 @@ class LeadEvent(UUIDMixin, Base):
 
     # ── Assignment change tracking ──
     from_user_id = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+        ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True,
     )
     to_user_id = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+        ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True,
     )
 
     # ── Audit fields ──
     change_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     changed_by = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+        ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True,
     )
 
     # ── Extensible metadata ──

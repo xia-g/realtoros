@@ -39,8 +39,7 @@ class TestUpsertEdge:
                 mock.scalar_one_or_none = MagicMock(return_value=mock_prop_node)
             return mock
 
-        builder.session.execute = mock_execute
-        builder.session.execute.return_value.scalar_one_or_none = MagicMock(return_value=mock_client_node)
+        builder.session.execute = AsyncMock(side_effect=mock_execute)
 
         await builder._upsert_edge(client_id, prop_id, "owns", source_type="client", target_type="property")
         builder.session.execute.assert_called()

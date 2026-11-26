@@ -82,14 +82,22 @@ async def test_reprocess_manually_resets_attempts():
     """Verify dead_letter.reprocess_manually passes reset_attempts=True to transition_state."""
     from backend.accounting.orchestrator.dead_letter import reprocess_manually
     from backend.accounting.models.enums import ProcessingState
+    from unittest.mock import AsyncMock, patch, MagicMock
 
-    with patch("backend.accounting.orchestrator.event_dispatcher.transition_state", new_callable=AsyncMock) as mock_ts:
-        mock_ts.return_value = True
-        result = await reprocess_manually("event-test-123")
-        assert result is True
-        mock_ts.assert_awaited_once_with(
-            "event-test-123",
-            ProcessingState.NEW,
-            clear_decision=True,
-            reset_attempts=True,
-        )
+    # Mock the entire pool and connection chain
+    mock_conn = AsyncMock()
+    mock_conn.fetchrow.return_value = {"id": "event-test-123"}  # Event exists and matches scope
+    mock_pool = MagicMock()
+    mock_pool.acquire.return_value.__aenter__.return_value = mock_conn
+
+    with patch("backend.accounting.orchestrator.dead_letter.get_pool", return_value=mock_pool):
+        with patch("backend.accounting.orchestrator.event_dispatcher.transition_state", new_callable=AsyncMock) as mock_ts:
+            mock_ts.return_value = True
+            result = await reprocess_manually("event-test-123")
+            assert result is True
+            mock_ts.assert_awaited_once_with(
+                "event-test-123",
+                ProcessingState.NEW,
+                clear_decision=True,
+                reset_attempts=True,
+            )

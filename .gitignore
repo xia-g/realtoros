@@ -35,6 +35,7 @@ Thumbs.db
 logs/
 *.log
 storage/
+!backend/application/storage/
 screenshots/
 sessions/
 *.session

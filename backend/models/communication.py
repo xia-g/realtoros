@@ -16,15 +16,15 @@ class Communication(UUIDMixin, TimestampMixin, Base):
     communication_type: Mapped[str] = mapped_column(String(20), nullable=False)
     direction: Mapped[str] = mapped_column(String(10), nullable=False)
     client_id = mapped_column(ForeignKey("clients.id"), nullable=True)
-    deal_id = mapped_column(ForeignKey("deals.id"), nullable=True)
+    deal_id = mapped_column(ForeignKey("app.deals.deal_id"), nullable=True)
     subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     duration: Mapped[int | None] = mapped_column(Integer, nullable=True)
     contact: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    assigned_to = mapped_column(ForeignKey("users.id"), nullable=True)
+    assigned_to = mapped_column(ForeignKey("users.user_id"), nullable=True)
     is_important: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     tags: Mapped[list[str] | None] = mapped_column(ARRAY(String), default=list, nullable=True)
-    created_by = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_by = mapped_column(ForeignKey("users.user_id"), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
     client: Mapped["Client | None"] = relationship("Client", back_populates="communications", foreign_keys=[client_id])  # noqa: F821

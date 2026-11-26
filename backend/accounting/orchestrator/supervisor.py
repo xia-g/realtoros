@@ -12,10 +12,12 @@ from datetime import datetime, timezone
 import logging
 import socket
 import time
+import uuid
 from typing import Any, Callable, Coroutine
 
 from backend.accounting.metrics import metrics
 from backend.accounting.orchestrator.db import get_worker_pool, release_worker_pool
+from backend.accounting.orchestrator.execution_budget import ExecutionBudget
 from backend.accounting.orchestrator.job_scheduler import (
     poll_decision,
     poll_recognition,
@@ -84,8 +86,13 @@ class SupervisedLoop:
             "last_error": self.last_error,
         }
 
-    async def run(self, stop_event: asyncio.Event) -> None:
-        """Run supervised loop until stop_event is signaled or cancelled."""
+    async def run(self, stop_event: asyncio.Event, execution_budget: "ExecutionBudget | None" = None) -> None:
+        """Run supervised loop until stop_event is signaled, cancelled, or max events reached.
+
+        Args:
+            stop_event: Event to signal shutdown.
+            execution_budget: Optional ExecutionBudget for atomic reservation of event slots.
+        """
         self.is_running = True
         self._stopped = False
         backoff = 1.0
@@ -93,13 +100,37 @@ class SupervisedLoop:
 
         try:
             while not stop_event.is_set():
+                # Check execution budget before each poll
+                if execution_budget is not None:
+                    # Check if budget is exhausted (using a lightweight check)
+                    current_count = await execution_budget.count_reserved()
+                    if execution_budget._max_total > 0 and current_count >= execution_budget._max_total:
+                        logger.info("max_total_events reached, stopping loop", 
+                                  extra={"loop": self.name, "max_total_events": execution_budget._max_total})
+                        break
+
                 try:
                     self.last_poll_at = datetime.now(timezone.utc)
                     metrics.worker_last_poll_timestamp_seconds.labels(loop=self.name).set(
                         self.last_poll_at.timestamp()
                     )
-                    claimed_count = await self.poll_fn()
+                    claimed_events = await self.poll_fn()
                     backoff = 1.0  # Reset backoff on success
+
+                    # Process claimed events and reserve budget for each
+                    if execution_budget is not None and claimed_events:
+                        for event in claimed_events:
+                            event_id = event.get("id")
+                            if event_id:
+                                result = await execution_budget.reserve(uuid.UUID(event_id))
+                                if not result.reserved:
+                                    # Budget exhausted or duplicate - log and stop processing
+                                    logger.info("Budget reservation failed", 
+                                              extra={"loop": self.name, "event_id": str(event_id), "reason": result.reason})
+                                    # If budget exhausted, stop the loop
+                                    if "exhausted" in result.reason.lower():
+                                        logger.info("Budget exhausted, stopping loop")
+                                        break
 
                     # ── Bounded Backlog Drain ────────────────────────
                     if self.drain_enabled and claimed_count == self.batch_size:
@@ -162,7 +193,12 @@ class SupervisedLoop:
 class WorkerSupervisor:
     """Orchestrates and supervises accounting worker polling loops."""
 
-    def __init__(self, config: Settings | None = None) -> None:
+    def __init__(
+        self,
+        config: Settings | None = None,
+        max_total_events: int | None = None,
+        canary_batch_id: str | None = None,
+    ) -> None:
         self.settings = config or default_settings
         self.instance_id = (
             self.settings.ACCOUNTING_WORKER_INSTANCE
@@ -173,6 +209,10 @@ class WorkerSupervisor:
         self._tasks: list[asyncio.Task] = []
         self._started = False
         self._stopped = False
+        self.max_total_events = max_total_events
+        self.canary_batch_id = canary_batch_id
+        self._total_processed = 0
+        self._processed_lock = asyncio.Lock()
 
         batch_size = self.settings.ACCOUNTING_WORKERS_BATCH_SIZE
         drain_enabled = self.settings.ACCOUNTING_WORKERS_DRAIN_ENABLED
@@ -180,10 +220,16 @@ class WorkerSupervisor:
         window_sec = self.settings.ACCOUNTING_WORKERS_CRASH_WINDOW_SEC
         max_crashes = self.settings.ACCOUNTING_WORKERS_MAX_CRASH_RESTARTS
 
+        # Create poll functions that include canary_batch_id
+        poll_recognition_fn = lambda: poll_recognition(limit=batch_size, canary_batch_id=self.canary_batch_id)
+        poll_decision_fn = lambda: poll_decision(limit=batch_size, canary_batch_id=self.canary_batch_id)
+        poll_retry_fn = lambda: poll_retry(limit=batch_size, canary_batch_id=self.canary_batch_id)
+        poll_stale_leases_fn = lambda: poll_stale_leases(lease_timeout_sec=300, limit=batch_size, canary_batch_id=self.canary_batch_id)
+
         self.loops: dict[str, SupervisedLoop] = {
             "recognition": SupervisedLoop(
                 name="recognition",
-                poll_fn=lambda: poll_recognition(limit=batch_size),
+                poll_fn=poll_recognition_fn,
                 interval_sec=self.settings.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC,
                 batch_size=batch_size,
                 drain_enabled=drain_enabled,
@@ -193,7 +239,7 @@ class WorkerSupervisor:
             ),
             "decision": SupervisedLoop(
                 name="decision",
-                poll_fn=lambda: poll_decision(limit=batch_size),
+                poll_fn=poll_decision_fn,
                 interval_sec=self.settings.ACCOUNTING_WORKERS_POLL_INTERVAL_SEC,
                 batch_size=batch_size,
                 drain_enabled=drain_enabled,
@@ -203,7 +249,7 @@ class WorkerSupervisor:
             ),
             "retry": SupervisedLoop(
                 name="retry",
-                poll_fn=lambda: poll_retry(limit=batch_size),
+                poll_fn=poll_retry_fn,
                 interval_sec=self.settings.ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC,
                 batch_size=batch_size,
                 drain_enabled=drain_enabled,
@@ -213,7 +259,7 @@ class WorkerSupervisor:
             ),
             "stale_leases": SupervisedLoop(
                 name="stale_leases",
-                poll_fn=lambda: poll_stale_leases(lease_timeout_sec=300, limit=batch_size),
+                poll_fn=poll_stale_leases_fn,
                 interval_sec=self.settings.ACCOUNTING_WORKERS_STALE_LEASE_INTERVAL_SEC,
                 batch_size=batch_size,
                 drain_enabled=drain_enabled,
@@ -229,8 +275,27 @@ class WorkerSupervisor:
             return
 
         self.stop_event.clear()
+        
+        # Initialize execution budget for atomic reservation
+        self._execution_budget = None
+        if self.max_total_events is not None and self.max_total_events > 0:
+            pool = await get_worker_pool()
+            self._execution_budget = ExecutionBudget(
+                pool=pool,
+                max_total_events=self.max_total_events,
+                scope=self.canary_batch_id or "normal",
+            )
+            await self._execution_budget.initialize()
+
+        self.stop_event.clear()
         self._tasks = [
-            asyncio.create_task(loop.run(self.stop_event), name=f"accounting_worker_{name}")
+            asyncio.create_task(
+                loop.run(
+                    self.stop_event,
+                    max_total_events=self.max_total_events,
+                ),
+                name=f"accounting_worker_{name}",
+            )
             for name, loop in self.loops.items()
         ]
         self._started = True
@@ -242,6 +307,8 @@ class WorkerSupervisor:
                 "loops": list(self.loops.keys()),
                 "batch_size": self.settings.ACCOUNTING_WORKERS_BATCH_SIZE,
                 "drain_enabled": self.settings.ACCOUNTING_WORKERS_DRAIN_ENABLED,
+                "max_total_events": self.max_total_events,
+                "canary_batch_id": self.canary_batch_id,
             },
         )
 

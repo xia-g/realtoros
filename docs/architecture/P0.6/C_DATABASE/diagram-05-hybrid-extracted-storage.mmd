@@ -1,0 +1,31 @@
+%% Diagram: Extracted Data Hybrid Storage Architecture
+%% Source of truth for C17 §6 — edit this file, then paste the block into C17.
+%% Render: mmdc -i diagram-05-hybrid-extracted-storage.mmd -o diagram-05.svg
+
+flowchart LR
+    Doc[Document PDF/Image] --> OCR[OCR / Vision Model]
+    OCR --> Parser[Hybrid Document Parser]
+
+    subgraph HybridRecord["app.extracted_data_records (Aggregate A-10)"]
+        subgraph Tier1["Tier 1: Canonical Relational Columns"]
+            C1["cadastral_number (VARCHAR)"]
+            C2["transaction_price (NUMERIC)"]
+            C3["seller_inn (VARCHAR)"]
+            C4["buyer_inn (VARCHAR)"]
+            C5["contract_date (DATE)"]
+        end
+
+        subgraph Tier2["Tier 2: Semi-Structured JSONB"]
+            J1["extracted_fields_payload (JSONB)\n{form_specific_keys, party_addresses,\nmortgagee_details, special_clauses}"]
+            J2["ocr_metadata (JSONB)\n{engine_version, page_count, dpi}"]
+        end
+    end
+
+    subgraph Tier3["Tier 3: Granular Item Table (app.extracted_field_items)"]
+        I1["field_key: 'seller_inn'\nvalue: '770123456789'\nbbox: {x1, y1, x2, y2}\nconfidence: 0.9840"]
+        I2["field_key: 'transaction_price'\nvalue: '12500000.00'\nbbox: {x1, y1, x2, y2}\nconfidence: 0.9910"]
+    end
+
+    Parser -->|Write high-frequency queried columns| Tier1
+    Parser -->|Write variable form dictionary| Tier2
+    Parser -->|Write bounding box coordinates| Tier3

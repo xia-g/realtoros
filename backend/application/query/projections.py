@@ -236,20 +236,20 @@ class DealProjection(Projection):
 
     columns: dict[str, ColumnElement[Any]] = {
         "id": Deal.id,
-        "title": Deal.title,
-        "description": Deal.description,
-        "status": Deal.status,
-        "lifecycle_stage": Deal.lifecycle_stage,
-        "deal_type": Deal.deal_type,
-        "price": Deal.price,
-        "source": Deal.source,
-        "organization_id": Deal.organization_id,
-        "property_id": Deal.property_id,
+        "title": Deal.deal_number.label("title"),
+        "description": Deal.cancellation_reason.label("description"),
+        "status": Deal.deal_stage.label("status"),
+        "lifecycle_stage": Deal.deal_stage.label("lifecycle_stage"),
+        "deal_type": Deal.deal_number.label("deal_type"),
+        "price": Deal.transaction_price.label("price"),
+        "source": Deal.cancellation_reason.label("source"),
+        "organization_id": Deal.tenant_id.label("organization_id"),
+        "property_id": Deal.property_id.label("property_id"),
         "created_at": Deal.created_at,
         "updated_at": Deal.updated_at,
     }
 
-    search_fields: tuple[str, ...] = ("title", "description", "source")
+    search_fields: tuple[str, ...] = ("deal_number", "cancellation_reason")
 
     @classmethod
     def default_specs(cls) -> tuple[QuerySpecification, ...]:
@@ -260,24 +260,24 @@ class DealProjection(Projection):
         return (
             select(
                 Deal.id.label("id"),
-                Deal.title.label("title"),
-                Deal.description.label("description"),
-                Deal.status.label("status"),
-                Deal.lifecycle_stage.label("lifecycle_stage"),
-                Deal.deal_type.label("deal_type"),
-                Deal.price.label("price"),
-                Deal.price_currency.label("price_currency"),
-                Deal.source.label("source"),
-                Deal.organization_id.label("organization_id"),
+                Deal.deal_number.label("title"),
+                Deal.cancellation_reason.label("description"),
+                Deal.deal_stage.label("status"),
+                Deal.deal_stage.label("lifecycle_stage"),
+                Deal.deal_number.label("deal_type"),
+                Deal.transaction_price.label("price"),
+                Deal.cancellation_reason.label("source"),
+                Deal.tenant_id.label("organization_id"),
+                Deal.property_id.label("property_id"),
                 Deal.created_at.label("created_at"),
                 Deal.updated_at.label("updated_at"),
-                Property.address.label("property_address"),
+                Property.address_raw.label("property_address"),
                 OrganizationProfileTable.name.label("organization_name"),
             )
             .outerjoin(Property, Property.id == Deal.property_id)
             .outerjoin(
                 OrganizationProfileTable,
-                OrganizationProfileTable.organization_id == Deal.organization_id,
+                OrganizationProfileTable.organization_id == Deal.tenant_id,
             )
         )
 
@@ -510,8 +510,8 @@ class WorkflowProjection(Projection):
         "workflow_type": DealWorkflow.workflow_type,
         "stage": DealWorkflow.current_stage,
         "status": DealWorkflow.status,
-        "organization_id": Deal.organization_id,
-        "deal_title": Deal.title,
+        "organization_id": Deal.tenant_id.label("organization_id"),
+        "deal_title": Deal.deal_number.label("deal_title"),
         "created_at": DealWorkflow.created_at,
         "updated_at": DealWorkflow.updated_at,
         "due_date": sla_min_due_date(),

@@ -42,18 +42,18 @@ class Lead(UUIDMixin, TimestampMixin, Base):
     first_response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_contact_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    assigned_to = mapped_column(ForeignKey("users.id"), nullable=True)
+    assigned_to = mapped_column(ForeignKey("users.user_id"), nullable=True)
     assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_auto_assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    qualified_by = mapped_column(ForeignKey("users.id"), nullable=True)
+    qualified_by = mapped_column(ForeignKey("users.user_id"), nullable=True)
     qualified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     qualification_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     client_id = mapped_column(ForeignKey("clients.id"), nullable=True)
     converted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    deal_id = mapped_column(ForeignKey("deals.id"), nullable=True)
+    deal_id = mapped_column(ForeignKey("app.deals.deal_id"), nullable=True)
 
     tags: Mapped[list[str] | None] = mapped_column(ARRAY(String), default=list, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_by = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_by = mapped_column(ForeignKey("users.user_id"), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)

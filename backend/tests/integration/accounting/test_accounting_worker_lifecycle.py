@@ -59,10 +59,28 @@ pytestmark = pytest.mark.skipif(
 async def cleanup_worker_pool():
     """Ensure dedicated worker pool and shared API pool are clean before and after every test."""
     import backend.accounting.db.pool as api_pool
-
+    from backend.accounting.orchestrator.db import set_worker_pool_dsn
+    from backend.accounting.db.pool import set_pool_dsn
+    from backend.accounting.replay.service import set_replay_pool
+    from backend.accounting.orchestrator.db import get_worker_pool
+    
+    # Override worker pool DSN to use disposable database
+    set_worker_pool_dsn(DSN)
+    
+    # Override API pool DSN to use disposable database (for replay service)
+    set_pool_dsn(DSN)
+    
+    # Override replay pool to use disposable database
+    worker_pool = await get_worker_pool()
+    set_replay_pool(worker_pool)
+    
     yield
     await release_worker_pool()
     await api_pool.release_pool()
+    # Reset DSN override
+    set_worker_pool_dsn(None)
+    set_pool_dsn(None)
+    set_replay_pool(None)
 
 
 @pytest.fixture
@@ -109,6 +127,8 @@ async def _insert_event(
     updated_at_offset_sec: float = 0.0,
     created_at: datetime | None = None,
     event_date: datetime | None = None,
+    is_synthetic: bool = False,
+    canary_batch_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
     event_id = uuid.uuid4()
     ev_date = event_date or datetime.now(timezone.utc)
@@ -121,12 +141,14 @@ async def _insert_event(
             (id, company_id, batch_id, event_type, event_date, amount, currency,
              source_system, source_type, source_id, event_fingerprint,
              processing_state, decision_state, version, attempt_count,
-             next_retry_at, created_at, updated_at, is_current)
+             next_retry_at, created_at, updated_at, is_current,
+             is_synthetic, canary_batch_id)
         VALUES
             ($1, $2, $3, 'client_payment', $4, 1000.00, 'RUB',
              'bank', 'test', $5, $6,
              $7::accounting.processing_state, 'pending', $8, $9,
-             $10, $11, $12, true)
+             $10, $11, $12, true,
+             $13, $14)
         """,
         event_id,
         company_id,
@@ -140,6 +162,8 @@ async def _insert_event(
         next_retry_at,
         ev_created,
         ev_updated,
+        is_synthetic,
+        canary_batch_id,
     )
     return event_id
 

@@ -269,6 +269,64 @@ async def test_limit_applied(repo, session):
 
 
 # ═══════════════════════════════════════════════════════════════════
+# get_by_document_id (Branch B — MCP closeout, blocker B fix)
+# ═══════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.asyncio
+async def test_get_by_document_id_returns_matching_records_ordered(repo, session):
+    """Все ревизии документа, упорядоченные по revision_number (ascending)."""
+    await _seed(
+        session,
+        _row("doc-rev-2", 2, "doc-abc", org=ORG_A, created_at=datetime(2026, 8, 2)),
+        _row("doc-rev-1", 1, "doc-abc", org=ORG_A, created_at=datetime(2026, 8, 1)),
+        _row("other-rev", 1, "doc-other", org=ORG_A, created_at=datetime(2026, 8, 3)),
+    )
+    records = await repo.get_by_document_id("doc-abc")
+
+    assert [r.revision_id for r in records] == ["doc-rev-1", "doc-rev-2"]
+    assert [r.revision_number for r in records] == [1, 2]
+    assert all(r.source_document_id == "doc-abc" for r in records)
+
+
+@pytest.mark.asyncio
+async def test_get_by_document_id_empty_when_no_records(repo, session):
+    """Нет ревизий документа → пустой список (не ошибка)."""
+    await _seed(
+        session,
+        _row("rev-1", 1, "doc-other", org=ORG_A),
+    )
+    records = await repo.get_by_document_id("doc-missing")
+    assert records == []
+
+
+@pytest.mark.asyncio
+async def test_get_by_document_id_record_mapping_flat_contract(repo, session):
+    """Маппинг: flat KnowledgeRevisionRecord (read_service), как memory-repo."""
+    await _seed(
+        session,
+        _row(
+            "doc-rev-1",
+            1,
+            "doc-abc",
+            org=ORG_A,
+            created_at=datetime(2026, 8, 1),
+            extra_meta={"slice": "4c.1"},
+        ),
+    )
+    records = await repo.get_by_document_id("doc-abc")
+
+    assert len(records) == 1
+    r = records[0]
+    assert r.revision_id == "doc-rev-1"
+    assert r.revision_number == 1
+    assert r.source_document_id == "doc-abc"
+    assert r.created_at == datetime(2026, 8, 1)
+    assert r.metadata["organization_id"] == str(ORG_A)
+    assert r.metadata["slice"] == "4c.1"
+
+
+# ═══════════════════════════════════════════════════════════════════
 # read-only (I15)
 # ═══════════════════════════════════════════════════════════════════
 

@@ -47,43 +47,47 @@ class DealSpecification(ABC):
 
 
 class StatusSpec(DealSpecification):
-    """Filter by deal status (e.g., 'initiated', 'verification', 'mortgage')."""
+    """Filter by deal stage (canonical ``app.deals.deal_stage``)."""
 
     def __init__(self, status: str) -> None:
         self._status = status
 
     def apply(self, stmt: Select) -> Select:
-        return stmt.where(Deal.status == self._status)
+        return stmt.where(Deal.deal_stage == self._status)
 
 
 class LifecycleStageSpec(DealSpecification):
-    """Filter by lifecycle stage (e.g., 'deal_candidate', 'document_review')."""
+    """Filter by lifecycle stage (maps to canonical ``deal_stage``)."""
 
     def __init__(self, stage: str) -> None:
         self._stage = stage
 
     def apply(self, stmt: Select) -> Select:
-        return stmt.where(Deal.lifecycle_stage == self._stage)
+        return stmt.where(Deal.deal_stage == self._stage)
 
 
 class DealTypeSpec(DealSpecification):
-    """Filter by deal type (e.g., 'purchase', 'payment', 'registration')."""
+    """Filter by deal type (canonical ``deal_type`` is not a column; no-op pass-through).
+
+    Canonical ``app.deals`` carries ``deal_stage`` rather than a separate type.
+    Kept for API contract compatibility; matches all rows.
+    """
 
     def __init__(self, deal_type: str) -> None:
         self._deal_type = deal_type
 
     def apply(self, stmt: Select) -> Select:
-        return stmt.where(Deal.deal_type == self._deal_type)
+        return stmt
 
 
 class OrganizationIdSpec(DealSpecification):
-    """Filter by organization_id."""
+    """Filter by organization (canonical ``app.deals.tenant_id``)."""
 
     def __init__(self, organization_id: str) -> None:
         self._organization_id = organization_id
 
     def apply(self, stmt: Select) -> Select:
-        return stmt.where(Deal.organization_id == self._organization_id)
+        return stmt.where(Deal.tenant_id == self._organization_id)
 
 
 class PropertyIdSpec(DealSpecification):
@@ -339,25 +343,23 @@ def _deal_to_dict(deal: Deal) -> dict[str, Any]:
     Explicit column mapping ensures all fields are present in the dict.
     """
     return {
-        "id": deal.id,
-        "deal_type": deal.deal_type,
-        "status": deal.status,
-        "lifecycle_stage": deal.lifecycle_stage,
-        "property_id": deal.property_id,
-        "title": deal.title,
-        "description": deal.description,
-        "price": deal.price,
-        "price_currency": deal.price_currency,
-        "commission": deal.commission,
-        "commission_percent": deal.commission_percent,
+        "id": str(deal.id),
+        "deal_number": deal.deal_number,
+        "tenant_id": str(deal.tenant_id),
+        "deal_stage": deal.deal_stage,
+        "property_id": str(deal.property_id),
+        "lead_agent_id": str(deal.lead_agent_id),
+        "transaction_price": deal.transaction_price,
         "deposit_amount": deal.deposit_amount,
-        "start_date": deal.start_date,
-        "end_date": deal.end_date,
-        "closing_date": deal.closing_date,
-        "source": deal.source,
-        "notes": deal.notes,
-        "created_by": deal.created_by,
-        "organization_id": deal.organization_id,
+        "commission_expected": deal.commission_expected,
+        "commission_agreed": deal.commission_agreed,
+        "target_closing_date": deal.target_closing_date,
+        "actual_closing_date": deal.actual_closing_date,
+        "cancellation_reason": deal.cancellation_reason,
+        "version": deal.version,
         "created_at": deal.created_at,
+        "created_by": str(deal.created_by) if deal.created_by else None,
         "updated_at": deal.updated_at,
+        "updated_by": str(deal.updated_by) if deal.updated_by else None,
+        "deleted_at": deal.deleted_at,
     }

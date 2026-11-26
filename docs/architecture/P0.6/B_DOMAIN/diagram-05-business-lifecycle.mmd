@@ -1,0 +1,55 @@
+%% Diagram: Business Lifecycle Overview
+%% Major lifecycle state machines
+
+stateDiagram-v2
+    [*] --> Lead
+    Lead --> Qualified : qualify + KYC pass
+    Qualified --> Active : engage in transaction
+    Qualified --> Disqualified : disqualify
+    Lead --> Disqualified : disqualify
+    Active --> Archived : retention period
+    Disqualified --> Qualified : re-qualify
+
+    [*] --> Draft
+    Draft --> Active : cadastral set + docs verified
+    Active --> UnderOffer : offer accepted
+    UnderOffer --> Sold : deal completed
+    Active --> Withdrawn : owner withdraws
+    Withdrawn --> Active : relist
+    Sold --> Archived : retention
+
+    [*] --> Initiation
+    Initiation --> Verification : docs uploaded
+    Verification --> Mortgage : docs validated
+    Mortgage --> Registration : mortgage approved
+    Registration --> Closing : registration complete
+    Closing --> Completed : payment confirmed
+    Completed --> Cancelled : cancellation
+    Completed --> Archived : retention
+    Cancelled --> [*]
+    Archived --> [*]
+
+    [*] --> UPLOADED
+    UPLOADED --> VALIDATED : validation passed
+    VALIDATED --> ACCEPTED : accepted for use
+    ACCEPTED --> PROCESSING : OCR started
+    PROCESSING --> ANALYZED : extraction complete
+    ANALYZED --> READY : verified
+    READY --> ROUTED : routed to deal
+    ROUTED --> ARCHIVED : retention
+    UPLOADED --> UPLOADED : re-upload on failure
+
+    [*] --> Draft
+    Draft --> Submitted : submit
+    Submitted --> Approved : human approves
+    Submitted --> Rejected : human rejects
+    Approved --> Posted : posting rules applied
+    Rejected --> [*]
+
+    [*] --> Proposed
+    Proposed --> Approved : human approves (L1/L2)
+    Proposed --> Rejected : human rejects
+    Proposed --> Executed : L3/L4 pre-authorized
+    Approved --> Executed : execute
+    Executed --> Failed : execution error
+    Failed --> [*] : DLQ + escalation

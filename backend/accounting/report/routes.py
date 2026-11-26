@@ -6,7 +6,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.accounting.db.pool import get_pool
 from backend.accounting.models.enums import ReportStatus, TemplateStatus
@@ -14,8 +14,19 @@ from backend.accounting.report.template import TemplateProvider, ReportTemplateV
 from backend.accounting.report.generator import ReportGenerator, ReportDraft, ReportCell
 from backend.accounting.report.audit import AuditEngine, AuditResult, AuditFinding
 from backend.accounting.report.submission import SubmissionService
+from backend.api.tenant_accounting import (
+    AccountingTenant,
+    get_accounting_company_id,
+    get_accounting_tenant,
+    reject_foreign_company,
+)
 
-router = APIRouter(prefix="/reports", tags=["Reports"])
+
+router = APIRouter(
+    prefix="/reports",
+    tags=['/reports'],
+    dependencies=[Depends(get_accounting_tenant)],
+)
 
 
 # ── Templates ──────────────────────────────────────────────────────────
@@ -93,17 +104,18 @@ async def seed_templates():
 
 
 @router.post("/generate")
-async def generate_report(body: dict):
+async def generate_report(body: dict, tenant: AccountingTenant = Depends(get_accounting_tenant)):
     """Generate a report draft from tax registers and template.
 
     Deterministic: same inputs → same report_hash.
     """
-    company_id = body.get("company_id")
+    reject_foreign_company(body.get("company_id"), tenant.company_id)
+    company_id = tenant.company_id
     template_code = body.get("template_code")
     tax_period_id = body.get("tax_period_id")
 
-    if not company_id or not template_code:
-        raise HTTPException(status_code=400, detail="company_id and template_code required")
+    if not template_code:
+        raise HTTPException(status_code=400, detail="template_code required")
 
     pool = await get_pool()
 
@@ -156,7 +168,7 @@ async def generate_report(body: dict):
 
 @router.get("")
 async def list_reports(
-    company_id: str | None = None,
+    company_id: str = Depends(get_accounting_company_id),
     status: str | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),

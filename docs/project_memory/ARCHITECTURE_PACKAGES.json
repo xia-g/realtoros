@@ -1,0 +1,524 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-11-22T19:20:00Z",
+  "updated_by": "hermes",
+  "data": {
+    "packages": [
+      {
+        "package_id": "pkg-product-001",
+        "package_name": "Product & Platform Architecture",
+        "description": "Overall product architecture and platform design",
+        "status": "completed",
+        "phase": "P0.6-A",
+        "dependencies": [],
+        "decisions": [
+          "ADR-P0.6-A-001",
+          "ADR-P0.6-A-002",
+          "ADR-P0.6-A-003",
+          "ADR-P0.6-A-004",
+          "ADR-P0.6-A-005",
+          "ADR-P0.6-A-006",
+          "ADR-P0.6-A-007",
+          "ADR-P0.6-A-008"
+        ],
+        "deliverables": [
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A00_PRODUCT_PLATFORM_ARCHITECTURE.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A01_PRODUCT_VISION_AND_POSITIONING.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A02_USERS_AND_MARKET_OPERATING_MODEL.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A03_PLATFORM_CONTEXT_AND_BOUNDARIES.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A04_ORGANIZATION_TENANT_USER_MODEL.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A05_PRODUCT_CAPABILITY_MAP.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A06_END_TO_END_BUSINESS_CAPABILITIES.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A07_AI_AUTONOMY_AND_OPERATING_MODEL.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A08_SHARED_PLATFORM_SERVICES.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A09_SECURITY_TRUST_AND_GOVERNANCE.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A10_RP_TRACEABILITY_MATRIX.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A11_ARCHITECTURE_DECISIONS.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A12_OPEN_QUESTIONS_AND_ASSUMPTIONS.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A13_CROSS_PACKAGE_DEPENDENCIES.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/A14_ACCEPTANCE_CRITERIA.md",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/diagram-01-product-context.mmd",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/diagram-02-users-organizations.mmd",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/diagram-03-capability-map.mmd",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/diagram-04-end-to-end-flows.mmd",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/diagram-05-ai-autonomy.mmd",
+          "docs/architecture/P0.6/A_PRODUCT_PLATFORM/diagram-06-shared-services.mmd",
+          "P0_6_A_ARCHITECTURE_DESIGN_REPORT.md"
+        ],
+        "acceptance_criteria": [
+          "All A1-A10 areas addressed",
+          "Product boundaries explicit",
+          "Target users and operating models covered",
+          "Org/tenant/user/workspace concepts distinguished",
+          "Product capability map complete and coherent",
+          "End-to-end workflows described",
+          "AI autonomy and human approval boundaries explicit",
+          "Shared platform capabilities defined",
+          "Security and governance requirements addressed",
+          "RP-001-RP-018 traceability documented",
+          "Material assumptions and owner decisions separated",
+          "Cross-package dependencies documented",
+          "All artifacts consistent",
+          "Project Memory reflects actual progress",
+          "No prohibited implementation changes"
+        ],
+        "verification_evidence": [
+          "P0_6_A_ARCHITECTURE_DESIGN_REPORT.md",
+          "WORK_ITEMS.json tasks p0-6-a through p0-6-a-a10",
+          "docs/project_memory/PROJECT_STATE.json (P0.6 phase)",
+          "ev-013"
+        ],
+        "owner_approval_status": "approved",
+        "package_status_before_review": "APPROVED_BY_OWNER"
+      },
+      {
+        "package_id": "pkg-domain-001",
+        "package_name": "Domain Architecture (P0.6-B Alignment & Consolidation)",
+        "description": "Authoritative REALTOROS Domain Architecture: 20 domains, 27 aggregates, 71 invariants, 9 lifecycle state machines, ~100 domain events, 20 inter-domain contracts, tenancy/ownership model, AI autonomy and human approval boundaries. Owner-approved 2026-11-22.",
+        "status": "completed",
+        "phase": "P0.6-B",
+        "dependencies": [
+          "pkg-product-001"
+        ],
+        "decisions": [
+          "ADR-P0.6-B-001",
+          "ADR-P0.6-B-002",
+          "ADR-P0.6-B-003",
+          "ADR-P0.6-B-004",
+          "ADR-P0.6-B-005",
+          "ADR-P0.6-B-006",
+          "ADR-P0.6-B-007",
+          "ADR-P0.6-B-008"
+        ],
+        "deliverables": [
+          "docs/architecture/P0.6/B_DOMAIN/B00_DOMAIN_ARCHITECTURE_OVERVIEW.md",
+          "docs/architecture/P0.6/B_DOMAIN/B01_DOMAIN_INVENTORY.md",
+          "docs/architecture/P0.6/B_DOMAIN/B02_DOMAIN_BOUNDARIES.md",
+          "docs/architecture/P0.6/B_DOMAIN/B03_CORE_DOMAIN_MODEL.md",
+          "docs/architecture/P0.6/B_DOMAIN/B04_AGGREGATE_CATALOG.md",
+          "docs/architecture/P0.6/B_DOMAIN/B05_BUSINESS_INVARIANTS.md",
+          "docs/architecture/P0.6/B_DOMAIN/B06_LIFECYCLE_STATE_MACHINES.md",
+          "docs/architecture/P0.6/B_DOMAIN/B07_DOMAIN_EVENT_CATALOG.md",
+          "docs/architecture/P0.6/B_DOMAIN/B08_INTER_DOMAIN_CONTRACTS.md",
+          "docs/architecture/P0.6/B_DOMAIN/B09_TENANCY_AND_OWNERSHIP_MODEL.md",
+          "docs/architecture/P0.6/B_DOMAIN/B10_AI_DOMAIN_INTERACTION_MATRIX.md",
+          "docs/architecture/P0.6/B_DOMAIN/B11_DOMAIN_SECURITY_MODEL.md",
+          "docs/architecture/P0.6/B_DOMAIN/B12_RUSSIAN_REAL_ESTATE_DOMAIN_RULES.md",
+          "docs/architecture/P0.6/B_DOMAIN/B13_DOMAIN_DEPENDENCY_MAP.md",
+          "docs/architecture/P0.6/B_DOMAIN/B14_RP_TRACEABILITY_MATRIX.md",
+          "docs/architecture/P0.6/B_DOMAIN/B15_PACKAGE_C_HANDOFF.md",
+          "docs/architecture/P0.6/B_DOMAIN/B16_DOMAIN_ARCHITECTURE_DECISIONS.md",
+          "docs/architecture/P0.6/B_DOMAIN/B17_OPEN_QUESTIONS_AND_RISKS.md",
+          "docs/architecture/P0.6/B_DOMAIN/EVIDENCE_MANIFEST.md",
+          "docs/architecture/P0.6/B_DOMAIN/diagram-01-domain-context.mmd",
+          "docs/architecture/P0.6/B_DOMAIN/diagram-02-domain-dependency.mmd",
+          "docs/architecture/P0.6/B_DOMAIN/diagram-03-core-conceptual-model.mmd",
+          "docs/architecture/P0.6/B_DOMAIN/diagram-04-aggregate-ownership.mmd",
+          "docs/architecture/P0.6/B_DOMAIN/diagram-05-business-lifecycle.mmd",
+          "docs/architecture/P0.6/B_DOMAIN/diagram-06-domain-events.mmd",
+          "docs/architecture/P0.6/B_DOMAIN/diagram-07-tenant-ownership.mmd",
+          "docs/architecture/P0.6/B_DOMAIN/diagram-08-ai-human-boundaries.mmd",
+          "P0_6_B_DOMAIN_ARCHITECTURE_REPORT.md"
+        ],
+        "acceptance_criteria": [
+          "All 20 approved domains explicitly addressed",
+          "All 16 business journeys have domain ownership",
+          "Six core concepts remain distinct",
+          "Independent realtor tenancy unambiguous",
+          "27 aggregate roots and ownership boundaries defined",
+          "71 business invariants explicit",
+          "9 lifecycle state machines with defined transitions",
+          "Domain event ownership unambiguous (~100 events)",
+          "20 cross-domain contracts with no circular dependencies (D7-D8 documented exception)",
+          "AI permissions and human approval gates explicit (L0-L5, G1-G5)",
+          "Tenant isolation specified for all 27 record types",
+          "Russian legal assumptions L-001-L-007 clearly marked unresolved",
+          "RP-001-RP-018 complete domain-level traceability (B14)",
+          "Package C handoff unambiguous (B15)",
+          "All 8 diagrams agree with written specifications",
+          "Independent review completed: CONDITIONAL PASS, 0 Critical, 0 High",
+          "Owner decision: APPROVED 2026-11-22 (ADR-P0.6-B-001..008)",
+          "Project Memory synchronized and read-after-write verified"
+        ],
+        "verification_evidence": [
+          "ev-014",
+          "ev-015"
+        ],
+        "owner_approval_status": "approved",
+        "owner_approval_date": "2026-11-22",
+        "owner_decision": "Owner Decision P0.6-B \u2014 APPROVED",
+        "package_status_before_review": "READY_FOR_INDEPENDENT_REVIEW",
+        "independent_review_verdict": "CONDITIONAL PASS",
+        "independent_review_reference": "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_INDEPENDENT_ARCHITECTURE_REVIEW.md",
+        "conditions_carried_to_package_c": [
+          "F-MED-B01",
+          "F-MED-B02",
+          "F-LOW-B02"
+        ],
+        "supersedes": "docs/domain/entities.md (arch-domain-001)",
+        "superseded_by": "pkg-domain-001 (P0.6-B, this record) \u2014 the legacy docs/domain/entities.md / arch-domain-001 model is replaced per ADR-P0.6-B-002 (Clean Target-State); legacy fields retained in _legacy_fields for history",
+        "_legacy_note": "docs/domain/entities.md (arch-domain-001) is REPLACED per ADR-P0.6-B-002 (Clean Target-State) and the Package A 20-domain catalog. The legacy record is preserved below in _legacy_fields, not deleted. Legacy evidence remains valid as historical current-state evidence only, not as target architecture.",
+        "_legacy_fields": {
+          "package_name_legacy": "Domain Architecture",
+          "description_legacy": "Business domain model and entity architecture",
+          "decisions_legacy": [
+            "arch-domain-001"
+          ],
+          "deliverables_legacy": [
+            "docs/domain/entities.md"
+          ],
+          "acceptance_criteria_legacy": [
+            "Domain model documented"
+          ],
+          "verification_evidence_legacy": [
+            "docs/domain/entities.md"
+          ],
+          "owner_approval_status_legacy": "approved",
+          "_decision_refs_unresolved": [
+            "arch-domain-001"
+          ],
+          "_re_review_required_vs_pkg_product_001": true
+        }
+      },
+      {
+        "package_id": "pkg-database-001",
+        "package_name": "Database Architecture",
+        "description": "PostgreSQL schema design and migration strategy",
+        "status": "completed",
+        "dependencies": [
+          "pkg-domain-001"
+        ],
+        "decisions": [
+          "arch-db-001"
+        ],
+        "deliverables": [
+          "alembic migrations 001-068",
+          "docs/database/"
+        ],
+        "acceptance_criteria": [
+          "Alembic head at 068 verified"
+        ],
+        "verification_evidence": [
+          "docs/project_status.md line 8"
+        ],
+        "owner_approval_status": "approved",
+        "_re_review_required_vs_pkg_product_001": true
+      },
+      {
+        "package_id": "pkg-backend-001",
+        "package_name": "Backend Architecture",
+        "description": "FastAPI backend module architecture",
+        "status": "completed",
+        "dependencies": [
+          "pkg-database-001"
+        ],
+        "decisions": [
+          "arch-backend-001"
+        ],
+        "deliverables": [
+          "backend/main.py",
+          "backend/api/router.py",
+          "backend/database.py"
+        ],
+        "acceptance_criteria": [
+          "183 regression + integration tests passing"
+        ],
+        "verification_evidence": [
+          "docs/project_status.md line 18"
+        ],
+        "owner_approval_status": "approved",
+        "_decision_refs_unresolved": [
+          "arch-backend-001"
+        ],
+        "_re_review_required_vs_pkg_product_001": true
+      },
+      {
+        "package_id": "pkg-ai-001",
+        "package_name": "AI Architecture",
+        "description": "AI document analysis and processing pipeline",
+        "status": "completed",
+        "dependencies": [
+          "pkg-backend-001"
+        ],
+        "decisions": [
+          "arch-ai-001"
+        ],
+        "deliverables": [
+          "backend/ai/",
+          "OCR Node (Tesseract 5)",
+          "Qwen2.5-32B"
+        ],
+        "acceptance_criteria": [
+          "AI pipeline operational"
+        ],
+        "verification_evidence": [
+          "README.md AI stack section"
+        ],
+        "owner_approval_status": "approved",
+        "_decision_refs_unresolved": [
+          "arch-ai-001"
+        ],
+        "_re_review_required_vs_pkg_product_001": true
+      },
+      {
+        "package_id": "pkg-frontend-001",
+        "package_name": "Frontend Architecture",
+        "description": "Next.js frontend architecture",
+        "status": "completed",
+        "dependencies": [
+          "pkg-backend-001"
+        ],
+        "decisions": [
+          "arch-frontend-001"
+        ],
+        "deliverables": [
+          "frontend/app/",
+          "next build succeeds (0 type errors)"
+        ],
+        "acceptance_criteria": [
+          "Frontend build passes"
+        ],
+        "verification_evidence": [
+          "docs/project_status.md line 39"
+        ],
+        "owner_approval_status": "approved",
+        "_decision_refs_unresolved": [
+          "arch-frontend-001"
+        ],
+        "_re_review_required_vs_pkg_product_001": true
+      },
+      {
+        "package_id": "pkg-security-001",
+        "package_name": "Security & Compliance Architecture",
+        "description": "Multi-tenant isolation and security architecture",
+        "status": "completed",
+        "dependencies": [
+          "pkg-backend-001"
+        ],
+        "decisions": [
+          "arch-security-001"
+        ],
+        "deliverables": [
+          "ADR-005 (Accepted)",
+          "ADR-054 (Accepted)",
+          "Migration 065/066"
+        ],
+        "acceptance_criteria": [
+          "Tenant isolation verified, 87 tests passing"
+        ],
+        "verification_evidence": [
+          "docs/project_status.md lines 69-71"
+        ],
+        "owner_approval_status": "approved",
+        "_decision_refs_unresolved": [
+          "arch-security-001"
+        ],
+        "_re_review_required_vs_pkg_product_001": true
+      },
+      {
+        "package_id": "pkg-infrastructure-001",
+        "package_name": "Infrastructure & Deployment Architecture",
+        "description": "Deployment and infrastructure architecture",
+        "status": "planned",
+        "dependencies": [
+          "pkg-backend-001",
+          "pkg-frontend-001"
+        ],
+        "decisions": [],
+        "deliverables": [],
+        "acceptance_criteria": [
+          "Production deployment with NGINX reverse proxy"
+        ],
+        "verification_evidence": [
+          "docs/project_status.md lines 24-27"
+        ],
+        "owner_approval_status": "pending"
+      },
+      {
+        "package_id": "pkg-testing-001",
+        "package_name": "Testing & Quality Architecture",
+        "description": "Testing strategy and quality assurance",
+        "status": "completed",
+        "dependencies": [
+          "pkg-backend-001"
+        ],
+        "decisions": [],
+        "deliverables": [
+          "backend/tests/",
+          "183 regression + integration tests"
+        ],
+        "acceptance_criteria": [
+          "Test suite passing"
+        ],
+        "verification_evidence": [
+          "docs/project_status.md line 18"
+        ],
+        "owner_approval_status": "approved",
+        "_re_review_required_vs_pkg_product_001": true
+      },
+      {
+        "package_id": "pkg-governance-001",
+        "package_name": "Project Execution & Governance Architecture",
+        "description": "Project memory, execution governance, and task lifecycle",
+        "status": "in_progress",
+        "dependencies": [
+          "pkg-product-001"
+        ],
+        "decisions": [
+          "arch-governance-001"
+        ],
+        "deliverables": [
+          "docs/project_memory/",
+          "P0.1-P0.5 governance reports"
+        ],
+        "acceptance_criteria": [
+          "Project Memory operational, new-session verification passed"
+        ],
+        "verification_evidence": [
+          "P0.1-P0.5 reports"
+        ],
+        "owner_approval_status": "pending"
+      },
+      {
+        "package_id": "pkg-database-002",
+        "package_name": "Database Architecture (P0.6-C)",
+        "description": "Physical database architecture for REALTOROS: translate the approved P0.6-B domain model into schema design, constraints, indexes and partitioning strategy. Design only \u2014 no migrations executed.",
+        "status": "completed",
+        "phase": "P0.6-C",
+        "dependencies": [
+          "pkg-domain-001"
+        ],
+        "decisions": [
+          "ADR-P0.6-C-001",
+          "ADR-P0.6-C-002",
+          "ADR-P0.6-C-003",
+          "ADR-P0.6-C-004",
+          "ADR-P0.6-C-005",
+          "ADR-P0.6-C-006",
+          "ADR-P0.6-C-007",
+          "ADR-P0.6-C-008"
+        ],
+        "deliverables": [
+          "docs/architecture/P0.6/C_DATABASE/C00_PACKAGE_C_MANDATED_REQUIREMENTS.md",
+          "docs/architecture/P0.6/C_DATABASE/C01_DATABASE_ARCHITECTURE_OVERVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/C02_SCHEMA_AND_NAMESPACE_STRATEGY.md",
+          "docs/architecture/P0.6/C_DATABASE/C03_AGGREGATE_PERSISTENCE_MAPPING.md",
+          "docs/architecture/P0.6/C_DATABASE/C04_TENANCY_AND_RLS_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/C05_RELATIONSHIPS_AND_INTEGRITY.md",
+          "docs/architecture/P0.6/C_DATABASE/C06_INDEX_AND_CONSTRAINT_STRATEGY.md",
+          "docs/architecture/P0.6/C_DATABASE/C07_EXTRACTED_DATA_HYBRID_STORAGE.md",
+          "docs/architecture/P0.6/C_DATABASE/C08_TRANSACTIONAL_OUTBOX_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/C09_AUDIT_AND_COMPLIANCE_PERSISTENCE.md",
+          "docs/architecture/P0.6/C_DATABASE/C10_BOOTSTRAP_AND_INITIALIZATION_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/C11_DATABASE_SECURITY_MODEL.md",
+          "docs/architecture/P0.6/C_DATABASE/C12_VERIFICATION_AND_TEST_STRATEGY.md",
+          "docs/architecture/P0.6/C_DATABASE/C13_DATABASE_DECISIONS.md",
+          "docs/architecture/P0.6/C_DATABASE/C14_OPEN_QUESTIONS_AND_RISKS.md",
+          "docs/architecture/P0.6/C_DATABASE/C15_PACKAGE_D_HANDOFF.md",
+          "docs/architecture/P0.6/C_DATABASE/C16_RP_TRACEABILITY_MATRIX.md",
+          "docs/architecture/P0.6/C_DATABASE/C17_DATABASE_ARCHITECTURE_DIAGRAMS.md",
+          "docs/architecture/P0.6/C_DATABASE/EVIDENCE_MANIFEST.md",
+          "P0_6_C_DATABASE_ARCHITECTURE_REPORT.md"
+        ],
+        "acceptance_criteria": [
+          "B03-B14 translated into physical schema design",
+          "Hybrid persistence designed for extracted OCR data (F-MED-B01)",
+          "Centralized outbox_events storage and partitioning strategy designed (F-MED-B02)",
+          "Partial unique indexes WHERE deleted_at IS NULL specified (F-LOW-B02)",
+          "Output is review preview only \u2014 no migrations executed",
+          "Package output reaches READY_FOR_INDEPENDENT_REVIEW"
+        ],
+        "verification_evidence": [
+          "ev-017",
+          "ev-024"
+        ],
+        "owner_approval_status": "approved",
+        "authorization": "Authorized by Owner Decision P0.6-B (2026-11-22) \u2014 design only",
+        "mandatory_inputs": [
+          "F-MED-B01",
+          "F-MED-B02",
+          "F-LOW-B02"
+        ],
+        "legal_gates": [
+          "L-001",
+          "L-002",
+          "L-003",
+          "L-004",
+          "L-005",
+          "L-006",
+          "L-007"
+        ],
+        "legal_gate_note": "L-001..L-007 block implementation of D10/D16 only; do not block unrelated design work.",
+        "blocking_document": "docs/architecture/P0.6/C_DATABASE/C00_PACKAGE_C_MANDATED_REQUIREMENTS.md",
+        "requires_independent_review": true,
+        "requires_separate_owner_approval": true,
+        "_legacy_note": "pkg-database-001 (pre-P0.6 Database Architecture, alembic 001-068, arch-db-001) is a legacy current-state record and is NOT superseded by this entry; this entry is the P0.6-C target architecture package.",
+        "_status_note": "Authorized-but-not-started. Schema vocabulary does not permit 'pending' for package status (allowed: planned, in_progress, completed, blocked, deprecated); 'planned' is used to mean AUTHORIZED \u2014 DESIGN NOT STARTED. owner_approval_status remains 'pending'.",
+        "package_status_before_review": "APPROVED_BY_OWNER",
+        "owner_approval_date": "2026-11-22",
+        "owner_decision": "Owner Decision P0.6-C \u2014 APPROVED",
+        "independent_review_verdict": "PASS"
+      },
+      {
+        "package_id": "pkg-backend-002",
+        "package_name": "Backend Architecture (P0.6-D)",
+        "description": "Unified target backend architecture for REALTOROS: modular monolith, 20 domain modules, 27 aggregate repositories, application services, FastAPI endpoints, RLS session lifecycle, transactional outbox integration, and AI orchestration.",
+        "status": "completed",
+        "phase": "P0.6-D",
+        "dependencies": [
+          "pkg-product-001",
+          "pkg-domain-001",
+          "pkg-database-002"
+        ],
+        "decisions": [
+          "ADR-P0.6-D-001",
+          "ADR-P0.6-D-002",
+          "ADR-P0.6-D-003",
+          "ADR-P0.6-D-004",
+          "ADR-P0.6-D-005",
+          "ADR-P0.6-D-006",
+          "ADR-P0.6-D-007",
+          "ADR-P0.6-D-008"
+        ],
+        "deliverables": [
+          "docs/architecture/P0.6/D_BACKEND/D00_BACKEND_ARCHITECTURE_OVERVIEW.md",
+          "docs/architecture/P0.6/D_BACKEND/D01_MODULAR_MONOLITH_STRUCTURE.md",
+          "docs/architecture/P0.6/D_BACKEND/D02_DOMAIN_MODULE_MAPPING.md",
+          "docs/architecture/P0.6/D_BACKEND/D03_AGGREGATE_AND_REPOSITORY_CONTRACTS.md",
+          "docs/architecture/P0.6/D_BACKEND/D04_APPLICATION_SERVICES_AND_USE_CASES.md",
+          "docs/architecture/P0.6/D_BACKEND/D05_API_ARCHITECTURE_AND_CONTRACTS.md",
+          "docs/architecture/P0.6/D_BACKEND/D06_AUTH_AND_SECURITY_INTEGRATION.md",
+          "docs/architecture/P0.6/D_BACKEND/D07_TENANT_CONTEXT_AND_RLS_LIFECYCLE.md",
+          "docs/architecture/P0.6/D_BACKEND/D08_TRANSACTIONAL_OUTBOX_INTEGRATION.md",
+          "docs/architecture/P0.6/D_BACKEND/D09_AUDIT_LOGGING_INTEGRATION.md",
+          "docs/architecture/P0.6/D_BACKEND/D10_AI_ORCHESTRATION_AND_AUTONOMY_GATES.md",
+          "docs/architecture/P0.6/D_BACKEND/D11_ERROR_HANDLING_AND_IDEMPOTENCY.md",
+          "docs/architecture/P0.6/D_BACKEND/D12_BACKGROUND_JOBS_AND_DISPATCHING.md",
+          "docs/architecture/P0.6/D_BACKEND/D13_OBSERVABILITY_AND_DIAGNOSTICS.md",
+          "docs/architecture/P0.6/D_BACKEND/D14_TESTING_ARCHITECTURE.md",
+          "docs/architecture/P0.6/D_BACKEND/D15_RP_TRACEABILITY_MATRIX.md",
+          "docs/architecture/P0.6/D_BACKEND/D16_IMPLEMENTATION_PLAN_AND_ACCEPTANCE_CRITERIA.md",
+          "docs/architecture/P0.6/D_BACKEND/D17_BACKEND_ARCHITECTURE_DECISIONS.md",
+          "docs/architecture/P0.6/D_BACKEND/EVIDENCE_MANIFEST.md"
+        ],
+        "acceptance_criteria": [
+          "All 20 backend dimensions defined in D00-D17",
+          "Modular monolith directory structure and clean target-state architecture specified",
+          "Domain-to-backend module mapping for all 20 domains",
+          "Repository interfaces and aggregate boundaries for all 27 aggregates",
+          "Session binding, tenant isolation and RLS lifecycle fully integrated",
+          "Outbox publisher and dispatcher integrated",
+          "Zero database runtime execution during architecture phase",
+          "Clean target-state implementation plan defined"
+        ],
+        "owner_approval_status": "pending",
+        "supersedes": "pkg-backend-001",
+        "implementation_status": "implemented",
+        "implementation_evidence": "ev-028",
+        "implementation_dir": "docs/implementation/P0.6/D_BACKEND/"
+      }
+    ],
+    "last_updated": "2026-11-22T14:34:02Z",
+    "updated_by": "hermes"
+  }
+}

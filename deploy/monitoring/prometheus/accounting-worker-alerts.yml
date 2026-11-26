@@ -1,0 +1,148 @@
+# ==============================================================================
+# REALTOROS — Prometheus Alert Rules
+# Subsystem: Accounting Worker Observability (Phase 4 / P4-03)
+# ==============================================================================
+
+groups:
+  - name: accounting_worker_alerts
+    interval: 15s
+    rules:
+      # ── A-01: AccountingWorkerTargetDown ─────────────────────────────────────
+      - alert: AccountingWorkerTargetDown
+        expr: up{job="realtoros-accounting-workers-staging"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          subsystem: accounting
+          component: worker
+        annotations:
+          summary: "Accounting worker metrics endpoint is unreachable"
+          description: "Scrape target for accounting workers at instance '{{ $labels.instance }}' has been down for more than 1 minute."
+          runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DOWN.md"
+
+      # ── A-02: AccountingWorkerHeartbeatFailure ──────────────────────────────
+      - alert: AccountingWorkerHeartbeatFailure
+        expr: |
+          rate(accounting_lease_renewal_failures_total[5m]) > 0.05
+          or
+          increase(accounting_heartbeat_cancellations_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          subsystem: accounting
+          component: lease_manager
+        annotations:
+          summary: "Sustained lease heartbeat renewals failure"
+          description: "Worker lease renewals are failing or triggering task cancellations (renewal failure rate: {{ $value | humanize }} failures/s)."
+          runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_HEARTBEAT_FAILURE.md"
+
+      # ── A-03: AccountingWorkerDatabaseErrors ─────────────────────────────────
+      - alert: AccountingWorkerDatabaseErrors
+        expr: |
+          rate(accounting_events_failed_total{reason="database_error"}[5m]) > 0.1
+          or
+          rate(accounting_worker_unhandled_exceptions_total[5m]) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          subsystem: accounting
+          component: database
+        annotations:
+          summary: "Elevated database error rate in accounting worker pipeline"
+          description: "Database errors or unhandled worker exceptions exceed sustained operational threshold (current rate: {{ $value | humanize }} errors/s)."
+          runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DATABASE_ERRORS.md"
+
+      # ── A-04: AccountingWorkerDLQGrowth ──────────────────────────────────────
+      - alert: AccountingWorkerDLQGrowth
+        expr: rate(accounting_dlq_events_routed_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          subsystem: accounting
+          component: dlq
+        annotations:
+          summary: "Events are actively being routed to the Dead Letter Queue"
+          description: "Accounting pipeline is diverting unprocessable events to DLQ at {{ $value | humanize }} events/s."
+          runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DLQ.md"
+
+      # ── A-05: AccountingWorkerDLQOldestAge ───────────────────────────────────
+      - alert: AccountingWorkerDLQOldestAge
+        expr: accounting_dlq_oldest_event_age_seconds > 14400
+        for: 5m
+        labels:
+          severity: warning
+          subsystem: accounting
+          component: dlq
+        annotations:
+          summary: "Unhandled events present in Dead Letter Queue exceed 4 hours"
+          description: "Oldest event in the accounting DLQ has been waiting for {{ $value | humanizeDuration }} without operator intervention."
+          runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DLQ.md"
+
+      # ── A-06: AccountingWorkerStaleLeaseSurge ────────────────────────────────
+      - alert: AccountingWorkerStaleLeaseSurge
+        expr: rate(accounting_leases_expired_total[5m]) > 0.1
+        for: 3m
+        labels:
+          severity: warning
+          subsystem: accounting
+          component: lease_manager
+        annotations:
+          summary: "Abnormal surge in worker stale lease expirations"
+          description: "Worker leases are expiring and being reclaimed at {{ $value | humanize }} leases/s, indicating slow processing or worker hangs."
+          runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_STALE_LEASES.md"
+
+      # ── A-07: AccountingWorkerBacklogGrowth ──────────────────────────────────
+      - alert: AccountingWorkerBacklogGrowth
+        expr: sum(accounting_backlog_events) > 500
+        for: 10m
+        labels:
+          severity: warning
+          subsystem: accounting
+          component: orchestrator
+        annotations:
+          summary: "Accounting event processing backlog exceeds safe operational threshold"
+          description: "Total pending events across accounting queues has remained above 500 for over 10 minutes (current total: {{ $value }})."
+          runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_BACKLOG.md"
+
+      # ── A-08: AccountingWorkerRetryExhaustion ────────────────────────────────
+      - alert: AccountingWorkerRetryExhaustion
+        expr: increase(accounting_retries_exhausted_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          subsystem: accounting
+          component: retry_manager
+        annotations:
+          summary: "Accounting events exhausted maximum retry attempts"
+          description: "Events have failed all allowable retry attempts and transitioned to DLQ ({{ $value }} events exhausted retries in 5m)."
+          runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_RETRY_EXHAUSTION.md"
+
+      # ── A-09: AccountingWorkerHighProcessingLatency ──────────────────────────
+      - alert: AccountingWorkerHighProcessingLatency
+        expr: |
+          histogram_quantile(0.95, sum(rate(accounting_event_processing_duration_seconds_bucket[5m])) by (le, stage)) > 5.0
+        for: 5m
+        labels:
+          severity: warning
+          subsystem: accounting
+          component: orchestrator
+        annotations:
+          summary: "High p95 event processing latency in accounting workers"
+          description: "95th percentile event processing duration for stage '{{ $labels.stage }}' exceeds 5 seconds (current p95: {{ $value | humanizeDuration }})."
+          runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_BACKLOG.md"
+
+      # ── A-10: AccountingWorkerHealthDegraded ─────────────────────────────────
+      - alert: AccountingWorkerHealthDegraded
+        expr: |
+          accounting_worker_health_status{status="degraded"} == 1
+          or
+          accounting_worker_health_status{status="blocked"} == 1
+        for: 1m
+        labels:
+          severity: critical
+          subsystem: accounting
+          component: supervisor
+        annotations:
+          summary: "Accounting subsystem operational health is degraded or blocked"
+          description: "Supervisor reports operational status '{{ $labels.status }}'. Workers are unable to process backlog normally."
+          runbook_url: "deploy/monitoring/runbooks/ACCOUNTING_WORKER_DOWN.md"

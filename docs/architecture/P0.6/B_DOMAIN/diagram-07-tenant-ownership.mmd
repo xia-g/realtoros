@@ -1,0 +1,37 @@
+%% Diagram: Tenant and Ownership Relationship Model
+%% Tenant, org, workspace, team, business ownership
+
+erDiagram
+    USER ||--o{ MEMBERSHIP : "member of"
+    USER ||--|| PERSONAL_WORKSPACE : "owns"
+    USER }|--o{ ORG_WORKSPACE : "accesses via membership"
+
+    ORGANIZATION ||--o{ MEMBERSHIP : "has members"
+    ORGANIZATION ||--o{ TEAM : "contains"
+    ORGANIZATION ||--o{ ORG_WORKSPACE : "owns"
+    ORGANIZATION ||--|| TENANT : "maps to 1:1"
+
+    TENANT ||--|{ ALL_RECORDS : "isolates"
+
+    TEAM ||--o{ TEAM_MEMBERSHIP : "has members"
+    TEAM ||--|| TEAM_WORKSPACE : "has workspace"
+
+    ORGANIZATION ||--o{ CLIENT : "owns"
+    USER ||--o{ PERSONAL_CLIENT : "owns (personal tenant)"
+    ORGANIZATION ||--o{ PROPERTY : "owns"
+    USER ||--o{ PERSONAL_PROPERTY : "owns (personal tenant)"
+    ORGANIZATION ||--o{ DEAL : "owns"
+    USER ||--o{ PERSONAL_DEAL : "owns (personal tenant)"
+    ORGANIZATION ||--o{ DOCUMENT : "owns"
+    USER ||--o{ PERSONAL_DOCUMENT : "owns (personal tenant)"
+
+    BUSINESS_OWNERSHIP ||--|| RECORD : "owns"
+
+    PERSONAL_TENANT ||--|{ PERSONAL_RECORDS : "isolates"
+
+    note "USER is global (platform-level identity), not tenant-scoped"
+    note "TENANT is the data-isolation boundary"
+    note "ORGANIZATION maps 1:1 to TENANT"
+    note "Independent realtors have a PERSONAL_TENANT"
+    note "WORKSPACE types: Personal (user-owned), Organizational (org-owned), Team (team within org)"
+    note "BUSINESS OWNERSHIP is independent of USER identity"

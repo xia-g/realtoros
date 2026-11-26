@@ -27,7 +27,6 @@ import botocore
 import pytest
 from structlog.testing import capture_logs
 
-from backend.api.routes import documents as documents_module
 from backend.application.storage.errors import (
     IntegrityError,
     StorageUnavailable,
@@ -40,10 +39,10 @@ from backend.infrastructure.storage.service import probe_storage
 pytestmark = pytest.mark.asyncio
 
 _BUCKET = "realtoros-private"
-_ORG = "org-1"
+_ORG = "11111111-1111-1111-1111-111111111111"
 _DOC = "doc-abc123"
 _KEY = f"organizations/{_ORG}/documents/{_DOC}/original"
-_CONTENT = b"private document bytes for storage logging test"
+_CONTENT = b"%PDF-1.7\nprivate document bytes for storage logging test"
 _CHECKSUM = hashlib.sha256(_CONTENT).hexdigest()
 
 _CFG = {
@@ -362,57 +361,101 @@ class TestProbeStorageLogging:
 # ============================================================================
 
 
-class _FakeSettings:
-    STORAGE_BACKEND = "s3"
-    STORAGE_S3_WRITES_ENABLED = True
-    STORAGE_S3_BUCKET = _BUCKET
-
-
 class _FakeAdapter:
     async def put(self, ref, content, org_id):
         return ref
 
 
-class _FakeRepo:
-    def __init__(self):
-        self.saved = []
+class _FakeSession:
+    """Minimal async session: only ``flush`` is reached (all DB writes are
+    stubbed out in these logging tests)."""
 
-    def save(self, doc):
-        self.saved.append(doc)
+    async def scalar(self, *args, **kwargs):
+        return 1
 
+    async def execute(self, *args, **kwargs):
+        raise AssertionError("DB write must be stubbed in logging tests")
 
-class _FailingRepo(_FakeRepo):
-    def save(self, doc):
-        raise RuntimeError("db down")
-
-
-class _StubFile:
-    def __init__(self, content=_CONTENT, content_type="application/pdf", filename="invoice.pdf"):
-        self.content = content
-        self.content_type = content_type
-        self.filename = filename
-
-    async def read(self):
-        return self.content
+    async def flush(self):
+        return None
 
 
-class TestDocumentsS3WritePathLogging:
+class _PutAdapter(_FakeAdapter):
+    def __init__(self, record: list[str]) -> None:
+        self._record = record
+
+    async def put(self, ref, content, org_id):
+        self._record.append(org_id)
+        return ref
+
+
+async def _async_none(*args, **kwargs):
+    return None
+
+
+async def _async_doc(*args, **kwargs):
+    return {"document_id": _DOC}
+
+
+class TestDocumentServiceS3WritePathLogging:
+    """Canonical upload path (``DocumentService.upload_document``) emits the
+    same storage_op db_write/pipeline_complete events as the retired legacy
+    route, with an org-scoped key_prefix and no document id."""
+
+    @staticmethod
+    def _service(session, storage_settings, adapter, record):
+        from backend.application import document_service as ds_module
+
+        class _RecordingAdapter(_FakeAdapter):
+            async def put(self, ref, content, org_id):
+                record.append(org_id)
+                return ref
+
+        service = ds_module.DocumentService(session, settings_obj=storage_settings)
+        service._assert_entity = _async_none  # no association targets
+        service._insert_document = _async_none
+        service._insert_version = _async_none
+        service._delete_binary = _async_none
+        service.get_document = _async_doc
+        return service, ds_module
+
     async def test_db_write_and_pipeline_complete_events(self, monkeypatch):
-        monkeypatch.setattr(documents_module, "settings", _FakeSettings())
+        from backend.application import document_service as ds_module
+
+        class _Settings:
+            STORAGE_BACKEND = "s3"
+            STORAGE_S3_WRITES_ENABLED = True
+            STORAGE_S3_BUCKET = _BUCKET
+
+        put_orgs: list[str] = []
         monkeypatch.setattr(
-            "backend.infrastructure.storage.service.build_storage_adapter",
-            lambda settings: _FakeAdapter(),
+            ds_module,
+            "build_storage_adapter",
+            lambda settings: _PutAdapter(put_orgs),
         )
-        repo = _FakeRepo()
-        monkeypatch.setattr(documents_module, "_get_repo", lambda: repo)
         monkeypatch.setattr(
-            documents_module, "_serialize_doc", lambda doc: {"document_id": doc.document_id}
+            ds_module, "stage_outbox_event_sqlalchemy", _async_none
         )
+
+        service = ds_module.DocumentService(_FakeSession(), settings_obj=_Settings())
+        service._assert_entity = _async_none
+        service._insert_document = _async_none
+        service._insert_version = _async_none
+        service._delete_binary = _async_none
+        service.get_document = _async_doc
 
         with capture_logs() as logs:
-            await documents_module.upload_document(
-                request=None, file=_StubFile(), organization_id=_ORG
+            result = await service.upload_document(
+                tenant_id=_uuid.UUID(_ORG),
+                user_id=_uuid.uuid4(),
+                content=_CONTENT,
+                filename="invoice.pdf",
+                content_type="application/pdf",
+                document_type="contract",
             )
+
+        assert result["document_id"]
+        assert put_orgs == [_ORG]
 
         db_events = [
             e
@@ -431,25 +474,45 @@ class TestDocumentsS3WritePathLogging:
             assert isinstance(ev["duration_ms"], (int, float))
             assert "document_id" not in ev
             assert _DOC not in str(ev)
-        assert len(repo.saved) == 1
-        assert repo.saved[0].storage_provider == "s3"
-        assert repo.saved[0].storage_bucket == _BUCKET
 
     async def test_db_write_failure_event(self, monkeypatch):
-        monkeypatch.setattr(documents_module, "settings", _FakeSettings())
+        from backend.application import document_service as ds_module
+
+        class _Settings:
+            STORAGE_BACKEND = "s3"
+            STORAGE_S3_WRITES_ENABLED = True
+            STORAGE_S3_BUCKET = _BUCKET
+
+        put_orgs: list[str] = []
         monkeypatch.setattr(
-            "backend.infrastructure.storage.service.build_storage_adapter",
-            lambda settings: _FakeAdapter(),
+            ds_module,
+            "build_storage_adapter",
+            lambda settings: _PutAdapter(put_orgs),
         )
-        monkeypatch.setattr(documents_module, "_get_repo", lambda: _FailingRepo())
         monkeypatch.setattr(
-            documents_module, "_serialize_doc", lambda doc: {"document_id": doc.document_id}
+            ds_module, "stage_outbox_event_sqlalchemy", _async_none
         )
+
+        service = ds_module.DocumentService(_FakeSession(), settings_obj=_Settings())
+        service._assert_entity = _async_none
+        service._insert_document = _async_none
+        service._delete_binary = _async_none
+        service.get_document = _async_doc
+
+        async def _boom(**kwargs):
+            raise RuntimeError("db down")
+
+        service._insert_version = _boom
 
         with pytest.raises(RuntimeError):
             with capture_logs() as logs:
-                await documents_module.upload_document(
-                    request=None, file=_StubFile(), organization_id=_ORG
+                await service.upload_document(
+                    tenant_id=_uuid.UUID(_ORG),
+                    user_id=_uuid.uuid4(),
+                    content=_CONTENT,
+                    filename="invoice.pdf",
+                    content_type="application/pdf",
+                    document_type="contract",
                 )
 
         db_events = [
@@ -458,7 +521,6 @@ class TestDocumentsS3WritePathLogging:
             if e.get("event") == "storage_op" and e.get("outcome") == "db_write"
         ]
         assert len(db_events) == 1
-        assert db_events[0]["outcome"] == "db_write"
         assert db_events[0]["error_type"] == "RuntimeError"
         assert db_events[0]["key_prefix"] == f"organizations/{_ORG}/documents/..."
         assert "document_id" not in db_events[0]

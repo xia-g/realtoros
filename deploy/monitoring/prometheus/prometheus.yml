@@ -1,0 +1,46 @@
+# ==============================================================================
+# REALTOROS — Prometheus Staging Configuration
+# Subsystem: Accounting Worker Observability (Phase 4 / P4-03)
+# Target Environment: STAGING ONLY (Production activation strictly prohibited)
+# ==============================================================================
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+  external_labels:
+    environment: staging
+    cluster: staging-eu-1
+    service: real-estate-os
+
+# Alertmanager routing (dedicated isolated staging instance)
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - "127.0.0.1:9094"
+      scheme: http
+      timeout: 5s
+
+# Rule files for recording aggregations and alert evaluation
+rule_files:
+  - "accounting-worker-recording-rules.yml"
+  - "accounting-worker-alerts.yml"
+
+scrape_configs:
+  # ── Staging Accounting Worker Pipeline ──────────────────────────────────────
+  # Scrapes the canonical /metrics endpoint exposed by the accounting subsystem.
+  # Note: Target points to the dedicated disposable staging instance (port 8095).
+  # Production target (port 8090) is strictly forbidden and must never be configured here.
+  - job_name: "realtoros-accounting-workers-staging"
+    metrics_path: "/metrics"
+    scheme: http
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    static_configs:
+      - targets:
+          - "127.0.0.1:8095"
+        labels:
+          tier: staging
+          subsystem: accounting
+          component: worker

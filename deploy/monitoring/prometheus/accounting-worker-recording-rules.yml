@@ -1,0 +1,70 @@
+# ==============================================================================
+# REALTOROS — Prometheus Recording Rules
+# Subsystem: Accounting Worker Observability (Phase 4 / P4-03)
+# ==============================================================================
+
+groups:
+  - name: accounting_worker_throughput_and_errors
+    interval: 15s
+    rules:
+      # ── Event Processing Throughput ──────────────────────────────────────────
+      # Per-stage rate of successfully processed accounting events (events/sec).
+      - record: job:accounting_events_processed:rate5m
+        expr: sum(rate(accounting_events_processed_total[5m])) by (stage)
+
+      # ── Event Processing Failure Rate ────────────────────────────────────────
+      # Per-stage and per-reason rate of failed event processing attempts (events/sec).
+      - record: job:accounting_events_failed:rate5m
+        expr: sum(rate(accounting_events_failed_total[5m])) by (stage, reason)
+
+      # ── Event Processing Failure Ratio ───────────────────────────────────────
+      # Overall ratio of processing failures relative to total processing attempts.
+      - record: job:accounting_event_processing:failure_ratio5m
+        expr: |
+          sum(rate(accounting_events_failed_total[5m]))
+          /
+          (
+            sum(rate(accounting_events_processed_total[5m]))
+            + sum(rate(accounting_events_failed_total[5m]))
+            > 0
+          )
+
+      # ── Retry Attempt Rate ───────────────────────────────────────────────────
+      # Rate at which transiently failed events are reclaimed and requeued.
+      - record: job:accounting_retries_attempted:rate5m
+        expr: rate(accounting_retries_attempted_total[5m])
+
+      # ── DLQ Permanent Routing Rate ───────────────────────────────────────────
+      # Rate at which unrecoverable/poison events are permanently diverted to DLQ.
+      - record: job:accounting_dlq_events_routed:rate5m
+        expr: rate(accounting_dlq_events_routed_total[5m])
+
+  - name: accounting_worker_leases_and_lifecycle
+    interval: 15s
+    rules:
+      # ── Stale Lease Expiration & Reclaim Rate ────────────────────────────────
+      # Rate at which expired worker leases are reclaimed by the supervisor.
+      - record: job:accounting_leases_expired:rate5m
+        expr: rate(accounting_leases_expired_total[5m])
+
+      # ── Loop Restart Rate ───────────────────────────────────────────────────
+      # Rate of loop crash recovery restarts per worker loop.
+      - record: job:accounting_worker_restarts:rate5m
+        expr: sum(rate(accounting_worker_restarts_total[5m])) by (loop)
+
+      # ── Lease Renewal Failure Rate ───────────────────────────────────────────
+      # Rate of lease renewal query failures by reason (fencing, database, etc.).
+      - record: job:accounting_lease_renewal_failures:rate5m
+        expr: sum(rate(accounting_lease_renewal_failures_total[5m])) by (reason)
+
+      # ── Database Error Rate ──────────────────────────────────────────────────
+      # Rate of database-attributed processing and renewal errors.
+      - record: job:accounting_database_errors:rate5m
+        expr: |
+          sum(rate(accounting_events_failed_total{reason="database_error"}[5m]))
+          + sum(rate(accounting_lease_renewal_failures_total{reason="database_error"}[5m]))
+
+      # ── Backlog Aggregations ─────────────────────────────────────────────────
+      # Current backlog aggregated by processing queue (new, ready_for_decision, retry_eligible).
+      - record: job:accounting_backlog_events:sum
+        expr: sum(accounting_backlog_events) by (queue)

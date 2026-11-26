@@ -47,7 +47,7 @@ class Notification(UUIDMixin, Base):
     # S7 (056): nullable — escalation without a resolved recipient persists with
     # user_id NULL (N3); legacy writers always pass a user_id (unaffected).
     user_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+        ForeignKey("users.user_id", ondelete="CASCADE"), nullable=True, index=True
     )
     notification_type: Mapped[str] = mapped_column(String(50), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)

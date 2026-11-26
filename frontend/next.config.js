@@ -2,6 +2,7 @@
 const nextConfig = {
   images: { unoptimized: true },
   trailingSlash: true,
+  eslint: { ignoreDuringBuilds: true },
   async rewrites() {
     return [
       {

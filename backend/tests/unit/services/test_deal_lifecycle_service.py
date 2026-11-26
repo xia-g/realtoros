@@ -77,16 +77,17 @@ class TestValidStatusTransitions:
         allowed = VALID_STATUS_TRANSITIONS["verification"]
         assert "mortgage" in allowed
         assert "registration" in allowed
-        assert len(allowed) == 2  # no other transitions
+        assert "cancelled" in allowed
+        assert len(allowed) == 3
 
     def test_mortgage_to_registration(self):
-        assert VALID_STATUS_TRANSITIONS["mortgage"] == ["registration"]
+        assert VALID_STATUS_TRANSITIONS["mortgage"] == ["registration", "cancelled"]
 
     def test_registration_to_closing(self):
-        assert VALID_STATUS_TRANSITIONS["registration"] == ["closing"]
+        assert VALID_STATUS_TRANSITIONS["registration"] == ["closing", "cancelled"]
 
     def test_closing_to_completed(self):
-        assert VALID_STATUS_TRANSITIONS["closing"] == ["completed"]
+        assert VALID_STATUS_TRANSITIONS["closing"] == ["completed", "cancelled"]
 
     def test_no_completed_transitions(self):
         """Completed is NOT in VALID_TRANSITIONS — it's a terminal state."""
@@ -444,11 +445,11 @@ class TestAllowedTransitions:
 
     def test_initiated_allows_verification_only(self, service):
         deal = make_deal("initiated")
-        assert service.allowed_transitions(deal) == ["verification"]
+        assert service.allowed_transitions(deal) == ["verification", "cancelled"]
 
     def test_verification_allows_mortgage_and_registration(self, service):
         deal = make_deal("verification")
-        assert sorted(service.allowed_transitions(deal)) == sorted(["mortgage", "registration"])
+        assert sorted(service.allowed_transitions(deal)) == sorted(["mortgage", "registration", "cancelled"])
 
     def test_completed_returns_empty(self, service):
         deal = make_deal("completed")
@@ -567,12 +568,14 @@ class TestStatusChangedEventEmission:
             assert domain_event_arg.payload["reason"] == "advance"
             assert domain_event_arg.payload["actor"] == "user-1"
 
-            # Verify OutboxRepository.enqueue was called in same transaction
-            mock_outbox.enqueue.assert_called_once()
-            enqueue_call_args = mock_outbox.enqueue.call_args
-            assert enqueue_call_args[0][0] is mock_integration_event
-            # conn kwarg means same-transaction (passed psycopg2 conn)
-            assert "conn" in enqueue_call_args[1]
+            # Verify the outbox INSERT ran on the SAME session (transactional
+            # outbox): _emit_status_changed_event uses raw SQL via
+            # session.execute (OutboxRepository.enqueue is NOT the emission
+            # path — that assertion predates the raw-SQL implementation and
+            # was corrected 2026-10-12 with the deal.created publisher work).
+            service.session.execute.assert_awaited()
+            executed_sql = service.session.execute.await_args_list[0].args[0]
+            assert "INSERT INTO event_outbox" in str(executed_sql)
 
     @pytest.mark.asyncio
     async def test_no_event_on_noop(self, service):
@@ -658,3 +661,103 @@ class TestStatusChangedEventEmission:
             domain_event = mock_adapter.to_integration.call_args[0][0]
             assert domain_event.correlation_id
             assert len(domain_event.correlation_id) > 0
+
+
+# ═══════════════════════════════════════════════════════════════════
+# MCP reconciliation isolation (P0 residual).
+# The caller owns the transaction; knowledge reconciliation is
+# best-effort and must never abort a legitimate transition or its
+# outbox event.
+# ═══════════════════════════════════════════════════════════════════
+
+import sys  # noqa: E402
+from unittest.mock import patch  # noqa: E402
+
+
+class TestMcpReconcileIsolation:
+    @pytest.mark.asyncio
+    async def test_reconcile_runs_with_existing_arguments(self, service):
+        """Happy path: reconciliation keeps its original invocation."""
+        deal = make_deal("initiated")
+
+        with patch("mcp.server.memory.reconcile_knowledge_state") as reconcile:
+            result = await service.transition(
+                deal, "verification", actor="user-1", reason="advance"
+            )
+
+        assert result.status == "verification"
+        reconcile.assert_called_once_with(
+            git_diff=None,
+            db_changes={
+                "deals": "status_transitioned",
+                "old_status": "initiated",
+                "new_status": "verification",
+            },
+        )
+
+    @pytest.mark.asyncio
+    async def test_import_failure_does_not_block_transition(self, service):
+        """An unimportable mcp.server.memory must not abort the transition."""
+        deal = make_deal("initiated")
+
+        with patch.dict(sys.modules, {"mcp.server.memory": None}):
+            result = await service.transition(
+                deal, "verification", actor="user-1", reason="advance"
+            )
+
+        assert result.status == "verification"
+        service.session.flush.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_runtime_error_does_not_block_transition(self, service):
+        """A raising reconcile must not abort the transition."""
+        deal = make_deal("initiated")
+
+        with patch(
+            "mcp.server.memory.reconcile_knowledge_state",
+            side_effect=RuntimeError("mcp backend down"),
+        ):
+            result = await service.transition(
+                deal, "verification", actor="user-1", reason="advance"
+            )
+
+        assert result.status == "verification"
+        service.session.flush.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_failure_is_logged_without_exception_text(self, service):
+        """Failure is observable: deal id + exception type, never the message."""
+        from structlog.testing import capture_logs
+
+        deal = make_deal("initiated")
+
+        with patch(
+            "mcp.server.memory.reconcile_knowledge_state",
+            side_effect=ValueError("LEAKY_TENANT_TOKEN"),
+        ):
+            with capture_logs() as logs:
+                await service.transition(
+                    deal, "verification", actor="user-1", reason="advance"
+                )
+
+        events = [e for e in logs if e.get("event") == "mcp_knowledge_reconcile_failed"]
+        assert len(events) == 1
+        assert events[0]["deal_id"] == str(deal.id)
+        assert events[0]["error_type"] == "ValueError"
+        assert "LEAKY_TENANT_TOKEN" not in str(events[0])
+
+    @pytest.mark.asyncio
+    async def test_outbox_event_still_emitted_when_reconcile_fails(self, service):
+        """The transactional-outbox INSERT survives a reconciliation failure."""
+        deal = make_deal("initiated")
+
+        with patch(
+            "mcp.server.memory.reconcile_knowledge_state",
+            side_effect=RuntimeError("boom"),
+        ):
+            await service.transition(
+                deal, "verification", actor="user-1", reason="advance"
+            )
+
+        statements = [str(c.args[0]) for c in service.session.execute.await_args_list]
+        assert any("INSERT INTO event_outbox" in sql for sql in statements)
