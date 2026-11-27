@@ -229,29 +229,33 @@ class TestToolExecutor:
 
 
 class TestRateLimiter:
-    def test_allows_first_request(self):
+    @pytest.mark.asyncio
+    async def test_allows_first_request(self):
         limiter = RateLimiter(rpm=10, rph=100)
-        assert limiter.check(_user_id) is True
+        assert await limiter.check(_user_id) is True
 
-    def test_blocks_at_rpm_limit(self):
+    @pytest.mark.asyncio
+    async def test_blocks_at_rpm_limit(self):
         limiter = RateLimiter(rpm=3, rph=100)
         for _ in range(3):
-            assert limiter.check(_user_id) is True
-        assert limiter.check(_user_id) is False
+            assert await limiter.check(_user_id) is True
+        assert await limiter.check(_user_id) is False
 
-    def test_blocks_at_rph_limit(self):
+    @pytest.mark.asyncio
+    async def test_blocks_at_rph_limit(self):
         limiter = RateLimiter(rpm=1000, rph=5)
         for _ in range(5):
-            assert limiter.check(_user_id) is True
-        assert limiter.check(_user_id) is False
+            assert await limiter.check(_user_id) is True
+        assert await limiter.check(_user_id) is False
 
-    def test_different_users_independent(self):
+    @pytest.mark.asyncio
+    async def test_different_users_independent(self):
         limiter = RateLimiter(rpm=1, rph=100)
         uid1 = UUID(int=1)
         uid2 = UUID(int=2)
-        assert limiter.check(uid1) is True
-        assert limiter.check(uid2) is True  # different user — allowed
-        assert limiter.check(uid1) is False  # same user — blocked
+        assert await limiter.check(uid1) is True
+        assert await limiter.check(uid2) is True  # different user — allowed
+        assert await limiter.check(uid1) is False  # same user — blocked
 
 
 # ── Governance Tools Integration ──

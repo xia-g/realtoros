@@ -113,7 +113,14 @@ class PostgresRateLimiter:
 
     def _check_memory(self, user_id: UUID) -> bool:
         """Fallback: in-memory check."""
-        MinuteWindowRateLimiter._get_instance()._check(user_id)
+        now = time.monotonic()
+        windows = self.__dict__.setdefault("_memory_windows", {}).setdefault(user_id, [])
+        windows[:] = [t for t in windows if t > now - 3600]
+        if sum(1 for t in windows if t > now - 60) >= self._rpm:
+            return False
+        if len(windows) >= self._rph:
+            return False
+        windows.append(now)
         return True
 
     async def cleanup_old(self) -> int:
