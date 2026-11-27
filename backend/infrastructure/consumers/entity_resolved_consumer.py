@@ -51,6 +51,7 @@ class EntityResolvedConsumer(BaseConsumer):
 
         # 1. Извлечь контекст: payload → fallback на envelope
         entity_type = payload.get("entity_type") or (event.aggregate_type or "").lower()
+        tenant_id = payload.get("tenant_id") or payload.get("organization_id")
         source_id = (
             payload.get("source_entity_id")
             or payload.get("source_id")
@@ -98,12 +99,14 @@ class EntityResolvedConsumer(BaseConsumer):
                 entity_id=source_uuid,
                 title=payload.get("source_title") or entity_type,
                 metadata=payload.get("source_metadata"),
+                tenant_id=tenant_id,
             )
             await lifecycle.sync_entity(
                 entity_type=entity_type,
                 entity_id=target_uuid,
                 title=payload.get("target_title") or entity_type,
                 metadata=payload.get("target_metadata"),
+                tenant_id=tenant_id,
             )
 
             # 3. Создать SAME_AS ребро через единственного writer рёбер

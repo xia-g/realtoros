@@ -32,7 +32,7 @@ class Organization(UUIDMixin, TimestampMixin, Base):
         name="organization_id",
     )
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("public.tenants.tenant_id"), nullable=False
+        ForeignKey("tenants.tenant_id"), nullable=False
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     legal_name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -50,13 +50,13 @@ class Organization(UUIDMixin, TimestampMixin, Base):
         DateTime(timezone=True), nullable=False, default=datetime.utcnow
     )
     created_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("public.users.user_id"), nullable=True, default=None
+        ForeignKey("users.user_id"), nullable=True, default=None
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=datetime.utcnow
     )
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("public.users.user_id"), nullable=True, default=None
+        ForeignKey("users.user_id"), nullable=True, default=None
     )
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None

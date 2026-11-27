@@ -209,12 +209,22 @@ def service():
     return DealLifecycleService(session)
 
 
-def make_deal(status: str = "initiated", lifecycle_stage: str = "deal_candidate"):
-    """Factory for a mock Deal with minimal attrs."""
-    deal = MagicMock()
+def make_deal(status: str = "initiated", lifecycle_stage: str | None = None):
+    """Factory for a real Deal instance with the canonical stage projection.
+
+    Uses the production model so ``status``/``lifecycle_stage`` are the real
+    hybrid projections over ``deal_stage`` (one canonical column), not free
+    attributes that cannot be persisted.
+    """
+    from backend.models.deal import DEAL_STATUS_BY_LIFECYCLE_STAGE, Deal
+
+    if lifecycle_stage is not None:
+        status = DEAL_STATUS_BY_LIFECYCLE_STAGE[lifecycle_stage]
+
+    deal = Deal()
     deal.id = uuid4()
+    deal.tenant_id = uuid4()
     deal.status = status
-    deal.lifecycle_stage = lifecycle_stage
     return deal
 
 
@@ -575,7 +585,7 @@ class TestStatusChangedEventEmission:
             # was corrected 2026-10-12 with the deal.created publisher work).
             service.session.execute.assert_awaited()
             executed_sql = service.session.execute.await_args_list[0].args[0]
-            assert "INSERT INTO event_outbox" in str(executed_sql)
+            assert "INSERT INTO outbox.outbox_events" in str(executed_sql)
 
     @pytest.mark.asyncio
     async def test_no_event_on_noop(self, service):

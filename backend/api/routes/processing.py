@@ -27,7 +27,6 @@ from backend.services.document_lifecycle import (
     mark_document_ready,
     transition_document,
 )
-from backend.core.integration_event import EventAdapter
 
 logger = logging.getLogger(__name__)
 
@@ -131,32 +130,50 @@ async def start_pipeline(
                     "event_type": domain_event.event_type if domain_event else "unknown",
                 })
 
-                # Build IntegrationEvent via EventAdapter (single creation point)
-                integration_event = EventAdapter.to_integration(
-                    domain_event,
-                    aggregate_type="Document",
-                    # Tenant comes from the document row (authoritative).
-                    metadata={
-                        "producer": "document-lifecycle",
-                        "organization_id": str(getattr(doc, "organization_id", "") or ""),
-                    },
+                # Save document + stage the canonical outbox row in ONE transaction
+                from backend.platform.database.tenant_binding import (
+                    stage_outbox_event_psycopg2,
                 )
 
-                # Save document + enqueue outbox in ONE transaction
-                from backend.repositories.outbox_repository import OutboxRepository
-                from backend.config import settings
+                tenant_raw = str(getattr(doc, "organization_id", "") or "").strip()
+                tenant_uuid = None
+                if tenant_raw:
+                    try:
+                        tenant_uuid = uuid.UUID(tenant_raw)
+                    except ValueError:
+                        tenant_uuid = None
 
-                conn = doc_repo._connect()
-                try:
-                    doc_repo.save(doc, conn=conn)
-                    outbox_repo = OutboxRepository(settings.DATABASE_SYNC_URL)
-                    outbox_repo.enqueue(integration_event, conn=conn)
-                    conn.commit()
-                except Exception:
-                    conn.rollback()
-                    raise
-                finally:
-                    conn.close()
+                if tenant_uuid is None:
+                    # Fail closed: an event without a tenant would be skipped
+                    # downstream anyway, so persist the document only.
+                    logger.error(
+                        "document_ready_emit_missing_tenant",
+                        extra={"document_id": doc.document_id},
+                    )
+                    doc_repo.save(doc)
+                else:
+                    payload = dict(getattr(domain_event, "payload", {}) or {})
+                    payload.setdefault("document_id", str(doc.document_id))
+                    payload["tenant_id"] = str(tenant_uuid)
+                    payload["organization_id"] = str(tenant_uuid)
+
+                    conn = doc_repo._connect()
+                    try:
+                        doc_repo.save(doc, conn=conn)
+                        stage_outbox_event_psycopg2(
+                            conn,
+                            aggregate_type="Document",
+                            aggregate_id=uuid.UUID(str(doc.document_id)),
+                            event_type=domain_event.event_type,
+                            payload=payload,
+                            tenant_id=tenant_uuid,
+                        )
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+                        raise
+                    finally:
+                        conn.close()
         elif result.status == "NEEDS_REVIEW":
             err = transition_document(doc, "NEEDS_REVIEW")
             if err:

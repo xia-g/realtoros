@@ -1,10 +1,16 @@
 """Consumer Framework — base classes for event consumers.
 
 Each consumer:
-1. Checks dedup (consumer_processed_events) -> skip if already processed
+1. Checks dedup (app.consumer_dedup_log, RLS-bound to the event tenant)
+   -> skip if already processed
 2. Processes the event
 3. Marks processed on success
 4. On failure -> does NOT mark processed -> retry will pick it up
+
+The canonical dedup table is tenant-scoped and enforced by forced RLS, so
+dedup needs the event's tenant. An event that carries no tenant cannot be
+recorded there; dedup is skipped (logged) and the event is processed — the
+consumer's own idempotency must then hold on the data path.
 """
 
 from __future__ import annotations
@@ -13,6 +19,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Protocol
+from uuid import UUID
 
 from structlog import get_logger
 
@@ -20,6 +27,24 @@ from backend.core.integration_event import IntegrationEvent
 from backend.repositories.consumer_state_repository import ConsumerStateRepository
 
 logger = get_logger(__name__)
+
+
+def _event_tenant_id(event: IntegrationEvent) -> "UUID | None":
+    """Resolve the tenant of an event: metadata first, then payload.
+
+    Uses the canonical ``tenant_id`` key, tolerating the legacy
+    ``organization_id`` name still written by older producers.
+    """
+    sources = (event.metadata or {}, event.payload or {})
+    for source in sources:
+        for key in ("tenant_id", "organization_id"):
+            value = source.get(key)
+            if value:
+                try:
+                    return UUID(str(value))
+                except (ValueError, AttributeError, TypeError):
+                    continue
+    return None
 
 
 @dataclass(frozen=True)
@@ -70,9 +95,12 @@ class BaseConsumer(ABC):
         corr_id = (event.metadata or {}).get("correlation_id", "")
         document_id = str(event.aggregate_id) if event.aggregate_type == "document" else ""
         started_at = datetime.now(timezone.utc)
+        tenant_id = _event_tenant_id(event)
 
         # 1. Dedup check
-        if self._state_repo.is_processed(self._consumer_name, event.event_id):
+        if tenant_id is not None and self._state_repo.is_processed(
+            self._consumer_name, event.event_id, tenant_id
+        ):
             logger.debug(
                 "consumer_duplicate_skipped",
                 consumer=self._consumer_name,
@@ -87,7 +115,18 @@ class BaseConsumer(ABC):
         try:
             await self._process(event)
             # 3. Mark processed
-            self._state_repo.mark_processed(self._consumer_name, event.event_id)
+            if tenant_id is not None:
+                self._state_repo.mark_processed(
+                    self._consumer_name, event.event_id, tenant_id, event.event_type
+                )
+            else:
+                logger.warning(
+                    "consumer_dedup_skipped_no_tenant",
+                    consumer=self._consumer_name,
+                    event_id=str(event.event_id),
+                    event_type=event.event_type,
+                    reason="event_carries_no_tenant",
+                )
             finished_at = datetime.now(timezone.utc)
             duration = (finished_at - started_at).total_seconds()
             logger.info(

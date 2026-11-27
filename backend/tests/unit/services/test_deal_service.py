@@ -161,7 +161,7 @@ class TestDealCreatedEventEmission:
             # Transactional outbox: raw-SQL INSERT on the SAME session
             service.session.execute.assert_awaited()
             executed_sql = str(service.session.execute.await_args_list[0].args[0])
-            assert "INSERT INTO event_outbox" in executed_sql
+            assert "INSERT INTO outbox.outbox_events" in executed_sql
 
     @pytest.mark.asyncio
     async def test_create_no_event_when_no_participants(self, service):
@@ -264,7 +264,7 @@ class TestDealUpdatedEventEmission:
             # First execute = participant lookup; second = outbox INSERT
             assert service.session.execute.await_count == 2
             outbox_sql = str(service.session.execute.await_args_list[1].args[0])
-            assert "INSERT INTO event_outbox" in outbox_sql
+            assert "INSERT INTO outbox.outbox_events" in outbox_sql
             domain_event = mock_adapter.to_integration.call_args[0][0]
             assert domain_event.payload["participant_removed"] == str(client_id)
 

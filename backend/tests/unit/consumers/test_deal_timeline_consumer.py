@@ -39,6 +39,9 @@ def sample_status_changed_event():
         metadata={
             "producer": "deal-lifecycle-service",
             "actor": "system/dcr",
+            # app.consumer_dedup_log is tenant-scoped: an event without a tenant
+            # cannot be deduplicated, and every real envelope carries one.
+            "tenant_id": "33333333-3333-3333-3333-333333333333",
             "reason": "document.ready event resolved",
             "correlation_id": "abc123",
         },

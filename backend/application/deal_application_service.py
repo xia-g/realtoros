@@ -444,7 +444,7 @@ class DealApplicationService:
                     intake, organization_id=verified_organization_id
                 )
                 if public_doc_id:
-                    self._emit_document_ready(
+                    await self._emit_document_ready(
                         public_doc_id,
                         organization_id=verified_organization_id,
                     )
@@ -564,7 +564,7 @@ class DealApplicationService:
                 except json.JSONDecodeError:
                     extracted = {}
             profile_parsed = self._parse_profile(intake.get("profile"))
-            self._emit_document_ready(
+            await self._emit_document_ready(
                 public_document_id,
                 organization_id=str(organization_id or ""),
                 payload_updates={
@@ -1241,18 +1241,21 @@ class DealApplicationService:
         await self._session.flush()
 
     @staticmethod
-    def _emit_document_ready(
+    async def _emit_document_ready(
         public_document_id: str,
         *,
         organization_id: str,
         payload_updates: dict | None = None,
     ) -> None:
-        """Emit document.ready via EventAdapter → OutboxRepository.
+        """Emit document.ready into the canonical outbox on the SAME async session.
 
-        Uses its own psycopg2 connection (OutboxRepository is sync),
-        independent of the SQLAlchemy session.
+        Writes outbox.outbox_events (C2 Transactional Outbox) instead of the
+        legacy ``event_outbox`` table, so the row commits or rolls back with the
+        calling transaction and the EventPublisher drains it.
         """
-        from backend.repositories.outbox_repository import OutboxRepository
+        from backend.platform.database.tenant_binding import (
+            stage_outbox_event_sqlalchemy,
+        )
 
         tenant = str(organization_id or "").strip()
         if not tenant:
@@ -1264,29 +1267,23 @@ class DealApplicationService:
             )
             return
 
-        base_payload = {
+        payload = {
             "document_id": str(public_document_id),
             "status": "READY",
+            "tenant_id": tenant,
+            "organization_id": tenant,
         }
         if payload_updates:
-            base_payload.update(payload_updates)
+            payload.update(payload_updates)
 
-        domain_event = DomainEvent(
-            event_type=EVENT_DOCUMENT_READY,
-            entity_type="document",
-            entity_id=uuid.UUID(public_document_id),
-            actor_id="system",
-            payload=base_payload,
-        )
-
-        integration_event = EventAdapter.to_integration(
-            domain_event,
+        await stage_outbox_event_sqlalchemy(
+            self._session,
             aggregate_type="Document",
-            metadata={"producer": "promote-to-deal", "organization_id": tenant},
+            aggregate_id=uuid.UUID(public_document_id),
+            event_type=EVENT_DOCUMENT_READY,
+            payload=payload,
+            tenant_id=uuid.UUID(tenant),
         )
-
-        outbox_repo = OutboxRepository(settings.DATABASE_SYNC_URL)
-        outbox_repo.enqueue(integration_event)
 
     async def _emit_deal_created(
         self,
@@ -1296,75 +1293,53 @@ class DealApplicationService:
         title: str,
         organization_id: str | None,
     ) -> None:
-        """Emit deal.created into event_outbox on the SAME async session.
+        """Emit deal.created into the canonical outbox on the SAME async session.
 
         Atomic with the promoted-deal INSERT (transactional outbox): the row
         commits (or rolls back) together with the deal mutation in
         promote_to_deal(). Contract identical to DealService._emit_deal_event
         and DealLifecycleService._emit_status_changed_event — DomainEvent →
-        EventAdapter.to_integration → raw-SQL INSERT, ON CONFLICT (id) dedup.
-        Consumed by GraphSyncConsumer (registered for deal.created in
-        backend/main.py) to upsert the Deal node in the Knowledge Graph.
+        EventAdapter.to_integration → outbox.outbox_events, consumed by
+        GraphSyncConsumer (registered for deal.created in backend/main.py) to
+        upsert the Deal node in the Knowledge Graph.
 
         (2026-10-12 atomicity fix: previously routed through
         OutboxRepository.enqueue, which committed on its own psycopg2
         connection — a later failure in promote_to_deal could leave an
-        outbox event for a rolled-back deal.)
+        outbox event for a rolled-back deal. 2026-11-27: switched from the
+        non-existent legacy ``event_outbox`` table to outbox.outbox_events.)
         """
-        from sqlalchemy import text
-
-        domain_event = DomainEvent(
-            event_type="deal.created",
-            entity_type="Deal",
-            entity_id=uuid.UUID(deal_id),
-            actor_id="system",
-            payload={
-                "deal_id": deal_id,
-                "organization_id": organization_id,
-                "deal_type": deal_type,
-                "status": "initiated",
-                "title": title,
-            },
+        from backend.platform.database.tenant_binding import (
+            stage_outbox_event_sqlalchemy,
         )
 
-        integration_event = EventAdapter.to_integration(
-            domain_event,
+        tenant = str(organization_id or "").strip()
+        if not tenant:
+            logger.error("deal_created_emit_missing_tenant", deal_id=deal_id)
+            return
+
+        payload = {
+            "deal_id": deal_id,
+            "tenant_id": tenant,
+            "organization_id": tenant,
+            "deal_type": deal_type,
+            "status": "initiated",
+            "title": title,
+        }
+
+        await stage_outbox_event_sqlalchemy(
+            self._session,
             aggregate_type="Deal",
-            metadata={"producer": "promote-to-deal"},
-        )
-
-        event_dict = integration_event.to_dict()
-        await self._session.execute(
-            text(
-                """
-                INSERT INTO event_outbox (
-                    id, event_type, aggregate_type, aggregate_id,
-                    payload, metadata, status
-                ) VALUES (
-                    :id, :event_type, :aggregate_type, :aggregate_id,
-                    :payload, :metadata, 'pending'
-                )
-                ON CONFLICT (id) DO UPDATE
-                SET status = 'pending',
-                    metadata = EXCLUDED.metadata,
-                    created_at = NOW()
-                """
-            ),
-            {
-                "id": str(integration_event.event_id),
-                "event_type": integration_event.event_type,
-                "aggregate_type": integration_event.aggregate_type,
-                "aggregate_id": integration_event.aggregate_id,
-                "payload": json.dumps(event_dict, default=str),
-                "metadata": json.dumps(integration_event.metadata or {}, default=str),
-            },
+            aggregate_id=uuid.UUID(deal_id),
+            event_type="deal.created",
+            payload=payload,
+            tenant_id=uuid.UUID(tenant),
         )
 
         logger.debug(
             "deal_created_enqueued",
             deal_id=deal_id,
-            event_id=str(integration_event.event_id),
-            correlation_id=domain_event.correlation_id,
+            tenant_id=tenant,
         )
 
 

@@ -35,10 +35,12 @@ class GraphEdge(UUIDMixin, Base):
             "'OWNS', 'PARTICIPATES_IN', 'GENERATED_FROM', 'CONVERTS_TO', 'MENTIONED_IN')",
             name="ck_graph_edges_edge_type",
         ),
+        {"schema": "knowledge"},
     )
 
-    source_node_id: Mapped[UUID] = mapped_column(ForeignKey("graph_nodes.id", ondelete="CASCADE"), nullable=False, index=True)
-    target_node_id: Mapped[UUID] = mapped_column(ForeignKey("graph_nodes.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id: Mapped[UUID] = mapped_column(nullable=False, index=True)
+    source_node_id: Mapped[UUID] = mapped_column(ForeignKey("knowledge.graph_nodes.id", ondelete="CASCADE"), nullable=False, index=True)
+    target_node_id: Mapped[UUID] = mapped_column(ForeignKey("knowledge.graph_nodes.id", ondelete="CASCADE"), nullable=False, index=True)
     edge_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     confidence: Mapped[float] = mapped_column(default=1.0, nullable=False)
     meta: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True, default=None)

@@ -15,7 +15,11 @@ from backend.models.base import UUIDMixin
 
 class GraphNode(UUIDMixin, Base):
     __tablename__ = "graph_nodes"
+    # Knowledge-graph storage lives in its own schema, outside the governed
+    # app schema (C03 EX-5 covers app.* graph edges only).
+    __table_args__ = {"schema": "knowledge"}
 
+    tenant_id: Mapped[UUID] = mapped_column(nullable=False, index=True)
     node_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     entity_id: Mapped[UUID] = mapped_column(nullable=False, index=True)
     source_entity_type: Mapped[str] = mapped_column(String(50), nullable=True)  # client | property | deal | document | regulation

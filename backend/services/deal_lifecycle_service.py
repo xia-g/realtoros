@@ -185,7 +185,7 @@ class DealLifecycleService:
 
         # Execute transition
         old_status = current
-        old_stage = getattr(deal, 'lifecycle_stage', None)
+        old_stage = deal.lifecycle_stage
         deal.status = target
         await self.session.flush()
 
@@ -204,7 +204,7 @@ class DealLifecycleService:
             old_status=old_status,
             new_status=target,
             old_stage=old_stage,
-            new_stage=getattr(deal, 'lifecycle_stage', None),
+            new_stage=deal.lifecycle_stage,
             actor=actor,
             reason=reason,
         )
@@ -348,7 +348,12 @@ class DealLifecycleService:
         target: str,
         actor: str,
     ):
-        """Validate and execute a lifecycle_stage transition.
+        """Validate and execute a lifecycle stage transition.
+
+        The canonical schema has a single stage column, so a lifecycle
+        transition is projected onto the status axis and executed through
+        ``transition()`` (which persists ``deal_stage`` and emits the
+        deal.status_changed event).
 
         Args:
             deal: Deal ORM instance.
@@ -387,20 +392,67 @@ class DealLifecycleService:
                 target=target,
             )
 
-        old_stage = current
-        deal.lifecycle_stage = target
-        await self.session.flush()
+        from backend.models.deal import DEAL_STATUS_BY_LIFECYCLE_STAGE
+
+        try:
+            status_target = DEAL_STATUS_BY_LIFECYCLE_STAGE[target]
+        except KeyError:
+            raise InvalidTransitionError(
+                message=(
+                    f"Lifecycle stage '{target}' has no canonical status "
+                    f"projection"
+                ),
+                current=current,
+                target=target,
+            ) from None
+
+        # One canonical column: advance deal_stage along the status chain until
+        # it projects onto the target lifecycle stage (e.g. ready_for_accounting
+        # → completed passes registration → closing → completed).
+        path = self._status_path(deal.status, status_target)
+        if not path:
+            raise InvalidTransitionError(
+                message=(
+                    f"Lifecycle stage '{target}' is not reachable from status "
+                    f"'{deal.status}'"
+                ),
+                current=current,
+                target=target,
+            )
 
         logger.info(
-            "deal_lifecycle_transitioned",
+            "deal_lifecycle_transition",
             deal_id=str(deal.id),
-            from_stage=old_stage,
+            from_stage=current,
             to_stage=target,
+            projected_status=status_target,
+            status_path=path,
             actor=actor,
         )
 
-        # TODO: emit deal.lifecycle_advanced (Phase 1.4)
+        for step in path:
+            deal = await self.transition(
+                deal, step, actor=actor, reason=f"lifecycle:{target}"
+            )
+
         return deal
+
+    @staticmethod
+    def _status_path(start: str | None, target: str) -> list[str]:
+        """Shortest status path start → target through VALID_STATUS_TRANSITIONS."""
+        if start is None or start == target:
+            return [target] if start != target else []
+        queue: list[tuple[str, list[str]]] = [(start, [])]
+        seen = {start}
+        while queue:
+            node, path = queue.pop(0)
+            for nxt in VALID_STATUS_TRANSITIONS.get(node, []):
+                if nxt == target:
+                    return path + [nxt]
+                if nxt not in seen:
+                    seen.add(nxt)
+                    queue.append((nxt, path + [nxt]))
+        return []
 
     # ── Query helpers ─────────────────────────────────────────────
 

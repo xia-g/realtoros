@@ -76,8 +76,9 @@ def _minimal_ddl():
             deal_stage VARCHAR(32),
             deleted_at DATETIME
         )""",
-        """CREATE TABLE graph_nodes (
+        """CREATE TABLE knowledge.graph_nodes (
             id VARCHAR(36) NOT NULL PRIMARY KEY,
+            tenant_id VARCHAR(36),
             node_type VARCHAR(50),
             entity_id VARCHAR(36),
             title VARCHAR(255),
@@ -89,7 +90,7 @@ def _minimal_ddl():
             deleted_at DATETIME,
             updated_at DATETIME
         )""",
-        "CREATE TABLE graph_edges (id VARCHAR(36) NOT NULL PRIMARY KEY)",
+        "CREATE TABLE knowledge.graph_edges (id VARCHAR(36) NOT NULL PRIMARY KEY)",
     ]
 
 
@@ -99,9 +100,11 @@ async def engine():
 
     @sa_event.listens_for(eng.sync_engine, "connect")
     def _shims(dbapi_conn, _record):  # noqa: ARG001
-        # schema-qualified ORM tables (app.deals) need the schema attached
+        # schema-qualified ORM tables (app.deals, knowledge.graph_nodes) need
+        # the schemas attached
         cur = dbapi_conn.cursor()
         cur.execute("ATTACH DATABASE ':memory:' AS app")
+        cur.execute("ATTACH DATABASE ':memory:' AS knowledge")
         cur.close()
         # outbox raw SQL uses PG NOW(); must return a sqlite-bindable type.
         dbapi_conn.create_function(
@@ -127,7 +130,7 @@ def _make_consumer(session_factory, dsn="postgresql://***@localhost:5432/test"):
 
 async def _count_nodes(session_factory) -> int:
     async with session_factory() as s:
-        return (await s.execute(text("SELECT count(*) FROM graph_nodes"))).scalar()
+        return (await s.execute(text("SELECT count(*) FROM knowledge.graph_nodes"))).scalar()
 
 
 class TestOrphanGuard:
@@ -304,10 +307,16 @@ class TestBaseConsumerIntegration:
     @pytest.mark.asyncio
     async def test_consume_duplicate_short_circuits(self, session_factory):
         consumer = _make_consumer(session_factory)
+        # app.consumer_dedup_log is tenant-scoped (forced RLS): a tenant-less
+        # event cannot be recorded and skips dedup, so this test carries one.
         with patch.object(
             consumer._state_repo, "is_processed", return_value=True
         ) as mock_seen:
-            result = await consumer.consume(_make_event(deal_id=uuid.uuid4()))
+            result = await consumer.consume(
+                _make_event(
+                    deal_id=uuid.uuid4(), organization_id=str(uuid.uuid4())
+                )
+            )
         assert result.success is True
         mock_seen.assert_called_once()  # dedup path unchanged
 
@@ -327,7 +336,7 @@ class TestBaseConsumerIntegration:
         ) as mock_mark:
             # break graph projection: drop graph_nodes mid-flight
             async with session_factory() as s:
-                await s.execute(text("DROP TABLE graph_nodes"))
+                await s.execute(text("DROP TABLE knowledge.graph_nodes"))
                 await s.commit()
             result = await consumer.consume(_make_event(deal_id=deal_id))
         assert result.success is False

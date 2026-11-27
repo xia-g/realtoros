@@ -873,8 +873,10 @@ def _routed_session(intake_row: dict):
             return _mk_result()
         if "SELECT id FROM deals" in sql:
             return _mk_result(first_row={"id": str(uuid.uuid4())})
-        if "INSERT INTO event_outbox" in sql:
+        if "INSERT INTO outbox.outbox_events" in sql:
             return _mk_result()
+        if "INSERT INTO outbox.aggregate_sequences" in sql:
+            return _mk_result(first_row=1)
         if "UPDATE accounting.document_intake" in sql:
             return _mk_result()
         # default: empty mappings
@@ -924,7 +926,7 @@ class TestPromoteOutboxAtomicity:
         assert result.auto_promoted is True
 
         sql_seq = [sql for sql, _ in calls]
-        outbox_inserts = [i for i, s in enumerate(sql_seq) if "INSERT INTO event_outbox" in s]
+        outbox_inserts = [i for i, s in enumerate(sql_seq) if "INSERT INTO outbox.outbox_events" in s]
         deal_inserts = [i for i, s in enumerate(sql_seq) if "INSERT INTO public.deals" in s]
         commit_calls = session.commit.await_count
 
@@ -935,17 +937,18 @@ class TestPromoteOutboxAtomicity:
         assert outbox_inserts[0] > deal_inserts[0], "outbox INSERT must follow the deal INSERT"
         assert commit_calls == 1, "promote must commit exactly once"
 
-        # payload contract: aggregate identity + org scope carried in bind params
+        # payload contract: aggregate identity + tenant scope carried in bind params
         _, bind = calls[outbox_inserts[0]]
         assert bind["event_type"] == "deal.created"
         assert bind["aggregate_type"] == "Deal"
         # aggregate_id is a valid UUID string
         uuid.UUID(bind["aggregate_id"])
-        envelope = json.loads(bind["payload"])
-        assert envelope["payload"]["deal_id"] == bind["aggregate_id"]
+        event_payload = json.loads(bind["event_payload"])
+        assert event_payload["deal_id"] == bind["aggregate_id"]
         # Gate D: promotion only runs for a mapped organisation, so the event
         # carries that tenant instead of a silent None.
-        assert envelope["payload"]["organization_id"] == MAPPED_ORG
+        assert event_payload["organization_id"] == MAPPED_ORG
+        assert bind["tenant_id"] == MAPPED_ORG
 
     @pytest.mark.asyncio
     async def test_promote_failure_after_emit_rolls_back_without_commit(self):
@@ -973,7 +976,7 @@ class TestPromoteOutboxAtomicity:
             await service.promote_to_deal(str(uuid.uuid4()))
 
         sql_seq = [sql for sql, _ in calls]
-        assert any("INSERT INTO event_outbox" in s for s in sql_seq), "event was enqueued"
+        assert any("INSERT INTO outbox.outbox_events" in s for s in sql_seq), "event was enqueued"
         assert any("INSERT INTO public.deals" in s for s in sql_seq), "deal was inserted"
         # Transaction outcome: promote_to_deal itself never commits; the
         # exception propagates to the API session dependency
@@ -988,7 +991,7 @@ class TestPromoteOutboxAtomicity:
 
     @pytest.mark.asyncio
     async def test_outbox_event_binds_pending_status_via_sql_literal(self):
-        """The outbox INSERT uses status='pending' as a SQL literal (same
+        """The outbox INSERT uses status='PENDING' as a SQL literal (same
         convention as DealService/DealLifecycleService emitters)."""
         from backend.application.deal_application_service import DealApplicationService
 
@@ -996,11 +999,11 @@ class TestPromoteOutboxAtomicity:
         service = DealApplicationService(session)
         await service.promote_to_deal(str(uuid.uuid4()))
 
-        outbox = [(s, p) for s, p in calls if "INSERT INTO event_outbox" in s]
+        outbox = [(s, p) for s, p in calls if "INSERT INTO outbox.outbox_events" in s]
         assert len(outbox) == 1
         sql, bind = outbox[0]
-        assert "'pending'" in sql and "status" not in bind
-        assert "ON CONFLICT (id)" in sql  # event-id dedup convention
+        assert "'PENDING'" in sql and "status" not in bind
+        assert "aggregate_seq" in bind  # monotonic per-aggregate sequence bound
 
 
 # ═══════════════════════════════════════════════════════════════════

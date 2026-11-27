@@ -28,6 +28,7 @@ __all__ = [
     "clear_asyncpg_connection",
     "stage_outbox_event_sqlalchemy",
     "stage_outbox_event_asyncpg",
+    "stage_outbox_event_psycopg2",
     "ActorContext",
 ]
 
@@ -244,3 +245,69 @@ async def stage_outbox_event_asyncpg(
         str(causation_id) if causation_id else None,
         str(correlation_id) if correlation_id else None,
     )
+
+
+def stage_outbox_event_psycopg2(
+    conn,
+    *,
+    aggregate_type: str,
+    aggregate_id: UUID,
+    event_type: str,
+    payload: dict,
+    tenant_id: UUID,
+    event_id: Optional[UUID] = None,
+    occurred_at=None,
+    causation_id: Optional[UUID] = None,
+    correlation_id: Optional[UUID] = None,
+    event_version: str = "1.0.0",
+) -> None:
+    """Stage a domain event into outbox.outbox_events on a synchronous psycopg2 connection.
+
+    Same contract as ``stage_outbox_event_asyncpg``: the row is written in the
+    caller's open transaction and commits or rolls back with the domain mutation.
+    """
+    from uuid import uuid4
+    from datetime import datetime, timezone
+    import json
+
+    eid = event_id or uuid4()
+    ts = occurred_at or datetime.now(timezone.utc)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO outbox.aggregate_sequences (aggregate_id, last_seq, updated_at)
+            VALUES (%s, 1, clock_timestamp())
+            ON CONFLICT (aggregate_id)
+            DO UPDATE SET last_seq = outbox.aggregate_sequences.last_seq + 1,
+                          updated_at = clock_timestamp()
+            RETURNING last_seq;
+            """,
+            (str(aggregate_id),),
+        )
+        seq = cur.fetchone()[0]
+
+        cur.execute(
+            """
+            INSERT INTO outbox.outbox_events (
+                event_id, occurred_at, tenant_id, aggregate_type, aggregate_id,
+                aggregate_seq, event_type, event_version, event_payload,
+                causation_id, correlation_id, status, attempts, next_attempt_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDING', 0, clock_timestamp()
+            );
+            """,
+            (
+                str(eid),
+                ts,
+                str(tenant_id),
+                aggregate_type,
+                str(aggregate_id),
+                seq,
+                event_type,
+                event_version,
+                json.dumps(payload, default=str),
+                str(causation_id) if causation_id else None,
+                str(correlation_id) if correlation_id else None,
+            ),
+        )

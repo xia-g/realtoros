@@ -153,6 +153,7 @@ class GraphSyncConsumer(BaseConsumer):
                     return str(value)
 
             deal_org = _norm_org(deal_row.tenant_id)
+            sync_tenant = UUID(str(deal_org)) if deal_org else None
             if (
                 event_org is not None
                 and deal_org is not None
@@ -189,6 +190,7 @@ class GraphSyncConsumer(BaseConsumer):
             # event_org set + deal_org None → proceed (FK SET NULL semantics;
             # ambiguity logged above only in the reverse case).
 
+        sync_tenant: UUID | None = None
         async with self._session_factory() as session:
             svc = GraphLifecycleService(session=session)
             await svc.sync_entity(
@@ -196,6 +198,7 @@ class GraphSyncConsumer(BaseConsumer):
                 entity_id=entity_id_uuid,
                 title=source_label,
                 metadata=event.payload,
+                tenant_id=sync_tenant,
             )
             await session.commit()
 

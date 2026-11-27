@@ -1,7 +1,14 @@
-"""ConsumerStateRepository — tracks processed events for idempotent consumers.
+"""ConsumerStateRepository — canonical consumer dedup (app.consumer_dedup_log).
 
-Each consumer records which event_ids it has processed.
-Dedup: if event_id exists for consumer → skip processing.
+The canonical schema dropped the legacy ``consumer_processed_events`` table;
+the durable dedup record is ``app.consumer_dedup_log`` (PK
+``tenant_id, consumer_name, event_id``, forced RLS).
+
+Every query therefore runs inside an explicit transaction with
+``app.bind_session()`` so that ``app.require_tenant_id()`` — and the forced
+RLS policies — resolve to the event's tenant. Without a tenant the table is
+fail-closed (no rows visible, INSERT rejected), so callers that cannot derive
+a tenant must skip dedup instead of calling here.
 """
 
 from __future__ import annotations
@@ -14,7 +21,7 @@ logger = get_logger(__name__)
 
 
 class ConsumerStateRepository:
-    """Repository for consumer_processed_events table."""
+    """Repository for the canonical ``app.consumer_dedup_log`` table."""
 
     def __init__(self, dsn: str):
         self._dsn = dsn
@@ -23,34 +30,50 @@ class ConsumerStateRepository:
         import psycopg2
         return psycopg2.connect(self._dsn)
 
-    def is_processed(self, consumer_name: str, event_id: UUID) -> bool:
-        """Check if an event has been processed by a consumer."""
+    @staticmethod
+    def _bind(cur, tenant_id: UUID) -> None:
+        cur.execute(
+            "SELECT app.bind_session(%s, NULL, 'SERVICE', %s)",
+            (str(tenant_id), "consumer-state-repository"),
+        )
+
+    def is_processed(self, consumer_name: str, event_id: UUID, tenant_id: UUID) -> bool:
+        """Check if the event has already been processed by this consumer."""
         conn = self._connect()
         try:
             with conn.cursor() as cur:
+                self._bind(cur, tenant_id)
                 cur.execute(
                     """
-                    SELECT 1 FROM consumer_processed_events
-                    WHERE consumer_name = %s AND event_id = %s
+                    SELECT 1 FROM app.consumer_dedup_log
+                    WHERE tenant_id = %s AND consumer_name = %s AND event_id = %s
                     """,
-                    (consumer_name, str(event_id)),
+                    (str(tenant_id), consumer_name, str(event_id)),
                 )
                 return cur.fetchone() is not None
         finally:
             conn.close()
 
-    def mark_processed(self, consumer_name: str, event_id: UUID) -> None:
+    def mark_processed(
+        self,
+        consumer_name: str,
+        event_id: UUID,
+        tenant_id: UUID,
+        event_type: str,
+    ) -> None:
         """Record that a consumer has processed an event."""
         conn = self._connect()
         try:
             with conn.cursor() as cur:
+                self._bind(cur, tenant_id)
                 cur.execute(
                     """
-                    INSERT INTO consumer_processed_events (consumer_name, event_id)
-                    VALUES (%s, %s)
-                    ON CONFLICT (consumer_name, event_id) DO NOTHING
+                    INSERT INTO app.consumer_dedup_log
+                        (tenant_id, consumer_name, event_id, event_type)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, consumer_name, event_id) DO NOTHING
                     """,
-                    (consumer_name, str(event_id)),
+                    (str(tenant_id), consumer_name, str(event_id), event_type),
                 )
             conn.commit()
         except Exception:

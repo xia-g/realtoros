@@ -27,7 +27,12 @@ def _resolved_event(payload: dict, aggregate_type="Client", aggregate_id=None) -
         aggregate_id=aggregate_id or payload.get("source_entity_id", str(uuid4())),
         occurred_at=datetime.now(timezone.utc),
         payload=payload,
-        metadata={"producer": "entity-resolution", "correlation_id": "corr-1"},
+        metadata={
+            "producer": "entity-resolution",
+            "correlation_id": "corr-1",
+            # tenant-scoped dedup log requires the envelope tenant
+            "tenant_id": "33333333-3333-3333-3333-333333333333",
+        },
     )
 
 

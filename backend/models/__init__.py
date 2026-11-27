@@ -1,5 +1,6 @@
 from backend.models.role import Role
 from backend.models.user import User
+from backend.models.tenant import Tenant
 from backend.models.client import Client
 from backend.models.client_contact import ClientContact
 from backend.models.property import Property

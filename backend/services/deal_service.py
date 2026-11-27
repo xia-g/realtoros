@@ -57,6 +57,7 @@ class DealService:
             "tenant_id": str(deal.tenant_id),
             "organization_id": str(deal.tenant_id),
             "deal_number": deal.deal_number,
+            "status": getattr(deal, "status", None),
             "deal_stage": deal.deal_stage,
             "property_id": str(deal.property_id) if deal.property_id else None,
         }
