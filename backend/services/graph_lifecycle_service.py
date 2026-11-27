@@ -152,4 +152,5 @@ class GraphLifecycleService:
             source_entity_type=entity_type,
             source_entity_id=entity_id,
             metadata=metadata,
+            tenant_id=resolved_tenant,
         )

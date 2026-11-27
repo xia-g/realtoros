@@ -149,6 +149,7 @@ async def engine():
         cur.execute("ATTACH DATABASE ':memory:' AS public")
         cur.execute("ATTACH DATABASE ':memory:' AS app")
         cur.execute("ATTACH DATABASE ':memory:' AS outbox")
+        cur.execute("ATTACH DATABASE ':memory:' AS knowledge")
         cur.close()
         # PostgreSQL clock helpers used by the canonical outbox writes.
         for fname in ("NOW", "clock_timestamp"):
@@ -282,7 +283,7 @@ class TestDealCreateToGraphSync:
                 await session.execute(
                     text(
                         "SELECT node_type, entity_id, source_entity_type, "
-                        "source_entity_id, title, deleted_at FROM graph_nodes "
+                        "source_entity_id, title, deleted_at FROM knowledge.graph_nodes "
                         "WHERE source_entity_id = :eid"
                     ),
                     # GraphNode UUID columns store 32-hex on SQLite.
@@ -304,7 +305,7 @@ class TestDealCreateToGraphSync:
         node_count = (
             await session.execute(
                 text(
-                    "SELECT count(*) FROM graph_nodes WHERE source_entity_id = :eid"
+                    "SELECT count(*) FROM knowledge.graph_nodes WHERE source_entity_id = :eid"
                 ),
                 {"eid": str(deal.id).replace("-", "")},
             )

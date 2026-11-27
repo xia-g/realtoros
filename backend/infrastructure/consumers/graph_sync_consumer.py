@@ -98,6 +98,19 @@ class GraphSyncConsumer(BaseConsumer):
         except (ValueError, AttributeError):
             entity_id_uuid = entity_id
 
+        # Tenant for the graph write: the deal's own tenant when the guard ran,
+        # otherwise the envelope tenant (or the session GUC in sync_entity).
+        sync_tenant: UUID | None = None
+        if event.payload:
+            envelope_tenant = event.payload.get("tenant_id") or event.payload.get(
+                "organization_id"
+            )
+            if envelope_tenant:
+                try:
+                    sync_tenant = UUID(str(envelope_tenant))
+                except (ValueError, AttributeError, TypeError):
+                    sync_tenant = None
+
         # ── Orphan guard (deal.created / deal.updated only) ────────────────
         # Policy (approved 2026-10-14): a SUCCESSFUL exact-PK lookup with zero
         # matching rows means the source deal no longer exists — skip the
@@ -153,7 +166,10 @@ class GraphSyncConsumer(BaseConsumer):
                     return str(value)
 
             deal_org = _norm_org(deal_row.tenant_id)
-            sync_tenant = UUID(str(deal_org)) if deal_org else None
+            # The deal's own tenant is authoritative; the envelope tenant is the
+            # fallback when the projection did not surface it (some harnesses
+            # return none for the tenant column).
+            sync_tenant = UUID(str(deal_org or event_org)) if (deal_org or event_org) else None
             if (
                 event_org is not None
                 and deal_org is not None
@@ -190,7 +206,6 @@ class GraphSyncConsumer(BaseConsumer):
             # event_org set + deal_org None → proceed (FK SET NULL semantics;
             # ambiguity logged above only in the reverse case).
 
-        sync_tenant: UUID | None = None
         async with self._session_factory() as session:
             svc = GraphLifecycleService(session=session)
             await svc.sync_entity(
