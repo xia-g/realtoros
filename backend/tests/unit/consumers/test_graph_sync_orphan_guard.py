@@ -68,14 +68,12 @@ def _make_event(event_type="deal.created", deal_id=None, organization_id=None):
 
 
 def _minimal_ddl():
-    """deals + graph_nodes: only columns the guard/projection touches."""
+    """app.deals + graph_nodes: only columns the guard/projection touches."""
     return [
-        """CREATE TABLE deals (
-            id VARCHAR(36) NOT NULL PRIMARY KEY,
-            title VARCHAR(255),
-            status VARCHAR(20),
-            deal_type VARCHAR(20),
-            organization_id VARCHAR(36),
+        """CREATE TABLE app.deals (
+            deal_id VARCHAR(36) NOT NULL PRIMARY KEY,
+            tenant_id VARCHAR(36),
+            deal_stage VARCHAR(32),
             deleted_at DATETIME
         )""",
         """CREATE TABLE graph_nodes (
@@ -101,6 +99,10 @@ async def engine():
 
     @sa_event.listens_for(eng.sync_engine, "connect")
     def _shims(dbapi_conn, _record):  # noqa: ARG001
+        # schema-qualified ORM tables (app.deals) need the schema attached
+        cur = dbapi_conn.cursor()
+        cur.execute("ATTACH DATABASE ':memory:' AS app")
+        cur.close()
         # outbox raw SQL uses PG NOW(); must return a sqlite-bindable type.
         dbapi_conn.create_function(
             "NOW", 0,
@@ -140,8 +142,8 @@ class TestOrphanGuard:
             # NOTE: raw-DDL harness → PG UUID column binds hex-without-hyphens
             # on sqlite; insert the canonical hex form the ORM would write.
             await s.execute(text(
-                "INSERT INTO deals (id, title, status, deal_type, organization_id) "
-                "VALUES (:id, 't', 'initiated', 'purchase', :org)"),
+                "INSERT INTO app.deals (deal_id, tenant_id) "
+                "VALUES (:id, :org)"),
                 {"id": deal_id.hex, "org": org})
             await s.commit()
 
@@ -198,8 +200,8 @@ class TestOrphanGuard:
         deal_id = uuid.uuid4()
         async with session_factory() as s:
             await s.execute(text(
-                "INSERT INTO deals (id, title, status, deal_type, organization_id) "
-                "VALUES (:id, 't', 'initiated', 'purchase', :org)"),
+                "INSERT INTO app.deals (deal_id, tenant_id) "
+                "VALUES (:id, :org)"),
                 {"id": deal_id.hex, "org": str(uuid.uuid4())})  # deal org A
             await s.commit()
 
@@ -215,8 +217,8 @@ class TestOrphanGuard:
         deal_id = uuid.uuid4()
         async with session_factory() as s:
             await s.execute(text(
-                "INSERT INTO deals (id, title, status, deal_type, organization_id) "
-                "VALUES (:id, 't', 'initiated', 'purchase', NULL)"),
+                "INSERT INTO app.deals (deal_id, tenant_id) "
+                "VALUES (:id, NULL)"),
                 {"id": deal_id.hex})
             await s.commit()
 
@@ -233,8 +235,8 @@ class TestOrphanGuard:
         org = str(uuid.uuid4())
         async with session_factory() as s:
             await s.execute(text(
-                "INSERT INTO deals (id, title, status, deal_type, organization_id) "
-                "VALUES (:id, 't', 'initiated', 'purchase', :org)"),
+                "INSERT INTO app.deals (deal_id, tenant_id) "
+                "VALUES (:id, :org)"),
                 {"id": deal_id.hex, "org": org})
             await s.commit()
 
@@ -315,8 +317,7 @@ class TestBaseConsumerIntegration:
         deal_id = uuid.uuid4()
         async with session_factory() as s:
             await s.execute(text(
-                "INSERT INTO deals (id, title, status, deal_type) "
-                "VALUES (:id, 't', 'initiated', 'purchase')"), {"id": deal_id.hex})
+                "INSERT INTO app.deals (deal_id) VALUES (:id)"), {"id": deal_id.hex})
             await s.commit()
 
         with patch.object(

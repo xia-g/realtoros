@@ -65,7 +65,7 @@ class GraphSyncConsumer(BaseConsumer):
 
         async with self._session_factory() as session:
             result = await session.execute(
-                select(Deal.id, Deal.organization_id).where(Deal.id == deal_id)
+                select(Deal.id, Deal.tenant_id).where(Deal.id == deal_id)
             )
             row: Row[tuple[UUID, UUID | None]] | None = result.first()
             return (row is not None, row)
@@ -135,14 +135,28 @@ class GraphSyncConsumer(BaseConsumer):
             # Both organizations may be None (nullable FK, ondelete=SET NULL):
             # None vs None is not a mismatch; None vs X is ambiguous — warn,
             # proceed (preserves existing semantics; no false mismatch).
-            event_org = (event.payload or {}).get("organization_id")
-            deal_org = (
-                str(deal_row.organization_id) if deal_row.organization_id else None
-            )
+            event_org = (event.payload or {}).get("tenant_id") or (
+                event.payload or {}
+            ).get("organization_id")
+
+            def _norm_org(value) -> str | None:
+                """Normalize a tenant/org identifier for comparison.
+
+                Drivers differ in what they hand back (uuid.UUID vs 32-hex str),
+                so compare canonical UUID text when possible.
+                """
+                if value is None:
+                    return None
+                try:
+                    return str(UUID(str(value)))
+                except (ValueError, AttributeError, TypeError):
+                    return str(value)
+
+            deal_org = _norm_org(deal_row.tenant_id)
             if (
                 event_org is not None
                 and deal_org is not None
-                and str(event_org) != deal_org
+                and _norm_org(event_org) != deal_org
             ):
                 logger.error(
                     "orphan_deal_organization_mismatch",

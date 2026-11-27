@@ -760,4 +760,4 @@ class TestMcpReconcileIsolation:
             )
 
         statements = [str(c.args[0]) for c in service.session.execute.await_args_list]
-        assert any("INSERT INTO event_outbox" in sql for sql in statements)
+        assert any("INSERT INTO outbox.outbox_events" in sql for sql in statements)

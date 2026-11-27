@@ -174,21 +174,43 @@
         "description": "Client/Property/Deal services must emit events. GraphLifecycleService.sync_entity must be called.",
         "phase": "knowledge",
         "architecture_package": "pkg-backend-001",
-        "status": "pending",
+        "status": "completed",
         "priority": "high",
         "dependencies": [],
-        "assigned_agent": "",
+        "assigned_agent": "hermes",
         "created_at": "2026-06-09T20:34:16.860527Z",
-        "updated_at": "2026-06-09T20:34:16.860535Z",
+        "updated_at": "2026-11-27T10:20:00Z",
         "acceptance_criteria": [
           "Event emission implemented, GraphLifecycleService.sync_entity called"
         ],
-        "implementation_summary": "",
-        "verification_status": "not_verified",
-        "evidence_references": [],
-        "modified_files": [],
-        "unresolved_issues": [],
-        "next_action": "Implement knowledge sync with EventBus"
+        "implementation_summary": "CRM→Graph restored on the canonical outbox. DealService._emit_deal_event and DealLifecycleService._emit_status_changed_event now INSERT into outbox.outbox_events (canonical columns, aggregate sequence via outbox.aggregate_sequences, ON CONFLICT DO NOTHING) with real Deal fields instead of the non-existent legacy event_outbox and non-existent deal.organization_id/deal_type/status/title. New CanonicalOutboxRepository adapter over PostgresOutboxPublisher (claim_batch/mark_published/mark_failed) is wired into EventPublisher in backend/main.py, so the publisher drains the same table the routes write to. GraphSyncConsumer selects Deal.tenant_id (no organization_id column) and normalizes UUIDs for the orphan guard. GraphLifecycleService.soft_delete_node/restore_node guard against session=None.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "pytest backend/tests/unit -k 'outbox or uow or event_replay or publisher or graph' + backend/tests/integration/test_deal_knowledge_sync.py: 78 passed, 0 failed",
+          "pytest backend/tests/integration/test_deal_knowledge_sync.py: 1 passed",
+          "baseline before fix on same selection (git stash): 10 failed, 67 passed",
+          "py_compile of 7 changed backend modules: OK"
+        ],
+        "modified_files": [
+          "backend/infrastructure/canonical_outbox_repository.py",
+          "backend/infrastructure/event_publisher.py",
+          "backend/main.py",
+          "backend/services/deal_service.py",
+          "backend/services/deal_lifecycle_service.py",
+          "backend/services/graph_lifecycle_service.py",
+          "backend/infrastructure/consumers/graph_sync_consumer.py",
+          "backend/tests/integration/test_deal_knowledge_sync.py",
+          "backend/tests/unit/consumers/test_graph_sync_orphan_guard.py",
+          "backend/tests/unit/services/test_deal_lifecycle_service.py",
+          "backend/tests/unit/services/test_deal_service.py",
+          "docs/project_memory/WORK_ITEMS.json"
+        ],
+        "unresolved_issues": [
+          "deal_application_service._emit_document_ready and processing.py still write to legacy event_outbox (document.ready path, outside this slice)",
+          "deal.status drift in DealLifecycleService (uses a status field the model does not expose) left untouched",
+          "Publisher→consumer was not exercised end-to-end against live PostgreSQL (RLS tenant context not configured); verified on SQLite"
+        ],
+        "next_action": ""
       },
       {
         "task_id": "test-event-bus",

@@ -47,6 +47,8 @@ class GraphLifecycleService:
 
     async def soft_delete_node(self, node_id: UUID) -> bool:
         """Мягкое удаление узла."""
+        if self.session is None:
+            return False
         result = await self.session.execute(
             update(GraphNode)
             .where(GraphNode.id == node_id, GraphNode.deleted_at.is_(None))
@@ -68,6 +70,8 @@ class GraphLifecycleService:
 
     async def restore_node(self, node_id: UUID) -> bool:
         """Восстановить мягко удалённый узел."""
+        if self.session is None:
+            return False
         result = await self.session.execute(
             update(GraphNode)
             .where(GraphNode.id == node_id, GraphNode.deleted_at.is_not(None))

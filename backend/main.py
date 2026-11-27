@@ -109,10 +109,14 @@ async def lifespan(app: FastAPI):
     publisher = None
     try:
         from backend.infrastructure.event_publisher import EventPublisher
+        from backend.infrastructure.canonical_outbox_repository import (
+            CanonicalOutboxRepository,
+        )
         from backend.infrastructure.consumers.graph_sync_consumer import GraphSyncConsumer
         from backend.infrastructure.consumers.deal_context_resolution_consumer import (
             DealContextResolutionConsumer,
         )
+        from backend.database import async_session_factory
 
         publisher = EventPublisher(
             dsn=settings.DATABASE_SYNC_URL,
@@ -120,6 +124,7 @@ async def lifespan(app: FastAPI):
             batch_size=50,
             max_retries=3,
             backoff_base=1.0,
+            repo=CanonicalOutboxRepository(session_factory=async_session_factory),
         )
 
         # Register GraphSync class-based consumer (with dedup via BaseConsumer)

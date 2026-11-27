@@ -44,20 +44,21 @@ class DealService:
         """Enqueue a deal lifecycle event into event_outbox on the SAME session.
 
         Contract identical to DealLifecycleService._emit_status_changed_event:
-        DomainEvent → EventAdapter.to_integration → raw SQL INSERT into
-        event_outbox (status='pending'), committed atomically with the deal
-        mutation by the caller's transaction. The GraphSyncConsumer (wired in
-        backend/main.py for deal.created/updated/deleted) upserts the
-        corresponding Knowledge Graph node from these events.
+        DomainEvent → EventAdapter.to_integration → raw SQL INSERT into the
+        canonical Transactional Outbox (outbox.outbox_events, status='PENDING'),
+        committed atomically with the deal mutation by the caller's transaction.
+        The GraphSyncConsumer (wired in backend/main.py for deal.created/updated/
+        deleted) upserts the corresponding Knowledge Graph node from these events.
         """
         from sqlalchemy import text
 
         payload = {
             "deal_id": str(deal.id),
-            "organization_id": str(deal.organization_id) if deal.organization_id else None,
-            "deal_type": deal.deal_type,
-            "status": deal.status,
-            "title": deal.title,
+            "tenant_id": str(deal.tenant_id),
+            "organization_id": str(deal.tenant_id),
+            "deal_number": deal.deal_number,
+            "deal_stage": deal.deal_stage,
+            "property_id": str(deal.property_id) if deal.property_id else None,
         }
         if extra_payload:
             payload.update(extra_payload)
@@ -75,30 +76,50 @@ class DealService:
             metadata={"producer": "deal-service"},
         )
 
-        event_dict = integration_event.to_dict()
+        aggregate_id = str(integration_event.aggregate_id)
+        seq = await self.session.scalar(
+            text(
+                """
+                INSERT INTO outbox.aggregate_sequences (aggregate_id, last_seq, updated_at)
+                VALUES (:aggregate_id, 1, clock_timestamp())
+                ON CONFLICT (aggregate_id)
+                DO UPDATE SET last_seq = outbox.aggregate_sequences.last_seq + 1,
+                              updated_at = clock_timestamp()
+                RETURNING last_seq
+                """
+            ),
+            {"aggregate_id": aggregate_id},
+        )
+
         await self.session.execute(
             text(
                 """
-                INSERT INTO event_outbox (
-                    id, event_type, aggregate_type, aggregate_id,
-                    payload, metadata, status
+                INSERT INTO outbox.outbox_events (
+                    event_id, occurred_at, tenant_id, aggregate_type, aggregate_id,
+                    aggregate_seq, event_type, event_version, event_payload,
+                    causation_id, correlation_id, status, attempts, next_attempt_at
                 ) VALUES (
-                    :id, :event_type, :aggregate_type, :aggregate_id,
-                    :payload, :metadata, 'pending'
+                    :event_id, clock_timestamp(), :tenant_id, :aggregate_type,
+                    :aggregate_id, :aggregate_seq, :event_type, :event_version,
+                    :event_payload, :causation_id, :correlation_id, 'PENDING', 0,
+                    clock_timestamp()
                 )
-                ON CONFLICT (id) DO UPDATE
-                SET status = 'pending',
-                    metadata = EXCLUDED.metadata,
-                    created_at = NOW()
+                ON CONFLICT (event_id, occurred_at) DO NOTHING
                 """
             ),
             {
-                "id": str(integration_event.event_id),
-                "event_type": integration_event.event_type,
+                "event_id": str(integration_event.event_id),
+                "tenant_id": str(deal.tenant_id),
                 "aggregate_type": integration_event.aggregate_type,
-                "aggregate_id": integration_event.aggregate_id,
-                "payload": json.dumps(event_dict, default=str),
-                "metadata": json.dumps(integration_event.metadata or {}, default=str),
+                "aggregate_id": aggregate_id,
+                "aggregate_seq": seq or 1,
+                "event_type": integration_event.event_type,
+                "event_version": getattr(integration_event, "event_version", 1) or 1,
+                "event_payload": json.dumps(payload, default=str),
+                "causation_id": None,
+                "correlation_id": str(domain_event.correlation_id)
+                if domain_event.correlation_id
+                else None,
             },
         )
 

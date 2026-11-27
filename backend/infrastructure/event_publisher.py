@@ -14,6 +14,7 @@ Graceful shutdown:
 from __future__ import annotations
 
 import asyncio
+import inspect
 from datetime import datetime, timezone
 from typing import Any, Callable
 from uuid import UUID
@@ -50,6 +51,7 @@ class EventPublisher:
         batch_size: int = 50,
         max_retries: int = 3,
         backoff_base: float = 1.0,
+        repo: Any | None = None,
     ):
         self._dsn = dsn
         self._poll_interval = poll_interval
@@ -60,7 +62,7 @@ class EventPublisher:
         self._running = False
         self._in_flight = 0
         self._stop_event = asyncio.Event()
-        self._outbox_repo = OutboxRepository(dsn)
+        self._outbox_repo = repo or OutboxRepository(dsn)
         self._consumer_state_repo = ConsumerStateRepository(dsn)
 
     # ── Public API ──────────────────────────────────────────────────────
@@ -146,13 +148,22 @@ class EventPublisher:
 
     # ── Polling ─────────────────────────────────────────────────────────
 
+    async def _repo_call(self, fn: Callable, *args: Any, **kwargs: Any) -> Any:
+        """Call a sync repo method or await an async repo method."""
+        result = fn(*args, **kwargs)
+        if inspect.isawaitable(result):
+            return await result
+        return result
+
     async def _poll_once(self) -> None:
         """Single poll iteration: fetch pending + retryable failed events."""
         if self._stop_event.is_set():
             return
 
         # Fetch pending events
-        pending = self._outbox_repo.fetch_pending(limit=self._batch_size)
+        pending = await self._repo_call(
+            self._outbox_repo.fetch_pending, limit=self._batch_size
+        )
 
         for row in pending:
             if self._stop_event.is_set():
@@ -166,7 +177,8 @@ class EventPublisher:
                 self._in_flight -= 1
 
         # Also retry failed events that haven't exceeded max retries
-        failed = self._outbox_repo.fetch_failed(
+        failed = await self._repo_call(
+            self._outbox_repo.fetch_failed,
             max_retries=self._max_retries,
             limit=self._batch_size,
         )
@@ -251,7 +263,7 @@ class EventPublisher:
 
         if not handlers:
             # No consumers registered — mark as published anyway
-            self._outbox_repo.mark_published(event_id)
+            await self._repo_call(self._outbox_repo.mark_published, event_id)
             logger.debug(
                 "event_published_no_consumers",
                 event_id=str(event_id),
@@ -286,7 +298,7 @@ class EventPublisher:
                 )
 
         if all_succeeded:
-            self._outbox_repo.mark_published(event_id)
+            await self._repo_call(self._outbox_repo.mark_published, event_id)
             logger.debug(
                 "event_published",
                 event_id=str(event_id),
@@ -294,7 +306,12 @@ class EventPublisher:
                 correlation_id=corr_id,
             )
         else:
-            self._outbox_repo.mark_failed(event_id, "consumer_error", max_retries=self._max_retries)
+            await self._repo_call(
+                self._outbox_repo.mark_failed,
+                event_id,
+                "consumer_error",
+                max_retries=self._max_retries,
+            )
             logger.warning(
                 "event_publish_failed",
                 event_id=str(event_id),

@@ -291,10 +291,11 @@ class TestEventPayloadShape:
         service.repo.create = AsyncMock(
             return_value=MagicMock(
                 id=deal_id,
+                tenant_id=org_id,
+                organization_id=org_id,
                 deal_type="buy",
                 status="initiated",
                 title="T",
-                organization_id=org_id,
             )
         )
 
@@ -319,12 +320,15 @@ class TestEventPayloadShape:
             assert bind["event_type"] == "deal.created"
             assert bind["aggregate_type"] == "Deal"
             assert bind["aggregate_id"] == str(deal_id)
-            # status is a SQL literal 'pending' in the INSERT (not a bind param)
+            # status is a SQL literal 'PENDING' in the INSERT (not a bind param)
             assert "status" not in bind
-            assert "'pending'" in str(service.session.execute.await_args_list[0].args[0])
-            # payload is the serialized IntegrationEvent envelope
-            envelope = json.loads(bind["payload"])
-            assert envelope["event_type"] == "deal.created"
-            # organization scoping: the DOMAIN event payload carries it
+            assert "'PENDING'" in str(service.session.execute.await_args_list[0].args[0])
+            # payload is the domain payload stored in event_payload
+            payload = json.loads(bind["event_payload"])
+            assert payload["deal_id"] == str(deal_id)
+            # tenant scoping: the canonical outbox row carries tenant_id
+            assert bind["tenant_id"] == str(org_id)
+            assert payload["tenant_id"] == str(org_id)
+            # domain event payload carries organization scoping too
             domain_event = mock_adapter.to_integration.call_args[0][0]
             assert domain_event.payload["organization_id"] == str(org_id)
