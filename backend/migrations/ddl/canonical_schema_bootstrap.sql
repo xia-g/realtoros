@@ -1975,6 +1975,27 @@ END;
 $$;
 
 -- [S9.10] Rolling monthly partition creation (C08 §9.2).
+-- [S9.8a] Publisher functions must run CROSS-TENANT.
+-- outbox.outbox_events has FORCE ROW LEVEL SECURITY and carries a RESTRICTIVE
+-- policy (tenant_isolation_hard), which binds even the table owner. A SECURITY
+-- DEFINER function owned by a plain (NOBYPASSRLS) owner therefore sees, claims
+-- and updates ZERO rows — the publisher silently no-ops. The DDL above states
+-- the intent ("Owned by outbox_definer"); this block makes ownership real once
+-- the cluster role is provisioned (see ddl/090_outbox_definer_role.sql).
+-- Guarded so the baseline still applies on a deployer without CREATEROLE.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'outbox_definer') THEN
+        EXECUTE 'ALTER FUNCTION outbox.claim_batch(int, int) OWNER TO outbox_definer';
+        EXECUTE 'ALTER FUNCTION outbox.mark_published(uuid, timestamptz, text, text) '
+                'OWNER TO outbox_definer';
+    ELSE
+        RAISE WARNING 'role outbox_definer is missing: run ddl/090_outbox_definer_role.sql, '
+                      'otherwise outbox.claim_batch() returns no rows under FORCE RLS';
+    END IF;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION outbox.fn_ensure_partitions(p_months_ahead INT DEFAULT 3)
 RETURNS INT
 LANGUAGE plpgsql
@@ -2300,6 +2321,100 @@ CREATE TRIGGER trg_enforce_extraction_verification_invariants
     BEFORE UPDATE OF verification_status
     ON app.extracted_data_records
     FOR EACH ROW EXECUTE FUNCTION app.fn_enforce_extraction_verification_invariants();
+
+-- --- Step 10b: Knowledge graph (knowledge schema) ---
+-- ADR-0008 storage, outside the governed app schema: C03 EX-5 excludes graph
+-- EDGE tables from app.* because no approved invariant covers them yet, so the
+-- knowledge domain keeps its own schema. Tenant-scoped and RLS-enforced like
+-- every tenant table; the node upsert is keyed on (tenant, type, entity) so a
+-- replayed event cannot duplicate a node.
+CREATE SCHEMA IF NOT EXISTS knowledge;
+
+CREATE TABLE IF NOT EXISTS knowledge.graph_nodes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    node_type varchar(50) NOT NULL,
+    entity_id uuid NOT NULL,
+    source_entity_type varchar(50),
+    source_entity_id uuid,
+    title varchar(255) NOT NULL,
+    metadata jsonb,
+    deleted_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_graph_nodes_tenant_type_entity
+    ON knowledge.graph_nodes (tenant_id, node_type, entity_id)
+    WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_graph_nodes_tenant ON knowledge.graph_nodes (tenant_id);
+
+CREATE TABLE IF NOT EXISTS knowledge.graph_edges (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    source_node_id uuid NOT NULL REFERENCES knowledge.graph_nodes(id) ON DELETE CASCADE,
+    target_node_id uuid NOT NULL REFERENCES knowledge.graph_nodes(id) ON DELETE CASCADE,
+    edge_type varchar(50) NOT NULL,
+    confidence double precision NOT NULL DEFAULT 1.0,
+    metadata jsonb,
+    deleted_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT uq_graph_edges_source_target_type
+        UNIQUE (source_node_id, target_node_id, edge_type),
+    CONSTRAINT ck_graph_edges_edge_type CHECK (edge_type IN (
+        'BELONGS_TO', 'REFERENCES', 'SAME_AS', 'RELATED_TO', 'OWNS',
+        'PARTICIPATES_IN', 'GENERATED_FROM', 'CONVERTS_TO', 'MENTIONED_IN'))
+);
+
+-- [S10b.1] RLS for the knowledge schema: same permissive+restrictive pair and
+-- soft-delete read guard as app tables, so graph reads cannot cross tenants.
+DO $$
+DECLARE
+    r RECORD;
+BEGIN
+    FOR r IN
+        SELECT c.table_schema, c.table_name
+          FROM information_schema.columns c
+          JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema
+          JOIN pg_catalog.pg_class k
+            ON k.relnamespace = n.oid AND k.relname = c.table_name AND k.relkind IN ('r', 'p')
+         WHERE c.table_schema = 'knowledge'
+           AND c.column_name = 'tenant_id'
+         ORDER BY c.table_schema, c.table_name
+    LOOP
+        EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', r.table_schema, r.table_name);
+        EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', r.table_schema, r.table_name);
+
+        EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_allow ON %I.%I', r.table_schema, r.table_name);
+        EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_hard ON %I.%I', r.table_schema, r.table_name);
+
+        EXECUTE format(
+            'CREATE POLICY tenant_isolation_allow ON %I.%I '
+            'AS PERMISSIVE FOR ALL TO public '
+            'USING (tenant_id = app.require_tenant_id()) '
+            'WITH CHECK (tenant_id = app.require_tenant_id())',
+            r.table_schema, r.table_name);
+
+        EXECUTE format(
+            'CREATE POLICY tenant_isolation_hard ON %I.%I '
+            'AS RESTRICTIVE FOR ALL TO PUBLIC '
+            'USING (tenant_id = app.require_tenant_id()) '
+            'WITH CHECK (tenant_id = app.require_tenant_id())',
+            r.table_schema, r.table_name);
+
+        IF EXISTS (SELECT 1 FROM information_schema.columns c
+                   WHERE c.table_schema = r.table_schema AND c.table_name = r.table_name
+                     AND c.column_name = 'deleted_at') THEN
+            EXECUTE format('DROP POLICY IF EXISTS tenant_read_not_deleted ON %I.%I', r.table_schema, r.table_name);
+            EXECUTE format(
+                'CREATE POLICY tenant_read_not_deleted ON %I.%I '
+                'AS RESTRICTIVE FOR SELECT TO public '
+                'USING (deleted_at IS NULL)',
+                r.table_schema, r.table_name);
+        END IF;
+    END LOOP;
+END
+$$;
 
 -- --- Step 11: RLS ---
 -- [S11.1] Enable/force RLS and create the permissive+restrictive pair for every table
