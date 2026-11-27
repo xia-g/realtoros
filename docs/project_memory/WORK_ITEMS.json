@@ -1618,7 +1618,7 @@
         "modified_files": [],
         "unresolved_issues": [],
         "next_action": "Produce C2 design section under Package C",
-        "notes": "2026-11-27 audit: outbox stack (producer/publisher/consumer/UoW/postgres_uow) exists and is wired; 28 unit tests pass. Table outbox.outbox_events is partitioned monthly with DLQ. Remaining: verify aggregate_sequences table presence in canonical DDL, aiosqlite dep, one test env bug (deals->tenants FK in sqlite fixtures). | 2026-11-27: test fixture fixed (public/app schema attach + FK stubs); outbox/uow/event-replay suite: 29 passed, 0 failed. Stack confirmed complete."
+        "notes": "2026-11-27 audit: outbox stack (producer/publisher/consumer/UoW/postgres_uow) exists and is wired; 28 unit tests pass. Table outbox.outbox_events is partitioned monthly with DLQ. Remaining: verify aggregate_sequences table presence in canonical DDL, aiosqlite dep, one test env bug (deals->tenants FK in sqlite fixtures). | 2026-11-27: test fixture fixed (public/app schema attach + FK stubs); outbox/uow/event-replay suite: 29 passed, 0 failed. Stack confirmed complete. | 2026-11-27: aiosqlite>=0.20.0 added to backend/requirements.txt (was only in runtime venv)."
       },
       {
         "task_id": "p0-6-c-c3",
