@@ -1626,25 +1626,31 @@
         "description": "Design soft deletion convention (deleted_at) across tenant-isolated aggregates and specify partial unique indexes using WHERE deleted_at IS NULL so that soft-deleted rows do not block reuse of business keys. Cover the interplay with tenant isolation and referential integrity.",
         "phase": "P0.6-C",
         "architecture_package": "pkg-database-002",
-        "status": "pending",
+        "status": "completed",
         "priority": "medium",
         "dependencies": [
           "p0-6-c"
         ],
         "assigned_agent": "hermes",
         "created_at": "2026-11-22T13:00:00Z",
-        "updated_at": "2026-11-22T13:00:00Z",
+        "updated_at": "2026-11-27T10:00:00Z",
         "acceptance_criteria": [
           "Soft-deletion convention specified for all tenant-isolated aggregates",
           "Partial unique indexes defined with WHERE deleted_at IS NULL where applicable",
           "Interaction with tenant isolation (RLS) and FKs documented"
         ],
-        "implementation_summary": "",
-        "verification_status": "not_started",
-        "evidence_references": [],
-        "modified_files": [],
+        "implementation_summary": "2026-11-27: Convention = soft delete via deleted_at + RLS restrictive policy tenant_read_not_deleted (from CCP-001, applied to all app tables with deleted_at) + partial unique indexes WHERE deleted_at IS NULL. Converted 7 table-level UNIQUE constraints to partial unique indexes in canonical_schema_bootstrap.sql: organizations(tenant_id), memberships(organization_id,user_id), relationships(tenant_id,agent_user_id,client_id), ai_agents(tenant_id,agent_code), chart_of_accounts(tenant_id,account_code), feature_flags(tenant_id,flag_key), integration_adapters(tenant_id,provider). Kept hard: uq_invitations_token_hash (one-time global key), uq_documents_tenant_document (parent key for composite FKs — partial index cannot support FK). Seed UPSERTs on chart_of_accounts/feature_flags updated with ON CONFLICT ... WHERE deleted_at IS NULL. Applied to live DB (bootstrap re-run, ON_ERROR_STOP=1, no errors); 12 partial uniques verified. Functional check: soft-deleted feature_flag allows key reuse, live duplicate still rejected (ROLLBACK, no residue). FK interplay: all FKs reference PKs, none reference converted business keys, so no FK breakage. Tests: outbox/uow/event_replay 29 passed 0 failed; broader -k 'member or organization or repository' run has 35 pre-existing failures identical with/without this change (knowledge-repo mocks, Deal model — tracked separately).",
+        "verification_status": "verified",
+        "evidence_references": [
+          "backend/migrations/ddl/canonical_schema_bootstrap.sql",
+          "live DB realtoros: 12 partial unique indexes, functional reuse check"
+        ],
+        "modified_files": [
+          "backend/migrations/ddl/canonical_schema_bootstrap.sql",
+          "docs/project_memory/WORK_ITEMS.json"
+        ],
         "unresolved_issues": [],
-        "next_action": "Produce C3 design section under Package C"
+        "next_action": "Next: fix-partitioning (Migration 018) or fix-knowledge-sync"
       },
       {
         "task_id": "p0-6-c-review",

@@ -598,9 +598,11 @@ CREATE TABLE IF NOT EXISTS app.organizations (
     created_by      UUID NULL REFERENCES public.users(user_id),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     updated_by      UUID NULL REFERENCES public.users(user_id),
-    deleted_at      TIMESTAMPTZ NULL,
-    CONSTRAINT uq_organizations_tenant UNIQUE (tenant_id)
+    deleted_at      TIMESTAMPTZ NULL
 );
+-- C-C3: soft-deletion convention — partial uniques so deleted rows do not block key reuse.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_organizations_tenant
+    ON app.organizations (tenant_id) WHERE deleted_at IS NULL;
 
 -- [S7.01b] Organization membership — ADR-054 §5.1 (Approved canonical membership source,
 -- invariant I16). public.organization_members is the sole canonical user<->org
@@ -721,9 +723,11 @@ CREATE TABLE IF NOT EXISTS app.memberships (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     deleted_at      TIMESTAMPTZ NULL,
     CONSTRAINT ck_memberships_role
-        CHECK (role IN ('OWNER', 'ADMIN', 'BROKER', 'AGENT', 'COMPLIANCE')),
-    CONSTRAINT uq_memberships_org_user UNIQUE (organization_id, user_id)
+        CHECK (role IN ('OWNER', 'ADMIN', 'BROKER', 'AGENT', 'COMPLIANCE'))
 );
+-- C-C3: partial unique so a soft-deleted membership does not block re-adding the user.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_memberships_org_user
+    ON app.memberships (organization_id, user_id) WHERE deleted_at IS NULL;
 
 -- [S7.04]
 CREATE TABLE IF NOT EXISTS app.invitations (
@@ -846,9 +850,11 @@ CREATE TABLE IF NOT EXISTS app.relationships (
     updated_by      UUID NULL REFERENCES public.users(user_id),
     deleted_at      TIMESTAMPTZ NULL,
     CONSTRAINT ck_relationships_stage
-        CHECK (stage IN ('ESTABLISHED', 'ACTIVE', 'DORMANT', 'ENDED')),
-    CONSTRAINT uq_relationships_agent_client UNIQUE (tenant_id, agent_user_id, client_id)
+        CHECK (stage IN ('ESTABLISHED', 'ACTIVE', 'DORMANT', 'ENDED'))
 );
+-- C-C3: partial unique so a soft-deleted relationship does not block its re-creation.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_relationships_agent_client
+    ON app.relationships (tenant_id, agent_user_id, client_id) WHERE deleted_at IS NULL;
 
 -- [S7.11]
 CREATE TABLE IF NOT EXISTS app.interactions (
@@ -1420,9 +1426,11 @@ CREATE TABLE IF NOT EXISTS app.ai_agents (
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     updated_by    UUID NULL REFERENCES public.users(user_id),
     deleted_at    TIMESTAMPTZ NULL,
-    CONSTRAINT ck_ai_agents_autonomy CHECK (autonomy_level IN ('L0', 'L1', 'L2', 'L3', 'L4')),
-    CONSTRAINT uq_ai_agents_code UNIQUE (tenant_id, agent_code)
+    CONSTRAINT ck_ai_agents_autonomy CHECK (autonomy_level IN ('L0', 'L1', 'L2', 'L3', 'L4'))
 );
+-- C-C3: partial unique so a soft-deleted agent does not block reusing its code.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_agents_code
+    ON app.ai_agents (tenant_id, agent_code) WHERE deleted_at IS NULL;
 
 -- [S7.38]
 CREATE TABLE IF NOT EXISTS app.ai_actions (
@@ -1582,9 +1590,11 @@ CREATE TABLE IF NOT EXISTS app.integration_adapters (
     deleted_at            TIMESTAMPTZ NULL,
     CONSTRAINT ck_integration_adapters_provider
         CHECK (provider IN ('ROSREESTR', 'CIAN', 'AVITO', 'DOMCLICK', 'SBER_API', 'FEDERAL_NOTARY')),
-    CONSTRAINT uq_integration_adapters_provider UNIQUE (tenant_id, provider),
     CONSTRAINT ck_integration_sync_frequency CHECK (sync_frequency_minutes > 0)
 );
+-- C-C3: partial unique so a soft-deleted adapter does not block re-enabling the provider.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_integration_adapters_provider
+    ON app.integration_adapters (tenant_id, provider) WHERE deleted_at IS NULL;
 
 -- ============================ Domain 20: Platform Administration ============================
 -- [S7.48]
@@ -1599,9 +1609,11 @@ CREATE TABLE IF NOT EXISTS app.feature_flags (
     created_by      UUID NULL REFERENCES public.users(user_id),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     updated_by      UUID NULL REFERENCES public.users(user_id),
-    deleted_at      TIMESTAMPTZ NULL,
-    CONSTRAINT uq_feature_flags_key UNIQUE (tenant_id, flag_key)
+    deleted_at      TIMESTAMPTZ NULL
 );
+-- C-C3: partial unique so a soft-deleted flag does not block reusing its key.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_feature_flags_key
+    ON app.feature_flags (tenant_id, flag_key) WHERE deleted_at IS NULL;
 
 -- [S7.49] Reference data for the chart of accounts. C03 §A-12 refers to a
 -- "Standard Chart of Accounts" as a code value only and allocates no table; the
@@ -1621,9 +1633,11 @@ CREATE TABLE IF NOT EXISTS app.chart_of_accounts (
     updated_by   UUID NULL REFERENCES public.users(user_id),
     deleted_at   TIMESTAMPTZ NULL,
     CONSTRAINT ck_chart_of_accounts_type
-        CHECK (account_type IN ('ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE')),
-    CONSTRAINT uq_chart_of_accounts_code UNIQUE (tenant_id, account_code)
+        CHECK (account_type IN ('ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE'))
 );
+-- C-C3: partial unique so a soft-deleted account does not block reusing its code.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_chart_of_accounts_code
+    ON app.chart_of_accounts (tenant_id, account_code) WHERE deleted_at IS NULL;
 
 -- --- Step 7: App Tables ---
 -- [S7.50] Business-key indexes ratified by C06 §3.1 (kept verbatim; C06 owns coverage).
@@ -2480,7 +2494,7 @@ VALUES
     ('00000000-0000-0000-0000-000000000062', '00000000-0000-0000-0000-000000000000', '62', 'Расчеты с покупателями и заказчиками', 'ASSET'),
     ('00000000-0000-0000-0000-000000000076', '00000000-0000-0000-0000-000000000000', '76', 'Расчеты с разными дебиторами и кредиторами', 'LIABILITY'),
     ('00000000-0000-0000-0000-000000000090', '00000000-0000-0000-0000-000000000000', '90', 'Продажи', 'REVENUE')
-ON CONFLICT (tenant_id, account_code) DO NOTHING;
+ON CONFLICT (tenant_id, account_code) WHERE deleted_at IS NULL DO NOTHING;
 
 -- [S13.3] Feature flags: every gated capability starts INERT.
 INSERT INTO app.feature_flags (feature_flag_id, tenant_id, flag_key, is_enabled, rules)
@@ -2489,7 +2503,7 @@ VALUES
     ('00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-000000000000', 'outbox.publisher.enabled', false, '{}'::jsonb),
     ('00000000-0000-0000-0000-000000000103', '00000000-0000-0000-0000-000000000000', 'ai.agents.enabled',        false, '{}'::jsonb),
     ('00000000-0000-0000-0000-000000000104', '00000000-0000-0000-0000-000000000000', 'integrations.enabled',     false, '{}'::jsonb)
-ON CONFLICT (tenant_id, flag_key) DO NOTHING;
+ON CONFLICT (tenant_id, flag_key) WHERE deleted_at IS NULL DO NOTHING;
 
 -- [S13.4] Canonical deal lifecycle. C03 §A-8 defines six ordered pre-terminal stages
 -- plus the terminal CANCELLED/ARCHIVED states; the seed publishes exactly those six,
