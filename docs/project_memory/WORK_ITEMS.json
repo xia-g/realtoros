@@ -1604,7 +1604,7 @@
         "description": "Design centralized outbox_events storage as the preferred target per ADR-P0.6-B-004 and F-MED-B02: table shape, atomic write with aggregate state, publisher/consumer contract, idempotency and retention. Define partitioning strategy based on workload, tenant isolation and retention requirements, including operational implications.",
         "phase": "P0.6-C",
         "architecture_package": "pkg-database-002",
-        "status": "in_progress",
+        "status": "completed",
         "priority": "high",
         "dependencies": [
           "p0-6-c"
