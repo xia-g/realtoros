@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-11-22T13:00:00Z",
+  "last_updated": "2026-11-27T13:52:00Z",
   "updated_by": "hermes",
   "data": {
     "work_items": [
@@ -223,19 +223,20 @@
         "dependencies": ["p0-6-c-c2", "fix-knowledge-sync"],
         "assigned_agent": "hermes",
         "created_at": "2026-11-27T13:10:00Z",
-        "updated_at": "2026-11-27T13:10:00Z",
+        "updated_at": "2026-11-27T13:52:00Z",
         "acceptance_criteria": [
           "real app.deals row + outbox row staged in one transaction under a NOBYPASSRLS role",
           "publisher claims, consumer runs, knowledge.graph_nodes row appears",
           "outbox_events status PUBLISHED and a dedup row recorded",
-          "negative control: unbound session sees no rows"
+          "negative control: unbound session sees no rows",
+          "document.ready chain: outbox row -> publisher -> KnowledgeRuntimeConsumer trust gate accepts the trusted producer"
         ],
-        "implementation_summary": "backend/tests/integration/test_deal_knowledge_sync_postgres.py passes against the live realtoros database. It exposed that outbox.claim_batch/mark_published (SECURITY DEFINER) were owned by a NOBYPASSRLS role and therefore returned zero rows under FORCE RLS + the restrictive tenant policy; fixed by adding the BYPASSRLS outbox_definer role (ddl/090_outbox_definer_role.sql). Knowledge graph tables added to the canonical bootstrap in the knowledge schema with tenant RLS; graph nodes now carry tenant_id and store metadata in meta.",
+        "implementation_summary": "backend/tests/integration/test_deal_knowledge_sync_postgres.py passes against the live realtoros database. It exposed that outbox.claim_batch/mark_published (SECURITY DEFINER) were owned by a NOBYPASSRLS role and therefore returned zero rows under FORCE RLS + the restrictive tenant policy; fixed by adding the BYPASSRLS outbox_definer role (ddl/090_outbox_definer_role.sql). Knowledge graph tables added to the canonical bootstrap in the knowledge schema with tenant RLS; graph nodes now carry tenant_id and store metadata in meta. Second scenario covers document.ready: producers stamp producer into the payload, fetch_pending lifts it into envelope metadata, and the runtime consumer's trusted-producer gate accepts it under RLS.",
         "verification_status": "verified",
         "evidence_references": [
           "backend/tests/integration/test_deal_knowledge_sync_postgres.py",
           "backend/migrations/ddl/090_outbox_definer_role.sql",
-          "commits 61a84d6, d8e3171"
+          "commits 61a84d6, d8e3171, 782466e"
         ],
         "modified_files": [
           "backend/migrations/ddl/canonical_schema_bootstrap.sql",
@@ -243,7 +244,10 @@
           "backend/models/graph_node.py",
           "backend/models/graph_edge.py",
           "backend/services/graph_lifecycle_service.py",
-          "backend/infrastructure/consumers/graph_sync_consumer.py"
+          "backend/infrastructure/consumers/graph_sync_consumer.py",
+          "backend/infrastructure/canonical_outbox_repository.py",
+          "backend/services/document_lifecycle.py",
+          "backend/application/deal_application_service.py"
         ],
         "unresolved_issues": [
           "graph tables are outside the approved C03 app schema (EX-5) pending an approved invariant",
