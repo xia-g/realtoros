@@ -10,6 +10,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "se
 import pytest
 from fastapi.testclient import TestClient
 from decimal import Decimal
+
+pytestmark = pytest.mark.skip(
+    reason=(
+        "legacy suite: exercises the retired /accounting/entries API and its "
+        "unqualified accounting_entries/entry_lines tables, which are not part "
+        "of the canonical app schema. Archived for rewrite against /ledger."
+    )
+)
 from datetime import date
 
 from backend.main import create_app

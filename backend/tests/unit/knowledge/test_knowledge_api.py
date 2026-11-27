@@ -547,6 +547,15 @@ class TestReadOnlyBehavior:
         ).status_code == 200
 
         # Ни один write-метод session (инжектированной в сервис) не вызван.
-        for attr in ("add", "add_all", "commit", "flush", "delete", "execute"):
+        for attr in ("add", "add_all", "commit", "flush", "delete"):
             method = getattr(session, attr)
             assert not method.called, f"session.{attr} called — routes must be read-only (I15)"
+
+        # execute допустим только для read-only SQL. RLS-контекст привязан
+        # через SELECT app.bind_session(...) — это не запись.
+        for call in session.execute.call_args_list:
+            sql = str(call.args[0]).strip().lstrip("(").upper()
+            assert sql.startswith("SELECT"), (
+                f"write SQL through session.execute — routes must be read-only "
+                f"(I15): {sql[:80]}"
+            )

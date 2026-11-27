@@ -27,7 +27,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.deals import get_deal_service as deals_get_deal_service
-from backend.api.dependencies import get_session
+from backend.api.dependencies import (
+    TenantContext,
+    get_active_tenant_context,
+    get_current_user_or_403,
+    get_session,
+)
 from backend.api.routes.organizations_v2 import get_org_service as orgs_get_org_service
 from backend.application.deal_application_service import DealApplicationService
 from backend.application.dto import DealResponse, PaginatedDealResponse
@@ -58,6 +63,14 @@ from backend.services.document_lifecycle import Document
 def client():
     app = create_app()
     app.dependency_overrides[get_session] = lambda: AsyncMock()
+    # Authenticate and resolve a tenant without a JWT/membership lookup.
+    app.dependency_overrides[get_current_user_or_403] = lambda: str(uuid4())
+    app.dependency_overrides[get_active_tenant_context] = lambda: TenantContext(
+        user_id=uuid4(),
+        organization_id=uuid4(),
+        role_code="owner",
+        membership_id=uuid4(),
+    )
     # Deal routes fall back to the real legacy session unless the whole
     # dependency is overridden (AsyncMock is not an AsyncSession).
     app.dependency_overrides[deals_get_deal_service] = lambda: DealApplicationService(
@@ -130,98 +143,68 @@ def _workflow_response() -> WorkflowResponse:
     )
 
 
-def _doc(doc_id: str | None = None, status: str = "UPLOADED") -> Document:
-    return Document(
-        document_id=doc_id or str(uuid4()),
-        organization_id="org-1",
-        uploaded_by="user-1",
-        uploaded_at=datetime(2026, 8, 1, tzinfo=timezone.utc),
-        status=status,
-        pipeline_stage="intake",
-        original_filename="test.pdf",
-        mime_type="application/pdf",
-        page_count=1,
-        size_bytes=10,
-        checksum="abc123",
-        metadata={},
-        profile={},
-    )
-
-
-class _FakeDocCursor:
-    def __init__(self, rows):
-        self._rows = rows
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def execute(self, sql, params=None):
-        pass
-
-    def fetchall(self):
-        return self._rows
-
-
-class _FakeDocConn:
-    def __init__(self, rows):
-        self._rows = rows
-
-    def cursor(self, cursor_factory=None):
-        return _FakeDocCursor(self._rows)
-
-    def close(self):
-        pass
-
-    def commit(self):
-        pass
-
-    def rollback(self):
-        pass
-
-
-class _FakeDocRepo:
-    """Minimal stand-in for DocumentRepository (routes call _get_repo())."""
-
-    def __init__(self, docs=(), rows=()):
-        self._docs = list(docs)
-        self._rows = list(rows)
-        self.saved = []
-
-    def get(self, doc_id):
-        return next((d for d in self._docs if d.document_id == doc_id), None)
-
-    def list_by_status(self, status):
-        return [d for d in self._docs if d.status == status]
-
-    def save(self, doc, conn=None):
-        self.saved.append(doc)
-
-    def _connect(self):
-        return _FakeDocConn(self._rows)
-
-
-def _row(doc: Document) -> dict:
-    """RealDictCursor-style row for the raw-SQL /list path."""
+def _doc(doc_id: str | None = None, state: str = "UPLOADED") -> dict:
     return {
-        "document_id": doc.document_id,
-        "organization_id": doc.organization_id,
-        "uploaded_by": doc.uploaded_by,
-        "uploaded_at": doc.uploaded_at,
-        "status": doc.status,
-        "pipeline_stage": doc.pipeline_stage,
-        "original_filename": doc.original_filename,
-        "mime_type": doc.mime_type,
-        "page_count": doc.page_count,
-        "size_bytes": doc.size_bytes,
-        "checksum": doc.checksum,
-        "metadata": doc.metadata,
-        "profile": doc.profile,
-        "created_at": doc.uploaded_at,
-        "updated_at": doc.uploaded_at,
+        "document_id": doc_id or str(uuid4()),
+        "tenant_id": "org-1",
+        "lifecycle_state": state,
+        "file": {
+            "file_name": "test.pdf",
+            "mime_type": "application/pdf",
+            "file_size_bytes": 10,
+        },
     }
+
+
+class _FakeDocService:
+    """Stand-in for DocumentService (routes depend on get_document_service)."""
+
+    def __init__(self, docs=()):
+        self._docs = {d["document_id"]: d for d in docs}
+        self.uploaded = []
+
+    async def list_documents(
+        self, tenant_id, deal_id=None, lifecycle_state=None, limit=50, offset=0
+    ):
+        items = list(self._docs.values())
+        if lifecycle_state:
+            items = [
+                d for d in items if d["lifecycle_state"] == lifecycle_state
+            ]
+        total = len(items)
+        return {
+            "items": items[offset : offset + limit],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    async def get_document(self, tenant_id, document_id):
+        doc = self._docs.get(document_id)
+        if doc is None:
+            raise NotFoundError("Document not found")
+        return doc
+
+    async def upload_document(self, **kwargs):
+        doc = {
+            "document_id": str(uuid4()),
+            "tenant_id": str(kwargs["tenant_id"]),
+            "lifecycle_state": "UPLOADED",
+            "file": {
+                "file_name": kwargs["filename"],
+                "mime_type": kwargs["content_type"],
+                "file_size_bytes": len(kwargs["content"]),
+            },
+        }
+        self.uploaded.append(doc)
+        return doc
+
+
+def _use_doc_service(client, service):
+    from backend.api.routes.documents import get_document_service
+
+    client.app.dependency_overrides[get_document_service] = lambda: service
+    return service
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -338,79 +321,67 @@ class TestDocumentsAPI:
     def test_list_200_after_route_order_fix(self, client):
         """Regression: GET /list was shadowed by GET /{doc_id} → 404."""
         docs = [_doc(), _doc()]
+        _use_doc_service(client, _FakeDocService(docs))
 
-        with patch(
-            "backend.api.routes.documents._get_repo",
-            return_value=_FakeDocRepo(docs=docs, rows=[_row(d) for d in docs]),
-        ):
-            resp = client.get("/api/v1/documents/list")
+        resp = client.get("/api/v1/documents/list")
 
         assert resp.status_code == 200
         data = resp.json()
         assert data["total"] == 2
-        assert len(data["documents"]) == 2
+        assert len(data["items"]) == 2
 
-    def test_list_with_status_filter(self, client):
-        docs = [_doc(status="READY"), _doc(status="UPLOADED")]
+    def test_list_with_lifecycle_filter(self, client):
+        docs = [_doc(state="READY"), _doc(state="UPLOADED")]
+        _use_doc_service(client, _FakeDocService(docs))
 
-        with patch(
-            "backend.api.routes.documents._get_repo", return_value=_FakeDocRepo(docs=docs)
-        ):
-            resp = client.get("/api/v1/documents/list?status=READY")
+        resp = client.get("/api/v1/documents/list?lifecycle_state=READY")
 
         assert resp.status_code == 200
         data = resp.json()
         assert data["total"] == 1
-        assert data["documents"][0]["status"] == "READY"
+        assert data["items"][0]["lifecycle_state"] == "READY"
 
-    def test_list_no_status_uses_raw_query_path(self, client):
-        """Without status filter the route reads rows via repo._connect()."""
+    def test_list_no_filter(self, client):
         doc = _doc()
-        repo = _FakeDocRepo(rows=[_row(doc)])
+        _use_doc_service(client, _FakeDocService([doc]))
 
-        with patch("backend.api.routes.documents._get_repo", return_value=repo):
-            resp = client.get("/api/v1/documents/list?limit=200")
+        resp = client.get("/api/v1/documents/list?limit=200")
 
         assert resp.status_code == 200
         data = resp.json()
         assert data["total"] == 1
-        assert data["documents"][0]["document_id"] == doc.document_id
+        assert data["items"][0]["document_id"] == doc["document_id"]
 
     def test_get_document_200(self, client):
         doc = _doc()
+        _use_doc_service(client, _FakeDocService([doc]))
 
-        with patch(
-            "backend.api.routes.documents._get_repo", return_value=_FakeDocRepo(docs=[doc])
-        ):
-            resp = client.get(f"/api/v1/documents/{doc.document_id}")
+        resp = client.get(f"/api/v1/documents/{doc['document_id']}")
 
         assert resp.status_code == 200
-        assert resp.json()["document_id"] == doc.document_id
+        assert resp.json()["document_id"] == doc["document_id"]
 
     def test_get_document_404(self, client):
-        with patch("backend.api.routes.documents._get_repo", return_value=_FakeDocRepo()):
-            resp = client.get(f"/api/v1/documents/{uuid4()}")
+        _use_doc_service(client, _FakeDocService())
+
+        resp = client.get(f"/api/v1/documents/{uuid4()}")
 
         assert resp.status_code == 404
-        assert "Document not found" in resp.json()["detail"]
+        assert "Document not found" in resp.text
 
     def test_upload_200(self, client):
-        repo = _FakeDocRepo()
+        service = _use_doc_service(client, _FakeDocService())
 
-        with patch("backend.api.routes.documents._get_repo", return_value=repo):
-            resp = client.post(
-                "/api/v1/documents/upload",
-                files={"file": ("test.pdf", b"pdf-content", "application/pdf")},
-                data={"organization_id": "org-1"},
-            )
+        resp = client.post(
+            "/api/v1/documents/upload",
+            files={"file": ("test.pdf", b"pdf-content", "application/pdf")},
+        )
 
-        assert resp.status_code == 200
+        assert resp.status_code == 201
         data = resp.json()
-        assert data["status"] == "UPLOADED"
-        assert data["pipeline_stage"] == "intake"
-        assert data["organization_id"] == "org-1"
-        assert data["original_filename"] == "test.pdf"
-        assert len(repo.saved) == 1
+        assert data["lifecycle_state"] == "UPLOADED"
+        assert data["file"]["file_name"] == "test.pdf"
+        assert len(service.uploaded) == 1
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -541,8 +512,8 @@ class TestSmoke:
         assert elapsed < 0.5, f"mocked list took {elapsed:.3f}s (>500ms)"
 
     def test_documents_large_limit_ok(self, client):
-        with patch("backend.api.routes.documents._get_repo", return_value=_FakeDocRepo()):
-            resp = client.get("/api/v1/documents/list?limit=200")
+        _use_doc_service(client, _FakeDocService())
+        resp = client.get("/api/v1/documents/list?limit=200")
 
         assert resp.status_code == 200
         assert resp.json()["total"] == 0

@@ -70,6 +70,28 @@ from backend.core.exceptions import NotFoundError
 
 router = APIRouter(prefix="/knowledge", tags=["Knowledge"])
 
+
+async def _bind_org_scope(session: AsyncSession, organization_id: UUID) -> None:
+    """Bind the request's organization as the RLS tenant for this session.
+
+    ``knowledge.graph_nodes`` / ``knowledge.graph_edges`` are protected by
+    tenant RLS. Without ``app.bind_session`` the policies see no tenant and
+    every graph read returns an empty result.
+    """
+    from backend.platform.database.tenant_binding import (  # lazy
+        ActorContext,
+        bind_sqlalchemy_session,
+    )
+
+    await bind_sqlalchemy_session(
+        session,
+        ActorContext(
+            tenant_id=organization_id,
+            actor_type="SERVICE",
+            service_id="knowledge-query",
+        ),
+    )
+
 # Sort-поля knowledge-поиска (SEARCH_SORTS в KnowledgeQueryService).
 _SEARCH_SORT_FIELDS = frozenset({"relevance", "created_at", "title"})
 
@@ -227,6 +249,7 @@ async def knowledge_search(
         page_size=page_size,
         correlation_id=correlation_id,
     )
+    await _bind_org_scope(session, organization_id)
 
     from backend.application.knowledge import KnowledgeReadService  # lazy
 
@@ -334,6 +357,7 @@ async def knowledge_relations(
     if confidence is not None:
         relation_kwargs["confidence"] = ConfidenceThreshold(min_confidence=confidence)
     query = RelationQuery(**relation_kwargs)
+    await _bind_org_scope(session, organization_id)
 
     from backend.application.knowledge import KnowledgeReadService  # lazy
 
@@ -421,6 +445,7 @@ async def knowledge_timeline(
     if limit is not None:
         timeline_kwargs["limit"] = limit
     query = TimelineQuery(**timeline_kwargs)
+    await _bind_org_scope(session, organization_id)
 
     from backend.application.knowledge import KnowledgeReadService  # lazy
     from backend.infrastructure.knowledge_persistence import (  # lazy (D2.5)
@@ -508,6 +533,7 @@ async def knowledge_explain(
     if max_depth is not None:
         explain_kwargs["max_depth"] = max_depth
     query = ExplainabilityQuery(**explain_kwargs)
+    await _bind_org_scope(session, organization_id)
 
     from backend.application.knowledge import KnowledgeReadService  # lazy
 
@@ -572,6 +598,7 @@ async def knowledge_provenance(
         time_range=_time_range(date_from, date_to),
         correlation_id=correlation_id,
     )
+    await _bind_org_scope(session, organization_id)
 
     from backend.application.knowledge import KnowledgeReadService  # lazy
 

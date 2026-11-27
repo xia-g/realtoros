@@ -41,7 +41,22 @@ from backend.main import create_app
 DSN = settings.DATABASE_SYNC_URL
 
 
-# ── Seed-хелперы (реальные таблицы graph_nodes / graph_edges) ──────────
+# ── Seed-хелперы (реальные таблицы knowledge.graph_nodes / graph_edges) ─
+
+
+# Tenant для узлов без organization_id — RLS требует tenant_id NOT NULL.
+_NO_ORG_TENANT = "00000000-0000-0000-0000-0000000000ff"
+
+
+def _bind_tenant(conn, tenant_id: str) -> None:
+    """Bind RLS tenant for this transaction (``knowledge.*`` is RLS-forced)."""
+    conn.execute(
+        text(
+            "SELECT app.bind_session(CAST(:tenant_id AS uuid), NULL, "
+            "'SERVICE', 'realtoros-tests')"
+        ),
+        {"tenant_id": tenant_id},
+    )
 
 
 def _seed_node(
@@ -56,19 +71,24 @@ def _seed_node(
 ) -> None:
     """Вставить узел графа (metadata.organization_id — org scope, ADR-005)."""
     ts = created_at or datetime(2026, 7, 1, 10, 0, 0)
+    tenant_id = org_id or _NO_ORG_TENANT
     meta = f'{{"organization_id": "{org_id}"}}' if org_id else "{}"
     with engine.begin() as conn:
+        _bind_tenant(conn, tenant_id)
         conn.execute(
             text(
                 """
-                INSERT INTO graph_nodes
-                    (id, node_type, entity_id, title, metadata, created_at, updated_at)
-                VALUES (CAST(:id AS uuid), :node_type, CAST(:entity_id AS uuid),
-                        :title, CAST(:metadata AS jsonb), :created_at, :created_at)
+                INSERT INTO knowledge.graph_nodes
+                    (id, tenant_id, node_type, entity_id, title, metadata,
+                     created_at, updated_at)
+                VALUES (CAST(:id AS uuid), CAST(:tenant_id AS uuid), :node_type,
+                        CAST(:entity_id AS uuid), :title,
+                        CAST(:metadata AS jsonb), :created_at, :created_at)
                 """
             ),
             {
                 "id": node_id,
+                "tenant_id": tenant_id,
                 "node_type": node_type,
                 "entity_id": entity_id,
                 "title": title,
@@ -84,6 +104,7 @@ def _seed_edge(
     edge_id: str,
     source_node_id: str,
     target_node_id: str,
+    org_id: str,
     edge_type: str = "REFERENCES",
     confidence: float = 1.0,
     meta: dict | None = None,
@@ -92,19 +113,22 @@ def _seed_edge(
     import json
 
     with engine.begin() as conn:
+        _bind_tenant(conn, org_id)
         conn.execute(
             text(
                 """
-                INSERT INTO graph_edges
-                    (id, source_node_id, target_node_id, edge_type, confidence,
-                     metadata, created_at)
-                VALUES (CAST(:id AS uuid), CAST(:source AS uuid),
-                        CAST(:target AS uuid), :edge_type, :confidence,
-                        CAST(:metadata AS jsonb), :created_at)
+                INSERT INTO knowledge.graph_edges
+                    (id, tenant_id, source_node_id, target_node_id, edge_type,
+                     confidence, metadata, created_at)
+                VALUES (CAST(:id AS uuid), CAST(:tenant_id AS uuid),
+                        CAST(:source AS uuid), CAST(:target AS uuid),
+                        :edge_type, :confidence, CAST(:metadata AS jsonb),
+                        :created_at)
                 """
             ),
             {
                 "id": edge_id,
+                "tenant_id": org_id,
                 "source": source_node_id,
                 "target": target_node_id,
                 "edge_type": edge_type,
@@ -115,24 +139,34 @@ def _seed_edge(
         )
 
 
-def _cleanup_edges(engine, *edge_ids: str) -> None:
+def _cleanup_edges(engine, *edge_ids: str, tenants=()) -> None:
     if not edge_ids:
         return
     with engine.begin() as conn:
-        conn.execute(
-            text("DELETE FROM graph_edges WHERE id = ANY(CAST(:ids AS uuid[]))"),
-            {"ids": list(edge_ids)},
-        )
+        for tenant_id in tenants or (_NO_ORG_TENANT,):
+            _bind_tenant(conn, tenant_id)
+            conn.execute(
+                text(
+                    "DELETE FROM knowledge.graph_edges "
+                    "WHERE id = ANY(CAST(:ids AS uuid[]))"
+                ),
+                {"ids": list(edge_ids)},
+            )
 
 
-def _cleanup_nodes(engine, *node_ids: str) -> None:
+def _cleanup_nodes(engine, *node_ids: str, tenants=()) -> None:
     if not node_ids:
         return
     with engine.begin() as conn:
-        conn.execute(
-            text("DELETE FROM graph_nodes WHERE id = ANY(CAST(:ids AS uuid[]))"),
-            {"ids": list(node_ids)},
-        )
+        for tenant_id in tenants or (_NO_ORG_TENANT,):
+            _bind_tenant(conn, tenant_id)
+            conn.execute(
+                text(
+                    "DELETE FROM knowledge.graph_nodes "
+                    "WHERE id = ANY(CAST(:ids AS uuid[]))"
+                ),
+                {"ids": list(node_ids)},
+            )
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────
@@ -240,8 +274,9 @@ def test_search_200_b4_pagination_filters_and_org_isolation(engine, client):
         assert resp4.json()["total"] == 1
         assert resp4.json()["items"][0]["entity_id"] == ent_d
     finally:
-        _cleanup_edges(engine)
-        _cleanup_nodes(engine, node_a, node_b, node_c, node_d, node_e)
+        _cleanup_edges(engine, tenants=(org_x, org_y))
+        _cleanup_nodes(engine, node_a, node_b, node_c, node_d, node_e,
+                       tenants=(org_x, org_y, _NO_ORG_TENANT))
 
 
 def test_search_404_no_matches(engine, client):
@@ -256,7 +291,7 @@ def test_search_404_no_matches(engine, client):
                     "organization_id": str(org_x)},
         )
     finally:
-        _cleanup_nodes(engine)
+        _cleanup_nodes(engine, tenants=(org_x,))
 
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "NOT_FOUND"
@@ -308,17 +343,20 @@ def test_relations_200_with_org_isolation(engine, client):
     _seed_node(engine, node_id=node_c, entity_id=ent_c, title="цель в org Y",
                org_id=org_y)
     _seed_edge(engine, edge_id=str(uuid4()), source_node_id=node_a,
-               target_node_id=node_b, edge_type="REFERENCES", confidence=0.9)
+               target_node_id=node_b, org_id=org_x,
+               edge_type="REFERENCES", confidence=0.9)
     _seed_edge(engine, edge_id=str(uuid4()), source_node_id=node_a,
-               target_node_id=node_c, edge_type="REFERENCES", confidence=0.7)
+               target_node_id=node_c, org_id=org_x,
+               edge_type="REFERENCES", confidence=0.7)
     try:
         resp = client.get(
             "/api/v1/knowledge/relations",
             params={"source_id": ent_a, "organization_id": str(org_x)},
         )
     finally:
-        _cleanup_edges(engine)
-        _cleanup_nodes(engine, node_a, node_b, node_c)
+        _cleanup_edges(engine, tenants=(org_x,))
+        _cleanup_nodes(engine, node_a, node_b, node_c,
+                       tenants=(org_x, org_y))
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -387,7 +425,8 @@ def test_explain_200_on_seeded_graph_edge(engine, client):
                org_id=org_x)
     _seed_edge(
         engine, edge_id=str(uuid4()), source_node_id=node_s,
-        target_node_id=node_t, edge_type="REFERENCES", confidence=0.8,
+        target_node_id=node_t, org_id=org_x,
+        edge_type="REFERENCES", confidence=0.8,
         meta={"strategy": "builder", "source_event": "document.ready",
               "source_document_id": doc_id, "evidence": {"page": 3}},
     )
@@ -398,8 +437,8 @@ def test_explain_200_on_seeded_graph_edge(engine, client):
                     "organization_id": str(org_x)},
         )
     finally:
-        _cleanup_edges(engine)
-        _cleanup_nodes(engine, node_s, node_t)
+        _cleanup_edges(engine, tenants=(org_x,))
+        _cleanup_nodes(engine, node_s, node_t, tenants=(org_x,))
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -434,7 +473,7 @@ def test_explain_404_no_path(engine, client):
                     "organization_id": str(org_x)},
         )
     finally:
-        _cleanup_nodes(engine, node_s, node_t)
+        _cleanup_nodes(engine, node_s, node_t, tenants=(org_x,))
 
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "NOT_FOUND"
@@ -452,7 +491,8 @@ def test_explain_404_cross_org_target_invisible(engine, client):
     _seed_node(engine, node_id=node_t, entity_id=ent_t, title="цель",
                org_id=org_y)
     _seed_edge(engine, edge_id=str(uuid4()), source_node_id=node_s,
-               target_node_id=node_t, edge_type="REFERENCES", confidence=0.8)
+               target_node_id=node_t, org_id=org_x,
+               edge_type="REFERENCES", confidence=0.8)
     try:
         resp = client.get(
             "/api/v1/knowledge/explain",
@@ -460,8 +500,8 @@ def test_explain_404_cross_org_target_invisible(engine, client):
                     "organization_id": str(org_x)},
         )
     finally:
-        _cleanup_edges(engine)
-        _cleanup_nodes(engine, node_s, node_t)
+        _cleanup_edges(engine, tenants=(org_x,))
+        _cleanup_nodes(engine, node_s, node_t, tenants=(org_x, org_y))
 
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "NOT_FOUND"
@@ -507,7 +547,8 @@ def test_provenance_200_on_seeded_edge_meta(engine, client):
                org_id=org_x)
     _seed_edge(
         engine, edge_id=str(uuid4()), source_node_id=node_b,
-        target_node_id=node_a, edge_type="REFERENCES", confidence=0.75,
+        target_node_id=node_a, org_id=org_x,
+        edge_type="REFERENCES", confidence=0.75,
         meta={"strategy": "enrichment", "source_event": "entity.merged",
               "source_document_id": doc_id, "evidence": {"rule": "inn"}},
     )
@@ -517,8 +558,8 @@ def test_provenance_200_on_seeded_edge_meta(engine, client):
             params={"organization_id": str(org_x)},
         )
     finally:
-        _cleanup_edges(engine)
-        _cleanup_nodes(engine, node_a, node_b)
+        _cleanup_edges(engine, tenants=(org_x,))
+        _cleanup_nodes(engine, node_a, node_b, tenants=(org_x,))
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -547,7 +588,7 @@ def test_provenance_404_entity_invisible_in_org_scope(engine, client):
             params={"organization_id": str(org_x)},
         )
     finally:
-        _cleanup_nodes(engine, node_a)
+        _cleanup_nodes(engine, node_a, tenants=(org_y,))
 
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "NOT_FOUND"
@@ -566,7 +607,7 @@ def test_provenance_404_no_incident_edges(engine, client):
             params={"organization_id": str(org_x)},
         )
     finally:
-        _cleanup_nodes(engine, node_a)
+        _cleanup_nodes(engine, node_a, tenants=(org_x,))
 
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "NOT_FOUND"

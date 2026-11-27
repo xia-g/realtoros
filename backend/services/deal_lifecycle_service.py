@@ -406,6 +406,10 @@ class DealLifecycleService:
                 target=target,
             ) from None
 
+        # Already at the status this lifecycle stage projects onto — no-op.
+        if deal.status == status_target:
+            return deal
+
         # One canonical column: advance deal_stage along the status chain until
         # it projects onto the target lifecycle stage (e.g. ready_for_accounting
         # → completed passes registration → closing → completed).

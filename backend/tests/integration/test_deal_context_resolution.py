@@ -19,6 +19,8 @@ import pytest
 
 from backend.core.integration_event import IntegrationEvent
 from backend.infrastructure.consumer_base import ConsumerResult
+
+TEST_TENANT = uuid4()
 from backend.infrastructure.consumers.deal_context_resolution_consumer import (
     DealContextResolutionConsumer,
 )
@@ -36,6 +38,21 @@ from backend.services.deal_context_resolution.models import (
 
 class TestDealContextResolutionConsumer:
     """DealContextResolutionConsumer tests with mocked session and repos."""
+
+    @staticmethod
+    def _mock_deal():
+        """Deal mock in the state the consumer expects (initiated stage)."""
+        from backend.services.deal_lifecycle_service import (
+            DealLifecycleStage,
+            DealStatus,
+        )
+
+        deal = MagicMock()
+        deal.id = uuid4()
+        deal.property_id = None
+        deal.status = DealStatus.INITIATED
+        deal.lifecycle_stage = DealLifecycleStage.DEAL_CANDIDATE
+        return deal
 
     @pytest.fixture
     def mock_session(self):
@@ -76,7 +93,9 @@ class TestDealContextResolutionConsumer:
             aggregate_type="Document",
             aggregate_id="doc-001",
             occurred_at=datetime.now(timezone.utc),
+            metadata={"tenant_id": str(TEST_TENANT)},
             payload={
+                "tenant_id": str(TEST_TENANT),
                 "document_id": str(uuid4()),
                 "profile": {
                     "sections": {
@@ -120,9 +139,8 @@ class TestDealContextResolutionConsumer:
             ) as mock_mark,
         ):
             # Mock the deal lookup — found
-            mock_deal = MagicMock()
-            mock_deal.id = uuid4()
-            mock_deal.property_id = None
+            mock_deal = self._mock_deal()
+            mock_session.get.return_value = mock_deal
 
             mock_result = MagicMock()
             mock_result.scalar_one_or_none.return_value = mock_deal
@@ -134,7 +152,10 @@ class TestDealContextResolutionConsumer:
             # Should succeed
             assert result.success
             mock_mark.assert_called_once_with(
-                consumer.consumer_name, sample_event.event_id
+                consumer.consumer_name,
+                sample_event.event_id,
+                TEST_TENANT,
+                sample_event.event_type,
             )
 
     @pytest.mark.asyncio
@@ -148,7 +169,9 @@ class TestDealContextResolutionConsumer:
             aggregate_type="Document",
             aggregate_id="doc-002",
             occurred_at=datetime.now(timezone.utc),
+            metadata={"tenant_id": str(TEST_TENANT)},
             payload={
+                "tenant_id": str(TEST_TENANT),
                 "document_id": str(uuid4()),
                 "profile": {
                     "sections": {
@@ -180,8 +203,8 @@ class TestDealContextResolutionConsumer:
             ) as mock_mark,
         ):
             # Mock deal found
-            mock_deal = MagicMock()
-            mock_deal.id = uuid4()
+            mock_deal = self._mock_deal()
+            mock_session.get.return_value = mock_deal
 
             mock_result = MagicMock()
             mock_result.scalar_one_or_none.return_value = mock_deal
@@ -202,7 +225,9 @@ class TestDealContextResolutionConsumer:
             aggregate_type="Document",
             aggregate_id="doc-003",
             occurred_at=datetime.now(timezone.utc),
+            metadata={"tenant_id": str(TEST_TENANT)},
             payload={
+                "tenant_id": str(TEST_TENANT),
                 "document_id": str(uuid4()),
                 "profile": {},
             },
@@ -220,6 +245,7 @@ class TestDealContextResolutionConsumer:
             ) as mock_mark,
         ):
             # Mock deal NOT found
+            mock_session.get.return_value = None
             mock_result = MagicMock()
             mock_result.scalar_one_or_none.return_value = None
             mock_session.execute.return_value = mock_result
@@ -284,7 +310,9 @@ class TestDealContextResolutionConsumer:
             aggregate_type="Document",
             aggregate_id="doc-004",
             occurred_at=datetime.now(timezone.utc),
+            metadata={"tenant_id": str(TEST_TENANT)},
             payload={
+                "tenant_id": str(TEST_TENANT),
                 "document_id": str(uuid4()),
                 "profile": {
                     "sections": {
@@ -318,8 +346,8 @@ class TestDealContextResolutionConsumer:
             ) as mock_mark,
         ):
             # Mock deal found
-            mock_deal = MagicMock()
-            mock_deal.id = uuid4()
+            mock_deal = self._mock_deal()
+            mock_session.get.return_value = mock_deal
 
             # For property + buyer + seller = 3 queries, all returning None
             # Then 3 add() calls for new entities
@@ -363,12 +391,12 @@ class TestResolverPipeline:
 
         deal = Deal(
             id=uuid4(),
-            deal_type="buy",
-            status="initiated",  # ADR-042: DealStatus.INITIATED
-            title="Test Deal",
-            price=10000000,
-            start_date=datetime.now(timezone.utc).date(),
+            tenant_id=uuid4(),
+            deal_number="TEST-0001",
+            deal_stage="INITIATION",  # canonical app.deals.deal_stage
             property_id=uuid4(),
+            lead_agent_id=uuid4(),
+            transaction_price=10000000,
             created_by=uuid4(),
         )
 

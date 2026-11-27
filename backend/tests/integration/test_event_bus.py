@@ -3,6 +3,8 @@ import asyncio
 import pytest
 from uuid import UUID
 
+from backend.core.domain_events import DomainEvent
+
 pytestmark = pytest.mark.asyncio
 
 
@@ -11,11 +13,9 @@ class TestEventBusIntegration:
 
     @pytest.fixture
     def event_bus(self):
-        from backend.core.domain_events import DomainEventBus, DomainEvent
+        from backend.core.domain_events import DomainEventBus
 
-        bus = DomainEventBus()
-        self.DomainEvent = DomainEvent
-        return bus
+        return DomainEventBus()
 
     @pytest.fixture
     def registered_bus(self, event_bus):
@@ -30,7 +30,7 @@ class TestEventBusIntegration:
         original_handlers = dict(registered_bus._handlers)
         registered_bus.register("client.updated", mock)
 
-        event = self.DomainEvent(
+        event = DomainEvent(
             event_type="client.updated",
             entity_type="client",
             entity_id=UUID(int=1),
@@ -45,7 +45,7 @@ class TestEventBusIntegration:
         mock = mocker.AsyncMock()
         registered_bus.register("deal.updated", mock)
 
-        event = self.DomainEvent(
+        event = DomainEvent(
             event_type="deal.updated",
             entity_type="deal",
             entity_id=UUID(int=2),
@@ -63,7 +63,7 @@ class TestEventBusIntegration:
         mock = mocker.AsyncMock(wraps=embedding_sync_handler)
         registered_bus.register("document.created", mock)
 
-        event = self.DomainEvent(
+        event = DomainEvent(
             event_type="document.created",
             entity_type="document",
             entity_id=UUID(int=3),
@@ -79,7 +79,7 @@ class TestEventBusIntegration:
         mock = mocker.AsyncMock()
         registered_bus.register("regulation.updated", mock)
 
-        event = self.DomainEvent(
+        event = DomainEvent(
             event_type="regulation.updated",
             entity_type="regulation",
             entity_id=UUID(int=4),
@@ -124,7 +124,7 @@ class TestEventBusIntegration:
         registered_bus.register("client.created", failing_handler)
         registered_bus.register("client.created", success_handler)
 
-        event = self.DomainEvent(
+        event = DomainEvent(
             event_type="client.created",
             entity_type="client",
             entity_id=UUID(int=5),
@@ -134,7 +134,7 @@ class TestEventBusIntegration:
 
     async def test_event_contains_all_required_fields(self):
         """Every event must include correlation_id, entity_type, entity_id, timestamp, actor_id."""
-        event = self.DomainEvent(
+        event = DomainEvent(
             event_type="client.created",
             entity_type="client",
             entity_id=UUID(int=6),
@@ -174,9 +174,9 @@ class TestEventBusIntegration:
         result = await svc.create(name="Test Client", phone="+79001112233")
         assert result.id == UUID(int=10)
         mock_handler.assert_awaited_once()
-        args = mock_handler.await_args[0]
-        assert args.event_type == "client.created"
-        assert args.entity_type == "client"
+        event = mock_handler.await_args.args[0]
+        assert event.event_type == "client.created"
+        assert event.entity_type == "client"
 
     async def test_sync_handlers_all_listed(self):
         """verify event_handlers covers all declared types."""

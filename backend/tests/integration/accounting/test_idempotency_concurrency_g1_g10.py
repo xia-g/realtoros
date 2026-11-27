@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import json
+import os
 import uuid
 
 import asyncpg
@@ -30,7 +31,7 @@ from backend.accounting.orchestrator.event_dispatcher import (
 from backend.accounting.orchestrator.exceptions import StaleLeaseError
 from backend.accounting.replay.service import recalculate, set_replay_pool
 
-DSN = "postgresql://postgres@/realtoros_mig?host=/tmp/hermes-p03-pg-GedB/sock&port=55450"
+DSN = os.getenv("REALTOROS_DISPOSABLE_DSN", "").strip()
 
 pytestmark = pytest.mark.skipif(
     not DSN, reason="REALTOROS_DISPOSABLE_DSN not set (disposable PostgreSQL required)"

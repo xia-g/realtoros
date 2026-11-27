@@ -26,6 +26,9 @@ from backend.core.event_registry import ensure_event_registry, is_registry_initi
 from backend.infrastructure.consumer_base import ConsumerResult, BaseConsumer
 from backend.infrastructure.event_publisher import EventPublisher
 
+# Dedup state is tenant-scoped; real outbox rows always carry a tenant.
+TENANT_ID = "11111111-1111-1111-1111-111111111111"
+
 
 # ═══════════════════════════════════════════════════════════════════
 # 1. IntegrationEvent — Foundation Tests
@@ -75,7 +78,7 @@ class TestIntegrationEvent:
             occurred_at=datetime.now(timezone.utc),
             version=1,
             payload={"status": "READY", "document_id": "doc-001"},
-            metadata={"schema_version": 1, "producer": "test"},
+            metadata={"schema_version": 1, "producer": "test", "tenant_id": TENANT_ID},
         )
         data = original.to_dict()
         restored = IntegrationEvent.from_dict(data)
@@ -454,6 +457,7 @@ class TestConsumerFramework:
             aggregate_type="Document",
             aggregate_id="doc-001",
             occurred_at=datetime.now(timezone.utc),
+            metadata={"schema_version": 1, "producer": "test", "tenant_id": TENANT_ID},
         )
 
     @pytest.mark.asyncio
@@ -465,7 +469,12 @@ class TestConsumerFramework:
                 result = await consumer.consume(sample_event)
                 assert result.success
                 assert len(consumer.processed_events) == 1
-                mock_mark.assert_called_once_with("test-consumer", sample_event.event_id)
+                mock_mark.assert_called_once_with(
+                    "test-consumer",
+                    sample_event.event_id,
+                    UUID(TENANT_ID),
+                    sample_event.event_type,
+                )
 
     @pytest.mark.asyncio
     async def test_2_duplicate_event_skipped(self, sample_event):
@@ -855,6 +864,7 @@ class TestDeterministicReplay:
             aggregate_type="Document",
             aggregate_id="doc-001",
             occurred_at=datetime.now(timezone.utc),
+            metadata={"schema_version": 1, "producer": "test", "tenant_id": TENANT_ID},
         )
 
         # First: fresh event → processed once
@@ -884,6 +894,7 @@ class TestDeterministicReplay:
             aggregate_type="Document",
             aggregate_id="doc-001",
             occurred_at=datetime.now(timezone.utc),
+            metadata={"schema_version": 1, "producer": "test", "tenant_id": TENANT_ID},
         )
 
         # consumer_state says already processed → skip _process entirely
@@ -1009,7 +1020,7 @@ class TestGraphSyncConsumer:
             aggregate_id="doc-001",
             occurred_at=datetime.now(timezone.utc),
             payload={"status": "READY", "document_id": "doc-001"},
-            metadata={"schema_version": 1, "producer": "test"},
+            metadata={"schema_version": 1, "producer": "test", "tenant_id": TENANT_ID},
         )
 
     @pytest.mark.asyncio
@@ -1035,7 +1046,10 @@ class TestGraphSyncConsumer:
                     assert kwargs.get("entity_id") == "doc-001"
                     assert kwargs.get("title") == "document"
                     mock_mark.assert_called_once_with(
-                        "graph_sync", sample_event.event_id
+                        "graph_sync",
+                        sample_event.event_id,
+                        UUID(TENANT_ID),
+                        sample_event.event_type,
                     )
 
     @pytest.mark.asyncio
@@ -1174,9 +1188,9 @@ class TestPublisherGraphSyncIntegration:
                     "occurred_at": datetime.now(timezone.utc).isoformat(),
                     "version": 1,
                     "payload": {"status": "READY"},
-                    "metadata": {},
+                    "metadata": {"tenant_id": TENANT_ID},
                 },
-                "metadata": {},
+                "metadata": {"tenant_id": TENANT_ID},
                 "created_at": datetime.now(timezone.utc),
                 "published_at": None,
                 "attempts": 0,

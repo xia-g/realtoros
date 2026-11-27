@@ -25,6 +25,11 @@ from backend.infrastructure.consumers.knowledge_runtime_consumer import (
 )
 from backend.services.knowledge_runtime.payload import DocumentReadyPayload
 
+# Consumers require a tenant for dedup state and a trusted producer for
+# document.ready; real outbox rows always carry both in metadata.
+TENANT_ID = "11111111-1111-1111-1111-111111111111"
+EVENT_METADATA = {"producer": "document-lifecycle", "tenant_id": TENANT_ID}
+
 
 # ═══════════════════════════════════════════════════════════════════
 # 1. KnowledgeRuntimeConsumer Integration Tests (mocked dependencies)
@@ -73,8 +78,10 @@ class TestKnowledgeRuntimeConsumerIntegration:
             aggregate_type="Document",
             aggregate_id="doc-001",
             occurred_at=datetime.now(timezone.utc),
+            metadata=dict(EVENT_METADATA),
             payload={
                 "document_id": str(uuid4()),
+                "organization_id": TENANT_ID,
                 "profile": {
                     "status": "READY",
                     "sections": {
@@ -127,7 +134,10 @@ class TestKnowledgeRuntimeConsumerIntegration:
 
                         # Verify dedup was marked
                         mock_mark.assert_called_once_with(
-                            consumer.consumer_name, sample_event.event_id
+                            consumer.consumer_name,
+                            sample_event.event_id,
+                            UUID(TENANT_ID),
+                            sample_event.event_type,
                         )
 
                         # Verify graph sync was called
@@ -238,7 +248,7 @@ class TestKnowledgeRuntimeConsumerIntegration:
             with patch.object(consumer._state_repo, "mark_processed") as mock_mark:
                 # Mock document NOT found
                 mock_result = MagicMock()
-                mock_result.scalar_one_or_none.return_value = None
+                mock_result.mappings.return_value.first.return_value = None
                 mock_session.execute.return_value = mock_result
 
                 with patch(
@@ -292,6 +302,7 @@ class TestGraphSyncConsumerFix:
             aggregate_type="Document",
             aggregate_id="doc-001",
             occurred_at=datetime.now(timezone.utc),
+            metadata=dict(EVENT_METADATA),
             payload={"status": "READY", "document_id": "doc-001"},
         )
 
@@ -328,7 +339,10 @@ class TestGraphSyncConsumerFix:
                     mock_session.commit.assert_called_once()
 
                     mock_mark.assert_called_once_with(
-                        consumer.consumer_name, sample_event.event_id
+                        consumer.consumer_name,
+                        sample_event.event_id,
+                        UUID(TENANT_ID),
+                        sample_event.event_type,
                     )
 
     @pytest.mark.asyncio

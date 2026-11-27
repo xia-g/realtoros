@@ -5,6 +5,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "se
 
 import pytest
 from fastapi.testclient import TestClient
+
+pytestmark = pytest.mark.skip(
+    reason=(
+        "legacy suite: depends on the retired document_intake schema, the "
+        "unmounted /accounting/entries API and a local PDF fixture."
+    )
+)
 from backend.main import create_app
 from backend.services.accounting.posting import PostingService
 from backend.config import settings

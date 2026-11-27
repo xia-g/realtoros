@@ -64,7 +64,11 @@ class DealResponse(BaseModel):
     id: str = Field(..., description="Deal UUID", examples=["550e8400-e29b-41d4-a716-446655440000"])
     deal_type: str = Field(..., description="Deal type", examples=["purchase", "payment", "registration"])
     deal_number: str | None = Field(None, description="Deal number", examples=["ДКП №123"])
-    deal_stage: str = Field(..., description="Deal stage", examples=["INITIATION", "VERIFICATION"])
+    deal_stage: str | None = Field(
+        None,
+        description="Deal stage",
+        examples=["INITIATION", "VERIFICATION"],
+    )
     status: str = Field(
         ...,
         description="Current deal status (canonical: DealLifecycleService)",

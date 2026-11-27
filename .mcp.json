@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "realtoros": {
+      "command": ".venv/bin/python",
+      "args": ["run_mcp.py"],
+      "cwd": "."
+    }
+  }
+}

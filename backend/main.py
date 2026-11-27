@@ -835,6 +835,18 @@ async def lifespan(app: FastAPI):
                 pass
         logger.info("event_publisher_stopped")
 
+    # Release pooled asyncpg connections. Without this, a process that starts
+    # a second event loop (each TestClient, or a restarted worker) reuses
+    # connections bound to the dead loop and fails with
+    # "another operation is in progress".
+    try:
+        from backend.database import engine as db_engine
+
+        await db_engine.dispose()
+        logger.info("database_pool_disposed")
+    except Exception as e:
+        logger.warning("database_pool_dispose_failed", error=str(e))
+
 
 def create_app() -> FastAPI:
     """Factory function to create and configure the FastAPI application."""
