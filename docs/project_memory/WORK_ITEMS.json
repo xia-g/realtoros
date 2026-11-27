@@ -1598,7 +1598,7 @@
         "description": "Design centralized outbox_events storage as the preferred target per ADR-P0.6-B-004 and F-MED-B02: table shape, atomic write with aggregate state, publisher/consumer contract, idempotency and retention. Define partitioning strategy based on workload, tenant isolation and retention requirements, including operational implications.",
         "phase": "P0.6-C",
         "architecture_package": "pkg-database-002",
-        "status": "pending",
+        "status": "in_progress",
         "priority": "high",
         "dependencies": [
           "p0-6-c"
@@ -1617,7 +1617,8 @@
         "evidence_references": [],
         "modified_files": [],
         "unresolved_issues": [],
-        "next_action": "Produce C2 design section under Package C"
+        "next_action": "Produce C2 design section under Package C",
+        "notes": "2026-11-27 audit: outbox stack (producer/publisher/consumer/UoW/postgres_uow) exists and is wired; 28 unit tests pass. Table outbox.outbox_events is partitioned monthly with DLQ. Remaining: verify aggregate_sequences table presence in canonical DDL, aiosqlite dep, one test env bug (deals->tenants FK in sqlite fixtures)."
       },
       {
         "task_id": "p0-6-c-c3",
