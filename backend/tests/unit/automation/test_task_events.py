@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest_asyncio
-from sqlalchemy import event, text
+from sqlalchemy import event, text, Table, Column  # noqa: E402
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.ext.compiler import compiles
@@ -80,6 +80,34 @@ from backend.services.automation.task_orchestrator import (  # noqa: E402
 )
 
 AUTOMATION_TABLES = [AutomationTask.__table__, Deal.__table__]
+
+_TENANTS_STUB_DDL = (
+    "CREATE TABLE IF NOT EXISTS tenants (tenant_id VARCHAR(36) PRIMARY KEY)"
+)
+
+# Stub for the FK target `public.tenants` (no ORM model exists for it — the
+# production table is managed by canonical bootstrap DDL). Declared in the same
+# MetaData so `create_all` can resolve Deal.tenant_id's foreign key.
+_TENANTS_STUB = Table(
+    "tenants",
+    Base.metadata,
+    Column("tenant_id", PG_UUID(as_uuid=False), primary_key=True),
+    schema="public",
+)
+
+# Deal.created_by -> public.users; same stub approach (ORM model lives outside
+# the automation test scope).
+_USERS_STUB = Table(
+    "users",
+    Base.metadata,
+    Column("user_id", PG_UUID(as_uuid=False), primary_key=True),
+    schema="public",
+)
+
+# NOTE: no stub for app.properties — the real ORM model (backend.models.property)
+# is already registered via `import backend.models`; the fixture only needs the
+# `app` schema attached (below) for create_all to place it there.
+_APP_DB = None
 OUTBOX_DDL = """
 CREATE TABLE event_outbox (
     id              VARCHAR(36) NOT NULL UNIQUE,
@@ -118,6 +146,9 @@ async def engine():
     eng = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
     async with eng.begin() as conn:
         await conn.execute(text("ATTACH DATABASE ':memory:' AS automation"))
+        await conn.execute(text("ATTACH DATABASE ':memory:' AS public"))
+        await conn.execute(text("ATTACH DATABASE ':memory:' AS app"))
+        await conn.execute(text(_TENANTS_STUB_DDL.replace("tenants", "public.tenants", 1)))
         await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=AUTOMATION_TABLES))
         await conn.execute(text(OUTBOX_DDL))
     yield eng
@@ -141,6 +172,8 @@ async def file_engine(tmp_path):
     second connection sees committed rows and NOT uncommitted ones.
     """
     automation_db = tmp_path / "automation.db"
+    tenants_db = tmp_path / "public_tenants.db"
+    app_db = tmp_path / "app.db"
     eng = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path / 'task_orch_test.db'}", poolclass=NullPool
     )
@@ -148,6 +181,14 @@ async def file_engine(tmp_path):
     @event.listens_for(eng.sync_engine, "connect")
     def _attach_automation(dbapi_conn, _record):  # noqa: ARG001
         dbapi_conn.execute(f"ATTACH DATABASE '{automation_db}' AS automation")
+        dbapi_conn.execute(f"ATTACH DATABASE '{tenants_db}' AS public")
+        dbapi_conn.execute(f"ATTACH DATABASE '{app_db}' AS app")
+        dbapi_conn.execute(
+            "CREATE TABLE IF NOT EXISTS public.tenants (tenant_id VARCHAR(36) PRIMARY KEY)"
+        )
+        dbapi_conn.execute(
+            "CREATE TABLE IF NOT EXISTS app.properties (property_id VARCHAR(36) PRIMARY KEY)"
+        )
 
     async with eng.begin() as conn:
         await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=AUTOMATION_TABLES))
