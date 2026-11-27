@@ -2617,6 +2617,70 @@ CREATE INDEX IF NOT EXISTS idx_agent_tool_calls_tool ON app.agent_tool_calls (to
 CREATE INDEX IF NOT EXISTS idx_compliance_audits_deal ON app.compliance_audits (deal_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_compliance_audits_correlation ON app.compliance_audits (correlation_id, created_at);
 
+-- Bootstrap parity: the partitioned audit tables are created after the main RLS step,
+-- so apply the same tenant isolation (and soft-delete) policies here.
+DO $rls_parity$
+DECLARE
+    r RECORD;
+BEGIN
+    FOR r IN
+        SELECT c.table_schema, c.table_name
+          FROM information_schema.columns c
+          JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema
+          JOIN pg_catalog.pg_class k
+            ON k.relnamespace = n.oid AND k.relname = c.table_name AND k.relkind = 'p'
+         WHERE c.table_schema = 'app'
+           AND c.column_name = 'tenant_id'
+        UNION
+        SELECT 'app', d.relname::text
+          FROM pg_catalog.pg_inherits i
+          JOIN pg_catalog.pg_class p ON p.oid = i.inhparent
+          JOIN pg_catalog.pg_class d ON d.oid = i.inhrelid
+          JOIN pg_catalog.pg_namespace pn ON pn.oid = p.relnamespace
+         WHERE pn.nspname = 'app'
+           AND p.relkind = 'p'
+           AND EXISTS (SELECT 1 FROM information_schema.columns c
+                       WHERE c.table_schema = 'app' AND c.table_name = d.relname
+                         AND c.column_name = 'tenant_id')
+         ORDER BY 1
+    LOOP
+        EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', r.table_schema, r.table_name);
+        EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', r.table_schema, r.table_name);
+
+        EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_allow ON %I.%I', r.table_schema, r.table_name);
+        EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_hard  ON %I.%I', r.table_schema, r.table_name);
+        EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_policy ON %I.%I', r.table_schema, r.table_name);
+
+        EXECUTE format(
+            'CREATE POLICY tenant_isolation_allow ON %I.%I '
+            'AS PERMISSIVE FOR ALL TO public '
+            'USING (tenant_id = app.require_tenant_id()) '
+            'WITH CHECK (tenant_id = app.require_tenant_id())',
+            r.table_schema, r.table_name);
+
+        EXECUTE format(
+            'CREATE POLICY tenant_isolation_hard ON %I.%I '
+            'AS RESTRICTIVE FOR ALL TO PUBLIC '
+            'USING (tenant_id = app.require_tenant_id()) '
+            'WITH CHECK (tenant_id = app.require_tenant_id())',
+            r.table_schema, r.table_name);
+
+        -- CCP-001 CHANGE-3 (MAJ-01): soft-deleted rows excluded from read paths.
+        IF EXISTS (SELECT 1 FROM information_schema.columns c
+                   WHERE c.table_schema = r.table_schema AND c.table_name = r.table_name
+                     AND c.column_name = 'deleted_at') THEN
+            EXECUTE format('DROP POLICY IF EXISTS tenant_read_not_deleted ON %I.%I', r.table_schema, r.table_name);
+            EXECUTE format(
+                'CREATE POLICY tenant_read_not_deleted ON %I.%I '
+                'AS RESTRICTIVE FOR SELECT TO public '
+                'USING (deleted_at IS NULL)',
+                r.table_schema, r.table_name);
+        END IF;
+    END LOOP;
+END
+$rls_parity$;
+
+
 -- Clear session after bootstrap seeding
 SELECT app.clear_session();
 
