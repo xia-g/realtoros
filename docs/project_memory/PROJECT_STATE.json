@@ -1,18 +1,18 @@
 {
   "schema_version": "1.0.0",
   "last_updated": "2026-11-22T13:00:00Z",
-  "updated_by": "hermes",
+  "updated_by": "opus-orchestrator",
   "data": {
     "project_id": "realtoros",
     "project_name": "Real Estate OS",
     "repository": "/home/xiag/real-estate-os",
     "branch": "master",
     "current_head": "faabf30fe6fead08088f83ba971ba4d154b3e109",
-    "current_phase": "P0.6-M5 Document Upload / Promote to Deal (COMPLETED \u2014 CONDITIONAL PASS)",
+    "current_phase": "P0.6-C-C1 COMPLETE (CCP-001 applied and verified); next: C2/C3 persistence tasks",
     "overall_status": "active",
-    "last_updated": "2026-11-25T11:19:38.547901Z",
+    "last_updated": "2026-11-27T00:00:00Z",
     "current_architecture_baseline": "faabf30fe6fead08088f83ba971ba4d154b3e109",
-    "current_next_action": "blk-006 RESOLVED via OPTION B. All P0.6-A through P0.6-G-R1 tasks completed. No next task explicitly approved in WORK_ITEMS.json. Owner decision required to define next phase (candidate follow-ups: M4 Deal read/workflow view, M5 Document upload/promote to Deal \u2014 neither confirmed as approved task).",
+    "current_next_action": "blk-006 RESOLVED via OPTION B. All P0.6-A through P0.6-G-R1 tasks completed. No next task explicitly approved in WORK_ITEMS.json. Owner decision required to define next phase (candidate follow-ups: M4 Deal read/workflow view, M5 Document upload/promote to Deal — neither confirmed as approved task).",
     "production_readiness_status": "not_ready",
     "principles_registry": "docs/principles/REGISTRY.md",
     "mcp_server": "real-estate-os/mcp/server/main.py",
@@ -59,7 +59,7 @@
         "independent_review_verdict": "CONDITIONAL PASS",
         "m5_status": "CONDITIONAL PASS",
         "m5_task": "p0-6-m5-document-upload-promote",
-        "m5_verdict": "CONDITIONAL PASS \u2014 browser E2E blocked by pre-existing AuthProvider.session() bug (M4 \u00a75.3)",
+        "m5_verdict": "CONDITIONAL PASS — browser E2E blocked by pre-existing AuthProvider.session() bug (M4 §5.3)",
         "m5_report": "docs/implementation/P0.6/M5/M5_FINAL_ACCEPTANCE_REPORT.md"
       }
     },
@@ -196,7 +196,7 @@
       "package_id": "pkg-database-002",
       "owner_approval_status": "approved",
       "owner_approval_date": "2026-11-22",
-      "owner_decision": "\u041f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0430\u044e: \u0443\u0442\u0432\u0435\u0440\u0436\u0434\u0430\u044e Package C \u0438 ADR-P0.6-C-001..008. \u0420\u0430\u0437\u0440\u0435\u0448\u0430\u044e P0.6-D, \u0432\u043a\u043b\u044e\u0447\u0430\u044f Backend Architecture Implementation. \u042d\u0442\u043e \u043d\u0435 \u044f\u0432\u043b\u044f\u0435\u0442\u0441\u044f \u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043d\u0438\u0435\u043c \u043d\u0430 \u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u0438\u0435 \u043c\u0438\u0433\u0440\u0430\u0446\u0438\u0439 \u0438\u043b\u0438 DDL.",
+      "owner_decision": "Подтверждаю: утверждаю Package C и ADR-P0.6-C-001..008. Разрешаю P0.6-D, включая Backend Architecture Implementation. Это не является разрешением на выполнение миграций или DDL.",
       "adrs_approved": [
         "ADR-P0.6-C-001",
         "ADR-P0.6-C-002",
@@ -250,7 +250,7 @@
       "report": "docs/implementation/P0.6/E_DATABASE/P0_6_E_DATABASE_IMPLEMENTATION_REPORT.md",
       "manifest": "docs/implementation/P0.6/E_DATABASE/EVIDENCE_MANIFEST.md"
     },
-    "last_completed_task": "p0-6-f-api-postgres-integration (NOT accepted \u2014 blocked)",
+    "last_completed_task": "p0-6-f-api-postgres-integration (NOT accepted — blocked)",
     "last_verification_evidence": "ev-035",
     "git_head": "faabf30fe6fead08088f83ba971ba4d154b3e109",
     "p0_6_f_forensic": {

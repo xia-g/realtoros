@@ -273,6 +273,27 @@ BEGIN
         v_new := to_jsonb(NEW);
     END IF;
 
+    -- CCP-001 CHANGE-6 (MAJ-06): PII masking for extracted payload in audit trail
+    -- C09 §4.5: sensitive keys are masked deterministically, shape preserved.
+    IF TG_TABLE_NAME = 'extracted_data_records' THEN
+        v_old := CASE WHEN v_old IS NULL THEN NULL
+                      ELSE jsonb_set(v_old, '{extracted_fields_payload}',
+                           (SELECT jsonb_object_agg(kv.key,
+                                CASE WHEN kv.key IN ('passport_series','passport_number','snils','seller_inn','buyer_inn')
+                                     THEN '***<len:' || length(kv.value) || '>'
+                                     ELSE kv.value END)
+                            FROM jsonb_each_text(v_old->'extracted_fields_payload') AS kv(key, value)))
+                  END;
+        v_new := CASE WHEN v_new IS NULL THEN NULL
+                      ELSE jsonb_set(v_new, '{extracted_fields_payload}',
+                           (SELECT jsonb_object_agg(kv.key,
+                                CASE WHEN kv.key IN ('passport_series','passport_number','snils','seller_inn','buyer_inn')
+                                     THEN '***<len:' || length(kv.value) || '>'
+                                     ELSE kv.value END)
+                            FROM jsonb_each_text(v_new->'extracted_fields_payload') AS kv(key, value)))
+                  END;
+    END IF;
+
     -- 2. Tenant
     v_session_tid := app.require_tenant_id();
 
@@ -607,9 +628,9 @@ CREATE TABLE IF NOT EXISTS public.organization_members (
     CONSTRAINT uq_org_members_org_user UNIQUE (organization_id, user_id)
 );
 
-CREATE INDEX ix_org_members_org_status   ON public.organization_members (organization_id, status);
-CREATE INDEX ix_org_members_org_role     ON public.organization_members (organization_id, role_code, status);
-CREATE INDEX ix_org_members_user         ON public.organization_members (user_id);
+CREATE INDEX IF NOT EXISTS ix_org_members_org_status   ON public.organization_members (organization_id, status);
+CREATE INDEX IF NOT EXISTS ix_org_members_org_role     ON public.organization_members (organization_id, role_code, status);
+CREATE INDEX IF NOT EXISTS ix_org_members_user         ON public.organization_members (user_id);
 
 -- [S7.02]
 CREATE TABLE IF NOT EXISTS app.teams (
@@ -1102,6 +1123,47 @@ CREATE TABLE IF NOT EXISTS app.extracted_data_records (
     CONSTRAINT ck_extracted_confidence
         CHECK (confidence_score >= 0 AND confidence_score <= 1)
 );
+
+-- ============================================================================
+-- [S7.22-CCP1] C1 Findings Remediation (CCP-001, applied 2026-11-27)
+-- CHANGE-1a: parent unique keys required by composite FKs (CRIT-03).
+-- ============================================================================
+CREATE UNIQUE INDEX IF NOT EXISTS uq_documents_tenant_document
+    ON app.documents (tenant_id, document_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_document_versions_tenant_version
+    ON app.document_versions (tenant_id, version_id);
+
+-- CHANGE-1b: composite tenant FKs on extracted_data_records (CRIT-03).
+ALTER TABLE app.extracted_data_records
+    DROP CONSTRAINT IF EXISTS extracted_data_records_document_id_fkey;
+DO $$ BEGIN
+    ALTER TABLE app.extracted_data_records
+        ADD CONSTRAINT fk_edr_tenant_document
+        FOREIGN KEY (tenant_id, document_id)
+        REFERENCES app.documents (tenant_id, document_id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+ALTER TABLE app.extracted_data_records
+    DROP CONSTRAINT IF EXISTS extracted_data_records_document_version_id_fkey;
+DO $$ BEGIN
+    ALTER TABLE app.extracted_data_records
+        ADD CONSTRAINT fk_edr_tenant_document_version
+        FOREIGN KEY (tenant_id, document_version_id)
+        REFERENCES app.document_versions (tenant_id, version_id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- CHANGE-2: Q1 serving index (CRIT-04).
+CREATE INDEX IF NOT EXISTS idx_edr_tenant_document
+    ON app.extracted_data_records (tenant_id, document_id);
+
+-- CHANGE-4: registry FK for class/version pairing (MAJ-03, MAJ-04).
+DO $$ BEGIN
+    ALTER TABLE app.extracted_data_records
+        ADD CONSTRAINT fk_edr_class_version
+        FOREIGN KEY (document_classification, schema_version)
+        REFERENCES app.document_class_schemas (document_class, schema_version);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- [S7.23]
 CREATE TABLE IF NOT EXISTS app.extracted_field_items (
@@ -2015,6 +2077,7 @@ CREATE TABLE IF NOT EXISTS app.consumer_dedup_log (
 ALTER TABLE app.consumer_dedup_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.consumer_dedup_log FORCE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS p_consumer_dedup_tenant_isolation ON app.consumer_dedup_log;
 CREATE POLICY p_consumer_dedup_tenant_isolation ON app.consumer_dedup_log
     FOR ALL
     TO public
@@ -2085,7 +2148,8 @@ BEGIN
             ('app', 'organizations',     'organization_id'),
             ('app', 'memberships',       'membership_id'),
             ('app', 'financial_intents', 'financial_intent_id'),
-            ('app', 'documents',         'document_id')
+            ('app', 'documents',         'document_id'),
+            ('app', 'extracted_data_records', 'extracted_data_id')
         ) AS t(schema_name, table_name, pk_column)
     LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.%I',
@@ -2108,7 +2172,7 @@ DECLARE
     v_required TEXT[];
     v_key      TEXT;
 BEGIN
-    SELECT required_fields INTO v_required
+    SELECT required_keys INTO v_required
       FROM app.document_class_schemas
      WHERE document_class = NEW.document_classification
        AND schema_version = NEW.schema_version
@@ -2160,6 +2224,26 @@ BEGIN
         EXCEPTION WHEN OTHERS THEN
             NEW.contract_date := NULL;
         END;
+    END IF;
+
+    -- CCP-001 CHANGE-5: remaining tier-1 canonical columns (MAJ-05)
+    IF NEW.currency IS NULL AND NEW.extracted_fields_payload ? 'currency' THEN
+        NEW.currency := NEW.extracted_fields_payload->>'currency';
+    END IF;
+    IF NEW.seller_inn IS NULL AND NEW.extracted_fields_payload ? 'seller_inn' THEN
+        NEW.seller_inn := NEW.extracted_fields_payload->>'seller_inn';
+    END IF;
+    IF NEW.buyer_inn IS NULL AND NEW.extracted_fields_payload ? 'buyer_inn' THEN
+        NEW.buyer_inn := NEW.extracted_fields_payload->>'buyer_inn';
+    END IF;
+    IF NEW.seller_name IS NULL AND NEW.extracted_fields_payload ? 'seller_name' THEN
+        NEW.seller_name := NEW.extracted_fields_payload->>'seller_name';
+    END IF;
+    IF NEW.buyer_name IS NULL AND NEW.extracted_fields_payload ? 'buyer_name' THEN
+        NEW.buyer_name := NEW.extracted_fields_payload->>'buyer_name';
+    END IF;
+    IF NEW.notary_registration_number IS NULL AND NEW.extracted_fields_payload ? 'notary_registration_number' THEN
+        NEW.notary_registration_number := NEW.extracted_fields_payload->>'notary_registration_number';
     END IF;
 
     RETURN NEW;
@@ -2241,6 +2325,20 @@ BEGIN
             'USING (tenant_id = app.require_tenant_id()) '
             'WITH CHECK (tenant_id = app.require_tenant_id())',
             r.table_schema, r.table_name);
+
+        -- CCP-001 CHANGE-3 (MAJ-01): soft-deleted rows excluded from read paths.
+        -- RESTRICTIVE so it intersects with, and can never bypass, the isolation pair
+        -- above (which MUST NOT be altered). UPDATE/DELETE unaffected — erasure works.
+        IF EXISTS (SELECT 1 FROM information_schema.columns c
+                   WHERE c.table_schema = r.table_schema AND c.table_name = r.table_name
+                     AND c.column_name = 'deleted_at') THEN
+            EXECUTE format('DROP POLICY IF EXISTS tenant_read_not_deleted ON %I.%I', r.table_schema, r.table_name);
+            EXECUTE format(
+                'CREATE POLICY tenant_read_not_deleted ON %I.%I '
+                'AS RESTRICTIVE FOR SELECT TO public '
+                'USING (deleted_at IS NULL)',
+                r.table_schema, r.table_name);
+        END IF;
     END LOOP;
 END
 $$;
@@ -2292,6 +2390,20 @@ BEGIN
             'USING (true) '
             'WITH CHECK (true)',
             r.table_schema, r.table_name);
+
+        -- CCP-001 CHANGE-3 (MAJ-01): soft-deleted rows excluded from read paths.
+        -- RESTRICTIVE so it intersects with, and can never bypass, the isolation pair
+        -- (which MUST NOT be altered). UPDATE/DELETE unaffected — erasure workflow works.
+        IF EXISTS (SELECT 1 FROM information_schema.columns c
+                   WHERE c.table_schema = r.table_schema AND c.table_name = r.table_name
+                     AND c.column_name = 'deleted_at') THEN
+            EXECUTE format('DROP POLICY IF EXISTS tenant_read_not_deleted ON %I.%I', r.table_schema, r.table_name);
+            EXECUTE format(
+                'CREATE POLICY tenant_read_not_deleted ON %I.%I '
+                'AS RESTRICTIVE FOR SELECT TO public '
+                'USING (deleted_at IS NULL)',
+                r.table_schema, r.table_name);
+        END IF;
     END LOOP;
 END
 $$;

@@ -17,6 +17,8 @@ Project Memory storage under ``docs/project_memory/``.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from typing import Any
 
 from .project_memory_store import (
@@ -33,7 +35,7 @@ from .project_memory_store import (
 
 # Default store bound to the repository Project Memory directory.
 DEFAULT_STORE = ProjectMemoryStore(
-    base_dir="/home/xiag/real-estate-os/docs/project_memory",
+    base_dir=str(Path(__file__).resolve().parents[3] / "docs" / "project_memory"),
     lock_timeout=10.0,
     actor="hermes",
 )
