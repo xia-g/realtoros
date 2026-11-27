@@ -207,3 +207,47 @@ Antigravity is NOT authorized to:
 - Modify backend business logic, frontend code, or AI models during governance/review tasks.
 - Perform Git commits or push to remote repositories without explicit owner authorization.
 - Redefine product requirements, roadmap phases, or architecture packages independently.
+
+---
+
+## Подключение к MCP-серверу проекта (для агентов)
+
+Сервер: `run_mcp.py` в корне репозитория. Запускать с PYTHONPATH, включающим `backend`:
+
+```bash
+# 1. Установить зависимость (один раз):
+pip install "mcp[cli]" fastmcp
+# 2. Запустить сервер (из корня репозитория):
+PYTHONPATH=<repo>/backend:<repo> python run_mcp.py streamable-http
+# По умолчанию слушает http://127.0.0.1:8000/mcp
+```
+
+Подключение агентов (формат конфигов):
+- **opencode** (`opencode.json` или `~/.config/opencode/opencode.json`):
+  ```json
+  { "mcp": { "realtoros": { "type": "remote", "url": "http://127.0.0.1:8000/mcp" } } }
+  ```
+- **hermes** (в `~/.hermes/config.yaml` или через `hermes mcp`):
+  ```yaml
+  mcp_servers:
+    realtoros:
+      transport: streamable-http
+      url: http://127.0.0.1:8000/mcp
+  ```
+
+Проверка руками (без клиента):
+```bash
+SID=$(curl -si -X POST http://127.0.0.1:8000/mcp \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}' \
+  | grep -i mcp-session-id | tr -d '\r' | awk '{print $2}')
+# Список инструментов:
+curl -s -X POST http://127.0.0.1:8000/mcp -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' -H "mcp-session-id: $SID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+```
+
+Важно:
+- MCP читает `docs/project_memory/` относительно корня репозитория (путь резолвится автоматически, хардкода продакшн-сервера больше нет).
+- Ключевые инструменты: `pm_get_current_phase`, `pm_get_next_task`, `pm_list_tasks`, `update_task_progress`, `project_status`, `project_architecture`.
+- **Синхронизация прогресса обязательна**: после завершения задачи агент обновляет статус через `update_task_progress` (или правкой `WORK_ITEMS.json`) и делает `git commit` с пометкой задачи. Push — один раз в конце дня.
