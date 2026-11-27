@@ -49,7 +49,7 @@ class TestKnowledgeSessionRepository:
         uid = uuid4()
         sid = uuid4()
         # Simulate scalar_one_or_none returning None for wrong user
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalar_one_or_none.return_value = None
         mock_session.execute.return_value = mock_execute
 
@@ -69,7 +69,7 @@ class TestKnowledgeSessionRepository:
         sess = KnowledgeSession(id=sid, user_id=uid, is_active=True,
                                 expires_at=datetime.now(timezone.utc) + timedelta(hours=24))
 
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalar_one_or_none.return_value = sess
         mock_session.execute.return_value = mock_execute
 
@@ -82,7 +82,7 @@ class TestKnowledgeSessionRepository:
         uid_attacker = uuid4()
         sid = uuid4()
 
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalar_one_or_none.return_value = None
         mock_session.execute.return_value = mock_execute
 
@@ -96,7 +96,7 @@ class TestKnowledgeSessionRepository:
                                 expires_at=now + timedelta(hours=24),
                                 last_activity_at=now)
 
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalar_one_or_none.return_value = sess
         mock_session.execute.return_value = mock_execute
 
@@ -108,7 +108,7 @@ class TestKnowledgeSessionRepository:
         uid = uuid4()
         sid = uuid4()
 
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalar_one_or_none.return_value = None
         mock_session.execute.return_value = mock_execute
 
@@ -116,7 +116,7 @@ class TestKnowledgeSessionRepository:
         assert result is False
 
     async def test_expire_session_other_user_fails(self, session_repo, mock_session):
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalar_one_or_none.return_value = None
         mock_session.execute.return_value = mock_execute
 
@@ -130,7 +130,7 @@ class TestKnowledgeSessionRepository:
                                  expires_at=now + timedelta(hours=24),
                                  last_activity_at=now)
 
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalars.return_value.all.return_value = [sess1]
         mock_session.execute.return_value = mock_execute
 
@@ -138,7 +138,7 @@ class TestKnowledgeSessionRepository:
         assert len(items) == 1
 
     async def test_delete_expired(self, session_repo, mock_session):
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalar.return_value = 2
         mock_session.execute.return_value = mock_execute
 
@@ -156,7 +156,7 @@ class TestKnowledgeMessageRepository:
 
     async def test_list_messages_oldest_first(self, message_repo, mock_session):
         """Verify ordering is by created_at ASC."""
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalars.return_value.all.return_value = []
         mock_session.execute.return_value = mock_execute
 
@@ -166,7 +166,7 @@ class TestKnowledgeMessageRepository:
         assert "created_at" in call_str or "asc" in call_str.lower() or "order_by" in call_str
 
     async def test_get_recent_messages_limit(self, message_repo, mock_session):
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalars.return_value.all.return_value = []
         mock_session.execute.return_value = mock_execute
 
@@ -174,7 +174,7 @@ class TestKnowledgeMessageRepository:
         assert isinstance(recent, list)
 
     async def test_count_messages(self, message_repo, mock_session):
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.scalar.return_value = 7
         mock_session.execute.return_value = mock_execute
 
@@ -182,7 +182,7 @@ class TestKnowledgeMessageRepository:
         assert count == 7
 
     async def test_delete_session_messages(self, message_repo, mock_session):
-        mock_execute = AsyncMock()
+        mock_execute = MagicMock()
         mock_execute.rowcount = 5
         mock_session.execute.return_value = mock_execute
 
