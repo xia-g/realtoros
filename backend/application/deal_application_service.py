@@ -1240,8 +1240,8 @@ class DealApplicationService:
 
         await self._session.flush()
 
-    @staticmethod
     async def _emit_document_ready(
+        self,
         public_document_id: str,
         *,
         organization_id: str,
@@ -1275,6 +1275,8 @@ class DealApplicationService:
         }
         if payload_updates:
             payload.update(payload_updates)
+        # Trusted producer identity, set last so payload_updates cannot spoof it.
+        payload["producer"] = "promote-to-deal"
 
         await stage_outbox_event_sqlalchemy(
             self._session,

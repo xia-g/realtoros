@@ -373,7 +373,10 @@ class TestKnowledgeRuntimeConsumer:
 
                     # Verify dedup was marked
                     mock_mark.assert_called_once_with(
-                        consumer.consumer_name, sample_event.event_id
+                        consumer.consumer_name,
+                        sample_event.event_id,
+                        UUID(sample_event.metadata["organization_id"]),
+                        "document.ready",
                     )
 
     @pytest.mark.asyncio

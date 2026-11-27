@@ -184,40 +184,106 @@ class TestConsumerMapping:
         assert captured["payload"].organization_id == ORG
 
 
+# ── canonical outbox envelope ────────────────────────────────────────────
+
+
+class TestCanonicalOutboxEnvelope:
+    """outbox_events has no metadata column: the producer travels in the payload
+    and the canonical adapter must lift it into event.metadata."""
+
+    def _fetch(self, payload):
+        from backend.infrastructure.canonical_outbox_repository import (
+            CanonicalOutboxRepository,
+        )
+
+        row = {
+            "event_id": uuid.uuid4(),
+            "event_type": "document.ready",
+            "aggregate_type": "Document",
+            "aggregate_id": str(uuid.uuid4()),
+            "event_payload": payload,
+            "tenant_id": ORG,
+            "correlation_id": None,
+            "occurred_at": None,
+            "attempts": 0,
+        }
+
+        class _Publisher:
+            async def claim_batch(self, batch_size=50):
+                return [row]
+
+        repo = CanonicalOutboxRepository.__new__(CanonicalOutboxRepository)
+        repo._publisher = _Publisher()
+        repo._occurred_at = {}
+        return asyncio.run(repo.fetch_pending(limit=1))[0]
+
+    def test_producer_is_lifted_into_metadata(self):
+        mapped = self._fetch({"organization_id": ORG, "producer": "document-lifecycle"})
+        assert mapped["metadata"]["producer"] == "document-lifecycle"
+        assert mapped["metadata"]["tenant_id"] == ORG
+
+    def test_absent_producer_stays_absent(self):
+        mapped = self._fetch({"organization_id": ORG})
+        assert "producer" not in mapped["metadata"]
+
+
 # ── producer ─────────────────────────────────────────────────────────────
 
 
 class TestProducer:
     def _emit(self, organization_id, monkeypatch):
-        import backend.application.deal_application_service as das
+        import backend.platform.database.tenant_binding as tb
         from backend.application.deal_application_service import DealApplicationService
 
-        enqueued = []
+        staged = []
 
-        class _Outbox:
-            def __init__(self, *a, **kw):
-                pass
+        async def _stage(session, **kwargs):
+            staged.append(kwargs)
 
-            def enqueue(self, event):
-                enqueued.append(event)
-
-        import backend.repositories.outbox_repository as obr
-
-        monkeypatch.setattr(obr, "OutboxRepository", _Outbox)
+        monkeypatch.setattr(tb, "stage_outbox_event_sqlalchemy", _stage)
         svc = object.__new__(DealApplicationService)
-        svc._emit_document_ready(
-            str(uuid.uuid4()), organization_id=organization_id, payload_updates={"profile": {}}
+        svc._session = object()
+        asyncio.run(
+            svc._emit_document_ready(
+                str(uuid.uuid4()),
+                organization_id=organization_id,
+                payload_updates={"profile": {}},
+            )
         )
-        return enqueued
+        return staged
 
-    def test_metadata_carries_trusted_tenant(self, monkeypatch):
-        events = self._emit(ORG, monkeypatch)
-        assert len(events) == 1
-        event = events[0]
-        assert event.metadata["organization_id"] == ORG
-        assert event.metadata["producer"] == "promote-to-deal", "existing metadata preserved"
-        assert event.payload["status"] == "READY"
-        assert event.payload["profile"] == {}
+    def test_outbox_row_carries_trusted_tenant_and_producer(self, monkeypatch):
+        staged = self._emit(ORG, monkeypatch)
+        assert len(staged) == 1
+        row = staged[0]
+        assert row["event_type"] == "document.ready"
+        assert str(row["tenant_id"]) == ORG
+        assert row["payload"]["tenant_id"] == ORG
+        assert row["payload"]["organization_id"] == ORG
+        assert row["payload"]["producer"] == "promote-to-deal"
+        assert row["payload"]["status"] == "READY"
+        assert row["payload"]["profile"] == {}
+
+    def test_payload_updates_cannot_spoof_producer(self, monkeypatch):
+        import backend.platform.database.tenant_binding as tb
+        from backend.application.deal_application_service import DealApplicationService
+
+        staged = []
+
+        async def _stage(session, **kwargs):
+            staged.append(kwargs)
+
+        monkeypatch.setattr(tb, "stage_outbox_event_sqlalchemy", _stage)
+        svc = object.__new__(DealApplicationService)
+        svc._session = object()
+        asyncio.run(
+            svc._emit_document_ready(
+                str(uuid.uuid4()),
+                organization_id=ORG,
+                payload_updates={"producer": "evil"},
+            )
+        )
+        assert staged[0]["payload"]["producer"] == "promote-to-deal"
 
     def test_missing_tenant_does_not_enqueue(self, monkeypatch):
         assert self._emit("", monkeypatch) == []

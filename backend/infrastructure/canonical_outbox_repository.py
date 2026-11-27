@@ -42,6 +42,23 @@ class CanonicalOutboxRepository:
                 except (TypeError, ValueError):
                     payload = {"raw": payload}
 
+            metadata: dict[str, Any] = {
+                "tenant_id": (
+                    str(row["tenant_id"]) if row.get("tenant_id") else None
+                ),
+                "correlation_id": (
+                    str(row["correlation_id"])
+                    if row.get("correlation_id")
+                    else None
+                ),
+            }
+            # outbox_events has no metadata column, so producers record their
+            # envelope identity (``producer``) inside the JSONB payload. Lift it
+            # into the envelope metadata the way the legacy adapter's metadata
+            # column did — consumers such as KnowledgeRuntimeConsumer gate on it.
+            if isinstance(payload, dict) and payload.get("producer"):
+                metadata["producer"] = str(payload["producer"])
+
             mapped.append(
                 {
                     "id": str(event_id),
@@ -49,16 +66,7 @@ class CanonicalOutboxRepository:
                     "aggregate_type": row["aggregate_type"],
                     "aggregate_id": row["aggregate_id"],
                     "payload": payload,
-                    "metadata": {
-                        "tenant_id": (
-                            str(row["tenant_id"]) if row.get("tenant_id") else None
-                        ),
-                        "correlation_id": (
-                            str(row["correlation_id"])
-                            if row.get("correlation_id")
-                            else None
-                        ),
-                    },
+                    "metadata": metadata,
                     "attempts": row.get("attempts", 0),
                     "occurred_at": occurred_at,
                 }

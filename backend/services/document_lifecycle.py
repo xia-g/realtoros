@@ -166,6 +166,10 @@ def mark_document_ready(
         "buyer_name": profile.get("buyer_name", ""),
         "seller_name": profile.get("seller_name", ""),
         "profile": profile,
+        # Envelope identity: the canonical outbox has no metadata column, so the
+        # publisher lifts this into event.metadata. KnowledgeRuntimeConsumer
+        # rejects document.ready from any producer outside its trust list.
+        "producer": "document-lifecycle",
     }
 
     event = DomainEvent(

@@ -16,10 +16,9 @@ really applies. A negative control proves an unbound session sees nothing.
 Skipped unless the canonical schema is reachable through ``REALTOROS_E2E_DSN``
 (falls back to ``settings.DATABASE_URL``).
 
-``graph_nodes`` / ``graph_edges`` are not part of the canonical bootstrap yet
-(tracked as a gap in WORK_ITEMS), so the test creates them in a throw-away
-schema ``e2e_graph_sync`` that is first on ``search_path`` for the chain's
-sessions and dropped in teardown.
+``graph_nodes`` / ``graph_edges`` live in the dedicated ``knowledge`` schema
+(C03 EX-5 keeps graph edges out of the governed ``app`` schema), created by the
+canonical bootstrap's knowledge section.
 """
 
 from __future__ import annotations
@@ -424,5 +423,103 @@ async def test_deal_event_reaches_knowledge_graph_under_rls(seeded):
                 assert cur.fetchone()[0] == 0, "RLS leaked dedup rows without a bound tenant"
         finally:
             conn.close()
+    finally:
+        await engine.dispose()
+
+
+async def test_document_ready_reaches_runtime_with_trusted_producer_under_rls(seeded):
+    """document.ready → canonical outbox → publisher → KnowledgeRuntimeConsumer.
+
+    The consumer gates on ``event.metadata["producer"]``; outbox_events has no
+    metadata column, so the producer travels inside the payload and the
+    canonical adapter lifts it. Without that lift every document.ready would be
+    rejected as untrusted, so this chain is asserted end to end on real
+    PostgreSQL: real producer write, real claim_batch, real dedup under RLS.
+    """
+    tenant_id = seeded["tenant_id"]
+    role_dsn = seeded["role_dsn"]
+
+    engine = create_async_engine(
+        role_dsn,
+        connect_args={"server_settings": {"search_path": f"{GRAPH_SCHEMA},public"}},
+    )
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        from backend.application.deal_application_service import DealApplicationService
+        from backend.infrastructure.consumers.knowledge_runtime_consumer import (
+            KnowledgeRuntimeConsumer,
+        )
+
+        document_id = uuid.uuid4()
+
+        # ── 1. Real producer write on a tenant-bound session ──────────
+        async with _BoundSessionFactory(factory, tenant_id)() as session:
+            svc = object.__new__(DealApplicationService)
+            svc._session = session
+            await svc._emit_document_ready(
+                str(document_id),
+                organization_id=str(tenant_id),
+                payload_updates={"profile": {"address": "1 RLS Way"}},
+            )
+            await session.commit()
+
+        # ── 2. Real publisher → real consumer gate ────────────────────
+        processed: list = []
+
+        class _RecordingService:
+            async def process(self, payload):
+                processed.append(payload)
+
+        knowledge_consumer = KnowledgeRuntimeConsumer(
+            dsn=_sync(role_dsn),
+            session_factory=_BoundSessionFactory(factory, tenant_id),
+        )
+        knowledge_consumer._service = _RecordingService()
+
+        outbox_repo = CanonicalOutboxRepository(session_factory=factory)
+        publisher = EventPublisher(
+            dsn=_sync(role_dsn), repo=outbox_repo, batch_size=50, max_retries=3
+        )
+        publisher.register_consumer("document.ready", knowledge_consumer.consume)
+        await publisher._poll_once()
+
+        # ── 3. Assert the runtime saw it with the trusted tenant ──────
+        assert len(processed) == 1, (
+            "document.ready did not reach the knowledge runtime "
+            "(untrusted/missing producer or dedup failure)"
+        )
+        assert processed[0].document_id == document_id
+        assert str(processed[0].organization_id) == str(tenant_id)
+
+        async with _BoundSessionFactory(factory, tenant_id)() as session:
+            outbox_row = (
+                (
+                    await session.execute(
+                        text(
+                            "SELECT status FROM outbox.outbox_events "
+                            "WHERE aggregate_id = :d AND event_type = 'document.ready'"
+                        ),
+                        {"d": str(document_id)},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            dedup_row = (
+                (
+                    await session.execute(
+                        text(
+                            "SELECT event_type FROM app.consumer_dedup_log "
+                            "WHERE event_type = 'document.ready' AND tenant_id = :t"
+                        ),
+                        {"t": str(tenant_id)},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+
+        assert outbox_row is not None and outbox_row["status"] == "PUBLISHED"
+        assert dedup_row is not None, "consumer did not record dedup under RLS"
     finally:
         await engine.dispose()
