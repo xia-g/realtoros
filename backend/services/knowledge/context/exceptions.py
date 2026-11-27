@@ -11,6 +11,7 @@ class ContextOverflowError(AppError):
     def __init__(self, total_tokens: int, hard_cap: int = 6800):
         super().__init__(
             code=self.code,
+            status_code=self.status_code,
             message=f"Context too large: {total_tokens} > {hard_cap}",
             details={"total_tokens": total_tokens, "hard_cap": hard_cap},
         )

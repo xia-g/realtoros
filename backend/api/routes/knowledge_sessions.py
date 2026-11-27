@@ -87,7 +87,7 @@ async def create_session(
 
 
 @router.get("/{session_id}")
-async def get_session(
+async def get_session_detail(
     session_id: UUID,
     session: AsyncSession = Depends(get_session),
     user_id: str | None = Depends(get_current_user),

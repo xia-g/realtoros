@@ -6,6 +6,7 @@ Runtime must never call tools directly. Only through registry.
 from __future__ import annotations
 
 import time
+import inspect
 import hashlib
 from typing import Any, Callable
 
@@ -93,25 +94,37 @@ class ToolRegistry:
             return {
                 "success": False,
                 "result": "",
-                "duration_ms": round(duration, 2),
+                "duration_ms": round(duration, 4),
                 "error_message": f"Tool '{tool_name}' not found",
+                "error": f"Tool '{tool_name}' not found",
             }
 
         try:
             result_raw = tool.handler(**kwargs)
+            if inspect.isawaitable(result_raw):
+                result_raw = await result_raw
             duration = (time.monotonic() - start) * 1000
 
-            if isinstance(result_raw, str):
-                result_str = result_raw
+            if isinstance(result_raw, dict):
+                success = bool(result_raw.get("success", True))
+                error = str(result_raw.get("error") or result_raw.get("error_message") or "")
+                inner = result_raw.get("result", "")
+                result_str = inner if isinstance(inner, str) else str(inner)
             else:
-                result_str = str(result_raw)
+                success = True
+                error = ""
+                result_str = result_raw if isinstance(result_raw, str) else str(result_raw)
 
-            logger.info("tool_executed", tool_name=tool_name, duration_ms=round(duration, 2))
+            if success:
+                logger.info("tool_executed", tool_name=tool_name, duration_ms=round(duration, 4))
+            else:
+                logger.error("tool_execution_failed", tool_name=tool_name, error=error)
             return {
-                "success": True,
+                "success": success,
                 "result": result_str,
-                "duration_ms": round(duration, 2),
-                "error_message": "",
+                "duration_ms": round(duration, 4),
+                "error_message": error,
+                "error": error,
             }
 
         except Exception as e:
@@ -120,8 +133,9 @@ class ToolRegistry:
             return {
                 "success": False,
                 "result": "",
-                "duration_ms": round(duration, 2),
+                "duration_ms": round(duration, 4),
                 "error_message": str(e),
+                "error": str(e),
             }
 
     @staticmethod

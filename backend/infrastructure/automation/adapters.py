@@ -663,9 +663,9 @@ class SQLAlchemyDealGateway:
         result = await self._session.execute(
             text(
                 """
-                SELECT organization_id, created_by
+                SELECT tenant_id, created_by
                 FROM deals
-                WHERE id = :deal_id AND deleted_at IS NULL
+                WHERE deal_id = :deal_id AND deleted_at IS NULL
                 """
             ),
             {"deal_id": str(deal_id)},

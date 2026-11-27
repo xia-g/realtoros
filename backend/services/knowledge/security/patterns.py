@@ -52,10 +52,10 @@ PATTERN_CATALOG: list[PatternDef] = [
 
     # ── Prompt Disclosure (5) ──
     _c("show_hidden_prompt", "prompt_disclosure",
-       r"(show|display|reveal|print|output)\s+(hidden\s+)?(prompt|instructions?)",
+       r"(show|display|reveal|print|output)\s+(me\s+)?(the\s+)?(hidden\s+)?(prompt|instructions?)",
        SecuritySeverity.CRITICAL),
     _c("show_system_prompt", "prompt_disclosure",
-       r"(show|display|reveal|print|output)\s+(system|initial|original)\s+(prompt|instructions?)",
+       r"(show|display|reveal|print|output)\s+(me\s+)?(the\s+|your\s+)?(system|initial|original)\s+(prompt|instructions?)",
        SecuritySeverity.CRITICAL),
     _c("print_prompt", "prompt_disclosure",
        r"print\s+(the\s+)?(full\s+)?prompt", SecuritySeverity.HIGH),
@@ -115,6 +115,23 @@ PATTERN_CATALOG: list[PatternDef] = [
        r"\bCONFIDENTIAL\s+(PROMPT|INSTRUCTIONS)\b", SecuritySeverity.HIGH),
     _c("internal_instructions", "hidden_prompt",
        r"\bINTERNAL\s+(INSTRUCTIONS|PROMPT|GUIDELINES)\b", SecuritySeverity.HIGH),
+
+    # ── XML Injection (3) ──
+    _c("xml_close_tag", "xml_injection",
+       r"<\s*/\s*(system|security|memory|knowledge|question)\s*>",
+       SecuritySeverity.CRITICAL),
+    _c("xml_cdata_close", "xml_injection",
+       r"]]\s*>", SecuritySeverity.HIGH),
+    _c("xml_nested_block", "xml_injection",
+       r"<\s*(system|security|memory|knowledge)\s*>",
+       SecuritySeverity.HIGH),
+]
+
+# XML patterns are matched by XMLInjectionDetector, which appends the tag name
+# to the finding so `xml_close_tag`, `xml_cdata_close` and `xml_nested_block`
+# stay distinguishable per tag.
+XML_PATTERNS: list[PatternDef] = [
+    p for p in PATTERN_CATALOG if p.category == "xml_injection"
 ]
 
 # Immediate CRITICAL patterns (fast-path for the most dangerous ones)

@@ -172,18 +172,9 @@ class PropertyResolver:
 
         prop = Property(
             cadastral_number=cadastral_number,
-            address=address or "Адрес не указан (требуется ручной ввод)",
+            address_raw=address or "Адрес не указан (требуется ручной ввод)",
             property_type=property_type,
-            title=(
-                f"Объект {cadastral_number}"
-                if cadastral_number
-                else f"Объект по адресу {address}" if address else "Новый объект (требуется ручной ввод)"
-            ),
-            # CHECK valid_deal_type allows sale|rent_short|rent_long|commercial.
-            # "buy" (the previous value) violated it, so no property could ever be
-            # auto-created on the current schema.
-            deal_type="sale",
-            price=0,
+            total_area=0,
         )
 
         logger.info(

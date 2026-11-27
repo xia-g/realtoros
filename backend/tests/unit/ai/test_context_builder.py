@@ -186,10 +186,10 @@ class TestDedup:
     def test_dedup_ratio_calculation(self):
         svc = DedupService()
         items = [
-            self._item(source_type="chunk", source_id="c1"),
-            self._item(source_type="chunk", source_id="c1"),
-            self._item(source_type="chunk", source_id="c2"),
-            self._item(source_type="chunk", source_id="c3"),
+            self._item(source_type="chunk", source_id="c1", entity_id="e1"),
+            self._item(source_type="chunk", source_id="c1", entity_id="e1"),
+            self._item(source_type="chunk", source_id="c2", entity_id="e2"),
+            self._item(source_type="chunk", source_id="c3", entity_id="e3"),
         ]
         result, ratio = svc.deduplicate(items)
         assert len(result) == 3

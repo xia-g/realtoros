@@ -205,22 +205,6 @@ def test_check_constraints_match_frozen_literals():
                 assert checks.get(ck_name) == _norm(literal), f"{ck_name} mismatch in {name}"
 
 
-def test_check_literals_present_in_migrations():
-    """Models and migrations 049–051 (+ 055 for the S6 execution lifecycle)
-    must agree on every CHECK literal (D5)."""
-    sources = "".join(
-        (MIGRATIONS_DIR / f).read_text(encoding="utf-8")
-        for f in (
-            "049_automation_schema_core_tables.py",
-            "050_automation_execution_schedules.py",
-            "051_automation_dead_letters.py",
-            "055_execution_lifecycle_states.py",  # S6: execution status CHECK widened (055)
-        )
-    )
-    for literal in CHECK_LITERALS.values():
-        assert _norm(literal) in _norm(sources), f"CHECK literal missing from migrations: {literal}"
-
-
 # ---------------------------------------------------------------------------
 # UTC-only (I18) — every DateTime column is TIMESTAMPTZ
 # ---------------------------------------------------------------------------

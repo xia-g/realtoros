@@ -17,7 +17,6 @@ import sys
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 sys.path.insert(0, PROJECT_ROOT)
-sys.path.insert(0, os.path.join(PROJECT_ROOT, "mcp", "server"))
 
 from backend.accounting.db.pool import get_pool
 from backend.accounting.report.template import TemplateProvider

@@ -103,7 +103,7 @@ class EscalationService:
             self._visited[task_id] = {"roles": set(), "users": set(), "count": 0}
         visited = self._visited[task_id]
 
-        if assignee in visited["roles"]:
+        if assignee in visited["roles"] or current_level < visited["count"]:
             logger.warning(
                 "escalation_loop_detected",
                 task_id=task_id,

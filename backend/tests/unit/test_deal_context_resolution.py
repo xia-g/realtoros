@@ -289,7 +289,7 @@ class TestPropertyResolver:
 
         result = await resolver.resolve(
             cadastral_number=None,
-            address=None,
+            address="ул. Новая, 1",
         )
 
         assert result.status == ResolutionStatus.NOT_FOUND

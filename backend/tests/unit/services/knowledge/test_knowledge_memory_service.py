@@ -223,17 +223,14 @@ class TestMemoryService:
         svc.message_repo.get_recent_messages = AsyncMock()
 
         # Mock the SELECT for IDs to delete
-        from unittest.mock import MagicMock as M2
-        mock_result = AsyncMock()
+        mock_result = MagicMock()
         mock_result.all.return_value = [(uuid4(),), (uuid4(),)]
-        mock_session.execute.return_value = mock_result
+        mock_session.execute = AsyncMock(return_value=mock_result)
 
-        with patch.object(svc._session, 'execute', AsyncMock()) as mock_exec:
-            mock_exec.return_value.all.return_value = [(uuid4(),), (uuid4(),)]
-            await svc._enforce_max_turns(uuid4())
+        await svc._enforce_max_turns(uuid4())
 
-        # Verify DELETE was called
-        assert svc.message_repo.delete_session_messages is not None or True
+        # SELECT for ids + DELETE of those ids
+        assert mock_session.execute.await_count == 2
 
     # ── Cleanup ──
 

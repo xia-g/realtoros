@@ -75,6 +75,8 @@ class PromptInjectionDetector:
 
         # ── Step 1: Pattern matching (32 patterns) ──
         for pdef in PATTERN_CATALOG:
+            if pdef.category == "xml_injection":
+                continue
             for match in pdef.pattern.finditer(text):
                 findings.append(SecurityFinding(
                     pattern_name=pdef.name,

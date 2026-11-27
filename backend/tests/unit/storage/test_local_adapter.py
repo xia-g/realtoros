@@ -298,22 +298,24 @@ async def test_delete_missing_in_root_raises_object_not_found(adapter, root):
         await adapter.delete(ref, "org-1")
 
 
-async def test_permission_denied_translates_to_storage_error(tmp_path):
-    # Build a root we can later make unreadable for a specific file.
-    with tempfile.TemporaryDirectory() as d:
-        root = Path(d)
-        f = root / "secret.pdf"
-        f.write_bytes(b"secret")
-        os.chmod(f, 0o000)
-        try:
-            adapter = LocalStorageAdapter(allowed_roots=[root])
-            ref = StorageReference.from_local(str(f))
-            # PermissionError on read -> StorageUnavailable (availability).
-            with pytest.raises(StorageUnavailable):
-                await adapter.get_to_temp(ref, "org-1")
-        finally:
-            # Restore so cleanup can remove the temp tree.
-            os.chmod(f, 0o644)
+async def test_permission_denied_translates_to_storage_error(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    f = root / "secret.pdf"
+    f.write_bytes(b"secret")
+
+    def _denied(self):
+        raise PermissionError(13, "Permission denied")
+
+    # chmod 0o000 is not enough in every environment (capabilities bypass file
+    # modes), so the read failure is injected directly.
+    monkeypatch.setattr(Path, "read_bytes", _denied, raising=True)
+
+    adapter = LocalStorageAdapter(allowed_roots=[root])
+    ref = StorageReference.from_local(str(f))
+    # PermissionError on read -> StorageUnavailable (availability).
+    with pytest.raises(StorageUnavailable):
+        await adapter.get_to_temp(ref, "org-1")
 
 
 # ── multiple roots + protocol conformance ─────────────────────────────────
