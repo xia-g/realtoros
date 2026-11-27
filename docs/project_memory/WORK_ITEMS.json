@@ -146,21 +146,27 @@
         "description": "Partition tables ai_call_log, agent_tool_calls, compliance_audits по месяцам",
         "phase": "infrastructure",
         "architecture_package": "pkg-database-001",
-        "status": "pending",
+        "status": "completed",
         "priority": "high",
         "dependencies": [],
         "assigned_agent": "",
         "created_at": "2026-06-09T20:34:16.860520Z",
-        "updated_at": "2026-06-09T20:34:16.860527Z",
+        "updated_at": "2026-11-27T11:30:00Z",
         "acceptance_criteria": [
           "Tables partitioned by month"
         ],
-        "implementation_summary": "",
-        "verification_status": "not_verified",
-        "evidence_references": [],
-        "modified_files": [],
+        "implementation_summary": "2026-11-27: Migration 018 executed via canonical_schema_bootstrap.sql (not legacy_archive copy): added app.ai_call_log, app.agent_tool_calls, app.compliance_audits as monthly RANGE (created_at) partitioned tables with 4 monthly partitions (y2026m11..y2027m02) + DEFAULT each, per model definitions in backend/models/. PK is composite (created_at, id) as required for partitioned tables. FK kept to public.users (ai_call_log, agent_tool_calls) and app.deals (compliance_audits); knowledge_sessions FK omitted (table not in canonical DDL yet). Correlation/tool/deal indexes created. Applied to live DB (ON_ERROR_STOP=1, no errors); insert-into-partition verified in ROLLBACK txn. Reference suite 29 passed 0 failed.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "backend/migrations/ddl/canonical_schema_bootstrap.sql",
+          "live DB realtoros: 3 partitioned tables x5 partitions, insert test OK"
+        ],
+        "modified_files": [
+          "backend/migrations/ddl/canonical_schema_bootstrap.sql",
+          "docs/project_memory/WORK_ITEMS.json"
+        ],
         "unresolved_issues": [],
-        "next_action": "Execute Migration 018 for table partitioning"
+        "next_action": "Next: fix-knowledge-sync (CRM->Graph via EventBus)"
       },
       {
         "task_id": "fix-knowledge-sync",

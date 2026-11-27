@@ -2523,6 +2523,100 @@ VALUES
     ('00000000-0000-0000-0000-000000000216', '00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-000000000000', 'COMPLETED',    6, true)
 ON CONFLICT (process_definition_id, sequence_order) DO NOTHING;
 
+-- ============================================================================
+-- fix-partitioning (Migration 018 execute): monthly partitioned audit tables.
+-- Row identity is composite (created_at, <pk>) because a partitioned table
+-- requires the partition key in every unique constraint.
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS app.ai_call_log (
+    call_id             UUID          NOT NULL DEFAULT gen_random_uuid(),
+    correlation_id      VARCHAR(64)   NOT NULL,
+    request_id          VARCHAR(64)   NULL,
+    user_id             UUID          NULL REFERENCES public.users (user_id),
+    tenant_id           UUID          NULL,
+    provider            VARCHAR(50)   NOT NULL,
+    model_name          VARCHAR(100)  NOT NULL,
+    task_type           VARCHAR(50)   NOT NULL,
+    prompt_tokens       INT           NOT NULL DEFAULT 0,
+    completion_tokens   INT           NOT NULL DEFAULT 0,
+    total_tokens        INT           NOT NULL DEFAULT 0,
+    cost_usd            NUMERIC(12,6) NOT NULL DEFAULT 0,
+    latency_ms          INT           NOT NULL DEFAULT 0,
+    status              VARCHAR(20)   NOT NULL,
+    error_message       TEXT          NULL,
+    metadata            JSONB         NULL,
+    created_at          TIMESTAMPTZ   NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (created_at, call_id)
+) PARTITION BY RANGE (created_at);
+
+CREATE TABLE IF NOT EXISTS app.agent_tool_calls (
+    tool_call_id        UUID          NOT NULL DEFAULT gen_random_uuid(),
+    correlation_id      VARCHAR(64)   NOT NULL,
+    session_id          UUID          NULL,
+    user_id             UUID          NOT NULL REFERENCES public.users (user_id),
+    tool_name           VARCHAR(100)  NOT NULL,
+    input_hash          VARCHAR(64)   NULL,
+    duration_ms         DOUBLE PRECISION NOT NULL DEFAULT 0,
+    success             BOOLEAN       NOT NULL DEFAULT TRUE,
+    error_message       TEXT          NULL,
+    created_at          TIMESTAMPTZ   NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (created_at, tool_call_id)
+) PARTITION BY RANGE (created_at);
+
+CREATE TABLE IF NOT EXISTS app.compliance_audits (
+    audit_id            UUID          NOT NULL DEFAULT gen_random_uuid(),
+    deal_id             UUID          NOT NULL REFERENCES app.deals (deal_id) ON DELETE CASCADE,
+    correlation_id      VARCHAR(64)   NOT NULL,
+    audit_type          VARCHAR(30)   NOT NULL,
+    score               DOUBLE PRECISION NULL,
+    result              JSONB         NOT NULL,
+    risk_level          VARCHAR(20)   NULL,
+    blocking_issues     JSONB         NULL,
+    used_regulations    JSONB         NULL,
+    used_documents      JSONB         NULL,
+    created_at          TIMESTAMPTZ   NOT NULL DEFAULT clock_timestamp(),
+    deleted_at          TIMESTAMPTZ   NULL,
+    PRIMARY KEY (created_at, audit_id)
+) PARTITION BY RANGE (created_at);
+
+-- Monthly partitions for the bootstrap window + DEFAULT safety net.
+CREATE TABLE IF NOT EXISTS app.ai_call_log_y2026m11 PARTITION OF app.ai_call_log
+    FOR VALUES FROM ('2026-11-01 00:00:00+00') TO ('2026-12-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.ai_call_log_y2026m12 PARTITION OF app.ai_call_log
+    FOR VALUES FROM ('2026-12-01 00:00:00+00') TO ('2027-01-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.ai_call_log_y2027m01 PARTITION OF app.ai_call_log
+    FOR VALUES FROM ('2027-01-01 00:00:00+00') TO ('2027-02-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.ai_call_log_y2027m02 PARTITION OF app.ai_call_log
+    FOR VALUES FROM ('2027-02-01 00:00:00+00') TO ('2027-03-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.ai_call_log_default PARTITION OF app.ai_call_log DEFAULT;
+
+CREATE TABLE IF NOT EXISTS app.agent_tool_calls_y2026m11 PARTITION OF app.agent_tool_calls
+    FOR VALUES FROM ('2026-11-01 00:00:00+00') TO ('2026-12-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.agent_tool_calls_y2026m12 PARTITION OF app.agent_tool_calls
+    FOR VALUES FROM ('2026-12-01 00:00:00+00') TO ('2027-01-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.agent_tool_calls_y2027m01 PARTITION OF app.agent_tool_calls
+    FOR VALUES FROM ('2027-01-01 00:00:00+00') TO ('2027-02-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.agent_tool_calls_y2027m02 PARTITION OF app.agent_tool_calls
+    FOR VALUES FROM ('2027-02-01 00:00:00+00') TO ('2027-03-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.agent_tool_calls_default PARTITION OF app.agent_tool_calls DEFAULT;
+
+CREATE TABLE IF NOT EXISTS app.compliance_audits_y2026m11 PARTITION OF app.compliance_audits
+    FOR VALUES FROM ('2026-11-01 00:00:00+00') TO ('2026-12-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.compliance_audits_y2026m12 PARTITION OF app.compliance_audits
+    FOR VALUES FROM ('2026-12-01 00:00:00+00') TO ('2027-01-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.compliance_audits_y2027m01 PARTITION OF app.compliance_audits
+    FOR VALUES FROM ('2027-01-01 00:00:00+00') TO ('2027-02-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.compliance_audits_y2027m02 PARTITION OF app.compliance_audits
+    FOR VALUES FROM ('2027-02-01 00:00:00+00') TO ('2027-03-01 00:00:00+00');
+CREATE TABLE IF NOT EXISTS app.compliance_audits_default PARTITION OF app.compliance_audits DEFAULT;
+
+CREATE INDEX IF NOT EXISTS idx_ai_call_log_correlation ON app.ai_call_log (correlation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_agent_tool_calls_correlation ON app.agent_tool_calls (correlation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_agent_tool_calls_tool ON app.agent_tool_calls (tool_name, created_at);
+CREATE INDEX IF NOT EXISTS idx_compliance_audits_deal ON app.compliance_audits (deal_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_compliance_audits_correlation ON app.compliance_audits (correlation_id, created_at);
+
 -- Clear session after bootstrap seeding
 SELECT app.clear_session();
 
