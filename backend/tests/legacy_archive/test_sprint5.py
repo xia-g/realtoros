@@ -83,7 +83,7 @@ class TestWorkflowService:
 class TestComplianceServiceNew:
     def setup_method(self):
         from backend.services.compliance_service import ComplianceService
-        self.svc = ComplianceService()
+        self.svc = ComplianceService(session=MockSession())
 
     def test_check_registration_ready_true(self):
         import asyncio
@@ -290,7 +290,7 @@ class TestSprint5Contracts:
 
     def test_compliance_100_percent(self):
         from backend.services.compliance_service import ComplianceService
-        svc = ComplianceService()
+        svc = ComplianceService(session=MockSession())
         import asyncio
         r = asyncio.run(svc.check_deal_completeness(
             UUID(int=1), "SALE_APARTMENT",

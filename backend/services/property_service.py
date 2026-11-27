@@ -20,33 +20,31 @@ class PropertyService:
     async def create_property(
         self,
         *,
-        owner_id: UUID | None = None,
-        address: str,
-        property_type: str = "apartment",
-        status: str = "active",
-        price: float | None = None,
-        area: float | None = None,
-        rooms: int | None = None,
-        description: str | None = None,
+        tenant_id: UUID,
+        address_raw: str,
+        property_type: str = "APARTMENT",
+        status: str = "DRAFT",
+        total_area: float,
+        cadastral_number: str | None = None,
+        address_parsed: dict | None = None,
         created_by: UUID | None = None,
         **extra,
     ) -> Property:
-        if not address or not address.strip():
+        if not address_raw or not address_raw.strip():
             raise ValidationError(message="Property address is required")
 
         prop = await self.repo.create(
-            owner_id=owner_id,
-            address=address,
+            tenant_id=tenant_id,
+            address_raw=address_raw,
             property_type=property_type,
             status=status,
-            price=price,
-            area=area,
-            rooms=rooms,
-            description=description,
+            total_area=total_area,
+            cadastral_number=cadastral_number,
+            address_parsed=address_parsed or {},
             created_by=created_by,
             **extra,
         )
-        logger.info("property_created", property_id=str(prop.id), address=address)
+        logger.info("property_created", property_id=str(prop.id), address=address_raw)
         return prop
 
     async def update_property(self, property_id: UUID, **kwargs) -> Property:
@@ -54,13 +52,6 @@ class PropertyService:
         if prop is None:
             raise NotFoundError(message=f"Property {property_id} not found")
         logger.info("property_updated", property_id=str(property_id))
-        return prop
-
-    async def assign_owner(self, property_id: UUID, owner_id: UUID) -> Property:
-        prop = await self.repo.update(property_id, owner_id=owner_id)
-        if prop is None:
-            raise NotFoundError(message=f"Property {property_id} not found")
-        logger.info("property_owner_assigned", property_id=str(property_id), owner_id=str(owner_id))
         return prop
 
     async def archive_property(self, property_id: UUID) -> None:

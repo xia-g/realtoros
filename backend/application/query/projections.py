@@ -48,6 +48,7 @@ from sqlalchemy import (
     Table,
     Uuid,
     func,
+    literal,
     select,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -249,7 +250,7 @@ class DealProjection(Projection):
         "updated_at": Deal.updated_at,
     }
 
-    search_fields: tuple[str, ...] = ("deal_number", "cancellation_reason")
+    search_fields: tuple[str, ...] = ("title", "description", "source")
 
     @classmethod
     def default_specs(cls) -> tuple[QuerySpecification, ...]:
@@ -266,6 +267,7 @@ class DealProjection(Projection):
                 Deal.deal_stage.label("lifecycle_stage"),
                 Deal.deal_number.label("deal_type"),
                 Deal.transaction_price.label("price"),
+                literal("RUB").label("price_currency"),
                 Deal.cancellation_reason.label("source"),
                 Deal.tenant_id.label("organization_id"),
                 Deal.property_id.label("property_id"),
@@ -535,8 +537,8 @@ class WorkflowProjection(Projection):
                 DealWorkflow.started_at.label("started_at"),
                 DealWorkflow.completed_at.label("completed_at"),
                 DealWorkflow.created_at.label("created_at"),
-                Deal.title.label("deal_title"),
-                Deal.organization_id.label("organization_id"),
+                Deal.deal_number.label("deal_title"),
+                Deal.tenant_id.label("organization_id"),
             )
             .outerjoin(Deal, Deal.id == DealWorkflow.deal_id)
         )

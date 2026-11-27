@@ -137,7 +137,7 @@ class PropertyResolver:
     async def _find_by_address(self, address: str) -> Property | None:
         """Find a Property by address ILIKE match."""
         stmt = select(Property).where(
-            Property.address.ilike(f"%{address}%")
+            Property.address_raw.ilike(f"%{address}%")
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()

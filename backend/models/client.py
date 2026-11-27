@@ -28,7 +28,6 @@ class Client(UUIDMixin, TimestampMixin, Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
     contacts: Mapped[list["ClientContact"]] = relationship("ClientContact", back_populates="client", cascade="all, delete-orphan")  # noqa: F821
-    properties: Mapped[list["Property"]] = relationship("Property", back_populates="owner")  # noqa: F821
     deal_participations: Mapped[list["DealParticipant"]] = relationship("DealParticipant", back_populates="client")  # noqa: F821
     communications: Mapped[list["Communication"]] = relationship("Communication", back_populates="client")  # noqa: F821
     documents: Mapped[list["Document"]] = relationship("Document", back_populates="client")  # noqa: F821

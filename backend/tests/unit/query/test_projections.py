@@ -51,7 +51,7 @@ class TestDealProjection:
     def test_base_stmt_allowed_joins(self):
         sql = _sql(DealProjection.base_stmt())
         # Разрешённые JOIN (D1.1 §3.3): properties + compliance.organization_profiles
-        assert "LEFT OUTER JOIN properties" in sql
+        assert "LEFT OUTER JOIN app.properties" in sql
         assert "compliance.organization_profiles" in sql
 
     def test_base_stmt_forbidden_joins_absent(self):
@@ -237,7 +237,7 @@ class TestWorkflowProjection:
     def test_base_stmt_allowed_deals_join(self):
         sql = _sql(WorkflowProjection.base_stmt())
         assert "deal_workflows" in sql
-        assert "LEFT OUTER JOIN deals" in sql
+        assert "LEFT OUTER JOIN app.deals" in sql
 
     def test_base_stmt_forbidden_joins_absent(self):
         sql = _sql(WorkflowProjection.base_stmt())

@@ -348,7 +348,7 @@ class CrossDocumentIntelligenceService:
         return [
             RelatedDeal(
                 deal_id=d.id,
-                title=d.title,
+                title=d.deal_number,
                 shared_via=("property",),
                 strength=1.0,
             )
@@ -361,7 +361,7 @@ class CrossDocumentIntelligenceService:
         stmt = (
             select(Deal)
             .where(
-                Deal.organization_id == organization_id,
+                Deal.tenant_id == organization_id,
                 Deal.deleted_at.is_(None),
             )
             .limit(limit)
@@ -370,7 +370,7 @@ class CrossDocumentIntelligenceService:
         return [
             RelatedDeal(
                 deal_id=d.id,
-                title=d.title,
+                title=d.deal_number,
                 shared_via=(DEAL_LINK_ORGANIZATION,),
                 strength=1.0,
             )
@@ -396,7 +396,7 @@ class CrossDocumentIntelligenceService:
 
     async def _deal_organization_id(self, deal_id: UUID) -> UUID | None:
         deal = await self._get_deal(deal_id)
-        return deal.organization_id if deal is not None else None
+        return deal.tenant_id if deal is not None else None
 
     @staticmethod
     def _strength(dimensions: int) -> float:

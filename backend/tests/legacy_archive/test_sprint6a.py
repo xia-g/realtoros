@@ -274,7 +274,7 @@ class TestComplianceIntegration:
     def test_recheck_deal(self):
         from backend.services.compliance_service import ComplianceService
         import asyncio
-        svc = ComplianceService()
+        svc = ComplianceService(session=None)
         r = asyncio.run(svc.generate_compliance_report(UUID(int=1), "SALE_APARTMENT"))
         assert "compliance_score" in r
         assert "blocking_issues" in r

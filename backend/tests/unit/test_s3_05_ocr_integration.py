@@ -4,12 +4,12 @@ import pytest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from application.storage.resolver import (
+from backend.application.storage.resolver import (
     resolve_storage_reference,
     resolve_storage_reference_with_fallback,
 )
-from application.storage.reference import StorageReference
-from application.storage.errors import InvalidStorageReference
+from backend.application.storage.reference import StorageReference
+from backend.application.storage.errors import InvalidStorageReference
 from backend.services.document_lifecycle import Document
 
 

@@ -50,11 +50,11 @@ def _doc(doc_id, *, title="Договор", document_type="contract",
     return doc
 
 
-def _deal(deal_id, *, title="Сделка", organization_id=None, property_id=None):
+def _deal(deal_id, *, title="Сделка", tenant_id=None, property_id=None):
     deal = MagicMock()
     deal.id = deal_id
-    deal.title = title
-    deal.organization_id = organization_id
+    deal.deal_number = title
+    deal.tenant_id = tenant_id
     deal.property_id = property_id
     deal.deleted_at = None
     return deal
@@ -113,9 +113,9 @@ class TestRelatedDocuments:
         """Документы связаны через организацию сделки (deal.organization_id)."""
         src_id, c1, d1, d2, o1 = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
         src = _doc(src_id, client_id=c1, deal_id=d1)
-        deal1 = _deal(d1, organization_id=o1)
+        deal1 = _deal(d1, tenant_id=o1)
         cand = _doc(uuid4(), title="Д2", client_id=c1, deal_id=d2)
-        deal2 = _deal(d2, organization_id=o1)
+        deal2 = _deal(d2, tenant_id=o1)
 
         svc.session.execute = AsyncMock(
             side_effect=[
@@ -292,7 +292,7 @@ class TestRelatedDeals:
     async def test_deals_by_organization(self, svc):
         """organization → сделки через deals.organization_id."""
         org_id = uuid4()
-        d1 = _deal(uuid4(), title="С1", organization_id=org_id)
+        d1 = _deal(uuid4(), title="С1", tenant_id=org_id)
 
         svc.session.execute = AsyncMock(side_effect=[_result(d1)])
 

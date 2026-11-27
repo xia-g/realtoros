@@ -4,7 +4,7 @@ from datetime import datetime
 import uuid
 
 from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, Text
-from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database import Base
@@ -12,6 +12,18 @@ from backend.models.base import UUIDMixin, TimestampMixin
 
 
 class Property(UUIDMixin, TimestampMixin, Base):
+    """Property — aligned to canonical ``app.properties`` schema.
+
+    Columns match the canonical bootstrap DDL exactly:
+      property_id, tenant_id, cadastral_number, property_type, status,
+      address_raw, address_fias_id, address_parsed, total_area, living_area,
+      kitchen_area, floor, floors_total, build_year, version, created_at,
+      created_by, updated_at, updated_by, deleted_at.
+
+    Ownership is modelled by ``app.property_rights`` (owner_name + share),
+    not by a client FK on the property itself.
+    """
+
     __tablename__ = "properties"
     __table_args__ = {"schema": "app"}
 
@@ -21,32 +33,46 @@ class Property(UUIDMixin, TimestampMixin, Base):
         default=uuid.uuid4,
         name="property_id",
     )
-    property_type: Mapped[str] = mapped_column(String(100), nullable=False)
-    status: Mapped[str] = mapped_column(String(20), default="available", nullable=False)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.tenant_id"), nullable=False
+    )
     cadastral_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    deal_type: Mapped[str] = mapped_column(String(20), nullable=False)
-    title: Mapped[str] = mapped_column(String(255), nullable=False)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    address: Mapped[str] = mapped_column(Text, nullable=False)
-    area_total: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
-    area_living: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
-    rooms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    property_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="DRAFT", nullable=False)
+    address_raw: Mapped[str] = mapped_column(Text, nullable=False)
+    address_fias_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    address_parsed: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    total_area: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    living_area: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    kitchen_area: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     floor: Mapped[int | None] = mapped_column(Integer, nullable=True)
     floors_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    price: Mapped[float] = mapped_column(Numeric(15, 2), nullable=False)
-    price_currency: Mapped[str] = mapped_column(String(3), default="RUB", nullable=False)
-    price_per_meter: Mapped[float | None] = mapped_column(Numeric(15, 2), nullable=True)
-    commission: Mapped[float | None] = mapped_column(Numeric(15, 2), default=0, nullable=True)
-    owner_id = mapped_column(ForeignKey("clients.id"), nullable=True)
-    photos: Mapped[list[str] | None] = mapped_column(ARRAY(String), default=list, nullable=True)
-    documents: Mapped[list[str] | None] = mapped_column(ARRAY(String), default=list, nullable=True)
-    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_by = mapped_column(ForeignKey("users.user_id"), nullable=True)
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    build_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    version: Mapped[int] = mapped_column(default=1, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=datetime.utcnow,
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.user_id"), nullable=True, default=None
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=datetime.utcnow,
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.user_id"), nullable=True, default=None
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
 
-    owner: Mapped["Client | None"] = relationship(
-        "Client", back_populates="properties", foreign_keys=[owner_id]
-    )  # noqa: F821
     deals: Mapped[list["Deal"]] = relationship(
         "Deal", back_populates="property",
         primaryjoin="foreign(Deal.property_id) == remote(Property.id)",

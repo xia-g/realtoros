@@ -185,7 +185,7 @@ class TestDealProjectionRepository:
             SearchRequest(filters=FilterSet((Filter("status", FilterOperator.EQ, "verification"),)))
         )
         select_sql = _sql(session.execute.call_args_list[1].args[0])
-        assert "deals.status = 'verification'" in select_sql
+        assert "deals.deal_stage = 'verification'" in select_sql
 
     @pytest.mark.asyncio
     async def test_org_scope_filter_in(self):
@@ -200,7 +200,7 @@ class TestDealProjectionRepository:
             )
         )
         select_sql = _sql(session.execute.call_args_list[1].args[0])
-        assert "deals.organization_id IN" in select_sql
+        assert "deals.tenant_id IN" in select_sql
 
     @pytest.mark.asyncio
     async def test_text_search_q(self):
@@ -433,7 +433,7 @@ class TestWorkflowProjectionRepository:
             )
         )
         select_sql = _sql(session.execute.call_args_list[1].args[0])
-        assert "deals.organization_id IN" in select_sql
+        assert "deals.tenant_id IN" in select_sql
 
     @pytest.mark.asyncio
     async def test_stage_filter(self):

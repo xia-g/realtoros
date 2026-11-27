@@ -241,10 +241,10 @@ class TestResolveSort:
         columns = {
             "created_at": Deal.created_at,
             "updated_at": Deal.updated_at,
-            "price": Deal.price,
+            "price": Deal.transaction_price,
             "status": Deal.status,
         }
         resolved = resolve_sort(None, columns, Deal.id, contract)
         order_by = [c.desc() if desc else c.asc() for c, desc in resolved]
         sql = _sql(select(Deal.id).order_by(*order_by))
-        assert "ORDER BY deals.created_at DESC, deals.id ASC" in sql
+        assert "ORDER BY app.deals.created_at DESC, app.deals.deal_id ASC" in sql

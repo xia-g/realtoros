@@ -117,16 +117,12 @@ class ClientService:
             "client": client,
             "communications": client.communications if hasattr(client, "communications") else [],
             "deals": client.deal_participations if hasattr(client, "deal_participations") else [],
-            "properties": client.properties if hasattr(client, "properties") else [],
             "documents": client.documents if hasattr(client, "documents") else [],
             "tasks": client.tasks if hasattr(client, "tasks") else [],
         }
 
     async def _reassign_entities(self, from_id: UUID, to_id: UUID) -> None:
         """Reassign properties, deals, documents from one client to another."""
-        from backend.models.property import Property
-        from sqlalchemy import update
-
-        await self.session.execute(
-            update(Property).where(Property.owner_id == from_id).values(owner_id=to_id)
-        )
+        # Properties no longer carry a client FK: canonical app.properties has
+        # no owner column and ownership lives in app.property_rights.
+        return None

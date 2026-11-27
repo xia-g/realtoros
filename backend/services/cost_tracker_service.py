@@ -79,9 +79,9 @@ class CostTracker:
         return True
 
     async def record_actual(self, user_id: str, actual_cost: float, estimated_cost: float = 0.0) -> None:
+        uid = UUID(user_id) if user_id and len(user_id) == 36 else None
         repo = await self._repo()
         if repo and self.session:
-            uid = UUID(user_id) if user_id and len(user_id) == 36 else None
             try:
                 await repo.adjust(None, estimated_cost * 0.5, actual_cost * 0.5)
                 if uid:

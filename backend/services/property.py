@@ -52,10 +52,10 @@ class PropertyService(BaseService):
             await self._emit(EVENT_PROPERTY_DELETED, id)
         return result
 
-    async def get_by_owner(self, owner_id):
-        items, _ = await self.repo.list(filters={"owner_id": owner_id})
+    async def get_by_tenant(self, tenant_id):
+        items, _ = await self.repo.list(filters={"tenant_id": tenant_id})
         return items
 
     async def get_available(self):
-        items, _ = await self.repo.list(filters={"status": "available"})
+        items, _ = await self.repo.list(filters={"status": "ACTIVE"})
         return items

@@ -144,9 +144,8 @@ class SearchSpec(DealSpecification):
         pattern = f"%{self._query}%"
         return stmt.where(
             or_(
-                Deal.title.ilike(pattern),
-                Deal.description.ilike(pattern),
-                Deal.source.ilike(pattern),
+                Deal.deal_number.ilike(pattern),
+                Deal.cancellation_reason.ilike(pattern),
             )
         )
 
