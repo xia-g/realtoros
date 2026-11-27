@@ -38,7 +38,7 @@ class TestMiddlewareHeaders:
         transport = ASGITransport(app=app)
         headers = {"X-Correlation-ID": "my-correlation"}
         async with AsyncClient(
-            transport=transport, base_url="http/test", headers=headers
+            transport=transport, base_url="http://test", headers=headers
         ) as client:
             response = await client.get("/health")
         assert response.headers["X-Correlation-ID"] == "my-correlation"

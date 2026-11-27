@@ -445,11 +445,11 @@ class TestSQLAlchemyDealGateway:
         deal_id, org, creator = uuid4(), uuid4(), uuid4()
         async with engine.begin() as conn:
             await conn.execute(
-                text("INSERT INTO deals (id, deal_type, status, lifecycle_stage, property_id, title, price, price_currency, source, start_date, created_by, organization_id) VALUES (:id, 'sale', 'initiated', 'deal_candidate', :prop, :title, 100, 'RUB', 'other', :start, :created_by, :org)"),
+                text("INSERT INTO deals (deal_id, tenant_id, deal_number, deal_stage, property_id, transaction_price, target_closing_date, created_by) VALUES (:id, :org, :number, 'INITIATION', :prop, 100, :start, :created_by)"),
                 {
                     "id": str(deal_id),
                     "prop": str(uuid4()),
-                    "title": "Test deal",
+                    "number": f"D-{deal_id.hex[:8]}",
                     "start": "2026-08-01",
                     "created_by": str(creator),
                     "org": str(org),
