@@ -50,18 +50,30 @@ from backend.services.automation.observability import AutomationMetrics
 
 logger = get_logger(__name__)
 
-# Test configuration
-MINIO_ENDPOINT = os.getenv("TEST_MINIO_ENDPOINT", "http://127.0.0.1:9000")
-MINIO_ACCESS_KEY = os.getenv("TEST_MINIO_ACCESS_KEY", "realtoros-storage")
-MINIO_SECRET_KEY = os.getenv("TEST_MINIO_SECRET_KEY", "3BgZL6BaajAsWcYB5UE29yqvHtPJ5c5firq2AJF0XJ4P")
+# Test configuration — environment only: the suite needs a live S3-compatible
+# endpoint and the canonical database. Without an explicit endpoint it skips
+# instead of failing, matching test_orphan_reconciler_integration.py.
+MINIO_ENDPOINT = os.getenv("TEST_MINIO_ENDPOINT", "")
+MINIO_ACCESS_KEY = os.getenv("TEST_MINIO_ACCESS_KEY", "")
+MINIO_SECRET_KEY = os.getenv("TEST_MINIO_SECRET_KEY", "")
 MINIO_BUCKET = os.getenv("TEST_MINIO_BUCKET", "realtoros-private")
-DATABASE_SYNC_URL = os.getenv("DATABASE_SYNC_URL", "postgresql://realtoros:realtoros15pass@127.0.0.1:5432/realtoros")
+DATABASE_SYNC_URL = os.getenv("DATABASE_SYNC_URL", "")
+
+_MINIO_SKIP_REASON = (
+    "real S3+PostgreSQL storage integration tests skipped: set "
+    "TEST_MINIO_ENDPOINT / TEST_MINIO_ACCESS_KEY / TEST_MINIO_SECRET_KEY "
+    "(and keep the canonical PostgreSQL reachable) to run against real backends."
+)
 
 # Test markers
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.real_minio,
     pytest.mark.real_postgresql,
+    pytest.mark.skipif(
+        not (MINIO_ENDPOINT and MINIO_ACCESS_KEY and MINIO_SECRET_KEY),
+        reason=_MINIO_SKIP_REASON,
+    ),
 ]
 
 
