@@ -1,4 +1,15 @@
-"""PostgreSQL integration tests for B5 / STG-08 SLA overdue scan stack.
+"""ARCHIVED — written against the pre-canonical schema, not collected.
+
+Kept for reference only: it targets ``deals.id``/``deals.status`` and an
+unqualified ``deal_slas`` from before the canonical ``app`` schema
+(``deal_id``/``deal_stage``, ``app.deal_slas`` with ``tenant_id`` and RLS).
+
+Live coverage of the reader against PostgreSQL with RLS lives in
+``backend/tests/integration/test_sla_scan_reader_postgres.py``.
+
+Original docstring follows.
+
+PostgreSQL integration tests for B5 / STG-08 SLA overdue scan stack.
 
 Validates the real SQLAlchemy candidate reader, atomic CAS breach emitter,
 transactional outbox atomicity, concurrency under PostgreSQL row-locking,
