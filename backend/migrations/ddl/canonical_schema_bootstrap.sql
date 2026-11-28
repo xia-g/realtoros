@@ -1198,6 +1198,60 @@ CREATE TABLE IF NOT EXISTS app.extracted_field_items (
 );
 
 -- ============================ Domain 9: Financial Accounting ============================
+-- [R8] Accounting company registry. Queried as ``public.companies`` by the
+-- accounting layer (onboarding, posting engine, tax routes, obligations).
+CREATE TABLE IF NOT EXISTS public.companies (
+    id              UUID            NOT NULL DEFAULT gen_random_uuid(),
+    name            VARCHAR(200)    NOT NULL DEFAULT '',
+    inn             VARCHAR(12)     NOT NULL DEFAULT '',
+    kpp             VARCHAR(9)      NOT NULL DEFAULT '',
+    ogrn            VARCHAR(15)     NOT NULL DEFAULT '',
+    legal_address   TEXT            NOT NULL DEFAULT '',
+    actual_address  TEXT            NOT NULL DEFAULT '',
+    okved           VARCHAR(20)     NOT NULL DEFAULT '',
+    bank_name       VARCHAR(200)    NOT NULL DEFAULT '',
+    bank_bik        VARCHAR(9)      NOT NULL DEFAULT '',
+    bank_account    VARCHAR(20)     NOT NULL DEFAULT '',
+    phone           VARCHAR(20)     NOT NULL DEFAULT '',
+    email           VARCHAR(100)    NOT NULL DEFAULT '',
+    ceo_name        VARCHAR(200)    NOT NULL DEFAULT '',
+    ceo_position    VARCHAR(200)    NOT NULL DEFAULT '',
+    tax_regime      VARCHAR(100)    NOT NULL DEFAULT 'usn_income',
+    is_active       BOOLEAN         NOT NULL DEFAULT true,
+    created_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    CONSTRAINT pk_companies PRIMARY KEY (id)
+);
+
+-- [R8] Obligations & calendar. Was created from an HTTP startup hook; the
+-- schema now comes from this file only.
+CREATE TABLE IF NOT EXISTS public.obligations (
+    id                UUID            NOT NULL DEFAULT gen_random_uuid(),
+    company_id        UUID            NOT NULL,
+    obligation_type   VARCHAR(50)     NOT NULL,
+    title             VARCHAR(300)    NOT NULL DEFAULT '',
+    description       TEXT            NOT NULL DEFAULT '',
+    amount            NUMERIC(16,2)   NOT NULL DEFAULT 0,
+    due_date          DATE            NOT NULL,
+    status            VARCHAR(20)     NOT NULL DEFAULT 'pending',
+    paid_amount       NUMERIC(16,2)   DEFAULT NULL,
+    paid_date         DATE            DEFAULT NULL,
+    document_id       UUID            DEFAULT NULL,
+    event_id          UUID            DEFAULT NULL,
+    linked_entity_type VARCHAR(50)    DEFAULT NULL,
+    linked_entity_id  UUID            DEFAULT NULL,
+    recurrence        VARCHAR(50)     DEFAULT NULL,
+    reminder_days     INTEGER         NOT NULL DEFAULT 7,
+    notes             TEXT            NOT NULL DEFAULT '',
+    created_at        TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    CONSTRAINT pk_obligations PRIMARY KEY (id),
+    CONSTRAINT fk_obligations_company
+        FOREIGN KEY (company_id) REFERENCES public.companies(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS ix_obligations_company_due
+    ON public.obligations (company_id, due_date);
+
 -- [S7.24]
 CREATE TABLE IF NOT EXISTS app.financial_intents (
     financial_intent_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1399,6 +1453,29 @@ CREATE TABLE IF NOT EXISTS app.workflow_templates (
 );
 
 -- ============================ Domain 12: Automation ============================
+-- [R8] ScheduleService source of truth (I21/I21a). System-wide by design:
+-- no tenant scope; ``schedule_key`` is unique.
+CREATE SCHEMA IF NOT EXISTS automation;
+CREATE TABLE IF NOT EXISTS automation.automation_schedules (
+    id                UUID            NOT NULL DEFAULT gen_random_uuid(),
+    schedule_key      VARCHAR(128)    NOT NULL,
+    schedule_type     VARCHAR(20)     NOT NULL,
+    cron_expression   VARCHAR(100)    DEFAULT NULL,
+    interval_seconds  INTEGER         DEFAULT NULL,
+    handler           VARCHAR(100)    NOT NULL,
+    next_run_at       TIMESTAMPTZ     DEFAULT NULL,
+    last_run_at       TIMESTAMPTZ     DEFAULT NULL,
+    is_active         BOOLEAN         NOT NULL DEFAULT true,
+    created_at        TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    CONSTRAINT pk_automation_schedules PRIMARY KEY (id),
+    CONSTRAINT uq_automation_schedules_key UNIQUE (schedule_key),
+    CONSTRAINT ck_automation_schedules_schedule_type
+        CHECK (schedule_type IN ('CRON', 'INTERVAL', 'ONCE'))
+);
+CREATE INDEX IF NOT EXISTS ix_automation_schedules_next_run_at_active
+    ON automation.automation_schedules (next_run_at) WHERE is_active;
+
 -- [S7.34]
 CREATE TABLE IF NOT EXISTS app.automation_rules (
     automation_rule_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

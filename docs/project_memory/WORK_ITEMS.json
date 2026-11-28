@@ -220,7 +220,10 @@
         "architecture_package": "pkg-testing-001",
         "status": "completed",
         "priority": "high",
-        "dependencies": ["p0-6-c-c2", "fix-knowledge-sync"],
+        "dependencies": [
+          "p0-6-c-c2",
+          "fix-knowledge-sync"
+        ],
         "assigned_agent": "hermes",
         "created_at": "2026-11-27T13:10:00Z",
         "updated_at": "2026-11-27T13:52:00Z",
@@ -2690,9 +2693,82 @@
           "Firefox process cleanup timing causes ~20% hang rate (environment-level, retry succeeds)"
         ],
         "next_action": "None — task complete"
+      },
+      {
+        "task_id": "roadmap-r6-r7-legacy-elimination",
+        "title": "R6+R7 Legacy Elimination: remove retired SLA checker, confirm migration archive",
+        "description": "R6: deleted legacy_sla_checker_registration_enabled, AUTOMATION_LEGACY_SLA_CHECKER_ENABLED and the register_task('sla-overdue-checker') block that still carried pre-canonical SQL (deals.id/deals.status). Retirement test replaced with a removal assertion. R7: verified versions/ holds only 001_canonical_schema_baseline.py with 70 superseded files in migrations/legacy_archive/.",
+        "phase": "Roadmap Phase 3",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "roadmap-r5-sla-scan"
+        ],
+        "assigned_agent": "opus",
+        "created_at": "2026-11-28T13:04:09Z",
+        "updated_at": "2026-11-28T13:04:09Z",
+        "acceptance_criteria": [
+          "Legacy checker code path absent from the composition root",
+          "Feature flag removed from Settings",
+          "No dual scanning possible",
+          "Active migration set reduced to the canonical baseline"
+        ],
+        "implementation_summary": "Code, flag and guard removed (backend/main.py, backend/config.py); automation suite 1121 passed after the change; roadmap and CURRENT_ARCHITECTURE flag table updated.",
+        "verification_status": "passed",
+        "evidence_references": [
+          "MASTER_ROADMAP.md",
+          "CURRENT_ARCHITECTURE.md",
+          "backend/tests/unit/automation/test_sla_scan_schedule.py"
+        ],
+        "modified_files": [
+          "backend/main.py",
+          "backend/config.py",
+          "backend/tests/unit/automation/test_sla_scan_schedule.py",
+          "backend/tests/unit/automation/test_legacy_sla_checker_retirement.py"
+        ],
+        "unresolved_issues": [],
+        "next_action": "None — task complete"
+      },
+      {
+        "task_id": "roadmap-r8-r9-fresh-integration",
+        "title": "R8+R9 Fresh System Integration: empty cluster bootstrap and application start",
+        "description": "Created database realtoros_e2e from an empty cluster, applied backend/migrations/ddl/canonical_schema_bootstrap.sql, started backend.main:app against it. Found and fixed three real gaps: public.companies and public.obligations were missing from the canonical DDL (obligations was created by an HTTP startup hook, now schema-only), automation.automation_schedules was missing so the SLA schedule bootstrap failed, and the accounting DSN guard had no way to authorise a non-default database (added REALTOROS_ALLOWED_DSN_TARGETS, fail-closed on malformed entries).",
+        "phase": "Roadmap Phase 4",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "roadmap-r6-r7-legacy-elimination"
+        ],
+        "assigned_agent": "opus",
+        "created_at": "2026-11-28T13:04:09Z",
+        "updated_at": "2026-11-28T13:04:09Z",
+        "acceptance_criteria": [
+          "Bootstrap executes on an empty database without errors",
+          "Application starts without errors",
+          "Health and DB-backed endpoints answer",
+          "No startup DDL in application code"
+        ],
+        "implementation_summary": "GET /health 200, /health/ready 200, /openapi.json 200, /api/v1/obligations 200 and /api/v1/companies 200 against the fresh database; zero errors in the startup log; sla_scan_schedule_bootstrap_failed gone after automation.automation_schedules was added. Seed data (R8 data) and browser smoke (R9) still pending.",
+        "verification_status": "passed",
+        "evidence_references": [
+          "backend/migrations/ddl/canonical_schema_bootstrap.sql",
+          "backend/accounting/orchestrator/dsn_guard.py",
+          "backend/tests/unit/accounting/test_dsn_guard_allowlist.py"
+        ],
+        "modified_files": [
+          "backend/migrations/ddl/canonical_schema_bootstrap.sql",
+          "backend/api/routes/obligations.py",
+          "backend/accounting/orchestrator/dsn_guard.py",
+          "backend/tests/unit/accounting/test_dsn_guard_allowlist.py"
+        ],
+        "unresolved_issues": [
+          "Required seed data for the fresh cluster awaits owner approval",
+          "Browser smoke on the fresh stack not run"
+        ],
+        "next_action": "Owner approval for seed data (R8), then browser smoke (R9)"
       }
     ],
-    "last_updated": "2026-11-26T10:11:59.797380Z",
-    "updated_by": "antigravity"
+    "last_updated": "2026-11-28T13:04:09Z",
+    "updated_by": "opus"
   }
 }

@@ -9,6 +9,7 @@ against an allowlist of approved local disposable PostgreSQL instances.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from urllib.parse import urlparse, parse_qs
 from typing import Optional
@@ -38,6 +39,35 @@ ALLOWED_TARGETS = [
         description="Development PostgreSQL used by backend.main:app via .env DATABASE_URL",
     ),
 ]
+
+
+# Additional targets supplied by the operator, comma-separated as
+# ``host:port/database`` (e.g. a fresh integration database or a staging
+# instance). Empty or malformed entries are ignored, so the guard stays
+# fail-closed: an unparseable entry never authorises anything.
+ALLOWED_TARGETS_ENV = "REALTOROS_ALLOWED_DSN_TARGETS"
+
+
+def _env_allowed_targets() -> list[AllowedTarget]:
+    raw = os.environ.get(ALLOWED_TARGETS_ENV, "")
+    targets: list[AllowedTarget] = []
+    for chunk in raw.split(","):
+        entry = chunk.strip()
+        if not entry or "/" not in entry:
+            continue
+        address, _, database = entry.rpartition("/")
+        host, _, port = address.rpartition(":")
+        if not host or not port.isdigit() or not database:
+            continue
+        targets.append(
+            AllowedTarget(
+                host=host,
+                port=int(port),
+                database=database,
+                description=f"operator allowlist ({ALLOWED_TARGETS_ENV})",
+            )
+        )
+    return targets
 
 
 class DSNGuardError(ValueError):
@@ -100,7 +130,7 @@ def validate_dsn_target(
         DSNGuardError: If DSN target is not in allowlist
     """
     if allowed_targets is None:
-        allowed_targets = ALLOWED_TARGETS
+        allowed_targets = ALLOWED_TARGETS + _env_allowed_targets()
     
     host, port, database = parse_dsn(dsn)
     

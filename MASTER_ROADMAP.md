@@ -145,7 +145,7 @@ This roadmap organizes work by modules and dependencies, not by historical phase
 | Task ID | R8 |
 | Business objective | Initialize staging database with canonical schema |
 | Technical objective | Execute bootstrap SQL against staging PostgreSQL; seed required data |
-| Current state | Staging DB provisioned (P4-05.2C-3); empty; no schema |
+| Current state | **Bootstrap verified on an empty local cluster 2026-11-28** (`realtoros_e2e`): exit 0, no errors. Three gaps found and fixed in the canonical DDL — `public.companies`, `public.obligations` (was created by an HTTP startup hook, now removed) and `automation.automation_schedules` (its absence made the SLA schedule bootstrap fail). Staging provisioning and seed data still await owner authorization. |
 | Required outcome | Staging DB has all canonical schema objects; seed data present |
 | Dependencies | R1, R2, R3, R4, seed data approval |
 | Implementation scope | Execute bootstrap SQL; insert seed companies, org_profiles, mappings; run migration 068 |
@@ -163,7 +163,7 @@ This roadmap organizes work by modules and dependencies, not by historical phase
 | Task ID | R9 |
 | Business objective | Verify application starts and connects to staging database |
 | Technical objective | Run FastAPI against staging DB; verify health check |
-| Current state | Application configured for production DSN |
+| Current state | **Verified on the fresh local cluster 2026-11-28**: `/health` 200, `/health/ready` 200, `/openapi.json` 200, `/api/v1/obligations` 200, `/api/v1/companies` 200, zero errors in the startup log. The DSN guard now accepts operator targets via `REALTOROS_ALLOWED_DSN_TARGETS` (fail-closed on malformed entries). Staging run still awaits owner authorization. |
 | Required outcome | Application starts; `/health` responds; DSN guard accepts staging |
 | Dependencies | R3, R4, R8 |
 | Implementation scope | Start uvicorn; curl health endpoint |

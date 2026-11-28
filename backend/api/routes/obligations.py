@@ -32,42 +32,6 @@ OBLIGATION_TYPES = [
 ]
 
 
-@router.on_event("startup")
-async def ensure_table():
-    """Create obligations table if not exists."""
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute("""
-            CREATE TABLE IF NOT EXISTS public.obligations (
-                id              UUID            NOT NULL DEFAULT gen_random_uuid(),
-                company_id      UUID            NOT NULL,
-                obligation_type VARCHAR(50)     NOT NULL,
-                title           VARCHAR(300)    NOT NULL DEFAULT '',
-                description     TEXT            NOT NULL DEFAULT '',
-                amount          NUMERIC(16,2)   NOT NULL DEFAULT 0,
-                due_date        DATE            NOT NULL,
-                status          VARCHAR(20)     NOT NULL DEFAULT 'pending',
-                -- pending, paid, overdue, cancelled
-                paid_amount     NUMERIC(16,2)   DEFAULT NULL,
-                paid_date       DATE            DEFAULT NULL,
-                document_id     UUID            DEFAULT NULL,
-                event_id        UUID            DEFAULT NULL,
-                linked_entity_type VARCHAR(50)  DEFAULT NULL,
-                linked_entity_id   UUID         DEFAULT NULL,
-                recurrence      VARCHAR(50)     DEFAULT NULL,
-                -- monthly, quarterly, yearly, one_time
-                reminder_days   INTEGER         NOT NULL DEFAULT 7,
-                notes           TEXT            NOT NULL DEFAULT '',
-                created_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
-                updated_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
-                CONSTRAINT pk_obligations PRIMARY KEY (id),
-                CONSTRAINT fk_obligations_company
-                    FOREIGN KEY (company_id) REFERENCES public.companies(id)
-                    ON DELETE CASCADE
-            );
-        """)
-
-
 @router.get("")
 async def list_obligations(
     company_id: str | None = None,
