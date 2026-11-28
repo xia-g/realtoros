@@ -107,10 +107,10 @@ This roadmap organizes work by modules and dependencies, not by historical phase
 | Task ID | R6 |
 | Business objective | Remove retired legacy SLA checker |
 | Technical objective | Remove `legacy_sla_checker_registration_enabled` and related code from `backend/main.py` |
-| Current state | RETIRED per comment in main.py lines 33-53; feature flag OFF |
+| Current state | **DONE 2026-11-28** — guard, feature flag, `register_task("sla-overdue-checker")` block and its pre-canonical SQL removed; retirement test replaced by a removal assertion |
 | Required outcome | Legacy checker code removed; no dual scanning possible |
 | Dependencies | R3, R4 (new SLA scan must be operational first) |
-| Implementation scope | Edit `backend/main.py` lines 33-53 |
+| Implementation scope | `backend/main.py`, `backend/config.py`, `backend/tests/unit/automation/test_sla_scan_schedule.py` |
 | Acceptance criteria | No references to legacy checker; no dual scanning at any flag combination |
 | Verification procedure | Code review; grep for legacy references |
 | Responsible agent | Coder |
@@ -125,7 +125,7 @@ This roadmap organizes work by modules and dependencies, not by historical phase
 | Task ID | R7 |
 | Business objective | Archive superseded migrations as documentation |
 | Technical objective | Move migrations 001→025, 026→029, 030→048, 049→057 to archive directory |
-| Current state | All 71 migration files in `backend/migrations/versions/` |
+| Current state | **DONE** — `backend/migrations/versions/` holds one active migration (`001_canonical_schema_baseline.py`); 70 superseded files are in `backend/migrations/legacy_archive/` |
 | Required outcome | Active migrations reduced to 058→070 (plus canonical bootstrap) |
 | Dependencies | R1, R2 (canonical schema verified) |
 | Implementation scope | Create `backend/migrations/versions/archived/`; move files |

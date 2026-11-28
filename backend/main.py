@@ -19,7 +19,6 @@ from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
 
 from backend.api.router import api_router
 from backend.api.routes.health import router as health_router
@@ -28,30 +27,6 @@ from backend.core.error_handlers import register_error_handlers
 from backend.core.logging import configure_logging, get_logger, reattach_logging_handler
 from backend.core.middleware import RequestContextMiddleware
 from backend.core.observability import DatabaseHealthCheck
-
-
-def legacy_sla_checker_registration_enabled(
-    *, legacy_checker_enabled: bool, sla_scan_enabled: bool
-) -> bool:
-    """P6c dual-scan guard for the DEPRECATED ``sla-overdue-checker`` registration.
-
-    The legacy checker (``main.py`` B5 Phase 1 ``register_task``) is RETIRED:
-    R5 root cause (p6-sla-audit.md §2) is that it was registered but never
-    ``schedule_job()``'d, so it never fired — the P6b system SLA scan
-    (``automation_schedules`` → S5 → S6 → ``SLAOverdueScanHandler``) is now the
-    SINGLE breach-scan trigger. The registration survives ONLY as an explicit
-    rollback path:
-
-    - legacy flag ON  + scan flag OFF → True  (rollback: legacy checker registers)
-    - legacy flag OFF + scan flag OFF → False (default after retirement — inert)
-    - legacy flag OFF + scan flag ON  → False (new scan owns the cadence)
-    - legacy flag ON  + scan flag ON  → False (guard: NEVER both scanners —
-      the new scan is authoritative whenever its flag is on)
-
-    No dual scanning at ANY flag combination.
-    """
-    return legacy_checker_enabled and not sla_scan_enabled
-
 
 
 @asynccontextmanager
@@ -421,75 +396,12 @@ async def lifespan(app: FastAPI):
 
     # ── Activate APScheduler (B5 Phase 1) ───────────────────────
     try:
-        from backend.core.scheduler import start_scheduler, register_task
+        from backend.core.scheduler import start_scheduler
 
-        # P6c — legacy ``sla-overdue-checker`` RETIRED (deprecated, rollback
-        # path only). R5 root cause: registered but never schedule_job()'d, so
-        # it never fired; the P6b system SLA scan (automation_schedules → S5 →
-        # S6 → SLAOverdueScanHandler) is now the SINGLE breach-scan trigger.
-        # Registration happens ONLY when the explicit rollback flag is ON and
-        # the new scan is OFF (dual-scan guard — never both scanners).
-        if legacy_sla_checker_registration_enabled(
-            legacy_checker_enabled=settings.AUTOMATION_LEGACY_SLA_CHECKER_ENABLED,
-            sla_scan_enabled=settings.AUTOMATION_SLA_SCAN_ENABLED,
-        ):
-            # Register cron job: SLA overdue checker (every 15 min) — DEPRECATED
-            async def sla_overdue_checker(job_id, payload):
-                """Cron job: scan active SLAs and check for overdue/warning.
-
-                Deprecated (P6c): rollback path only, behind
-                AUTOMATION_LEGACY_SLA_CHECKER_ENABLED. The P6b system SLA scan
-                is the canonical breach-scan trigger.
-                """
-                from backend.database import async_session_factory as asf
-                from backend.services.sla_service import SLAService
-                from backend.services.sla_repository import SLARepository
-                from backend.services.playbook_repository import PlaybookRepository
-                from backend.models.deal import Deal
-
-                async with asf() as session:
-                    # Fetch all active deals with non-completed SLAs
-                    rows = await session.execute(
-                        text(
-                            """
-                            SELECT DISTINCT d.id
-                            FROM deals d
-                            JOIN deal_slas ds ON ds.deal_id = d.id
-                            WHERE ds.status NOT IN ('completed')
-                              AND d.status NOT IN ('completed', 'cancelled', 'archived')
-                            """
-                        )
-                    )
-                    deal_ids = [row[0] for row in rows.fetchall()]
-                    if not deal_ids:
-                        logger.debug("sla_overdue_checker_no_active_slas")
-                        return
-
-                    sla_repo = SLARepository(session)
-                    playbook_repo = PlaybookRepository(session)
-                    sla_service = SLAService(session, playbook_repo, sla_repo)
-
-                    for deal_id in deal_ids:
-                        result = await session.get(Deal, deal_id)
-                        if result is None:
-                            continue
-                        await sla_service.check_and_emit(result)
-
-                logger.info(
-                    "sla_overdue_checker_completed",
-                    deals_checked=len(deal_ids),
-                )
-
-            register_task("sla-overdue-checker", sla_overdue_checker)
-            logger.info("legacy_sla_checker_registered_deprecated_rollback_path")
-        else:
-            logger.info(
-                "legacy_sla_checker_not_registered_deprecated_retired "
-                "legacy=%s scan=%s",
-                settings.AUTOMATION_LEGACY_SLA_CHECKER_ENABLED,
-                settings.AUTOMATION_SLA_SCAN_ENABLED,
-            )
-
+        # R6 — the legacy SLA checker registration is removed. R5 root cause:
+        # it was registered but never schedule_job()'d, so it never fired; the
+        # P6b system SLA scan (automation_schedules → S5 → S6 →
+        # SLAOverdueScanHandler) is the SINGLE breach-scan trigger.
         await start_scheduler()
         logger.info("apscheduler_started")
     except Exception as e:

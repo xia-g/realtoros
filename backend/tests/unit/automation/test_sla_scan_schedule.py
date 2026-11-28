@@ -1502,26 +1502,19 @@ class TestRecoveryAndIsolation:
 class TestR5Closure:
     async def test_legacy_checker_is_not_an_active_periodic_path(self) -> None:
         # R5 root cause recap: the legacy checker was REGISTERED but never
-        # scheduled. P6c retired the registration behind the guard; the guard
-        # truth table proves the legacy path can never compete with the scan.
-        import importlib
-        import sys
+        # scheduled. P6c retired it behind a dual-scan guard; R6 removed the
+        # guard, the flag and the registration outright, so the P6b system SLA
+        # scan is the only breach-scan trigger in the composition root.
         from pathlib import Path
 
-        repo_root = Path(__file__).resolve().parents[4]
-        for p in (str(repo_root), str(repo_root / "backend")):
-            if p not in sys.path:
-                sys.path.insert(0, p)
-        main = importlib.import_module("main")
-        guard = main.legacy_sla_checker_registration_enabled
-        # Default (both flags OFF): nothing registered — R5 stays open until
-        # the scan is turned on (no silent behavior change).
-        assert guard(legacy_checker_enabled=False, sla_scan_enabled=False) is False
-        # Rollback path (pre-retirement): legacy ON, scan OFF.
-        assert guard(legacy_checker_enabled=True, sla_scan_enabled=False) is True
-        # New path authoritative: legacy NEVER registers while the scan is ON.
-        assert guard(legacy_checker_enabled=True, sla_scan_enabled=True) is False
-        assert guard(legacy_checker_enabled=False, sla_scan_enabled=True) is False
+        from backend.config import Settings
+
+        main_src = (
+            Path(__file__).resolve().parents[4] / "backend" / "main.py"
+        ).read_text()
+        assert "sla-overdue-checker" not in main_src
+        assert "legacy_sla_checker_registration_enabled" not in main_src
+        assert "AUTOMATION_LEGACY_SLA_CHECKER_ENABLED" not in Settings.model_fields
 
     async def test_r5_closure_full_chain_walk(self, scan_engine) -> None:
         # Gate G5 shape (plan §18): persisted canonical schedule → S5 leader

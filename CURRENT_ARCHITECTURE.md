@@ -97,7 +97,6 @@
 | AUTOMATION_PERSISTENCE_ENABLED | False | Feature-flagged | `backend/config.py` line 84 |
 | AUTOMATION_SCHEDULER_ENABLED | False | Feature-flagged | `backend/config.py` line 85 |
 | AUTOMATION_SLA_SCAN_ENABLED | False | Feature-flagged | `backend/config.py` line 90 |
-| AUTOMATION_LEGACY_SLA_CHECKER_ENABLED | False | DEPRECATED | `backend/config.py` line 91 |
 | AUTOMATION_NOTIFICATION_DISPATCH_ENABLED | False | Feature-flagged | `backend/config.py` line 92 |
 | NOTIFICATION_DELIVERY_ENABLED | False | Feature-flagged | `backend/config.py` line 94 |
 | NOTIFICATION_PROVIDER | "stub" | Not production-capable | `backend/config.py` line 97 |
