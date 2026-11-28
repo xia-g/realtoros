@@ -47,3 +47,7 @@ build/
 *.egg
 # TypeScript incremental build cache
 *.tsbuildinfo
+
+# Local env overrides (never commit)
+.env.local
+.env*.local

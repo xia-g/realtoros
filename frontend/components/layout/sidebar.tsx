@@ -66,7 +66,7 @@ export function Sidebar() {
         'flex items-center gap-3 px-3 py-1.5 rounded-lg text-sm transition-colors',
         activeSection === item.section
           ? 'bg-brand-100 text-brand-800 font-medium'
-          : 'hover:bg-gray-100'
+          : 'text-foreground hover:bg-gray-100'
       )}>
       <span className="text-base w-5 text-center">{item.icon}</span>
       {!collapsed && <span>{item.label}</span>}
@@ -126,7 +126,7 @@ export function Sidebar() {
                 'flex items-center gap-3 px-3 py-1.5 rounded-lg text-sm transition-colors',
                 activeSection === item.section
                   ? 'bg-brand-100 text-brand-800 font-medium'
-                  : 'hover:bg-gray-100'
+                  : 'text-foreground hover:bg-gray-100'
               )}>
               <span className="text-base w-5 text-center">{item.icon}</span>
               {!collapsed && <span>{item.label}</span>}

@@ -135,7 +135,9 @@ class PropertyResolver:
         Priority:
           1. Exact cadastral number match → RESOLVED (high confidence)
           2. Address ILIKE match → RESOLVED (medium confidence)
-          3. No match → create a DRAFT Property from the profile
+          3. No match → create a DRAFT Property from the profile when it
+             identifies the object (cadastral number or address); without
+             either there is nothing to attach, so the result is NOT_FOUND
 
         Args:
             cadastral_number: Normalized cadastral number (XX:XX:XXXXXXX:XXXX).

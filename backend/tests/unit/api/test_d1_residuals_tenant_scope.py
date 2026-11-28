@@ -60,32 +60,48 @@ class TestProjectionTenantScope:
 
 
 class TestDocumentApplicationServiceTenantScope:
-    def test_get_documents_requires_company(self):
+    """Tenant scope is mandatory on the canonical document reads.
+
+    ``company_id`` was the accounting tenant hint used by the legacy
+    document_intake queries; the endpoint now reads app.documents, whose only
+    tenant key is ``tenant_id`` (bound from the session organisation), so the
+    mandatory keyword argument is ``organization_id``.
+    """
+
+    def test_get_documents_requires_organization(self):
         params = inspect.signature(DocumentApplicationService.get_documents).parameters
-        assert "company_id" in params
-        assert params["company_id"].default is inspect.Parameter.empty
-        assert params["company_id"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert "organization_id" in params
+        assert params["organization_id"].default is inspect.Parameter.empty
+        assert params["organization_id"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert "company_id" not in params
 
-    def test_attach_document_requires_company(self):
+    def test_attach_document_requires_organization(self):
         params = inspect.signature(DocumentApplicationService.attach_document).parameters
-        assert "company_id" in params
-        assert params["company_id"].default is inspect.Parameter.empty
+        assert "organization_id" in params
+        assert params["organization_id"].default is inspect.Parameter.empty
+        assert "company_id" not in params
 
-    def test_sql_uses_real_key_and_tenant_predicate(self):
+    def test_sql_reads_canonical_tables_with_tenant_predicate(self):
         src = (REPO / "backend/application/document_application_service.py").read_text(
             encoding="utf-8"
         )
-        assert "id AS id," in src
-        assert "WHERE promoted_deal_id = CAST(:deal_id_str AS uuid)" in src
-        assert "AND company_id = CAST(:company_id AS uuid)" in src
-        assert "WHERE id = CAST(:doc_id AS uuid) AND company_id = CAST(:company_id AS uuid)" in src
-        assert "accounting.document_intake \"\n                    \"WHERE document_id = :doc_id" not in src
+        # Canonical document model, not the retired public/accounting tables.
+        assert "FROM app.documents d" in src
+        assert "FROM app.document_versions dv" in src
+        assert "app.deal_document_packages" in src
+        assert "app.document_requirements" in src
+        assert "public.documents" not in src
+        assert "document_intake" not in src
+        # Every canonical read is tenant-scoped explicitly.
+        assert "AND d.tenant_id = CAST(:organization_id AS uuid)" in src
+        assert "AND d.deleted_at IS NULL" in src
 
     def test_no_nullable_tenant_parameter_left(self):
         src = (REPO / "backend/application/document_application_service.py").read_text(
             encoding="utf-8"
         )
         assert ":company_id IS NULL" not in src
+        assert ":organization_id IS NULL" not in src
 
 
 class TestDealDocumentsRoutesRequireAuth:
@@ -146,8 +162,12 @@ class TestDealTenantOwnership:
         src = (REPO / "backend/application/document_application_service.py").read_text(encoding="utf-8")
         assert src.count("ensure_tenant_owned(") >= 2, "both entry points call the shared guard"
         assert (REPO / "backend/application/tenant_scope.py").exists(), "guard lives in one place"
-        assert "SELECT 1 FROM public.document_intake" in src
-        assert "WHERE document_id = :doc_id AND organization_id = :org" in src
+        # Ownership is proven against the canonical table, which carries its
+        # own tenant column; the retired public/accounting intake tables are not
+        # read at all.
+        assert "FROM app.documents d" in src
+        assert "AND d.tenant_id = CAST(:organization_id AS uuid)" in src
+        assert "document_intake" not in src
 
     def test_routes_forward_organization(self):
         src = (REPO / "backend/api/routes/deal_documents.py").read_text(encoding="utf-8")

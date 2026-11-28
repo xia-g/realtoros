@@ -70,6 +70,59 @@ DOCUMENTS = [
      "EGRN_EXTRACT", "Выписка ЕГРН на Пресненскую наб., 12", "ANALYZED"),
     ("88888888-8888-4888-8888-888888888883", "77777777-7777-4777-8777-777777777772",
      "MORTGAGE_APPROVAL", "Одобрение ипотеки — Сбербанк", "UPLOADED"),
+    # Filed in the workspace but not yet attached to any deal — exercises POST
+    # /deals/{id}/documents/attach.
+    ("88888888-8888-4888-8888-888888888884", None,
+     "DKP", "Проект ДКП — Пресненская наб., 12", "UPLOADED"),
+]
+
+#: Requirement catalog (app.document_requirements). ``document_type`` uses the
+#: same vocabulary as app.documents.document_type so attachment matches by type.
+REQUIREMENTS = [
+    ("d6f36b77-6bdc-4345-a5c5-84e618086716", "PURCHASE", "DKP",
+     "Договор купли-продажи", True, 10),
+    ("d58e9604-3342-4535-afde-079ce5a1918c", "PURCHASE", "EGRN_EXTRACT",
+     "Выписка ЕГРН", True, 20),
+    ("e35ae1d9-f26e-40b8-9016-51f42901e983", "PURCHASE", "PASSPORT",
+     "Паспорт покупателя", True, 30),
+    ("f8a1c3d5-27b9-4e0a-8c3d-5f7b9a1c3e50", "MORTGAGE", "MORTGAGE_APPROVAL",
+     "Одобрение ипотеки банком", True, 10),
+]
+
+#: First stored version of each demo document (app.document_versions).
+DOCUMENT_VERSIONS = [
+    ("88888888-8888-4888-8888-888888888881", 1,
+     "storage/dev/passport-sokolova.pdf", "passport-sokolova.pdf",
+     482_113, "application/pdf",
+     "c92c7d176cec49bebb74b9077178c9bd827ccac1636e7361f79466f701e9c1e7"),
+    ("88888888-8888-4888-8888-888888888882", 1,
+     "storage/dev/egrn-presnya.pdf", "egrn-presnya.pdf",
+     1_204_887, "application/pdf",
+     "3bfb247fec11d63019d4bbefd82f65c821ed4404177f4778ffd2e5252f888f38"),
+    ("88888888-8888-4888-8888-888888888883", 1,
+     "storage/dev/mortgage-sberbank.pdf", "mortgage-sberbank.pdf",
+     311_402, "application/pdf",
+     "b649ca35007a65d532f9fd729c0157d7224911dd1a6f7fcd642c48ccac94af51"),
+]
+
+#: Completeness tracker for the mortgage deal (app.deal_document_packages).
+DEAL_PACKAGES = [
+    ("77777777-7777-4777-8777-777777777772", "d6f36b77-6bdc-4345-a5c5-84e618086716",
+     None, "missing"),
+    ("77777777-7777-4777-8777-777777777772", "f8a1c3d5-27b9-4e0a-8c3d-5f7b9a1c3e50",
+     "88888888-8888-4888-8888-888888888883", "uploaded"),
+    ("77777777-7777-4777-8777-777777777772", "d58e9604-3342-4535-afde-079ce5a1918c",
+     None, "missing"),
+]
+
+#: Demo deal timeline (app.deal_timeline_events).
+TIMELINE_EVENTS = [
+    ("77777777-7777-4777-8777-777777777772", "deal_created", "Сделка создана",
+     "Сделка создана из заявки на ипотеку", 3),
+    ("77777777-7777-4777-8777-777777777772", "document_attached", "Загружен ДКП",
+     "Документ привязан к карточке сделки", 2),
+    ("77777777-7777-4777-8777-777777777771", "document_attached",
+     "Загружена выписка ЕГРН", "Выписка ЕГРН загружена и распознана", 1),
 ]
 
 
@@ -218,12 +271,60 @@ def seed() -> None:
                 (deal_id, TENANT, client_id),
             )
 
-        for doc_id, deal_id, dtype, title, state in DOCUMENTS:            cur.execute(
+        for doc_id, deal_id, dtype, title, state in DOCUMENTS:
+            cur.execute(
                 """INSERT INTO app.documents (document_id, tenant_id, deal_id, document_type,
                        title, lifecycle_state, is_confidential, created_by)
                    VALUES (%s, %s, %s, %s, %s, %s, false, %s)
                    ON CONFLICT (document_id) DO NOTHING""",
                 (doc_id, TENANT, deal_id, dtype, title, state, ADMIN),
+            )
+
+        for req_id, deal_type, doc_type, label, required, order in REQUIREMENTS:
+            cur.execute(
+                """INSERT INTO app.document_requirements
+                       (id, deal_type, document_type, label, is_required, sort_order)
+                   VALUES (%s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (id) DO NOTHING""",
+                (req_id, deal_type, doc_type, label, required, order),
+            )
+
+        for doc_id, version, path, name, size, mime, sha in DOCUMENT_VERSIONS:
+            cur.execute(
+                """INSERT INTO app.document_versions
+                       (document_id, tenant_id, version_number, storage_path, file_name,
+                        file_size_bytes, mime_type, sha256_hash, uploaded_by)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (document_id, version_number) DO NOTHING""",
+                (doc_id, TENANT, version, path, name, size, mime, sha, ADMIN),
+            )
+
+        for deal_id, req_id, doc_id, status in DEAL_PACKAGES:
+            cur.execute(
+                """INSERT INTO app.deal_document_packages
+                       (tenant_id, deal_id, requirement_id, document_id, status,
+                        attached_by, attached_at)
+                   VALUES (%s, %s, %s, %s, %s, %s,
+                           CASE WHEN %s IS NULL THEN NULL ELSE clock_timestamp() END)
+                   ON CONFLICT (deal_id, requirement_id) DO NOTHING""",
+                (TENANT, deal_id, req_id, doc_id, status, ADMIN, doc_id),
+            )
+
+        for deal_id, event_type, title, description, days_ago in TIMELINE_EVENTS:
+            cur.execute(
+                """INSERT INTO app.deal_timeline_events
+                       (tenant_id, deal_id, event_type, source_component, actor_id,
+                        title, description, created_at, updated_at)
+                   SELECT %s, %s, %s, 'seed', %s, %s, %s,
+                          clock_timestamp() - %s * interval '1 day',
+                          clock_timestamp() - %s * interval '1 day'
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM app.deal_timeline_events e
+                         WHERE e.deal_id = %s AND e.event_type = %s
+                           AND e.deleted_at IS NULL
+                    )""",
+                (TENANT, deal_id, event_type, ADMIN, title, description,
+                 days_ago, days_ago, deal_id, event_type),
             )
 
         conn.commit()

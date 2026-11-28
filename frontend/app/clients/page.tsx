@@ -1,6 +1,6 @@
 'use client'
 import React from 'react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
@@ -21,15 +21,18 @@ export default function ClientsPage() {
   const router = useRouter()
   const [orgId, setOrgId] = useState<string | undefined>(undefined)
   const queryClient = useQueryClient()
-
-  if (!isAuthenticated) {
-    router.push('/login')
-    return null
-  }
+  // Auth state only exists in the browser; redirecting during the server
+  // render would touch `location` and throw.
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
+  useEffect(() => {
+    if (mounted && !isAuthenticated) router.push('/login')
+  }, [mounted, isAuthenticated, router])
 
   const { data: clients, isLoading, error } = useQuery<ClientResponse[]>({
     queryKey: ['clients', orgId],
     queryFn: () => listClients(),
+    enabled: mounted && isAuthenticated,
   })
 
   const deleteMutation = useMutation({
@@ -58,6 +61,8 @@ export default function ClientsPage() {
       toast.success('Клиент удалён')
     },
   })
+
+  if (!mounted || !isAuthenticated) return null
 
   if (isLoading) {
     return (
@@ -108,11 +113,11 @@ export default function ClientsPage() {
           <table className="w-full text-sm">
             <thead className="border-b bg-gray-50">
               <tr>
-                <th className="text-left p-3 font-medium">Имя</th>
-                <th className="text-left p-3 font-medium">Телефон</th>
-                <th className="text-left p-3 font-medium">Email</th>
-                <th className="text-left p-3 font-medium">Статус</th>
-                <th className="text-left p-3 font-medium">Действия</th>
+                <th className="text-left p-3 font-medium text-foreground">Имя</th>
+                <th className="text-left p-3 font-medium text-foreground">Телефон</th>
+                <th className="text-left p-3 font-medium text-foreground">Email</th>
+                <th className="text-left p-3 font-medium text-foreground">Статус</th>
+                <th className="text-left p-3 font-medium text-foreground">Действия</th>
               </tr>
             </thead>
             <tbody>

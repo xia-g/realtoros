@@ -10,17 +10,29 @@ handled by the global AppError handler — no local HTTPException wrapping.
 
 from __future__ import annotations
 
+from typing import AsyncGenerator
+from uuid import UUID
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.dependencies import get_session
-from backend.api.tenant_accounting import AccountingTenant, get_accounting_tenant
+from backend.api.dependencies import (
+    TenantContext,
+    get_active_tenant_context,
+    get_current_user_or_403,
+    get_session,
+)
 from backend.application.document_application_service import (
     DocumentApplicationService,
     DocumentResponse,
 )
 from backend.core.exceptions import NotFoundError, ValidationError
+from backend.platform.database.tenant_binding import (
+    ActorContext,
+    bind_sqlalchemy_session,
+    clear_sqlalchemy_session,
+)
 
 router = APIRouter(
     prefix="/deals/{deal_id}/documents",
@@ -70,8 +82,31 @@ class AttachDocumentRequestModel(BaseModel):
 # ═══════════════════════════════════════════════════════════════════
 
 
-async def get_document_service(
+async def get_bound_document_session(
     session: AsyncSession = Depends(get_session),
+    tenant: TenantContext = Depends(get_active_tenant_context),
+    user_id: str = Depends(get_current_user_or_403),
+) -> AsyncGenerator[AsyncSession, None]:
+    """Yield a session with the tenant actor bound for row-level security.
+
+    The canonical document tables are protected by RLS policies that read
+    ``app.current_tenant_id``; without this binding every read returns nothing
+    or raises. Commit/rollback stays with ``get_session``.
+    """
+    actor = ActorContext(
+        tenant_id=tenant.organization_id,
+        user_id=UUID(user_id),
+        actor_type="USER",
+    )
+    await bind_sqlalchemy_session(session, actor)
+    try:
+        yield session
+    finally:
+        await clear_sqlalchemy_session(session)
+
+
+async def get_document_service(
+    session: AsyncSession = Depends(get_bound_document_session),
 ) -> DocumentApplicationService:
     """FastAPI dependency — provides DocumentApplicationService."""
     return DocumentApplicationService(session)
@@ -115,17 +150,17 @@ def _to_response(d: DocumentResponse) -> DocumentResponseModel:
 async def get_documents(
     deal_id: str,
     service: DocumentApplicationService = Depends(get_document_service),
-    tenant: AccountingTenant = Depends(get_accounting_tenant),
+    tenant: TenantContext = Depends(get_active_tenant_context),
 ) -> list[DocumentResponseModel]:
     """Get all documents attached to a deal.
 
-    Reads from public.documents joined with deal_document_packages,
-    plus accounting.document_intake for promoted documents.
-    Raises NotFoundError if deal doesn't exist — handled globally.
+    Reads the canonical model: app.documents joined with the latest
+    app.document_versions row for file metadata, and app.deal_document_packages
+    joined to app.document_requirements for completeness.
+    Raises NotFoundError if deal doesn't exist or belongs to another tenant.
     """
     docs = await service.get_documents(
         deal_id,
-        company_id=tenant.company_id,
         organization_id=str(tenant.organization_id),
     )
     return [_to_response(d) for d in docs]
@@ -136,18 +171,17 @@ async def attach_document(
     deal_id: str,
     body: AttachDocumentRequestModel,
     service: DocumentApplicationService = Depends(get_document_service),
-    tenant: AccountingTenant = Depends(get_accounting_tenant),
+    tenant: TenantContext = Depends(get_active_tenant_context),
 ) -> DocumentResponseModel:
-    """Attach a document to a deal.
+    """Attach a canonical document (app.documents) to a deal.
 
-    Idempotent: if already attached, returns existing entry.
-    Creates deal_document_packages entry with matching requirement.
+    Idempotent: if already attached, returns the existing entry.
+    Fills the matching app.deal_document_packages slot.
     Raises NotFoundError/ValidationError — handled globally.
     """
     doc = await service.attach_document(
         deal_id=deal_id,
         document_id=body.document_id,
-        company_id=tenant.company_id,
         organization_id=str(tenant.organization_id),
     )
     return _to_response(doc)

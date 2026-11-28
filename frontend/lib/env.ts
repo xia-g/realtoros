@@ -1,8 +1,9 @@
 // P0.6-G — Environment configuration (no secrets)
-// NEXT_PUBLIC_API_URL points to the real backend (backend.main:app at 127.0.0.1:8090).
-// Next.js rewrite proxies /api/v1/:path* -> http://127.0.0.1:8090/api/v1/:path*
+// Empty base = same origin: the Next.js rewrite proxies /api/v1/:path* to
+// BACKEND_ORIGIN, so no host is baked into the bundle. Set NEXT_PUBLIC_API_URL
+// only to talk to a backend on another origin (e.g. a cross-domain API).
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8090'
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 
 export const isDev = process.env.NODE_ENV === 'development'
 
