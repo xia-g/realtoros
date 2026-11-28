@@ -3,14 +3,17 @@
 Resolution strategy (priority order):
   1. Cadastral exact match → RESOLVED
   2. Address match → RESOLVED
-  3. No match → NOT_FOUND → create new Property from profile
+  3. No match → create a DRAFT Property from the profile, provided the profile
+     identifies the object (cadastral number or address). Without either, the
+     resolver refuses: a placeholder property would attach a fake entity to a
+     real deal.
 """
 
 from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.property import Property
@@ -25,34 +28,115 @@ from structlog import get_logger
 
 logger = get_logger(__name__)
 
+# Canonical `ck_properties_type` values (upper case).
+CANONICAL_PROPERTY_TYPES = (
+    "APARTMENT",
+    "ROOM",
+    "HOUSE",
+    "LAND",
+    "COMMERCIAL",
+    "PARKING",
+)
+
+_TYPE_SYNONYMS = {
+    "APARTMENT": "APARTMENT",
+    "КВАРТИРА": "APARTMENT",
+    "АПАРТАМЕНТЫ": "APARTMENT",
+    "АПАРТАМЕНТ": "APARTMENT",
+    "ROOM": "ROOM",
+    "КОМНАТА": "ROOM",
+    "HOUSE": "HOUSE",
+    "ДОМ": "HOUSE",
+    "ЖИЛОЙ ДОМ": "HOUSE",
+    "LAND": "LAND",
+    "УЧАСТОК": "LAND",
+    "ЗЕМЕЛЬНЫЙ УЧАСТОК": "LAND",
+    "COMMERCIAL": "COMMERCIAL",
+    "КОММЕРЧЕСКОЕ": "COMMERCIAL",
+    "НЕЖИЛОЕ": "COMMERCIAL",
+    "PARKING": "PARKING",
+    "ПАРКОВКА": "PARKING",
+    "МАШИНО-МЕСТО": "PARKING",
+    "МАШИНОМЕСТО": "PARKING",
+}
+
+_DEFAULT_PROPERTY_TYPE = "APARTMENT"
+
+
+def normalize_property_type(raw: str | None) -> tuple[str, bool]:
+    """Map OCR type wording onto the canonical enum.
+
+    Returns ``(canonical_value, defaulted)``. ``defaulted`` is True when the
+    profile carried no recognisable type and the domain default was applied, so
+    callers can record that in the resolution evidence.
+    """
+    if raw:
+        text_value = str(raw).strip()
+        if len(text_value) > 100:
+            logger.warning(
+                "property_type_truncated", original=text_value, truncated=text_value[:100]
+            )
+            text_value = text_value[:100]
+        canonical = text_value.upper().replace("Ё", "Е")
+        if canonical in CANONICAL_PROPERTY_TYPES:
+            return canonical, False
+        if canonical in _TYPE_SYNONYMS:
+            return _TYPE_SYNONYMS[canonical], False
+        for word in canonical.replace("/", " ").replace(",", " ").split():
+            if word in _TYPE_SYNONYMS:
+                return _TYPE_SYNONYMS[word], False
+    return _DEFAULT_PROPERTY_TYPE, True
+
+
+def _positive_area(raw: object) -> float | None:
+    """Return the area only when the profile really provides a usable value."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        value = float(str(raw).strip().replace("\u00a0", "").replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    if value <= 0:
+        return None
+    return round(value, 2)
+
 
 class PropertyResolver:
     """Resolves a Property from document profile data.
 
     Uses direct DB queries on the properties table:
-    cadastral_number → address → create new.
+    cadastral_number → address → create new (DRAFT, tenant from context).
+
+    ``tenant_id`` for a newly created Property comes from trusted tenant
+    context only: the value passed by the caller (the deal's tenant, read under
+    RLS) or, failing that, the session binding ``app.current_tenant_id`` written
+    by ``app.bind_session``. It is never derived from the profile.
     """
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, tenant_id: UUID | None = None) -> None:
         self._session = session
+        self._tenant_id = tenant_id
 
     async def resolve(
         self,
         cadastral_number: str | None = None,
         address: str | None = None,
         property_type: str | None = None,
+        total_area: object = None,
     ) -> ResolutionResult:
         """Resolve a Property from OCR-extracted data.
 
         Priority:
           1. Exact cadastral number match → RESOLVED (high confidence)
           2. Address ILIKE match → RESOLVED (medium confidence)
-          3. No match → NOT_FOUND → create new Property from profile
+          3. No match → create a DRAFT Property from the profile
 
         Args:
             cadastral_number: Normalized cadastral number (XX:XX:XXXXXXX:XXXX).
             address: Property address from OCR.
-            property_type: Property type (apartment, house, land, etc.).
+            property_type: Property type wording (apartment, house, land, …).
+            total_area: Area in square metres when the profile provides it.
+                Unknown area stays NULL — only a DRAFT may carry no area.
 
         Returns:
             ResolutionResult with status, entity_id, confidence, evidence.
@@ -112,6 +196,7 @@ class PropertyResolver:
             cadastral_number=cadastral_number,
             address=address,
             property_type=property_type,
+            total_area=total_area,
         )
 
         logger.info(
@@ -131,6 +216,8 @@ class PropertyResolver:
         stmt = select(Property).where(
             Property.cadastral_number == cadastral_number
         )
+        if self._tenant_id is not None:
+            stmt = stmt.where(Property.tenant_id == self._tenant_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -139,6 +226,8 @@ class PropertyResolver:
         stmt = select(Property).where(
             Property.address_raw.ilike(f"%{address}%")
         )
+        if self._tenant_id is not None:
+            stmt = stmt.where(Property.tenant_id == self._tenant_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -147,41 +236,74 @@ class PropertyResolver:
         cadastral_number: str | None = None,
         address: str | None = None,
         property_type: str | None = None,
+        total_area: object = None,
     ) -> ResolutionResult:
-        """Create a new Property from OCR profile data.
+        """Create a new DRAFT Property from OCR profile data.
 
-        Uses sensible defaults for required fields when profile data
-        is incomplete.
+        Only fields the profile really carries are set: type is mapped onto the
+        canonical enum, area is stored only when a usable value is known
+        (otherwise NULL — the canonical DDL allows a missing area for DRAFT
+        only), and the tenant comes from trusted context.
         """
+        tenant_id = self._tenant_id or await self._bound_tenant_id()
+        if tenant_id is None:
+            logger.warning(
+                "property_resolver_no_tenant_context",
+                cadastral_number=cadastral_number,
+            )
+            return ResolutionResult(
+                status=ResolutionStatus.NOT_FOUND,
+                entity_id=None,
+                confidence="none",
+                evidence=[
+                    {
+                        "field": "tenant",
+                        "value": "no trusted tenant context",
+                    }
+                ],
+            )
+
+        canonical_type, type_defaulted = normalize_property_type(property_type)
+        area = _positive_area(total_area)
+
         logger.info(
             "property_resolver_create_from_profile_start",
             cadastral_number=cadastral_number,
             address=address,
-            property_type=property_type,
+            property_type=canonical_type,
+            total_area=area,
         )
-
-        # Normalize property_type — OCR may merge type, floor, cadastral into one field
-        property_type = property_type or "apartment"
-        if len(property_type) > 100:
-            logger.warning(
-                "property_type_truncated",
-                original=property_type,
-                truncated=property_type[:100],
-            )
-            property_type = property_type[:100]
 
         prop = Property(
+            tenant_id=tenant_id,
             cadastral_number=cadastral_number,
-            address_raw=address or "Адрес не указан (требуется ручной ввод)",
-            property_type=property_type,
-            total_area=0,
+            address_raw=address,
+            property_type=canonical_type,
+            total_area=area,
+            status="DRAFT",
         )
+
+        evidence: list[dict] = [
+            {"field": "cadastral_number", "value": cadastral_number},
+            {"field": "address", "value": address},
+            {"field": "property_type", "value": canonical_type},
+            {"field": "total_area", "value": area},
+        ]
+        if type_defaulted:
+            evidence.append(
+                {
+                    "field": "property_type",
+                    "value": _DEFAULT_PROPERTY_TYPE,
+                    "defaulted": True,
+                }
+            )
 
         logger.info(
             "property_resolver_property_created",
             property_id=prop.id,
             cadastral_number=cadastral_number,
             address=address,
+            total_area=area,
         )
 
         self._session.add(prop)
@@ -202,15 +324,20 @@ class PropertyResolver:
             status=ResolutionStatus.NOT_FOUND,
             entity_id=prop.id,
             confidence="low",
-            evidence=[
-                {
-                    "field": "cadastral_number",
-                    "value": cadastral_number,
-                },
-                {
-                    "field": "address",
-                    "value": address,
-                },
-            ],
+            evidence=evidence,
             created=True,
         )
+
+    async def _bound_tenant_id(self) -> UUID | None:
+        """Trusted tenant from the session binding (``app.bind_session``)."""
+        result = await self._session.execute(
+            text("SELECT current_setting('app.current_tenant_id', true)")
+        )
+        raw = result.scalar_one_or_none()
+        if raw is None or not str(raw).strip():
+            return None
+        try:
+            return UUID(str(raw))
+        except ValueError:
+            logger.error("property_resolver_bad_tenant_binding", raw=str(raw))
+            return None

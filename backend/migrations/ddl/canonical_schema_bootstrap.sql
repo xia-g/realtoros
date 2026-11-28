@@ -878,10 +878,10 @@ CREATE TABLE IF NOT EXISTS app.properties (
     cadastral_number VARCHAR(64) NULL,
     property_type    VARCHAR(32) NOT NULL,
     status           VARCHAR(32) NOT NULL DEFAULT 'DRAFT',
-    address_raw      TEXT NOT NULL,
+    address_raw      TEXT NULL,
     address_fias_id  UUID NULL,
     address_parsed   JSONB NOT NULL,
-    total_area       NUMERIC(8, 2) NOT NULL,
+    total_area       NUMERIC(8, 2) NULL,
     living_area      NUMERIC(8, 2) NULL,
     kitchen_area     NUMERIC(8, 2) NULL,
     floor            INT NULL,
@@ -897,7 +897,14 @@ CREATE TABLE IF NOT EXISTS app.properties (
         CHECK (property_type IN ('APARTMENT', 'ROOM', 'HOUSE', 'LAND', 'COMMERCIAL', 'PARKING')),
     CONSTRAINT ck_properties_status
         CHECK (status IN ('DRAFT', 'ACTIVE', 'UNDER_OFFER', 'SOLD', 'WITHDRAWN', 'ARCHIVED')),
-    CONSTRAINT ck_properties_area CHECK (total_area > 0)
+    -- Unknown area is representable ONLY while the property is a DRAFT: no
+    -- fabricated 0/1.00 placeholder, and area becomes mandatory before the
+    -- property leaves DRAFT.
+    CONSTRAINT ck_properties_area
+        CHECK ((total_area IS NULL AND status = 'DRAFT') OR total_area > 0),
+    -- A property must be identifiable: at least one of the two keys is present.
+    CONSTRAINT ck_properties_identified
+        CHECK (cadastral_number IS NOT NULL OR address_raw IS NOT NULL)
 );
 
 -- [S7.13]

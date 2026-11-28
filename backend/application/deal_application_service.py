@@ -512,6 +512,7 @@ class DealApplicationService:
             cadastral_number=property_data.get("cadastral_number"),
             address=property_data.get("address"),
             property_type=property_data.get("property_type"),
+            total_area=property_data.get("total_area"),
         )
         property_id = getattr(property_result, "entity_id", None)
         if not property_id:

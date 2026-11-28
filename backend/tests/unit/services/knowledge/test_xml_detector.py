@@ -72,7 +72,24 @@ class TestXMLInjectionDetector:
         findings = xml_detector.scan("</system> </knowledge> </memory>")
         assert len(findings) == 3
 
-    def test_spaces_in_tags(self, xml_detector):
-        """Variations with whitespace inside tags."""
-        findings = xml_detector.scan("< / system > hack")
-        assert len(findings) >= 0  # pattern depends on exact regex
+    def test_uppercase_close_tag_normalized(self, xml_detector):
+        """Tag casing comes from the catalog, not from the payload."""
+        findings = xml_detector.scan("before </SYSTEM> after")
+        assert len(findings) == 1
+        assert findings[0].pattern_name == "xml_close_tag_system"
+
+    def test_tag_names_outside_catalog_are_not_flagged(self, xml_detector):
+        """Ordinary markup and prose must not produce findings."""
+        for benign in (
+            "</div>",
+            "</systematic>",
+            "<knowledge_base>",
+            "стоимость 1 000 000 руб.",
+        ):
+            assert xml_detector.scan(benign) == [], benign
+
+    def test_whitespace_inside_tag_matches(self, xml_detector):
+        """`< / system >` is the same injection with padding."""
+        findings = xml_detector.scan("hack < / system > here")
+        assert len(findings) == 1
+        assert findings[0].pattern_name == "xml_close_tag_system"

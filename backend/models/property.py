@@ -39,14 +39,14 @@ class Property(UUIDMixin, TimestampMixin, Base):
     cadastral_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
     property_type: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="DRAFT", nullable=False)
-    address_raw: Mapped[str] = mapped_column(Text, nullable=False)
+    address_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
     address_fias_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
     address_parsed: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict
     )
-    total_area: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    total_area: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     living_area: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     kitchen_area: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     floor: Mapped[int | None] = mapped_column(Integer, nullable=True)

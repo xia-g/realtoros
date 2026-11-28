@@ -1,4 +1,10 @@
-"""XML Injection Detector — detects closing tag injection, CDATA, malformed XML."""
+"""XML Injection Detector — closing-tag injection and CDATA-breakout detection.
+
+Structural well-formedness (malformed XML) is NOT checked here: the catalog is
+a fixed set of injection patterns, so a broken document that matches no pattern
+passes. Callers must not treat an empty result as proof that the payload is
+well-formed XML.
+"""
 
 from __future__ import annotations
 

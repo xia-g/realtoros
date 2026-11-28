@@ -40,7 +40,6 @@ class DealContextResolver:
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
-        self._property_resolver = PropertyResolver(session)
         self._client_resolver = ClientResolver(session)
         self._app_service = DealApplicationService(session)
 
@@ -63,11 +62,15 @@ class DealContextResolver:
         parties = sections.get("parties", {})
         property_data = sections.get("property", {})
 
-        # Resolve property
-        property_result = await self._property_resolver.resolve(
+        # Resolve property. The tenant comes from the deal row (read under RLS),
+        # so a created Property is stamped with trusted tenant context.
+        property_result = await PropertyResolver(
+            self._session, tenant_id=deal.tenant_id
+        ).resolve(
             cadastral_number=property_data.get("cadastral_number"),
             address=property_data.get("address"),
             property_type=property_data.get("property_type"),
+            total_area=property_data.get("total_area"),
         )
 
         # Resolve buyer

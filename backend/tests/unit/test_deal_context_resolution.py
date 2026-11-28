@@ -32,6 +32,9 @@ from backend.services.deal_context_resolution.client_resolver import (
     ClientResolver,
 )
 
+# Trusted tenant context for PropertyResolver creation tests.
+TENANT_ID = uuid4()
+
 
 # ═══════════════════════════════════════════════════════════════════
 # 1. Models Tests
@@ -235,7 +238,7 @@ class TestPropertyResolver:
 
     @pytest.fixture
     def resolver(self, mock_session):
-        return PropertyResolver(mock_session)
+        return PropertyResolver(mock_session, tenant_id=TENANT_ID)
 
     async def test_cadastral_match_resolved(self, resolver, mock_session):
         """Exact cadastral match → RESOLVED with high confidence."""
@@ -298,6 +301,57 @@ class TestPropertyResolver:
         assert result.confidence == "low"
         # Should have called session.add with a new Property
         mock_session.add.assert_called_once()
+        created = mock_session.add.call_args[0][0]
+        # Honest draft: tenant from context, no fabricated area, canonical type.
+        assert created.tenant_id == TENANT_ID
+        assert created.status == "DRAFT"
+        assert created.total_area is None
+        assert created.property_type == "APARTMENT"
+        assert created.address_raw == "ул. Новая, 1"
+
+    async def test_create_uses_profile_area_and_normalizes_type(
+        self, resolver, mock_session
+    ):
+        """Area comes from the profile; OCR wording maps onto the enum."""
+        mock_session.execute.return_value = MagicMock(
+            scalar_one_or_none=MagicMock(return_value=None)
+        )
+
+        await resolver.resolve(
+            cadastral_number="78:01:0001001:1234",
+            address=None,
+            property_type="Квартира",
+            total_area="54,5",
+        )
+
+        created = mock_session.add.call_args[0][0]
+        assert created.property_type == "APARTMENT"
+        assert float(created.total_area) == 54.5
+        assert created.cadastral_number == "78:01:0001001:1234"
+
+    async def test_create_refuses_without_trusted_tenant_context(
+        self, mock_session
+    ):
+        """No tenant in the binding and none passed → no Property is created."""
+        mock_session.execute.return_value = MagicMock(
+            scalar_one_or_none=MagicMock(return_value=None)
+        )
+        resolver = PropertyResolver(mock_session)
+
+        result = await resolver.resolve(address="ул. Новая, 1")
+
+        assert result.created is False
+        assert result.entity_id is None
+        mock_session.add.assert_not_called()
+        assert result.evidence[0]["field"] == "tenant"
+
+    async def test_create_refuses_without_identifier(self, resolver, mock_session):
+        """Neither cadastral number nor address → no placeholder property."""
+        result = await resolver.resolve(cadastral_number=None, address=None)
+
+        assert result.created is False
+        assert result.entity_id is None
+        mock_session.add.assert_not_called()
 
     async def test_cadastral_normalized_before_match(
         self, resolver, mock_session
