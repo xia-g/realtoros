@@ -306,8 +306,12 @@ class TestPropertyResolver:
         assert created.tenant_id == TENANT_ID
         assert created.status == "DRAFT"
         assert created.total_area is None
-        assert created.property_type == "APARTMENT"
+        # The type is not guessed: an unidentified type is UNKNOWN, DRAFT-only.
+        assert created.property_type == "UNKNOWN"
         assert created.address_raw == "ул. Новая, 1"
+        by_field = {(e["field"], e.get("source")) for e in result.evidence}
+        assert ("property_type", "system") in by_field
+        assert ("address", "extracted") in by_field
 
     async def test_create_uses_profile_area_and_normalizes_type(
         self, resolver, mock_session
@@ -317,7 +321,7 @@ class TestPropertyResolver:
             scalar_one_or_none=MagicMock(return_value=None)
         )
 
-        await resolver.resolve(
+        result = await resolver.resolve(
             cadastral_number="78:01:0001001:1234",
             address=None,
             property_type="Квартира",
@@ -328,6 +332,12 @@ class TestPropertyResolver:
         assert created.property_type == "APARTMENT"
         assert float(created.total_area) == 54.5
         assert created.cadastral_number == "78:01:0001001:1234"
+        # Extracted values are labelled as such, not as system assigned.
+        sources = {
+            e["field"]: e["source"] for e in result.evidence if "source" in e
+        }
+        assert sources["property_type"] == "extracted"
+        assert sources["total_area"] == "extracted"
 
     async def test_create_refuses_without_trusted_tenant_context(
         self, mock_session

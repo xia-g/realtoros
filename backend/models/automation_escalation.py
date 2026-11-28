@@ -38,7 +38,7 @@ class AutomationEscalation(UUIDMixin, TimestampMixin, Base):
         ForeignKey("app.deals.deal_id", ondelete="SET NULL"), nullable=True
     )
     sla_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("deal_slas.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("app.deal_slas.id", ondelete="SET NULL"), nullable=True
     )
     escalated_to_user_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True

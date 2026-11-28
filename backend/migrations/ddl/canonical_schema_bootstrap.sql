@@ -893,8 +893,13 @@ CREATE TABLE IF NOT EXISTS app.properties (
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     updated_by       UUID NULL REFERENCES public.users(user_id),
     deleted_at       TIMESTAMPTZ NULL,
+    -- UNKNOWN is the explicit "type not identified" value: the profile carried
+    -- no recognisable type, so nothing is guessed. It is allowed only while the
+    -- property is a DRAFT, like a missing area.
     CONSTRAINT ck_properties_type
-        CHECK (property_type IN ('APARTMENT', 'ROOM', 'HOUSE', 'LAND', 'COMMERCIAL', 'PARKING')),
+        CHECK (property_type IN ('APARTMENT', 'ROOM', 'HOUSE', 'LAND', 'COMMERCIAL', 'PARKING', 'UNKNOWN')),
+    CONSTRAINT ck_properties_type_known_when_active
+        CHECK (property_type <> 'UNKNOWN' OR status = 'DRAFT'),
     CONSTRAINT ck_properties_status
         CHECK (status IN ('DRAFT', 'ACTIVE', 'UNDER_OFFER', 'SOLD', 'WITHDRAWN', 'ARCHIVED')),
     -- Unknown area is representable ONLY while the property is a DRAFT: no
@@ -1351,6 +1356,31 @@ CREATE TABLE IF NOT EXISTS app.sla_definitions (
     CONSTRAINT ck_sla_definitions_duration CHECK (duration_hours > 0),
     CONSTRAINT uq_sla_definitions_stage UNIQUE (stage_id)
 );
+
+-- [S7.33]
+-- Per-deal SLA instances tracked against a stage deadline (DealSLA model).
+CREATE TABLE IF NOT EXISTS app.deal_slas (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    deal_id       UUID NOT NULL REFERENCES app.deals(deal_id) ON DELETE CASCADE,
+    tenant_id     UUID NOT NULL REFERENCES public.tenants(tenant_id),
+    stage_key     VARCHAR(50) NOT NULL,
+    sla_type      VARCHAR(30) NOT NULL DEFAULT 'stage',
+    due_date      DATE NOT NULL,
+    progress      DOUBLE PRECISION NULL DEFAULT 0,
+    completed_at  TIMESTAMPTZ NULL,
+    breached_at   TIMESTAMPTZ NULL,
+    warned_at     TIMESTAMPTZ NULL,
+    status        VARCHAR(20) NOT NULL DEFAULT 'pending',
+    notes         TEXT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT ck_sla_status
+        CHECK (status IN ('pending', 'active', 'warning', 'breached', 'completed')),
+    CONSTRAINT uq_deal_slas_deal_stage UNIQUE (deal_id, stage_key)
+);
+CREATE INDEX IF NOT EXISTS ix_deal_slas_deal ON app.deal_slas(deal_id);
+CREATE INDEX IF NOT EXISTS ix_deal_slas_stage_key ON app.deal_slas(stage_key);
+CREATE INDEX IF NOT EXISTS ix_deal_slas_due_status ON app.deal_slas(due_date, status);
 
 -- [S7.33]
 CREATE TABLE IF NOT EXISTS app.workflow_templates (

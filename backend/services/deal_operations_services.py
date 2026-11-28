@@ -47,10 +47,21 @@ class SLAService:
     def __init__(self, session=None):
         self.session = session
 
-    async def create_sla(self, deal_id: UUID, stage_key: str, sla_days: int) -> dict:
+    async def create_sla(self, deal_id: UUID, stage_key: str, sla_days: int, tenant_id: UUID | None = None) -> dict:
         from backend.models.deal_sla import DealSLA
+        if tenant_id is None:
+            from sqlalchemy import select
+            from backend.models.deal import Deal
+            deal = None
+            if self.session:
+                deal = (await self.session.execute(
+                    select(Deal).where(Deal.id == deal_id)
+                )).scalar_one_or_none()
+            if deal is None:
+                raise ValueError(f"deal {deal_id} not found; tenant cannot be resolved")
+            tenant_id = deal.tenant_id
         due = date.today() + timedelta(days=sla_days)
-        sla = DealSLA(deal_id=deal_id, stage_key=stage_key, due_date=due)
+        sla = DealSLA(tenant_id=tenant_id, deal_id=deal_id, stage_key=stage_key, due_date=due)
         if self.session: self.session.add(sla); await self.session.flush()
         return {"deal_id": str(deal_id), "stage_key": stage_key, "due_date": due.isoformat(), "status": "pending"}
 

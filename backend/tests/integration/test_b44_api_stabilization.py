@@ -510,6 +510,14 @@ class TestSmoke:
         OrganizationApplicationService, "list_organizations", new_callable=AsyncMock
     )
     def test_empty_db_response_under_500ms(self, mock_list, client):
+        """Best-of-five smoke check on a mocked list.
+
+        Recorded baseline: a single timed request measured 0.94-0.96 s when the
+        unit+integration suites ran in one process and passed when this file ran
+        alone, i.e. the number reflected process load, not the endpoint. The
+        check therefore takes the fastest of five identical requests; the 500 ms
+        budget is unchanged.
+        """
         mock_list.return_value = []
 
         # Best of several identical requests: one request is dominated by the

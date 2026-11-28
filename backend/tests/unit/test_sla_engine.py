@@ -195,6 +195,7 @@ class TestSLARepository:
     @pytest.mark.asyncio
     async def test_create_sla(self, repo, session):
         data = {
+            "tenant_id": _deal_id(),
             "deal_id": _deal_id(),
             "stage_key": "DOCUMENT_COLLECTION",
             "due_date": date.today() + timedelta(days=7),

@@ -309,6 +309,30 @@ class PropertyResolver:
         return await self._create_from_profile(cadastral_number, address, property_type)
 ```
 
+##### 3.2.2.1 Approved acceptance criteria — incomplete (DRAFT) property
+
+Owner-approved semantics for priority 3 (2026-11-28). These replace any
+earlier wording that implied a placeholder property with defaulted values.
+
+1. A Property is created from the profile only when the profile identifies the
+   object: a cadastral number or an address. With neither, the resolver returns
+   `NOT_FOUND` and creates nothing — no placeholder entity is attached to a
+   real deal.
+2. `property_type` is never guessed. When the profile states a type it is
+   normalised to the canonical enum (`ck_properties_type`); otherwise the value
+   is `UNKNOWN`.
+3. `total_area` is stored only when the profile provides a usable value;
+   otherwise it stays `NULL`. No numeric placeholder (0, 1.00) is written.
+4. `UNKNOWN` type and `NULL` area are DRAFT-only states, enforced by
+   `ck_properties_type_known_when_active` and `ck_properties_area`: both must be
+   supplied before the property leaves `DRAFT`.
+5. `tenant_id` comes from trusted tenant context (the deal row read under RLS,
+   else the session binding `app.current_tenant_id`). Without it the resolver
+   refuses to create.
+6. Resolution evidence marks every value with `source`: `extracted` (taken from
+   the document) or `system` (assigned by the resolver), so a consumer can tell
+   document facts from system decisions.
+
 #### 3.2.3 ClientResolver
 
 **File:** `backend/services/deal_context_resolution/client_resolver.py` (new)

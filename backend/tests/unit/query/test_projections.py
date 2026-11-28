@@ -266,8 +266,10 @@ class TestWorkflowProjection:
             WorkflowProjection.resolver("due_date")
         )
         sql = _sql(stmt)
-        assert "deal_slas" in sql
-        assert "min(deal_slas.due_date)" in sql
+        assert "app.deal_slas" in sql
+        assert "min(app.deal_slas.due_date)" in sql
+        # Scalar subquery, not a join on the projection.
+        assert "JOIN app.deal_slas" not in sql
 
     def test_to_item_aggregate(self):
         wf_id = uuid4()

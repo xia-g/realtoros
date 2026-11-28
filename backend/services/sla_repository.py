@@ -84,13 +84,14 @@ class SLARepository:
 
         Args:
             sla_data: dict with keys:
-                - deal_id, stage_key, due_date (required)
+                - tenant_id, deal_id, stage_key, due_date (required)
                 - sla_type, status, progress, notes (optional)
 
         Uses INSERT ... ON CONFLICT DO NOTHING for idempotency
         (does nothing if the same deal+stage already exists).
         """
         record = DealSLA(
+            tenant_id=sla_data["tenant_id"],
             deal_id=sla_data["deal_id"],
             stage_key=sla_data["stage_key"],
             due_date=sla_data["due_date"],

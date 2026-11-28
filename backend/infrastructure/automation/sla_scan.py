@@ -50,13 +50,13 @@ from backend.services.automation.system_schedules import (
 )
 
 #: Closed-deal statuses excluded from the scan (legacy checker parity).
-_CLOSED_DEAL_STATUSES = ("completed", "cancelled", "archived")
+_CLOSED_DEAL_STAGES = ("COMPLETED", "CANCELLED", "ARCHIVED")
 #: Open SLA statuses eligible for breach detection.
 _OPEN_SLA_STATUSES = ("pending", "active", "warning")
 
 _OPEN_SLA_STATUS_PLACEHOLDERS = ", ".join(f":s{i}" for i in range(len(_OPEN_SLA_STATUSES)))
 _CLOSED_DEAL_STATUS_PLACEHOLDERS = ", ".join(
-    f":d{i}" for i in range(len(_CLOSED_DEAL_STATUSES))
+    f":d{i}" for i in range(len(_CLOSED_DEAL_STAGES))
 )
 
 
@@ -78,27 +78,27 @@ class SQLAlchemySLAOverdueCandidateReader:
         cursor: SLAScanCursor | None = None,
     ) -> SLAScanPage:
         params: dict = {
-            "before": before.isoformat(),
+            "before": before,
             "limit": limit,
-            "c_date": cursor.due_date.isoformat() if cursor else None,
-            "c_id": str(cursor.sla_id) if cursor else None,
+            "c_date": cursor.due_date if cursor else None,
+            "c_id": cursor.sla_id if cursor else None,
             **{f"s{i}": s for i, s in enumerate(_OPEN_SLA_STATUSES)},
-            **{f"d{i}": s for i, s in enumerate(_CLOSED_DEAL_STATUSES)},
+            **{f"d{i}": s for i, s in enumerate(_CLOSED_DEAL_STAGES)},
         }
         result = await self._session.execute(
             text(
                 f"""
                 SELECT ds.id, ds.deal_id, ds.stage_key, ds.sla_type,
                        ds.due_date, ds.status, ds.progress
-                FROM deal_slas ds
-                JOIN deals d ON d.id = ds.deal_id AND d.deleted_at IS NULL
+                FROM app.deal_slas ds
+                JOIN app.deals d ON d.deal_id = ds.deal_id AND d.deleted_at IS NULL
                 WHERE ds.status IN ({_OPEN_SLA_STATUS_PLACEHOLDERS})
-                  AND ds.due_date < :before
-                  AND d.status NOT IN ({_CLOSED_DEAL_STATUS_PLACEHOLDERS})
+                  AND ds.due_date < CAST(:before AS date)
+                  AND d.deal_stage NOT IN ({_CLOSED_DEAL_STATUS_PLACEHOLDERS})
                   AND (
-                        :c_date IS NULL
-                        OR ds.due_date > :c_date
-                        OR (ds.due_date = :c_date AND ds.id > :c_id)
+                        CAST(:c_date AS date) IS NULL
+                        OR ds.due_date > CAST(:c_date AS date)
+                        OR (ds.due_date = CAST(:c_date AS date) AND ds.id > CAST(:c_id AS uuid))
                       )
                 ORDER BY ds.due_date ASC, ds.id ASC
                 LIMIT :limit

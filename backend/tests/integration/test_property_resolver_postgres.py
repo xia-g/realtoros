@@ -193,6 +193,42 @@ async def test_created_property_is_invisible_to_other_tenant(seeded, engine):
         await session_b.close()
 
 
+async def test_unknown_type_and_area_are_draft_only(seeded, engine):
+    """An unidentified type creates an UNKNOWN DRAFT and cannot leave DRAFT."""
+    session = await _bound(engine, seeded["tenant_a"])
+    try:
+        result = await PropertyResolver(session).resolve(address=seeded["address"])
+        assert result.created is True
+        await session.commit()
+        property_id = str(result.entity_id)
+
+        with pytest.raises(Exception):
+            await session.execute(
+                text(
+                    "UPDATE app.properties SET status = 'ACTIVE' WHERE property_id = :p"
+                ),
+                {"p": property_id},
+            )
+        await session.rollback()
+    finally:
+        await session.close()
+
+    reader = await _bound(engine, seeded["tenant_a"])
+    try:
+        row = (
+            await reader.execute(
+                text("SELECT property_type, status, total_area FROM app.properties "
+                     "WHERE property_id = :p"),
+                {"p": property_id},
+            )
+        ).one()
+        assert row[0] == "UNKNOWN"
+        assert row[1] == "DRAFT"
+        assert row[2] is None
+    finally:
+        await reader.close()
+
+
 async def test_resolver_refuses_without_tenant_binding(seeded, engine):
     session = await _bound(engine, seeded["tenant_a"])
     await session.execute(text("SELECT set_config('app.current_tenant_id', '', false)"))

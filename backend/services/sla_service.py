@@ -84,6 +84,7 @@ class SLAService:
             due_date = today + timedelta(days=stage.sla_days)
             sla_record = await self._sla_repo.create(
                 {
+                    "tenant_id": deal.tenant_id,
                     "deal_id": deal.id,
                     "stage_key": stage.key,
                     "due_date": due_date,

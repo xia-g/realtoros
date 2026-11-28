@@ -7,6 +7,11 @@ Resolution strategy (priority order):
      identifies the object (cadastral number or address). Without either, the
      resolver refuses: a placeholder property would attach a fake entity to a
      real deal.
+
+Approved Epic 3 semantics for a created property: the type is never guessed
+(``UNKNOWN`` when the profile does not state it), the area is stored only when
+the profile provides one, both are DRAFT-only states, and the tenant comes from
+trusted context. Evidence marks every value as extracted or system-assigned.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ CANONICAL_PROPERTY_TYPES = (
     "LAND",
     "COMMERCIAL",
     "PARKING",
+    "UNKNOWN",
 )
 
 _TYPE_SYNONYMS = {
@@ -60,15 +66,15 @@ _TYPE_SYNONYMS = {
     "МАШИНОМЕСТО": "PARKING",
 }
 
-_DEFAULT_PROPERTY_TYPE = "APARTMENT"
+_DEFAULT_PROPERTY_TYPE = "UNKNOWN"
 
 
-def normalize_property_type(raw: str | None) -> tuple[str, bool]:
+def normalize_property_type(raw: str | None) -> str | None:
     """Map OCR type wording onto the canonical enum.
 
-    Returns ``(canonical_value, defaulted)``. ``defaulted`` is True when the
-    profile carried no recognisable type and the domain default was applied, so
-    callers can record that in the resolution evidence.
+    Returns the canonical value, or ``None`` when the profile does not identify
+    the type. Callers store ``UNKNOWN`` in that case — the type is never guessed
+    from context.
     """
     if raw:
         text_value = str(raw).strip()
@@ -79,13 +85,13 @@ def normalize_property_type(raw: str | None) -> tuple[str, bool]:
             text_value = text_value[:100]
         canonical = text_value.upper().replace("Ё", "Е")
         if canonical in CANONICAL_PROPERTY_TYPES:
-            return canonical, False
+            return canonical
         if canonical in _TYPE_SYNONYMS:
-            return _TYPE_SYNONYMS[canonical], False
+            return _TYPE_SYNONYMS[canonical]
         for word in canonical.replace("/", " ").replace(",", " ").split():
             if word in _TYPE_SYNONYMS:
-                return _TYPE_SYNONYMS[word], False
-    return _DEFAULT_PROPERTY_TYPE, True
+                return _TYPE_SYNONYMS[word]
+    return None
 
 
 def _positive_area(raw: object) -> float | None:
@@ -240,10 +246,16 @@ class PropertyResolver:
     ) -> ResolutionResult:
         """Create a new DRAFT Property from OCR profile data.
 
-        Only fields the profile really carries are set: type is mapped onto the
-        canonical enum, area is stored only when a usable value is known
-        (otherwise NULL — the canonical DDL allows a missing area for DRAFT
-        only), and the tenant comes from trusted context.
+        Approved contract (Epic 3, owner-confirmed):
+        - the type is mapped onto the canonical enum when the profile states it
+          and stored as ``UNKNOWN`` otherwise — never guessed from context;
+        - the area is stored only when the profile provides a usable value,
+          otherwise NULL;
+        - ``UNKNOWN`` type and missing area are DRAFT-only states: both must be
+          supplied before the property leaves DRAFT (schema CHECKs enforce it);
+        - ``tenant_id`` comes from trusted context;
+        - evidence marks each value as ``extracted`` (from the document) or
+          ``system`` (assigned by this resolver).
         """
         tenant_id = self._tenant_id or await self._bound_tenant_id()
         if tenant_id is None:
@@ -263,7 +275,10 @@ class PropertyResolver:
                 ],
             )
 
-        canonical_type, type_defaulted = normalize_property_type(property_type)
+        canonical_type = normalize_property_type(property_type)
+        type_identified = canonical_type is not None
+        if not type_identified:
+            canonical_type = "UNKNOWN"
         area = _positive_area(total_area)
 
         logger.info(
@@ -284,17 +299,27 @@ class PropertyResolver:
         )
 
         evidence: list[dict] = [
-            {"field": "cadastral_number", "value": cadastral_number},
-            {"field": "address", "value": address},
-            {"field": "property_type", "value": canonical_type},
-            {"field": "total_area", "value": area},
+            {"field": "cadastral_number", "value": cadastral_number, "source": "extracted"},
+            {"field": "address", "value": address, "source": "extracted"},
+            {
+                "field": "property_type",
+                "value": canonical_type,
+                "source": "extracted" if type_identified else "system",
+            },
+            {
+                "field": "total_area",
+                "value": area,
+                "source": "extracted" if area is not None else "system",
+            },
+            {"field": "status", "value": "DRAFT", "source": "system"},
         ]
-        if type_defaulted:
+        if not type_identified:
             evidence.append(
                 {
                     "field": "property_type",
-                    "value": _DEFAULT_PROPERTY_TYPE,
-                    "defaulted": True,
+                    "value": "UNKNOWN",
+                    "source": "system",
+                    "reason": "type not identified in profile; not guessed",
                 }
             )
 
