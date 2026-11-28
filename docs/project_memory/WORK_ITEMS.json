@@ -2776,9 +2776,19 @@
         "verification_status": "verified",
         "evidence": "pytest unit/application+api 145 passed; next build 40/40; tsc 0; live GET /deals/{id}/requirements and /timeline 200 with tenant isolation 403",
         "commit": "128b718"
+      },
+      {
+        "id": "p0-6-frontend-p1-p2-closure",
+        "title": "Close P1/P2: canonical document reads, tracked env, theme tokens",
+        "status": "completed",
+        "priority": "P1",
+        "completed_at": "2026-11-28T21:03:29Z",
+        "verification_status": "verified",
+        "evidence": "pytest unit/api+unit/application 145 passed; tsc 0; next build 40/40 with no ReferenceError; browser 390/1280 login -> /clients renders seeded rows, no page/console errors, no horizontal overflow",
+        "commit": "1686c12"
       }
     ],
-    "last_updated": "2026-11-28T14:18:15Z",
+    "last_updated": "2026-11-28T21:03:29Z",
     "updated_by": "opus"
   }
 }
