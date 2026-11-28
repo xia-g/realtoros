@@ -20,8 +20,9 @@ def ensure_tenant_owned(
 
     Missing tenant context, a foreign owner and a missing row all raise the same
     ``NotFoundError`` so callers cannot probe for other tenants' rows.
-    Authoritative mapping: ``deals.organization_id`` shares the identity space of
-    the tenant context (Gate C: 1 organization ↔ 1 company).
+    Pass the row's own tenant column: canonical ``app.deals`` carries ``tenant_id``,
+    not ``organization_id``. Gate C keeps one identity space, so ``tenant_id`` and
+    the caller's ``organization_id`` compare directly (1 organization ↔ 1 company).
     """
     if not str(organization_id or "").strip():
         raise NotFoundError(message=f"{kind} {ref} not found".strip())

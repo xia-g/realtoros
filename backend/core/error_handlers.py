@@ -6,6 +6,8 @@ structured JSON error responses.
 
 from __future__ import annotations
 
+import traceback
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -41,9 +43,14 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception(
+        # Log the traceback as a text field: structlog's rich/dev console renderer
+        # looped forever on exc_info here and blocked the event loop, so every
+        # request hung after the first 500.
+        logger.error(
             "unhandled_error",
-            exc_info=exc,
+            error_type=type(exc).__name__,
+            error_message=str(exc)[:2000],
+            traceback=traceback.format_exc()[-6000:],
             path=request.url.path,
             method=request.method,
         )

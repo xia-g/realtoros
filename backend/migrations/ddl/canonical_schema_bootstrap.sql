@@ -8,6 +8,7 @@ CREATE SCHEMA IF NOT EXISTS app;
 CREATE SCHEMA IF NOT EXISTS audit;
 CREATE SCHEMA IF NOT EXISTS outbox;
 CREATE SCHEMA IF NOT EXISTS analytics;
+CREATE SCHEMA IF NOT EXISTS compliance;
 
 -- Required Extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -1435,6 +1436,68 @@ CREATE TABLE IF NOT EXISTS app.deal_slas (
 CREATE INDEX IF NOT EXISTS ix_deal_slas_deal ON app.deal_slas(deal_id);
 CREATE INDEX IF NOT EXISTS ix_deal_slas_stage_key ON app.deal_slas(stage_key);
 CREATE INDEX IF NOT EXISTS ix_deal_slas_due_status ON app.deal_slas(due_date, status);
+
+-- Deal document requirements (global reference catalog: what a deal type must contain)
+-- and the per-deal package tracking which of those documents are attached/verified.
+CREATE TABLE IF NOT EXISTS app.document_requirements (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    deal_type      VARCHAR(50) NOT NULL,
+    document_type  VARCHAR(50) NOT NULL,
+    label          VARCHAR(255) NOT NULL,
+    description    TEXT NULL,
+    is_required    BOOLEAN NOT NULL DEFAULT true,
+    sort_order     INT NOT NULL DEFAULT 0,
+    regulation_ref VARCHAR(100) NULL,
+    notes          TEXT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    deleted_at     TIMESTAMPTZ NULL,
+    CONSTRAINT uq_document_requirements_deal_type UNIQUE (deal_type, document_type)
+);
+CREATE INDEX IF NOT EXISTS ix_document_requirements_deal_type ON app.document_requirements(deal_type);
+CREATE INDEX IF NOT EXISTS ix_document_requirements_document_type ON app.document_requirements(document_type);
+
+CREATE TABLE IF NOT EXISTS app.deal_document_packages (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id      UUID NOT NULL DEFAULT app.require_tenant_id() REFERENCES public.tenants(tenant_id),
+    deal_id        UUID NOT NULL REFERENCES app.deals(deal_id) ON DELETE CASCADE,
+    requirement_id UUID NOT NULL REFERENCES app.document_requirements(id) ON DELETE CASCADE,
+    document_id    UUID NULL REFERENCES app.documents(document_id) ON DELETE SET NULL,
+    status         VARCHAR(20) NOT NULL DEFAULT 'missing',
+    attached_by    UUID NULL REFERENCES public.users(user_id) ON DELETE SET NULL,
+    attached_at    TIMESTAMPTZ NULL,
+    verified       BOOLEAN NOT NULL DEFAULT false,
+    verified_by    UUID NULL REFERENCES public.users(user_id) ON DELETE SET NULL,
+    verified_at    TIMESTAMPTZ NULL,
+    notes          TEXT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    deleted_at     TIMESTAMPTZ NULL,
+    CONSTRAINT ck_package_status
+        CHECK (status IN ('missing', 'pending', 'attached', 'requested',
+                          'uploaded', 'verified', 'rejected', 'waived')),
+    CONSTRAINT uq_deal_doc_requirement UNIQUE (deal_id, requirement_id)
+);
+CREATE INDEX IF NOT EXISTS ix_deal_document_packages_deal ON app.deal_document_packages(deal_id);
+CREATE INDEX IF NOT EXISTS ix_deal_document_packages_document ON app.deal_document_packages(document_id);
+
+CREATE TABLE IF NOT EXISTS app.deal_timeline_events (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id        UUID NOT NULL DEFAULT app.require_tenant_id() REFERENCES public.tenants(tenant_id),
+    deal_id          UUID NOT NULL REFERENCES app.deals(deal_id) ON DELETE CASCADE,
+    event_type       VARCHAR(50) NOT NULL,
+    source_component VARCHAR(50) NOT NULL DEFAULT 'system',
+    actor_id         UUID NULL REFERENCES public.users(user_id) ON DELETE SET NULL,
+    title            VARCHAR(255) NOT NULL,
+    description      TEXT NULL,
+    metadata         JSONB NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    deleted_at       TIMESTAMPTZ NULL
+);
+CREATE INDEX IF NOT EXISTS ix_deal_timeline_events_deal ON app.deal_timeline_events(deal_id);
+CREATE INDEX IF NOT EXISTS ix_deal_timeline_events_event_type ON app.deal_timeline_events(event_type);
+CREATE INDEX IF NOT EXISTS ix_deal_timeline_events_created_at ON app.deal_timeline_events(created_at);
 
 -- [S7.33]
 CREATE TABLE IF NOT EXISTS app.workflow_templates (
@@ -2909,6 +2972,69 @@ BEGIN
 END
 $rls_parity$;
 
+
+-- Compliance: organization profiles (Epic 3 — authoritative org registry)
+CREATE TABLE IF NOT EXISTS compliance.organization_profiles (
+    organization_id     UUID            NOT NULL DEFAULT gen_random_uuid(),
+    name                VARCHAR(500)    NOT NULL,
+    entity_type         VARCHAR(20)     NOT NULL CHECK (entity_type IN ('individual', 'legal')),
+    inn                 VARCHAR(12)     NOT NULL,
+    tax_regime          VARCHAR(30)     NOT NULL CHECK (tax_regime IN (
+                            'osn', 'usn_income', 'usn_income_minus_expenses',
+                            'eshn', 'patent', 'self_employed', 'npd'
+                        )),
+    has_employees       BOOLEAN         NOT NULL DEFAULT false,
+    has_vat             BOOLEAN         NOT NULL DEFAULT false,
+    region_code         VARCHAR(20)     NOT NULL DEFAULT '',
+    region_system       VARCHAR(20)     NOT NULL DEFAULT 'okato',
+    reporting_period    VARCHAR(20)     NOT NULL DEFAULT 'yearly' CHECK (reporting_period IN (
+                            'monthly', 'quarterly', 'yearly'
+                        )),
+    settings            JSONB           NOT NULL DEFAULT '{}',
+    version             INTEGER         NOT NULL DEFAULT 1,
+    status              VARCHAR(20)     NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+    created_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    created_by          VARCHAR(100),
+    updated_by          VARCHAR(100),
+    source              VARCHAR(50),
+    archived_at         TIMESTAMPTZ,
+    CONSTRAINT pk_organization_profiles PRIMARY KEY (organization_id),
+    CONSTRAINT uq_organization_profiles_inn UNIQUE (inn)
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_profiles_name
+    ON compliance.organization_profiles (name);
+CREATE INDEX IF NOT EXISTS idx_organization_profiles_region
+    ON compliance.organization_profiles (region_code);
+CREATE INDEX IF NOT EXISTS idx_organization_profiles_status
+    ON compliance.organization_profiles (status);
+CREATE INDEX IF NOT EXISTS idx_organization_profiles_archived
+    ON compliance.organization_profiles (archived_at)
+    WHERE archived_at IS NOT NULL;
+
+-- Compliance: organization ↔ accounting company mapping (onboarding plane)
+CREATE TABLE IF NOT EXISTS compliance.company_organization_mapping (
+    id              UUID            NOT NULL DEFAULT gen_random_uuid(),
+    organization_id UUID            NOT NULL,
+    company_id      UUID            NOT NULL,
+    is_default      BOOLEAN         NOT NULL DEFAULT false,
+    status          VARCHAR(20)     NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
+    created_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    created_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    created_by      VARCHAR(100),
+    updated_by      VARCHAR(100),
+    revoked_at      TIMESTAMPTZ,
+    revoked_by      VARCHAR(100),
+    CONSTRAINT pk_company_organization_mapping PRIMARY KEY (id),
+    CONSTRAINT uq_company_organization_mapping UNIQUE (organization_id, company_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_company_org_mapping_org
+    ON compliance.company_organization_mapping (organization_id, status);
+CREATE INDEX IF NOT EXISTS idx_company_org_mapping_company
+    ON compliance.company_organization_mapping (company_id);
 
 -- Clear session after bootstrap seeding
 SELECT app.clear_session();

@@ -1,4 +1,6 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://ai.spcnn.ru'
+// Relative by default so the Next.js rewrite (/api/v1/* -> backend) is used in
+// every environment; NEXT_PUBLIC_API_URL points at the backend directly.
+const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 
 export class ApiError extends Error {
   status: number
@@ -11,9 +13,8 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = typeof window !== 'undefined'
-    ? JSON.parse(localStorage.getItem('realtor-auth') || '{}')?.state?.token
-    : null
+  const token = getAuthToken()
+  const organizationId = getOrganizationId()
 
   // Multipart uploads must let the browser set the boundary itself.
   const isFormData =
@@ -22,13 +23,21 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const headers: HeadersInit = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(organizationId ? { 'X-Organization-ID': organizationId } : {}),
     ...options?.headers,
   }
 
   const res = await fetch(`${API_URL}${path}`, { ...options, headers })
   if (!res.ok) {
     const body = await res.text()
-    throw new ApiError(res.status, body || res.statusText)
+    let message = body || res.statusText
+    try {
+      const parsed = JSON.parse(body)
+      message = parsed?.error?.message || parsed?.detail || message
+    } catch {
+      // non-JSON error body — keep the raw text
+    }
+    throw new ApiError(res.status, message)
   }
   const text = await res.text()
   return (text ? JSON.parse(text) : null) as T
@@ -58,7 +67,6 @@ export const endpoints = {
   clients: '/api/v1/clients',
   client: (id: string) => `/api/v1/clients/${id}`,
   clientDeals: (id: string) => `/api/v1/clients/${id}/deals`,
-  clientDocuments: (id: string) => `/api/v1/clients/${id}/documents`,
 
   // Leads
   leads: '/api/v1/leads',
@@ -73,15 +81,12 @@ export const endpoints = {
   // Deals
   deals: '/api/v1/deals',
   deal: (id: string) => `/api/v1/deals/${id}`,
-  dealCompliance: (id: string) => `/api/v1/deals/${id}/compliance`,
-  dealRisks: (id: string) => `/api/v1/deals/${id}/risks`,
   dealTimeline: (id: string) => `/api/v1/deals/${id}/timeline`,
-  dealHealth: (id: string) => `/api/v1/deals/${id}/health`,
+  dealRequirements: (id: string) => `/api/v1/deals/${id}/requirements`,
 
   // Documents
   documents: '/api/v1/documents',
   document: (id: string) => `/api/v1/documents/${id}`,
-  documentValidate: (id: string) => `/api/v1/documents/${id}/validate`,
   documentStatus: (id: string) => `/api/v1/documents/${id}/status`,
   documentTransition: (id: string) => `/api/v1/documents/${id}/transition`,
   markReady: (id: string) => `/api/v1/documents/${id}/mark-ready`,
@@ -89,22 +94,19 @@ export const endpoints = {
   bindToDeal: (docId: string, dealId: string) => `/api/v1/documents/${docId}/bind-to-deal/${dealId}`,
   startPipeline: (id: string) => `/api/v1/processing/pipelines/start/${id}`,
 
-  // Compliance
-  compliance: '/api/v1/compliance',
-  complianceDeal: (id: string) => `/api/v1/compliance/deals/${id}`,
+  // Operations — SLA windows and control actions live under control/ and sla/
+  operationsActions: '/api/v1/control/actions',
+  operationsState: '/api/v1/control/state',
+  operationsMetrics: '/api/v1/control/metrics',
+  slaCreate: (dealId: string) => `/api/v1/sla/${dealId}/create`,
 
-  // Operations
-  operationsSla: '/api/v1/sla',
-  operationsActions: '/api/v1/actions',
-  operationsEscalations: '/api/v1/escalations',
-
-  // AI
-  aiAsk: '/api/v1/ai/ask',
-  aiSessions: '/api/v1/ai/sessions',
+  // AI — the copilot answers from the knowledge graph
+  aiAsk: '/api/v1/knowledge/explain',
 
   // Knowledge
   knowledgeSearch: '/api/v1/knowledge/search',
-  knowledgeGraph: '/api/v1/knowledge/graph',
+  knowledgeRevisionGraph: (revisionId: string) =>
+    `/api/v1/knowledge/revisions/${revisionId}/graph`,
 
   // Platform
   platformSettings: '/api/v1/platform/settings',
@@ -177,7 +179,6 @@ export const endpoints = {
 
   // ── Uploads ──
   uploadDocument: '/api/v1/upload/document',
-  uploadBank: '/api/v1/upload/bank',
 
   // ── Obligations ──
   obligations: '/api/v1/obligations',
@@ -194,6 +195,20 @@ export function getAuthToken(): string | null {
   if (typeof window === 'undefined') return null
   try {
     return JSON.parse(localStorage.getItem('realtor-auth') || '{}')?.state?.token ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Active organization, sent as X-Organization-ID on every tenant-scoped call.
+ * The backend resolves it through the caller's membership and rejects requests
+ * that reach a tenant endpoint without it.
+ */
+export function getOrganizationId(): string | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return JSON.parse(localStorage.getItem('realtor-auth') || '{}')?.state?.organization_id ?? null
   } catch {
     return null
   }

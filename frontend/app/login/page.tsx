@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { login } from '@/lib/api'
+import { login, session } from '@/lib/api'
 import { useAuthStore } from '@/store/auth'
 import { loginSchema } from '@/schemas/auth'
 
@@ -25,6 +25,13 @@ export default function LoginPage() {
     try {
       const res = await login(values.email, values.password)
       loginStore(res.token, res.user, res.expires_at)
+      // The tenant header every scoped endpoint needs comes from the session, not the login body.
+      try {
+        const current = await session()
+        useAuthStore.getState().setOrganization(current.organization_id)
+      } catch {
+        // Login succeeded; a missing org context will surface as a 403 on scoped screens.
+      }
       router.push('/clients')
     } catch (err: unknown) {
       if (err instanceof Error && 'status' in err) {

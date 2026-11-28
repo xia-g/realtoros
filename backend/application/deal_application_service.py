@@ -265,14 +265,14 @@ class DealApplicationService:
 
         deal = await self._session.get(Deal, uuid.UUID(deal_id))
         ensure_tenant_owned(
-            getattr(deal, "organization_id", None),
+            getattr(deal, "tenant_id", None),
             organization_id=organization_id,
             ref=deal_id,
         )
         result = await self._session.execute(
             text(
                 "SELECT id, event_type, title, description, metadata, created_at "
-                "FROM deal_timeline_events WHERE deal_id = :deal_id "
+                "FROM app.deal_timeline_events WHERE deal_id = :deal_id "
                 "ORDER BY created_at DESC LIMIT 50"
             ),
             {"deal_id": deal_id},
@@ -334,18 +334,19 @@ class DealApplicationService:
 
         deal = await self._session.get(Deal, uuid.UUID(deal_id))
         ensure_tenant_owned(
-            getattr(deal, "organization_id", None),
+            getattr(deal, "tenant_id", None),
             organization_id=organization_id,
             ref=deal_id,
         )
         result = await self._session.execute(
             text(
-                """SELECT dp.id, dp.requirement_id, dp.document_role,
-                          dp.requirement_status, dp.verified,
+                """SELECT dp.id, dp.requirement_id,
+                          COALESCE(r.document_type, '') AS document_role,
+                          dp.status AS requirement_status, dp.verified,
                           dp.document_id, dp.attached_at,
                           r.label, r.document_type, r.is_required, r.sort_order
-                   FROM deal_document_packages dp
-                   LEFT JOIN document_requirements r ON r.id = dp.requirement_id
+                   FROM app.deal_document_packages dp
+                   LEFT JOIN app.document_requirements r ON r.id = dp.requirement_id
                    WHERE dp.deal_id = :deal_id AND dp.deleted_at IS NULL
                    ORDER BY r.sort_order"""
             ),

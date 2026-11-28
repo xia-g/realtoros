@@ -7,7 +7,7 @@ import { Sidebar } from '@/components/layout/sidebar'
 import { DealHeader } from '@/components/deal/deal-header'
 import { CopilotDrawer } from '@/components/copilot/copilot-drawer'
 
-const TABS = ['Обзор', 'Участники', 'Документы', 'Workflow', 'Compliance',
+const TABS = ['Обзор', 'Участники', 'Документы', 'Workflow', 'Условия',
   'Риски', 'Таймлайн', 'Операции', 'AI Copilot', 'Аудит']
 
 export default function DealWorkspacePage() {
@@ -22,12 +22,6 @@ export default function DealWorkspacePage() {
   const { data: timeline } = useQuery({
     queryKey: ['deal-timeline', id],
     queryFn: () => api.get(endpoints.dealTimeline(id)),
-    enabled: !!id,
-  })
-
-  const { data: compliance } = useQuery({
-    queryKey: ['deal-compliance', id],
-    queryFn: () => api.get(endpoints.dealCompliance(id)),
     enabled: !!id,
   })
 
@@ -98,19 +92,31 @@ export default function DealWorkspacePage() {
           </div>
         )
 
-      case 'Compliance':
-        return compliance ? (
+      case 'Условия':
+        return deal ? (
           <div className="grid grid-cols-2 gap-3">
             <div className="p-4 bg-white rounded-lg border">
-              <p className="text-sm text-gray-500">Score</p>
-              <p className="text-lg font-bold">{String((compliance as Record<string,unknown>).score ?? '—')}</p>
+              <p className="text-sm text-gray-500">Цена сделки</p>
+              <p className="text-lg font-bold tabular-nums">
+                {(deal as any).transaction_price
+                  ? `${Number((deal as any).transaction_price).toLocaleString('ru-RU')} ₽`
+                  : '—'}
+              </p>
             </div>
             <div className="p-4 bg-white rounded-lg border">
-              <p className="text-sm text-gray-500">Risk Level</p>
-              <p className="text-lg font-bold">{String((compliance as Record<string,unknown>).risk_level || '—')}</p>
+              <p className="text-sm text-gray-500">Стадия</p>
+              <p className="text-lg font-bold">{String((deal as any).deal_stage ?? '—')}</p>
+            </div>
+            <div className="p-4 bg-white rounded-lg border">
+              <p className="text-sm text-gray-500">Номер</p>
+              <p className="text-lg font-bold">{(deal as any).deal_number ?? '—'}</p>
+            </div>
+            <div className="p-4 bg-white rounded-lg border">
+              <p className="text-sm text-gray-500">Агент</p>
+              <p className="text-sm font-medium break-all">{(deal as any).lead_agent_id ?? '—'}</p>
             </div>
           </div>
-        ) : <p className="text-sm text-gray-500">Нет данных по compliance</p>
+        ) : <p className="text-sm text-gray-500">Сделка не загружена</p>
 
       default:
         return <p className="text-sm text-gray-500">Вкладка в разработке</p>
@@ -121,7 +127,7 @@ export default function DealWorkspacePage() {
     <div className="flex h-screen">
       <Sidebar />
       <main className="flex-1 overflow-auto">
-        <DealHeader deal={(deal || { id, title: 'Сделка #' + id.slice(0, 8), type: '—', stage: '—', status: 'active', health_score: 0, compliance_score: 0, risk_score: 0 }) as any} />
+        <DealHeader deal={(deal || { id, title: 'Сделка #' + id.slice(0, 8), type: '—', stage: '—', status: 'active' }) as any} />
 
         {/* Tabs */}
         <div className="flex gap-1 px-4 py-2 border-b overflow-x-auto">

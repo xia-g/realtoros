@@ -166,6 +166,43 @@ async def get_client(
         await conn.close()
 
 
+@router.get("/{client_id}/deals")
+async def list_client_deals(
+    client_id: UUID,
+    tenant: TenantContext = Depends(get_active_tenant_context),
+    user_id: str = Depends(get_current_user_or_403),
+):
+    """Deals where the client is a party (app.deal_parties join)."""
+    actor = _build_actor_context(tenant, user_id)
+    conn = await asyncpg.connect(DSN)
+    try:
+        async with conn.transaction():
+            await bind_asyncpg_connection(conn, actor)
+            rows = await conn.fetch(
+                "SELECT d.deal_id, d.deal_number, d.deal_stage, d.transaction_price, "
+                "d.created_at, dp.role "
+                "FROM app.deal_parties dp "
+                "JOIN app.deals d ON d.deal_id = dp.deal_id AND d.deleted_at IS NULL "
+                "WHERE dp.client_id = $1 "
+                "ORDER BY d.created_at DESC",
+                str(client_id),
+            )
+        return [
+            {
+                "deal_id": str(r["deal_id"]),
+                "deal_number": r["deal_number"],
+                "deal_stage": r["deal_stage"],
+                "transaction_price": float(r["transaction_price"]) if r["transaction_price"] is not None else None,
+                "role": r["role"],
+                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+            }
+            for r in rows
+        ]
+    finally:
+        await clear_asyncpg_connection(conn)
+        await conn.close()
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Routes — WRITE (tenant-bound, actor-attributed, outbox-atomic)
 # ══════════════════════════════════════════════════════════════════════════════

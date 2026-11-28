@@ -25,9 +25,12 @@ export async function login(email: string, password: string): Promise<AuthRespon
   return res
 }
 
-export async function session(): Promise<{ user: AuthResponse['user']; tenant?: string }> {
-  const res = await api.get<{ user: AuthResponse['user'] }>(endpoints.session)
-  return { user: res.user }
+export async function session(): Promise<{
+  user: AuthResponse['user']
+  organization_id: string | null
+}> {
+  const res = await api.get<{ user: AuthResponse['user']; organization_id: string }>(endpoints.session)
+  return { user: res.user, organization_id: res.organization_id ?? null }
 }
 
 export async function logout(): Promise<void> {

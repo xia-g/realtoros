@@ -45,3 +45,5 @@ sessions/
 dist/
 build/
 *.egg
+# TypeScript incremental build cache
+*.tsbuildinfo

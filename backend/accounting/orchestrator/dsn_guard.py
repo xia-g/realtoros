@@ -103,6 +103,10 @@ def parse_dsn(dsn: str) -> tuple[str, int, str]:
             port = parsed.port
         else:
             port = 5432  # default PostgreSQL port
+
+        # Loopback aliases (localhost / 127.0.0.1 / ::1) name the same server.
+        if host in {"localhost", "127.0.0.1", "::1", "[::1]"}:
+            host = "127.0.0.1"
         
         # Handle database from path
         database = parsed.path.lstrip("/") if parsed.path else ""

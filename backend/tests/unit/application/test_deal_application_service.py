@@ -260,7 +260,7 @@ class TestGetTimeline:
         mock_session.execute.return_value = mock_result
         # HIGH-01: the deal must belong to the caller's tenant.
         deal_id = str(uuid.uuid4())
-        mock_session.get.return_value = SimpleNamespace(organization_id=ORG)
+        mock_session.get.return_value = SimpleNamespace(tenant_id=ORG)
 
         result = await service.get_timeline(deal_id, organization_id=ORG)
         assert len(result) == 1
@@ -317,7 +317,7 @@ class TestGetRequirements:
         mock_session.execute.return_value = mock_result
 
         deal_id = str(uuid.uuid4())
-        mock_session.get.return_value = SimpleNamespace(organization_id=ORG)
+        mock_session.get.return_value = SimpleNamespace(tenant_id=ORG)
         result = await service.get_requirements(deal_id, organization_id=ORG)
         assert len(result) == 1
         assert isinstance(result[0], RequirementResponse)

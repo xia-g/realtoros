@@ -20,8 +20,8 @@ class Settings(BaseSettings):
     )
 
     # ── Database ──────────────────────────────────────────────────
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/real_estate_os"
-    DATABASE_SYNC_URL: str = "postgresql://postgres:postgres@localhost:5432/real_estate_os"
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/realtoros"
+    DATABASE_SYNC_URL: str = "postgresql://postgres:postgres@localhost:5432/realtoros"
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 10
     DB_ECHO: bool = False

@@ -141,7 +141,7 @@ class DocumentApplicationService:
         # Verify deal exists AND belongs to the caller's tenant (fail closed).
         deal = await self._session.get(Deal, uuid.UUID(deal_id))
         ensure_tenant_owned(
-            getattr(deal, "organization_id", None),
+            getattr(deal, "tenant_id", None),
             organization_id=organization_id,
             ref=deal_id,
         )
@@ -266,7 +266,7 @@ class DocumentApplicationService:
         # Verify deal exists AND belongs to the caller's tenant (fail closed).
         deal = await self._session.get(Deal, uuid.UUID(deal_id))
         ensure_tenant_owned(
-            getattr(deal, "organization_id", None),
+            getattr(deal, "tenant_id", None),
             organization_id=organization_id,
             ref=deal_id,
         )
@@ -377,8 +377,6 @@ class DocumentApplicationService:
             deal_id=uuid.UUID(deal_id),
             requirement_id=requirement_id or uuid.uuid4(),
             document_id=uuid.UUID(document_id),
-            document_role=doc_role,
-            requirement_status="uploaded",
             status="uploaded",
             attached_at=now,
             verified=False,
