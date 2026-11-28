@@ -1,6 +1,5 @@
 'use client'
-import { createContext, useContext, useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { createContext, useContext, useEffect } from 'react'
 import { useAuthStore } from '@/store/auth'
 import type { AuthState } from '@/store/auth'
 import { session } from '@/lib/api'
@@ -9,15 +8,18 @@ const AuthContext = createContext<ReturnType<typeof useAuthStore> | null>(null)
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const store = useAuthStore()
-  const router = useRouter()
-  const [hydrated, setHydrated] = useState(false)
 
   // Restore session from persisted store on mount; validate against backend.
+  // Runs once: reading the store through getState() keeps the effect from
+  // re-running on every state change (the store object is a new reference each time).
+  // Children render immediately — gating them on hydration served empty HTML
+  // from the server and left every page blank until JS arrived.
   useEffect(() => {
     let mounted = true
     const restore = async () => {
+      const state = useAuthStore.getState()
       try {
-        store.setLoading(true)
+        state.setLoading(true)
         // Read the persisted token directly from localStorage rather than
         // store.token, because zustand persist rehydrates asynchronously and
         // store.token is null on the first mount before rehydration completes.
@@ -32,15 +34,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           await session()
           // session() resolves → token still valid
         } else {
-          store.logout()
+          state.logout()
         }
       } catch {
         // 401 or network error → clear session
-        store.logout()
+        useAuthStore.getState().logout()
       } finally {
         if (mounted) {
-          store.setLoading(false)
-          setHydrated(true)
+          useAuthStore.getState().setLoading(false)
         }
       }
     }
@@ -48,11 +49,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false
     }
-  }, [store, store.logout, store.setLoading])
-
-  if (!hydrated) {
-    return null
-  }
+  }, [])
 
   return (
     <AuthContext.Provider value={store}>{children}</AuthContext.Provider>

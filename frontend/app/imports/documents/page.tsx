@@ -5,7 +5,7 @@ import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from 'sonner'
 import { ApiError, authFetch, uploadMultipart } from '@/lib/api-client'
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://ai.spcnn.ru'
+const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 const OCR_NODE_URL = process.env.NEXT_PUBLIC_OCR_NODE_URL || ''
 const SUPPORTED = ['PDF', 'JPG', 'JPEG', 'PNG', 'ZIP', 'DOC', 'DOCX', 'XLS', 'XLSX', 'XML', 'TXT']
 
