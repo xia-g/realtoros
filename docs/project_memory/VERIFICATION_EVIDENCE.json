@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-11-22T13:00:00Z",
-  "updated_by": "hermes",
+  "last_updated": "2026-11-28T21:40:48Z",
+  "updated_by": "opus-5.5r",
   "data": {
     "evidence": [
       {
@@ -172,7 +172,7 @@
         "evidence_id": "ev-015",
         "task_id": "p0-6-b",
         "evidence_type": "owner_approval",
-        "description": "Owner decision APPROVED \u2014 P0.6-B Domain Architecture (2026-11-22). Approved ADR-P0.6-B-001 through ADR-P0.6-B-008; accepted the 6 architectural requirements (20-domain baseline, six distinct core concepts, mandatory personal tenant for independent realtors, binding clean target-state, binding L0-L5 + G1-G5 gates, all 8 ADRs PROPOSED->APPROVED); mandated F-MED-B01/F-MED-B02/F-LOW-B02 for Package C; preserved L-001..L-007 as unresolved legal gates blocking D10/D16 implementation only; authorized Package C database architecture DESIGN ONLY, with independent review and separate owner approval required. No implementation, migration, DB change or git commit authorized.",
+        "description": "Owner decision APPROVED — P0.6-B Domain Architecture (2026-11-22). Approved ADR-P0.6-B-001 through ADR-P0.6-B-008; accepted the 6 architectural requirements (20-domain baseline, six distinct core concepts, mandatory personal tenant for independent realtors, binding clean target-state, binding L0-L5 + G1-G5 gates, all 8 ADRs PROPOSED->APPROVED); mandated F-MED-B01/F-MED-B02/F-LOW-B02 for Package C; preserved L-001..L-007 as unresolved legal gates blocking D10/D16 implementation only; authorized Package C database architecture DESIGN ONLY, with independent review and separate owner approval required. No implementation, migration, DB change or git commit authorized.",
         "source_path_or_reference": "USER_REQUEST / OWNER ARCHITECTURE DECISION P0.6-B (2026-11-22)",
         "sha256_if_available": "",
         "verification_date": "2026-11-22T13:00:00Z",
@@ -205,7 +205,7 @@
         "evidence_id": "ev-018",
         "task_id": "p0-6-c-review",
         "evidence_type": "independent_architecture_review",
-        "description": "Independent, evidence-based acceptance review of P0.6-C Database Architecture (pkg-database-002) by Antigravity. Six artifacts published under docs/architecture/P0.6/C_DATABASE/independent_review/. VERDICT: FAIL \u2014 3 Critical, 13 High, 16 Medium, 8 Low (40 findings). Critical: PC-TS-01 (restrictive-only RLS policy, zero permissive policy package-wide -> deny-all; scenarios 1/2/5 cannot pass), PC-TS-02 (audit.audit_records has no RLS while app_runtime holds SELECT -> cross-tenant PII/full-row JSON exposure), PC-OS-04 (publisher crash strands outbox events in PROCESSING permanently; documented failover claim false). High include PC-TH-04 (no DDL for ~60/69 tables; public.tenants undefined), PC-PI-02 (57/71 invariants untraced), PC-PI-05 (cross-aggregate CASCADE violates ADR-P0.6-B-007), PC-PI-09 (Workspace and Business Ownership concepts absent), PC-TS-05/06 (audit actor undefined; audit trigger dereferences non-existent OLD.id/NEW.id), PC-OS-05/06 (idempotency and ordering unenforceable), PC-OS-10 (bootstrap DDL syntactically invalid). Package C NOT ready for owner approval and NOT ready for Package D. All 8 ADR-P0.6-C-* remain PROPOSED; no approval expressed on owner's behalf. No code, DB, migration or git changes.",
+        "description": "Independent, evidence-based acceptance review of P0.6-C Database Architecture (pkg-database-002) by Antigravity. Six artifacts published under docs/architecture/P0.6/C_DATABASE/independent_review/. VERDICT: FAIL — 3 Critical, 13 High, 16 Medium, 8 Low (40 findings). Critical: PC-TS-01 (restrictive-only RLS policy, zero permissive policy package-wide -> deny-all; scenarios 1/2/5 cannot pass), PC-TS-02 (audit.audit_records has no RLS while app_runtime holds SELECT -> cross-tenant PII/full-row JSON exposure), PC-OS-04 (publisher crash strands outbox events in PROCESSING permanently; documented failover claim false). High include PC-TH-04 (no DDL for ~60/69 tables; public.tenants undefined), PC-PI-02 (57/71 invariants untraced), PC-PI-05 (cross-aggregate CASCADE violates ADR-P0.6-B-007), PC-PI-09 (Workspace and Business Ownership concepts absent), PC-TS-05/06 (audit actor undefined; audit trigger dereferences non-existent OLD.id/NEW.id), PC-OS-05/06 (idempotency and ordering unenforceable), PC-OS-10 (bootstrap DDL syntactically invalid). Package C NOT ready for owner approval and NOT ready for Package D. All 8 ADR-P0.6-C-* remain PROPOSED; no approval expressed on owner's behalf. No code, DB, migration or git changes.",
         "source_path_or_reference": "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_INDEPENDENT_ARCHITECTURE_REVIEW.md",
         "sha256_if_available": "0532e73738fdc25ad2196db446c716f03bbf4834c78a7b8edeb6049e5c82b747",
         "verification_date": "2026-11-22T11:03:00Z",
@@ -216,7 +216,7 @@
         "evidence_id": "ev-019",
         "task_id": "p0-6-c-r1",
         "evidence_type": "documentation_remediation",
-        "description": "P0.6-C-R1 bounded database architecture remediation. 40/40 pre-R1 findings disposed (3 Critical, 13 High, 16 Medium, 8 Low; zero unresolved Critical/High). Package C: 14,611 lines across C00-C18 + 8 Mermaid sources + R1_REMEDIATION_REPORT.md with the full disposition matrix. Corrections verified by command during the pass: PERMISSIVE policy count C04=10/C10=4 and RESTRICTIVE C04=9/C10=4 (PC-TS-01); corrupted literal and '\u4fe1' absent package-wide (PC-OS-10); outbox lease/dedup/sequence objects present (PC-OS-04/05/06); C03 27/27 aggregates and 20/20 domains with 67 CREATE TABLE, C10 84 CREATE TABLE with public.tenants first (PC-TH-04/PC-PI-01); C18 invariant matrix 71/71 rows, classes 60 DB / 7 app / 4 cross-domain / 0 legal (PC-PI-02); C13 8 ADRs, 36 alternatives, 51 NOT-EXECUTED criteria, zero approvals (PC-TH-07); manifest regenerated and independently recomputed 35/35 (hashes AND sizes, PC-TH-09); 8 .mmd sources created (PC-TH-10). Cross-workstream divergences found and fixed by the architect (C10 outbox DDL, C04 publisher column vocabulary, C04 public.organizations, C04/C09 actor CHECK, missing workspaces/business_ownership and document_class_schemas in C10, C07 cascade FKs). LIMITATION: nothing executed \u2014 no PostgreSQL instance, no DDL, no RLS scenario, no crash test, no bootstrap run. All resolutions are documentation-level; strongest status SPECIFIED per C12 \u00a72. Package NOT approved; all ADRs remain PROPOSED.",
+        "description": "P0.6-C-R1 bounded database architecture remediation. 40/40 pre-R1 findings disposed (3 Critical, 13 High, 16 Medium, 8 Low; zero unresolved Critical/High). Package C: 14,611 lines across C00-C18 + 8 Mermaid sources + R1_REMEDIATION_REPORT.md with the full disposition matrix. Corrections verified by command during the pass: PERMISSIVE policy count C04=10/C10=4 and RESTRICTIVE C04=9/C10=4 (PC-TS-01); corrupted literal and '信' absent package-wide (PC-OS-10); outbox lease/dedup/sequence objects present (PC-OS-04/05/06); C03 27/27 aggregates and 20/20 domains with 67 CREATE TABLE, C10 84 CREATE TABLE with public.tenants first (PC-TH-04/PC-PI-01); C18 invariant matrix 71/71 rows, classes 60 DB / 7 app / 4 cross-domain / 0 legal (PC-PI-02); C13 8 ADRs, 36 alternatives, 51 NOT-EXECUTED criteria, zero approvals (PC-TH-07); manifest regenerated and independently recomputed 35/35 (hashes AND sizes, PC-TH-09); 8 .mmd sources created (PC-TH-10). Cross-workstream divergences found and fixed by the architect (C10 outbox DDL, C04 publisher column vocabulary, C04 public.organizations, C04/C09 actor CHECK, missing workspaces/business_ownership and document_class_schemas in C10, C07 cascade FKs). LIMITATION: nothing executed — no PostgreSQL instance, no DDL, no RLS scenario, no crash test, no bootstrap run. All resolutions are documentation-level; strongest status SPECIFIED per C12 §2. Package NOT approved; all ADRs remain PROPOSED.",
         "source_path_or_reference": "docs/architecture/P0.6/C_DATABASE/R1_REMEDIATION_REPORT.md",
         "sha256_if_available": "fcfbfec9c27f8196c0c206e598b544ff8dca811866ba94c4cc39a7da624ed816",
         "verification_date": "2026-11-22T11:59:00Z",
@@ -260,7 +260,7 @@
         "evidence_id": "ev-023",
         "task_id": "p0-6-c-r2-r2",
         "evidence_type": "remediation_deliverables",
-        "description": "Targeted remediation deliverables for Package C database architecture (task p0-6-c-r2-r2). C10 \u00a717.4 restrictive RLS policy on outbox.outbox_events scoped to app_runtime, app_readonly_rep; C10 \u00a76 app.bind_session unambiguous overloads; 5 R2-R2 reports authored; EVIDENCE_MANIFEST.md verified 41/41 OK. Package C status: READY_FOR_INDEPENDENT_RE-REVIEW.",
+        "description": "Targeted remediation deliverables for Package C database architecture (task p0-6-c-r2-r2). C10 §17.4 restrictive RLS policy on outbox.outbox_events scoped to app_runtime, app_readonly_rep; C10 §6 app.bind_session unambiguous overloads; 5 R2-R2 reports authored; EVIDENCE_MANIFEST.md verified 41/41 OK. Package C status: READY_FOR_INDEPENDENT_RE-REVIEW.",
         "source_path_or_reference": "docs/architecture/P0.6/C_DATABASE/R2_R2_REMEDIATION_REPORT.md",
         "sha256_if_available": "8d576d95838d640972d6c5892e56d5732c2e4d2cb584d08b214e33cf5b421601",
         "verification_date": "2026-11-22T13:48:00Z",
@@ -502,7 +502,7 @@
         "evidence_id": "ev-m4-deal-read-20261125",
         "task_id": "p0-6-g-r1-auth-frontend-verification",
         "evidence_type": "",
-        "description": "Deal Read verified against real PostgreSQL (:8090) with tenant isolation. Deal list 200 total=1, detail 200 D-M4-001 stage INITIATION. Login\u2192JWT\u2192org flow verified.",
+        "description": "Deal Read verified against real PostgreSQL (:8090) with tenant isolation. Deal list 200 total=1, detail 200 D-M4-001 stage INITIATION. Login→JWT→org flow verified.",
         "source_path_or_reference": "",
         "sha256_if_available": "",
         "verification_date": "2026-11-25T10:08:27Z",
@@ -524,7 +524,7 @@
         "evidence_id": "ev-1795605593",
         "task_id": "p0-6-m5-document-upload-promote",
         "evidence_type": "acceptance_report",
-        "description": "P0.6-M5 Document Upload / Promote to Deal \u2014 final acceptance report. Verdict: CONDITIONAL PASS. Canonical document upload/promote cycle verified against disposable PostgreSQL with RLS (17/17 integration tests passed). Live API integration verified. Frontend 24/24 vitest passed. tsc clean. ESLint clean on changed files. Browser E2E BLOCKED by pre-existing AuthProvider.session() token-clearing bug (M4 \u00a75.3).",
+        "description": "P0.6-M5 Document Upload / Promote to Deal — final acceptance report. Verdict: CONDITIONAL PASS. Canonical document upload/promote cycle verified against disposable PostgreSQL with RLS (17/17 integration tests passed). Live API integration verified. Frontend 24/24 vitest passed. tsc clean. ESLint clean on changed files. Browser E2E BLOCKED by pre-existing AuthProvider.session() token-clearing bug (M4 §5.3).",
         "source_path_or_reference": "docs/implementation/P0.6/M5/M5_FINAL_ACCEPTANCE_REPORT.md",
         "sha256_if_available": "590ddf0ddc159abdd9b0e82e81836dfbd0be7ee18ede0b32da70c73bd4d5f476",
         "verification_date": "2026-11-25T11:19:53.840873Z",
@@ -551,7 +551,7 @@
         "evidence_id": "ev-m5-independent-review-20261125",
         "task_id": "p0-6-m5-document-upload-promote",
         "evidence_type": "",
-        "description": "Independent acceptance review (Antigravity). All 7 artifact hashes verified byte-exact. 17/17 canonical integration tests reproduced on disposable PostgreSQL 17.10 with genuine FORCE RLS (non-superuser m5_rls_user). Frontend 24/24 vitest, tsc exit 0, ESLint exit 0 (2 pre-existing warnings). Canonical app.documents/app.document_versions only; legacy promote router unmounted; no duplicate mounted promote route. Promote idempotency/conflict/archived/foreign-deal/outbox all verified. Conditions: (1) browser E2E blocked by pre-existing AuthProvider token-clearing defect identical to M4 (independently reproduced); (2) membership identity mismatch public.organization_members vs canonical app.memberships \u2014 pre-existing deployment blocker, concealed in HTTP tests by dependency overrides. No M5 code defect found.",
+        "description": "Independent acceptance review (Antigravity). All 7 artifact hashes verified byte-exact. 17/17 canonical integration tests reproduced on disposable PostgreSQL 17.10 with genuine FORCE RLS (non-superuser m5_rls_user). Frontend 24/24 vitest, tsc exit 0, ESLint exit 0 (2 pre-existing warnings). Canonical app.documents/app.document_versions only; legacy promote router unmounted; no duplicate mounted promote route. Promote idempotency/conflict/archived/foreign-deal/outbox all verified. Conditions: (1) browser E2E blocked by pre-existing AuthProvider token-clearing defect identical to M4 (independently reproduced); (2) membership identity mismatch public.organization_members vs canonical app.memberships — pre-existing deployment blocker, concealed in HTTP tests by dependency overrides. No M5 code defect found.",
         "source_path_or_reference": "",
         "sha256_if_available": "",
         "verification_date": "2026-11-25T11:42:57Z",
@@ -617,7 +617,7 @@
         "evidence_id": "ev-1795687931",
         "task_id": "p0-6-c-c1",
         "evidence_type": "independent_architecture_review",
-        "description": "Independent Antigravity review of C1 Hybrid Extracted-Data Persistence design (F-MED-B01). Verdict: CONDITIONAL PASS \u2014 NOT READY FOR OWNER APPROVAL. 5 critical findings (missing schema_version column, ocr_metadata omitted from catalogue, non-composite FK cross-tenant bypass, missing (tenant_id,document_id) index, validation triggers defined but not attached in DDL), 6 major findings, 4 minor findings. Review deliverables in docs/architecture/P0.6/C_DATABASE/c1/independent_review/.",
+        "description": "Independent Antigravity review of C1 Hybrid Extracted-Data Persistence design (F-MED-B01). Verdict: CONDITIONAL PASS — NOT READY FOR OWNER APPROVAL. 5 critical findings (missing schema_version column, ocr_metadata omitted from catalogue, non-composite FK cross-tenant bypass, missing (tenant_id,document_id) index, validation triggers defined but not attached in DDL), 6 major findings, 4 minor findings. Review deliverables in docs/architecture/P0.6/C_DATABASE/c1/independent_review/.",
         "source_path_or_reference": "docs/architecture/P0.6/C_DATABASE/c1/independent_review/C1_INDEPENDENT_REVIEW_REPORT.md",
         "sha256_if_available": "a034e30e2dbbbc0a0743004aad29f593e70777900d3b73d1c75d567d8899d669",
         "verification_date": "2026-11-26T10:12:11.656747Z",
@@ -654,9 +654,29 @@
         },
         "ready_for_owner_approval": false,
         "ready_for_package_d": false
+      },
+      {
+        "evidence_id": "ev-1795902048",
+        "task_id": "p0-6-frontend-p1-p2-closure",
+        "evidence_type": "test_result",
+        "description": "Login browser suite without artificial navigation: submit -> app-driven redirect to /clients -> seeded rows (Ирина Соколова) -> full page load keeps the session. Verified at 390x844 and 1280x900; separate scenario for direct /clients without a session redirects to /login at both widths. New unit suite frontend/tests/auth-flow.test.tsx: 5/5 passed (login calls API then redirects, native submit is prevented, 401 stays inline, /clients guard redirects and fetches nothing, authenticated /clients renders server rows).",
+        "source_path_or_reference": "frontend/tests/auth-flow.test.tsx",
+        "sha256_if_available": "3ece9fe25a4b2f9366afdc3bf273930bb0b3a2908453536c2c916175f06a54b6",
+        "verification_date": "2026-11-28T21:40:48Z",
+        "verification_result": "passed",
+        "verified_by": "opus-5.5r",
+        "checks": [
+          "browser 390px: goto /login/ -> click submit (waits for hydration) -> fill -> click -> Соколова visible; goto /clients/ -> Соколова visible after reload",
+          "browser 1280px: same flow passed",
+          "browser 390px and 1280px: fresh profile /clients/ -> /login/ ('Вход в систему')",
+          "npx vitest run tests/auth-flow.test.tsx -> 5 passed",
+          "npx tsc --noEmit -> clean",
+          "npm run build -> compiled successfully, 40/40 static pages"
+        ],
+        "notes": "Root causes found while removing the goto: (1) Next dev blocked cross-origin /_next/* from the preview host, so React never hydrated and the form fell back to a native GET that put the password in the URL - fixed with allowedDevOrigins; (2) no hydration gate on submit - the button is now disabled until hydrated; (3) frontend/.env.local still pointed at the retired https://ai.spcnn.ru API - now relative through the rewrite. Pre-existing failures in frontend/tests/{integration,properties,...}.test.ts (23) call a live backend with test@example.com credentials that the seeded dev database does not have; untouched by this change."
       }
     ],
-    "last_updated": "2026-11-26T10:12:11.656747Z",
-    "updated_by": "antigravity"
+    "last_updated": "2026-11-28T21:40:48Z",
+    "updated_by": "opus-5.5r"
   }
 }

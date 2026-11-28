@@ -113,11 +113,11 @@ export default function ClientsPage() {
           <table className="w-full text-sm">
             <thead className="border-b bg-gray-50">
               <tr>
-                <th className="text-left p-3 font-medium text-foreground">Имя</th>
-                <th className="text-left p-3 font-medium text-foreground">Телефон</th>
-                <th className="text-left p-3 font-medium text-foreground">Email</th>
-                <th className="text-left p-3 font-medium text-foreground">Статус</th>
-                <th className="text-left p-3 font-medium text-foreground">Действия</th>
+                <th className="text-left p-3 font-medium text-slate-700">Имя</th>
+                <th className="text-left p-3 font-medium text-slate-700">Телефон</th>
+                <th className="text-left p-3 font-medium text-slate-700">Email</th>
+                <th className="text-left p-3 font-medium text-slate-700">Статус</th>
+                <th className="text-left p-3 font-medium text-slate-700">Действия</th>
               </tr>
             </thead>
             <tbody>

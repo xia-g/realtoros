@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -12,7 +12,12 @@ export default function LoginPage() {
   const router = useRouter()
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  // Submit stays disabled until React has hydrated: a click on a server-rendered
+  // form before hydration falls back to a native GET and puts the password in the URL.
+  const [isHydrated, setIsHydrated] = useState(false)
   const loginStore = useAuthStore((s) => s.login)
+
+  useEffect(() => setIsHydrated(true), [])
 
   const form = useForm<z.infer<typeof loginSchema>>({
     resolver: zodResolver(loginSchema),
@@ -66,9 +71,10 @@ export default function LoginPage() {
         )}
         <div className="space-y-3">
           <div>
-            <label className="block text-sm font-medium mb-1">Email</label>
+            <label htmlFor="login-email" className="block text-sm font-medium mb-1">Email</label>
             <input
               {...form.register('email')}
+              id="login-email"
               type="email"
               placeholder="email@example.com"
               className="w-full px-3 py-2 border rounded-lg"
@@ -81,9 +87,10 @@ export default function LoginPage() {
             )}
           </div>
           <div>
-            <label className="block text-sm font-medium mb-1">Пароль</label>
+            <label htmlFor="login-password" className="block text-sm font-medium mb-1">Пароль</label>
             <input
               {...form.register('password')}
+              id="login-password"
               type="password"
               placeholder="••••••••"
               className="w-full px-3 py-2 border rounded-lg"
@@ -97,7 +104,7 @@ export default function LoginPage() {
           </div>
           <button
             type="submit"
-            disabled={isLoading}
+            disabled={isLoading || !isHydrated}
             className="w-full py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 disabled:opacity-50"
           >
             {isLoading ? 'Вход…' : 'Войти'}
