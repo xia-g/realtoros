@@ -2766,9 +2766,19 @@
           "Browser smoke on the fresh stack not run"
         ],
         "next_action": "Owner approval for seed data (R8), then browser smoke (R9)"
+      },
+      {
+        "id": "p0-6-frontend-canonical-api",
+        "title": "Frontend under canonical API + deal package/timeline canonical tables",
+        "status": "completed",
+        "priority": "P0",
+        "completed_at": "2026-11-28T14:18:15Z",
+        "verification_status": "verified",
+        "evidence": "pytest unit/application+api 145 passed; next build 40/40; tsc 0; live GET /deals/{id}/requirements and /timeline 200 with tenant isolation 403",
+        "commit": "128b718"
       }
     ],
-    "last_updated": "2026-11-28T13:04:09Z",
+    "last_updated": "2026-11-28T14:18:15Z",
     "updated_by": "opus"
   }
 }
