@@ -76,11 +76,14 @@ from backend.services.organization.ports import (
 class DealRef:
     """Read-only deal snapshot for assignment resolution (plan §2 variant C).
 
-    ``organization_id`` mirrors ``deals.organization_id`` — NULL for org-less
-    deals (nullable column, migration 044). ``created_by`` mirrors
-    ``deals.created_by`` (NOT NULL, E9). The provider VALIDATES the org
-    snapshot against the context org — org is never inferred through nullable
-    joins without validation (I17).
+    ``organization_id`` is the deal's organization as stamped by
+    ``app.organizations.organization_id`` (resolved through the deal's
+    ``tenant_id``; canonical ``app.deals`` has no ``organization_id`` column).
+    It is NULL only when the tenant has no active organization yet.
+    ``created_by`` mirrors ``deals.created_by`` (nullable in the canonical
+    schema). The provider VALIDATES the org snapshot against the context org —
+    a tenant id is never substituted for an organization id, and org is never
+    inferred through nullable joins without validation (I17).
     """
 
     deal_id: UUID

@@ -98,6 +98,13 @@ def _now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _as_uuid(value) -> UUID | None:
+    """Coerce driver output to ``UUID`` (asyncpg returns its own UUID type)."""
+    if value is None or isinstance(value, UUID):
+        return value
+    return UUID(str(value))
+
+
 class SQLAlchemyAutomationTaskEventEmitter:
     """Writes task.* events into ``event_outbox`` (I10) — flush only, never commits."""
 
@@ -654,6 +661,14 @@ class SQLAlchemyDealGateway:
     existence hint). Soft-deleted deals (``deleted_at`` set) are treated as
     unknown. The org snapshot is returned as-is (nullable); VALIDATION against
     the context org belongs to the AssignmentCandidateProvider.
+
+    Canonical ``app.deals`` carries ``tenant_id`` (NOT NULL) and no
+    ``organization_id``; the organization is read from ``app.organizations``
+    through ``tenant_id`` — the two UUID spaces are distinct, so a tenant id is
+    never substituted for an organization id. ``uq_organizations_tenant``
+    (unique per tenant where ``deleted_at IS NULL``) makes the join at most one
+    row. ``NULL`` therefore means "the tenant has no active organization yet",
+    which is the only org-less deal state the canonical schema allows.
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -663,9 +678,13 @@ class SQLAlchemyDealGateway:
         result = await self._session.execute(
             text(
                 """
-                SELECT tenant_id, created_by
-                FROM deals
-                WHERE deal_id = :deal_id AND deleted_at IS NULL
+                SELECT o.organization_id, d.created_by
+                FROM app.deals d
+                LEFT JOIN app.organizations o
+                       ON o.tenant_id = d.tenant_id
+                      AND o.deleted_at IS NULL
+                WHERE d.deal_id = :deal_id
+                  AND d.deleted_at IS NULL
                 """
             ),
             {"deal_id": str(deal_id)},
@@ -676,8 +695,8 @@ class SQLAlchemyDealGateway:
         org_raw, created_by_raw = row
         return DealRef(
             deal_id=deal_id,
-            organization_id=UUID(org_raw) if org_raw is not None else None,
-            created_by=UUID(created_by_raw) if created_by_raw is not None else None,
+            organization_id=_as_uuid(org_raw),
+            created_by=_as_uuid(created_by_raw),
         )
 
 

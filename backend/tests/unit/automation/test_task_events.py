@@ -85,6 +85,17 @@ _TENANTS_STUB_DDL = (
     "CREATE TABLE IF NOT EXISTS tenants (tenant_id VARCHAR(36) PRIMARY KEY)"
 )
 
+# Stub for the canonical ``app.organizations`` table (no ORM model): the deal
+# gateway resolves the deal's organization through ``tenant_id``, so the org id
+# must be readable from this table and must differ from the tenant id.
+_ORGANIZATIONS_STUB_DDL = """
+CREATE TABLE IF NOT EXISTS app.organizations (
+    organization_id VARCHAR(36) PRIMARY KEY,
+    tenant_id       VARCHAR(36) NOT NULL,
+    deleted_at      DATETIME
+)
+"""
+
 # Stub for the FK target `public.tenants` (no ORM model exists for it — the
 # production table is managed by canonical bootstrap DDL). Declared in the same
 # MetaData so `create_all` can resolve Deal.tenant_id's foreign key.
@@ -150,6 +161,7 @@ async def engine():
         await conn.execute(text("ATTACH DATABASE ':memory:' AS app"))
         await conn.execute(text(_TENANTS_STUB_DDL.replace("tenants", "public.tenants", 1)))
         await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=AUTOMATION_TABLES))
+        await conn.execute(text(_ORGANIZATIONS_STUB_DDL))
         await conn.execute(text(OUTBOX_DDL))
     yield eng
     await eng.dispose()
@@ -442,10 +454,17 @@ class TestTaskOrchestratorIntegration:
 
 class TestSQLAlchemyDealGateway:
     async def test_get_deal_snapshot(self, engine) -> None:
-        deal_id, org, creator = uuid4(), uuid4(), uuid4()
+        deal_id, tenant, org, creator = uuid4(), uuid4(), uuid4(), uuid4()
         async with engine.begin() as conn:
             await conn.execute(
-                text("INSERT INTO deals (deal_id, tenant_id, deal_number, deal_stage, property_id, lead_agent_id, transaction_price, target_closing_date, created_by, version, created_at, updated_at) VALUES (:id, :org, :number, 'INITIATION', :prop, :agent, 100, :start, :created_by, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"),
+                text(
+                    "INSERT INTO app.organizations (organization_id, tenant_id) "
+                    "VALUES (:org, :tenant)"
+                ),
+                {"org": str(org), "tenant": str(tenant)},
+            )
+            await conn.execute(
+                text("INSERT INTO deals (deal_id, tenant_id, deal_number, deal_stage, property_id, lead_agent_id, transaction_price, target_closing_date, created_by, version, created_at, updated_at) VALUES (:id, :tenant, :number, 'INITIATION', :prop, :agent, 100, :start, :created_by, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"),
                 {
                     "id": str(deal_id),
                     "prop": str(uuid4()),
@@ -453,15 +472,70 @@ class TestSQLAlchemyDealGateway:
                     "number": f"D-{deal_id.hex[:8]}",
                     "start": "2026-08-01",
                     "created_by": str(creator),
-                    "org": str(org),
+                    "tenant": str(tenant),
                 },
             )
         async with AsyncSession(bind=engine) as s:
             gateway = SQLAlchemyDealGateway(s)
             ref = await gateway.get_deal(deal_id)
             assert ref is not None
+            # The org comes from app.organizations, never from deals.tenant_id.
             assert ref.organization_id == org
+            assert ref.organization_id != tenant
             assert ref.created_by == creator
+
+    async def test_deal_without_active_organization(self, engine) -> None:
+        """No active org row for the tenant → org-less snapshot (audited skip)."""
+        deal_id, tenant = uuid4(), uuid4()
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO app.organizations (organization_id, tenant_id, deleted_at) "
+                    "VALUES (:org, :tenant, :deleted)"
+                ),
+                {"org": str(uuid4()), "tenant": str(tenant), "deleted": "2026-08-01 00:00:00"},
+            )
+            await conn.execute(
+                text("INSERT INTO deals (deal_id, tenant_id, deal_number, deal_stage, property_id, lead_agent_id, transaction_price, target_closing_date, version, created_at, updated_at) VALUES (:id, :tenant, :number, 'INITIATION', :prop, :agent, 100, :start, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"),
+                {
+                    "id": str(deal_id),
+                    "prop": str(uuid4()),
+                    "agent": str(uuid4()),
+                    "number": f"D-{deal_id.hex[:8]}",
+                    "start": "2026-08-01",
+                    "tenant": str(tenant),
+                },
+            )
+        async with AsyncSession(bind=engine) as s:
+            ref = await SQLAlchemyDealGateway(s).get_deal(deal_id)
+            assert ref is not None
+            assert ref.organization_id is None
+
+    async def test_other_tenant_organization_is_not_used(self, engine) -> None:
+        deal_id, tenant, other_tenant = uuid4(), uuid4(), uuid4()
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO app.organizations (organization_id, tenant_id) "
+                    "VALUES (:org, :tenant)"
+                ),
+                {"org": str(uuid4()), "tenant": str(other_tenant)},
+            )
+            await conn.execute(
+                text("INSERT INTO deals (deal_id, tenant_id, deal_number, deal_stage, property_id, lead_agent_id, transaction_price, target_closing_date, version, created_at, updated_at) VALUES (:id, :tenant, :number, 'INITIATION', :prop, :agent, 100, :start, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"),
+                {
+                    "id": str(deal_id),
+                    "prop": str(uuid4()),
+                    "agent": str(uuid4()),
+                    "number": f"D-{deal_id.hex[:8]}",
+                    "start": "2026-08-01",
+                    "tenant": str(tenant),
+                },
+            )
+        async with AsyncSession(bind=engine) as s:
+            ref = await SQLAlchemyDealGateway(s).get_deal(deal_id)
+            assert ref is not None
+            assert ref.organization_id is None
 
     async def test_unknown_deal_returns_none(self, engine) -> None:
         async with AsyncSession(bind=engine) as s:
