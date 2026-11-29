@@ -740,9 +740,20 @@
         "verification_date": "2026-11-29T00:00:00Z",
         "verification_result": "verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-adr-056-options-draft-20261129",
+        "task_id": "p1-2-b-financial-architecture-adr",
+        "evidence_type": "artifact",
+        "description": "ADR-056 committed as docs/adr/ADR-056-financial-architecture-options.md with status=Proposed: five subject questions (period, balance_after, bank reconciliation, bank-to-ledger linkage, tax periods), three options with trade-offs, engineering recommendation (Option 2 for MVP, move to Option 1 at period close), phased delivery with rollback and riskiest assumption (spike before migrations). Decision is DEFERRED: no option chosen, ADR-P1-002 DDL freeze holds, p1-3-b/p1-3-c/p1-4 stay blocked. Citations re-checked against canonical_schema_bootstrap.sql:1257, :1274-1278, :1283-1298, :1301-1310, :1314, :1799.",
+        "source_path_or_reference": "realtoros/docs/adr/ADR-056-financial-architecture-options.md",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T00:00:00Z",
+        "verification_result": "verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-11-29T14:14:29Z",
+    "last_updated": "2026-11-29T14:16:12Z",
     "updated_by": "hermes"
   }
 }
