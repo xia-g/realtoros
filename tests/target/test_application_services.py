@@ -98,8 +98,9 @@ async def test_deal_service_actor_attribution_from_trusted_context():
         await service.create_deal(ctx, "DEAL-2026-002", transaction_price=0.0, property_id=property_id)
     assert "transaction_price" in str(exc_info.value)
 
-    with pytest.raises(DomainInvariantError):
-        await service.advance_stage(ctx, deal.id, "ESCROW")
+    with pytest.raises(DomainInvariantError) as exc_info:
+        await service.advance_stage(ctx, deal.id, "VERIFICATION")
+    assert "is not approved" in str(exc_info.value)
     assert (await repo.get_by_id(deal.id)).deal_stage == "INITIATION"
 
     worker_ctx = TenantContext(tenant_id=tenant_id, actor_type="WORKER", service_id="worker:outbox")

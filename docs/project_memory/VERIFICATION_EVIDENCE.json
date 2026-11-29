@@ -795,9 +795,42 @@
         "verification_date": "2026-11-29T18:59:36Z",
         "verification_result": "passed",
         "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-unapproved-transitions-rejected-20261129",
+        "task_id": "p0-6-g-deal-domain-ddl-alignment",
+        "evidence_type": "test_result",
+        "description": "Owner decision 2026-11-29: the INITIATION->...->ARCHIVED chain was an implementer hypothesis, not an approved rule. ALLOWED_STAGE_TRANSITIONS was replaced by APPROVED_STAGE_TRANSITIONS = {} (empty until the Deal lifecycle decision). pytest tests/target -> 43 passed; advance_stage() now rejects every edge with 'is not approved' and leaves deal_stage/version untouched; unknown stages still rejected. The lifecycle API test now expects 422, and the repository round-trip updates transaction_price instead of advancing the stage.",
+        "source_path_or_reference": "backend/domains/deal/models.py; tests/target; tests/integration/database",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T19:39:44Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-rls-runtime-nobypassrls-20261129",
+        "task_id": "p0-6-g-tenant-isolation-nobypassrls",
+        "evidence_type": "test_result",
+        "description": "Runtime re-run after the workspace rebuilt PostgreSQL: canonical DB realtoros created from backend/migrations/ddl/canonical_schema_bootstrap.sql (exit 0, 101 tables), dev seed applied, role realtoros_rls recreated NOSUPERUSER NOBYPASSRLS with unchanged grants (password passed only via REALTOROS_RLS_DSN, not logged). REALTOROS_RLS_DSN run: test_deal_isolation_rls.py + test_audit_immutability.py -> 6 passed. Full tests/integration/database -> 3 failed, 49 passed; the 3 failures are the pre-existing superuser-DSN tests in test_tenant_isolation_rls.py.",
+        "source_path_or_reference": "tests/integration/database/test_deal_isolation_rls.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T19:39:44Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-rls-harness-gap-20261129",
+        "task_id": "p0-6-g-tenant-isolation-nobypassrls",
+        "evidence_type": "",
+        "description": "",
+        "source_path_or_reference": "",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T19:50:58Z",
+        "verification_result": "not_verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-11-29T18:59:36Z",
+    "last_updated": "2026-11-29T19:50:58Z",
     "updated_by": "hermes"
   }
 }

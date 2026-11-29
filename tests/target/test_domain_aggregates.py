@@ -110,32 +110,25 @@ def test_deal_rejects_values_outside_canonical_ddl(invalid):
         _deal(**invalid)
 
 
-def test_deal_stage_transition_invariants():
-    """Walk all eight canonical stages; illegal jumps are rejected."""
+def test_deal_stage_transitions_are_refused_until_the_lifecycle_decision():
+    """The DDL fixes eight values but no edges: unapproved transitions must be refused.
+
+    The transition graph is not normative until the Deal lifecycle decision
+    approves it, so every edge — plausible or not — is rejected and the deal
+    keeps its stage and version.
+    """
     deal = _deal()
-    for stage in ("VERIFICATION", "MORTGAGE", "REGISTRATION", "CLOSING", "COMPLETED", "ARCHIVED"):
-        deal.advance_stage(stage)
-        assert deal.deal_stage == stage
-    assert deal.version == 7  # initial version + six transitions
-    assert deal.actual_closing_date is not None, "COMPLETED must stamp actual_closing_date"
+
+    for stage in ("VERIFICATION", "MORTGAGE", "REGISTRATION", "CLOSING", "COMPLETED", "ARCHIVED", "CANCELLED"):
+        with pytest.raises(DomainInvariantError) as exc_info:
+            deal.advance_stage(stage)
+        assert "is not approved" in str(exc_info.value)
+        assert deal.deal_stage == "INITIATION"
+        assert deal.version == 1
 
     with pytest.raises(DomainInvariantError) as exc_info:
-        deal.advance_stage("VERIFICATION")
-    assert "Invalid deal stage transition" in str(exc_info.value)
-
-    with pytest.raises(DomainInvariantError):
         deal.advance_stage("ESCROW")
-
-
-def test_deal_cancellation_from_active_stages():
-    """CANCELLED is reachable from every active stage and records the reason."""
-    for path in ((), ("VERIFICATION",), ("VERIFICATION", "MORTGAGE")):
-        deal = _deal()
-        for stage in path:
-            deal.advance_stage(stage)
-        deal.advance_stage("CANCELLED", cancellation_reason="Buyer withdrew")
-        assert deal.deal_stage == "CANCELLED"
-        assert deal.cancellation_reason == "Buyer withdrew"
+    assert "Unknown deal stage" in str(exc_info.value)
 
 
 def test_canonical_stage_vocabulary_is_exactly_eight_values():

@@ -173,8 +173,9 @@ async def test_crm_and_deal_api_lifecycle(client_transport, session_factory):
             headers=headers,
             json={"target_stage": "VERIFICATION"},
         )
-        assert advance_res.status_code == 200, advance_res.text
-        assert advance_res.json()["deal_stage"] == "VERIFICATION"
+        # The transition graph is not approved yet (canonical DDL defines the eight
+        # values but no edges), so the API must refuse the move rather than guess.
+        assert advance_res.status_code == 422, advance_res.text
 
 
 @pytest.mark.asyncio

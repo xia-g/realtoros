@@ -221,7 +221,8 @@ async def test_deal_repository_round_trip_canonical_columns(
         )
         repo = create_repository(session, Deal, actor_id=user_a)
         loaded = await repo.get_by_id(deal.id)
-        loaded.advance_stage("VERIFICATION")
+        loaded.transaction_price = Decimal("19000000")
+        loaded.increment_version()
         await repo.save(loaded)
         await session.commit()
 
@@ -232,9 +233,13 @@ async def test_deal_repository_round_trip_canonical_columns(
         )
         row = (
             await session.execute(
-                text("SELECT deal_stage::text AS deal_stage, version FROM app.deals WHERE deal_id = :d"),
+                text(
+                    "SELECT deal_stage::text AS deal_stage, transaction_price, version"
+                    " FROM app.deals WHERE deal_id = :d"
+                ),
                 {"d": str(deal.id)},
             )
         ).mappings().one()
-        assert row["deal_stage"] == "VERIFICATION"
+        assert row["deal_stage"] == "INITIATION", "no stage transition is approved yet"
+        assert row["transaction_price"] == Decimal("19000000")
         assert row["version"] == 2

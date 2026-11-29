@@ -6,7 +6,7 @@ column names: ``deal_stage``, ``property_id``, ``lead_agent_id`` and
 ``app.deals`` has no status column.
 """
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Dict, Optional, Tuple
 from uuid import UUID
@@ -27,16 +27,12 @@ DEAL_STAGES: Tuple[str, ...] = (
     "ARCHIVED",
 )
 
-ALLOWED_STAGE_TRANSITIONS: Dict[str, Tuple[str, ...]] = {
-    "INITIATION": ("VERIFICATION", "MORTGAGE", "CANCELLED"),
-    "VERIFICATION": ("MORTGAGE", "REGISTRATION", "CANCELLED"),
-    "MORTGAGE": ("REGISTRATION", "CLOSING", "CANCELLED"),
-    "REGISTRATION": ("CLOSING", "CANCELLED"),
-    "CLOSING": ("COMPLETED", "CANCELLED"),
-    "COMPLETED": ("ARCHIVED",),
-    "CANCELLED": (),
-    "ARCHIVED": (),
-}
+# The canonical DDL fixes the eight deal_stage values but defines NO edges
+# between them. The transition graph is therefore not normative: it is pending
+# the Deal lifecycle decision (work item p0-6-g-deal-lifecycle-transitions).
+# Add an edge here only when that decision approves it; until then
+# advance_stage() refuses every transition.
+APPROVED_STAGE_TRANSITIONS: Dict[str, Tuple[str, ...]] = {}
 
 
 def _as_money(value: object, field_name: str) -> Optional[Decimal]:
@@ -99,22 +95,26 @@ class Deal(AggregateRoot):
             )
 
     def advance_stage(self, target_stage: str, cancellation_reason: Optional[str] = None) -> None:
-        """Move the deal to the next canonical stage, enforcing the transition graph."""
+        """Move the deal to an approved stage.
+
+        Only edges present in ``APPROVED_STAGE_TRANSITIONS`` are allowed. That
+        mapping is empty until the Deal lifecycle decision approves a graph, so
+        today every transition is refused rather than guessed.
+        """
         if target_stage not in DEAL_STAGES:
             raise DomainInvariantError(
                 f"Unknown deal stage '{target_stage}'. Canonical stages: {', '.join(DEAL_STAGES)}."
             )
-        if target_stage not in ALLOWED_STAGE_TRANSITIONS.get(self.deal_stage, ()):
+        if target_stage not in APPROVED_STAGE_TRANSITIONS.get(self.deal_stage, ()):
             raise DomainInvariantError(
-                f"Invalid deal stage transition: cannot move from '{self.deal_stage}' to '{target_stage}'."
+                f"Deal stage transition '{self.deal_stage}' -> '{target_stage}' is not approved: "
+                "the canonical DDL defines the eight deal_stage values but no transitions between "
+                "them. Approve the Deal lifecycle decision before enabling this edge."
             )
 
         self.deal_stage = target_stage
-        if target_stage == "CANCELLED":
-            if cancellation_reason:
-                self.cancellation_reason = cancellation_reason
-        elif target_stage == "COMPLETED" and self.actual_closing_date is None:
-            self.actual_closing_date = datetime.now(timezone.utc).date()
+        if target_stage == "CANCELLED" and cancellation_reason:
+            self.cancellation_reason = cancellation_reason
         self.increment_version()
 
 
