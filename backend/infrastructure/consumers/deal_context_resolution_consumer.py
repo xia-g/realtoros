@@ -9,6 +9,9 @@ Key design points:
   - Delegates resolution to DealContextResolver
   - AMBIGUOUS → ConsumerResult(success=True) — NOT a retry condition
   - All DB operations within a single transaction
+  - deal.accounting_ready emission follows ACCOUNTING_EVENT_INTEGRATION_ENABLED
+    (one flag shared with the DealAccountingConsumer registration); when OFF the
+    deal update still commits and no accounting event is queued
 """
 
 from __future__ import annotations
@@ -58,9 +61,11 @@ class DealContextResolutionConsumer(BaseConsumer):
         self,
         dsn: str,
         session_factory: async_sessionmaker,
+        accounting_integration_enabled: bool = True,
     ) -> None:
         super().__init__(consumer_name=self.consumer_name, dsn=dsn)
         self._session_factory = session_factory
+        self._accounting_integration_enabled = accounting_integration_enabled
 
     async def _process(self, event: IntegrationEvent) -> None:
         """Process a document.ready event.
@@ -157,8 +162,11 @@ class DealContextResolutionConsumer(BaseConsumer):
                     actor="system/dcr",
                 )
 
-                # 5. Emit deal.accounting_ready BEFORE commit (transactional outbox)
-                await self._emit_accounting_ready(session, deal, event)
+                # 5. Emit deal.accounting_ready BEFORE commit (transactional outbox).
+                #    Gated by the shared accounting-integration flag: when OFF the
+                #    deal update still commits (step 6), nothing reaches accounting.
+                if self._accounting_integration_enabled:
+                    await self._emit_accounting_ready(session, deal, event)
 
                 # 6. Commit the transaction (deal update + outbox event atomic)
                 await session.commit()

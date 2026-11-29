@@ -159,6 +159,69 @@ class TestDealContextResolutionConsumer:
             )
 
     @pytest.mark.asyncio
+    async def test_accounting_emitter_gated_off_keeps_commit(
+        self, mock_session, mock_session_factory, sample_event
+    ):
+        """Flag OFF: no deal.accounting_ready emission, deal update still commits."""
+        gated = DealContextResolutionConsumer(
+            dsn="postgresql://test:***@localhost/test",
+            session_factory=mock_session_factory,
+            accounting_integration_enabled=False,
+        )
+        assert gated._accounting_integration_enabled is False
+
+        with (
+            patch.object(
+                gated._state_repo,
+                "is_processed",
+                return_value=False,
+            ),
+            patch.object(gated._state_repo, "mark_processed"),
+            patch.object(
+                gated, "_emit_accounting_ready", new=AsyncMock()
+            ) as mock_emit,
+        ):
+            mock_deal = self._mock_deal()
+            mock_session.get.return_value = mock_deal
+            mock_result = MagicMock()
+            mock_result.scalar_one_or_none.return_value = mock_deal
+            mock_session.execute.return_value = mock_result
+
+            result = await gated.consume(sample_event)
+
+        assert result.success
+        mock_emit.assert_not_called()
+        mock_session.commit.assert_awaited()
+
+    @pytest.mark.asyncio
+    async def test_accounting_emitter_enabled_emits_before_commit(
+        self, mock_session, mock_session_factory, sample_event, consumer
+    ):
+        """Default flag ON: emission happens in the same transaction as the commit."""
+        with (
+            patch.object(
+                consumer._state_repo,
+                "is_processed",
+                return_value=False,
+            ),
+            patch.object(consumer._state_repo, "mark_processed"),
+            patch.object(
+                consumer, "_emit_accounting_ready", new=AsyncMock()
+            ) as mock_emit,
+        ):
+            mock_deal = self._mock_deal()
+            mock_session.get.return_value = mock_deal
+            mock_result = MagicMock()
+            mock_result.scalar_one_or_none.return_value = mock_deal
+            mock_session.execute.return_value = mock_result
+
+            result = await consumer.consume(sample_event)
+
+        assert result.success
+        mock_emit.assert_awaited_once()
+        mock_session.commit.assert_awaited()
+
+    @pytest.mark.asyncio
     async def test_ambiguous_not_retried(
         self, consumer, mock_session, mock_session_factory
     ):

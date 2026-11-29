@@ -5,12 +5,16 @@ Implements the ``SLAOverdueCandidateReader`` / ``SLABreachEmitter`` ports
 
 - ``SQLAlchemySLAOverdueCandidateReader`` — READ-ONLY keyset query over the
   canonical ``deal_slas`` table (owner: SLAService, I24). Never writes.
-  Filters: open statuses (pending/active/warning), DATE deadline strictly
-  before the scan's UTC date (I19), canonical deal exists and is not closed
-  (``deleted_at IS NULL`` + status not in completed/cancelled/archived — same
-  closed-deal semantic as the legacy ``sla-overdue-checker``), deterministic
-  ``(due_date, sla_id)`` ordering with a portable keyset cursor. Malformed
-  rows (unparseable ids) are ISOLATED: skipped + counted, never fail the scan.
+  Two INDEPENDENT filters, on different tables, both required:
+  1. SLA row (``app.deal_slas``): ``status IN (pending, active, warning)`` —
+     the breach-eligible open statuses;
+  2. canonical deal (``app.deals``): ``deleted_at IS NULL`` and
+     ``deal_stage NOT IN (COMPLETED, CANCELLED, ARCHIVED)`` — same closed-deal
+     semantic as the legacy ``sla-overdue-checker``.
+  Plus the DATE deadline strictly before the scan's UTC date (I19) and
+  deterministic ``(due_date, sla_id)`` ordering with a portable keyset cursor.
+  Malformed rows (unparseable ids) are ISOLATED: skipped + counted, never fail
+  the scan.
 - ``SLAServiceBreachEmitter`` — delegates the canonical breach transition to
   SLAService (the deal_slas owner): fresh reads (``populate_existing``),
   ``SLAService.emit_breach`` (status-guarded CAS + ``sla.breached`` outbox

@@ -114,6 +114,9 @@ async def lifespan(app: FastAPI):
         deal_context_resolution = DealContextResolutionConsumer(
             dsn=settings.DATABASE_SYNC_URL,
             session_factory=async_session_factory,
+            accounting_integration_enabled=(
+                settings.ACCOUNTING_EVENT_INTEGRATION_ENABLED
+            ),
         )
 
         # Register KnowledgeRuntime consumer (with dedup via BaseConsumer)
@@ -343,10 +346,13 @@ async def lifespan(app: FastAPI):
         publisher.register_consumer(
             "document.ready", knowledge_runtime.consume
         )
-        # Register DealAccounting consumer specifically for deal.accounting_ready
-        publisher.register_consumer(
-            "deal.accounting_ready", deal_accounting.consume
-        )
+        # Register DealAccounting consumer specifically for deal.accounting_ready.
+        # Same flag as the emitter in DealContextResolutionConsumer: one switch
+        # controls both ends of the deal → accounting handoff.
+        if settings.ACCOUNTING_EVENT_INTEGRATION_ENABLED:
+            publisher.register_consumer(
+                "deal.accounting_ready", deal_accounting.consume
+            )
         # Register DealTimeline consumer specifically for deal.status_changed (B1 Phase 1.5)
         publisher.register_consumer(
             "deal.status_changed", deal_timeline.consume

@@ -141,6 +141,15 @@ class Settings(BaseSettings):
     ACCOUNTING_WORKERS_DB_POOL_MAX_SIZE: int = 10
     # Maximum connections in worker dedicated asyncpg connection pool (bounded 2 to 50).
 
+    ACCOUNTING_EVENT_INTEGRATION_ENABLED: bool = False
+    # Single flag for the deal → accounting handoff. Gates BOTH the
+    # deal.accounting_ready outbox emitter inside DealContextResolutionConsumer
+    # and the DealAccountingConsumer registration in main.py, so the two sides
+    # can never disagree. OFF = no deal.accounting_ready rows are written, while
+    # the DCR handler still commits its deal update. Default OFF while
+    # backend/accounting is isolated from the canonical schema (work order 2A(b)).
+    # Rollback: set False — no schema change, existing outbox rows keep their status.
+
     ACCOUNTING_EVENT_CUTOFF: str = "2026-11-14 00:00:00+00"
     # Historical cutoff for accounting event processing eligibility.
     # Events with created_at < this timestamp are excluded from all claim operations.

@@ -1,4 +1,21 @@
 -- =============================================================================
+-- PROVENANCE / SCOPE (work order 2A(b), 2026-11-29)
+--
+-- This file is the legacy "Accounting Core v4" DDL snapshot. It is NOT part of
+-- the canonical target schema and is NOT applied by any migration runner,
+-- bootstrap script, CI job or deploy step (verified: no reference outside
+-- docs/project_memory/VERIFICATION_EVIDENCE.json).
+--
+-- The canonical bootstrap is backend/migrations/ddl/canonical_schema_bootstrap.sql
+-- (namespaces public/app/outbox/audit only, per
+-- docs/architecture/P0.6/C_DATABASE/C02_SCHEMA_AND_NAMESPACE_STRATEGY.md).
+--
+-- Moved here from backend/migrations/ddl/ so the canonical migrations directory
+-- cannot pick it up; it now lives with the accounting package it describes.
+-- Do NOT wire it into startup or CI: whether the accounting schema belongs to
+-- the target architecture is still an open owner decision (ADR pending).
+-- =============================================================================
+-- =============================================================================
 -- Accounting Core v4 — DDL (PostgreSQL)
 -- Schema: accounting
 -- =============================================================================

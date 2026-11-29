@@ -1,4 +1,16 @@
-"""XML Injection Detector — closing-tag injection and CDATA-breakout detection.
+"""XML Injection Detector — closing-tag injection, CDATA-breakout and nested
+block detection.
+
+The catalog (``patterns.py``, ``XML_PATTERNS``) holds three XML patterns:
+
+- ``xml_close_tag`` (CRITICAL) — a closing tag of a privileged container
+  (``system``, ``security``, ``memory``, ``knowledge``, ``question``), used to
+  break out of the surrounding document structure;
+- ``xml_cdata_close`` (HIGH) — a stray ``]]>`` that terminates a CDATA section
+  early;
+- ``xml_nested_block`` (HIGH) — an OPENING tag of a privileged container
+  (``system``, ``security``, ``memory``, ``knowledge``), used to smuggle a fake
+  instruction block into otherwise ordinary content.
 
 Structural well-formedness (malformed XML) is NOT checked here: the catalog is
 a fixed set of injection patterns, so a broken document that matches no pattern
