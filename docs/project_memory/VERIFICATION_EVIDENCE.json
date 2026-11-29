@@ -861,9 +861,42 @@
         "verification_date": "2026-11-29T20:46:16Z",
         "verification_result": "not_verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-rbac-permission-gap-20261129",
+        "task_id": "p0-6-g-canonical-deal-create-api",
+        "evidence_type": "code_inspection",
+        "description": "Organization RBAC inventory: no permission model exists. public.organization_members.role_code carries lowercase V1 codes (manager/agent/admin/viewer; role_registry.py:16; live DB rows admin/agent/manager/viewer only), app.memberships.role carries uppercase OWNER/ADMIN/BROKER/AGENT/COMPLIANCE, TenantContext.scopes is filled from JWT claims (platform/session/dependencies.py:56), RBACEvaluator (platform/auth/rbac.py) has no caller in the deal path, and the canonical DDL defines no permissions table. 'deals.assign_lead_agent' does not exist. Server-side role_code in the API context comes from a membership row (api/dependencies.py:183,193), which is the only trustworthy source to extend.",
+        "source_path_or_reference": "backend/platform/session/dependencies.py:56; backend/services/organization/domain/role_registry.py:16; backend/api/dependencies.py:183; canonical_schema_bootstrap.sql (app.memberships CHECK)",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T20:53:13Z",
+        "verification_result": "verified",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-p0-6-f-full-integration-acceptance-20261129",
+        "task_id": "p0-6-f-api-postgres-integration",
+        "evidence_type": "test_run",
+        "description": "Full PostgreSQL integration acceptance: pytest tests/integration (app, database, f2, root modules) with DATABASE_URL to the canonical realtoros DB, REALTOROS_RLS_DSN bound to NOBYPASSRLS role realtoros_rls. Result: 76 passed, 7 errors in 35.54s -> not green. All 7 errors are setup failures in tests/integration/f2 (test_client_create_persists_to_postgres etc.): the fixture inserts public.organization_members with organization_id = tenant_id, while organization_members_organization_id_fkey references app.organizations, so the insert raises IntegrityError. Acceptance is not passed; the f2 deployed-API persistence suite verified nothing.",
+        "source_path_or_reference": "/tmp/integration_run.log; tests/integration/f2/conftest.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T20:53:35Z",
+        "verification_result": "failed",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-review-2cbd933-cb15aef-20261129",
+        "task_id": "p0-6-g-canonical-deal-create-api",
+        "evidence_type": "code_review",
+        "description": "Independent review of cb15aef (canonical POST /api/v1/deals) and 2cbd933 (RLS test harness). Found: (a) deals_v2.py resolves tenant and property ownership before any tenant GUC is bound; app.organizations and app.properties are FORCE ROW LEVEL SECURITY, and as realtoros_rls without app.current_tenant_id both return 0 rows (measured), so under an RLS-bound API role every create would answer 404 ORGANIZATION_NOT_FOUND. The app suite hides this because DATABASE_URL uses role realtoros, which is rolsuper. (b) transaction_price is NUMERIC(15,2) while the request schema allows 18 digits, so large but schema-valid prices reach the database as NumericValueOutOfRange -> 500 instead of 422. (c) app.deals has no unique key on deal_number, and the route has no idempotency key, so a retried POST silently creates a duplicate deal. 2cbd933 itself is correct: REALTOROS_RLS_DSN is required, a privileged role fails fast, and the two isolation assertions now run on a NOBYPASSRLS connection.",
+        "source_path_or_reference": "backend/api/routes/deals_v2.py:64-102; backend/migrations/ddl/canonical_schema_bootstrap.sql:964-991; tests/integration/app/conftest.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T20:53:35Z",
+        "verification_result": "verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-11-29T20:46:16Z",
+    "last_updated": "2026-11-29T20:53:35Z",
     "updated_by": "hermes"
   }
 }

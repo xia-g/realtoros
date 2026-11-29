@@ -2286,7 +2286,7 @@
         ],
         "assigned_agent": "",
         "created_at": "2026-11-23T11:27:43Z",
-        "updated_at": "2026-11-29T20:46:16Z",
+        "updated_at": "2026-11-29T20:53:41Z",
         "acceptance_criteria": [
           "All API routes use real PostgreSQL persistence",
           "Tenant context bound and cleared per request",
@@ -2296,12 +2296,15 @@
         ],
         "implementation_summary": "",
         "verification_status": "not_verified",
-        "evidence_references": [],
+        "evidence_references": [
+          "ev-p0-6-f-full-integration-acceptance-20261129",
+          "ev-p0-6-g-review-2cbd933-cb15aef-20261129"
+        ],
         "modified_files": [],
         "unresolved_issues": [
           "Full integration acceptance not yet run; P0.6-F remains blocked/not_verified by owner decision."
         ],
-        "next_action": "Run the full PostgreSQL integration acceptance and independent review before any status change.",
+        "next_action": "Repair the f2 seed (real app.organizations row per tenant), re-run full acceptance, and resolve the pre-auth tenant/RLS lookup in deals_v2.",
         "completed_at": null,
         "summary": "Both previous app-suite failures are resolved: they were RLS assertions running on a privileged connection, now routed through rls_session_factory.",
         "evidence_refs": [
@@ -2311,7 +2314,8 @@
         "report": "docs/implementation/P0.6/F_API_POSTGRES_INTEGRATION_REPORT.md",
         "evidence_ids": [
           "ev-p0-6-f-app-suite-green-20261129"
-        ]
+        ],
+        "progress_note": "Full PostgreSQL integration acceptance run 2026-11-29: 76 passed, 7 errors -> not passed. The 7 errors are f2 fixture setup failures (organization_members.organization_id seeded with a tenant UUID while the FK targets app.organizations). Also found: deals_v2.py resolves tenant before a tenant GUC exists, so under an RLS-bound API role the endpoint would 404; the app suite uses superuser role realtoros and cannot show it."
       },
       {
         "task_id": "p0-6-f2-deployed-api-persistence",
@@ -3281,7 +3285,7 @@
         "dependencies": [],
         "assigned_agent": "",
         "created_at": "2026-11-29T19:40:31Z",
-        "updated_at": "2026-11-29T20:36:58Z",
+        "updated_at": "2026-11-29T20:53:41Z",
         "acceptance_criteria": [
           "POST /api/v1/deals exists in backend.main:app only, using the canonical Deal domain service",
           "Required app.deals fields validated at the boundary; no legacy public.deals columns",
@@ -3293,10 +3297,14 @@
         ],
         "implementation_summary": "",
         "verification_status": "not_verified",
-        "evidence_references": [],
+        "evidence_references": [
+          "ev-p0-6-g-review-2cbd933-cb15aef-20261129"
+        ],
         "modified_files": [],
         "unresolved_issues": [
-          "Depends on the approved Deal lifecycle for non-initial stages and on the create-workflow decision."
+          "Tenant/property resolution happens before any tenant GUC is bound; under a NOBYPASSRLS API role app.organizations and app.properties return 0 rows, so create would answer 404.",
+          "transaction_price NUMERIC(15,2) vs 18-digit request schema: oversized but schema-valid price yields 500, not 422.",
+          "No idempotency key and no unique deal_number: a retried POST creates a duplicate deal."
         ],
         "next_action": "Include in the full PostgreSQL integration acceptance run before closing P0.6-F.",
         "summary": "POST /api/v1/deals implemented in backend.main:app on the canonical Deal application service; 6 integration tests pass against real PostgreSQL.",
@@ -3304,9 +3312,41 @@
           "ev-p0-6-g-canonical-deal-create-api-20261129"
         ],
         "completion_note": "Owner acceptance conditions 1-8 met. Legacy backend.app create path remains out of production."
+      },
+      {
+        "task_id": "p0-6-g-lead-agent-assignment-permission",
+        "title": "Permission-gated lead agent assignment (deals.assign_lead_agent)",
+        "description": "Implement ADR-P0.6-G-001. RBAC inventory result: no permission mechanism exists, so a proposal goes to the Owner first. Phase A (no DDL, code only): static grant map in backend/services/organization/domain/permissions.py, e.g. PERMISSION_ROLE_GRANTS = {'deals.assign_lead_agent': {'owner','admin','manager'}} - exact role set needs Owner sign-off, and the lowercase V1 codes must be reconciled with the uppercase app.memberships vocabulary before a map means anything. Route change in deals_v2.py: when body lead_agent_id != TenantContext.user_id, resolve the caller's membership server-side, check the permission, then verify the target user is an active member of the same organization and that the organization's tenant_id equals the resolved tenant; otherwise 403. Phase B (needs DDL, blocked by the DDL freeze): per-organization overrides in a dedicated table - deferred until Owner approves.",
+        "phase": "P0.6-G",
+        "architecture_package": "",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          "p0-6-g-canonical-deal-create-api"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T20:53:23Z",
+        "updated_at": "2026-11-29T20:53:23Z",
+        "acceptance_criteria": [
+          "Self-assignment still works unchanged.",
+          "Assigning another agent without the permission returns 403, decided server-side.",
+          "target agent inactive / other organization / other tenant -> 403, never a silent assignment.",
+          "Client role_code or tenant_id in the body never influences the decision.",
+          "Integration tests on real PostgreSQL prove both outcomes."
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-p0-6-g-rbac-permission-gap-20261129"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [
+          "No permission catalogue exists and the two role vocabularies disagree."
+        ],
+        "next_action": "Owner approval of the Phase A role-grant map (and of the lowercase/uppercase role vocabulary reconciliation)."
       }
     ],
-    "last_updated": "2026-11-29T20:46:16Z",
+    "last_updated": "2026-11-29T20:53:41Z",
     "updated_by": "hermes"
   }
 }
