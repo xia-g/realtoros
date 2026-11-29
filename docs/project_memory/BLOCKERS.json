@@ -161,9 +161,25 @@
         "resolution": "RESOLVED via Task 3. Two root causes fixed:\n1. frontend/lib/api-client.ts lines 24 & 207: `Authorization: *** ${token}` (broken placeholder, caused all authenticated requests incl. session() to lack a valid Bearer token → 403 → session cleared) → corrected to `Authorization: \\`Bearer ${token}\\`` in both `request()` and `authHeaders()`. Verified via od -c on source lines, built JS contains `Authorization:\\\"Bearer \\\".concat`, and backend /session returns 200 with token / 403 without / 403 invalid.\n2. frontend/providers/auth-provider.tsx: hydration race — restore() read store.token before zustand persist rehydrated (null on first mount) → store.logout() wiped valid session → fixed by reading the persisted token directly from localStorage (where zustand persists it). If storedToken present → session() validates it; else logout. Invalid/expired token still clears session via catch → logout. No second token storage mechanism introduced; logout semantics unchanged.\nVerification: vitest 24/24 passed; tsc exit 0; eslint on changed files = 5 pre-existing errors (unused AuthState import, React not defined, unused router — none introduced by Task 3); Next.js production build exit 0; frontend service restarted and serving (HTTP 200); backend /auth/session deterministic checks: with token 200, without token 403, invalid token 403. Selenium headless Firefox hangs reproducibly in this sandbox (environment limitation); browser E2E captured via deterministic HTTP + source-level evidence instead.\nblock-009 closed.",
         "created_at": "2026-11-25T14:55:00Z",
         "updated_at": "2026-11-25T14:31:16Z"
+      },
+      {
+        "blocker_id": "blk-p1-financial-ddl-freeze",
+        "description": "Bладелец: до Owner approval ADR-056 (P1.2-B) запрещены DDL, миграции и любые изменения финансовой модели (accounting period, balances, reconciliation). C02 (public/app/outbox/audit) и C03 (app.financial_intents, app.ledger_entries, app.posting_legs, app.chart_of_accounts) не изменяются без нового решения Owner. P1.3-B, P1.3-C, P1.4 остаются в статусе blocked, P1.5 — после P1.4. Разрешено: read-only inventory и подготовка ADR.",
+        "severity": "critical",
+        "affected_tasks": [
+          "p1-3-b-legacy-package-consolidation",
+          "p1-3-c-third-ledger-consolidation",
+          "p1-4-accounting-acceptance",
+          "p1-5-accounting-production-readiness"
+        ],
+        "owner": "owner",
+        "status": "open",
+        "resolution": "",
+        "created_at": "2026-11-29T14:14:06Z",
+        "updated_at": "2026-11-29T14:14:06Z"
       }
     ],
-    "last_updated": "2026-11-25T21:14:20Z",
+    "last_updated": "2026-11-29T14:14:06Z",
     "updated_by": "hermes"
   }
 }

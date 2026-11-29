@@ -821,9 +821,41 @@
           "pkg-backend-002"
         ],
         "evidence": []
+      },
+      {
+        "decision_id": "ADR-P1-001",
+        "title": "P0 exit gate: six accounting HTTP routers are an explicit, time-boxed exception",
+        "context": "P0 acceptance cannot be blocked by accounting endpoints being replaced in P1, but Accounting is mandatory for the production MVP, so the exception must be explicit and temporary. No P0 exit-gate object exists in Project Memory; this decision is the durable record of the exception.",
+        "decision": "P0 exit gate excludes exactly six routers until P1.1: accounting_router, ledger_router, tax_router, report_router, reconciliation_router, control_router - imported at backend/api/router.py:29-34 and mounted at backend/api/router.py:68-73. They are NOT considered fixed or safe. HTTP isolation (P1.1) and canonical implementation (P1.3-A) stay mandatory.",
+        "rationale": "Keeps the gate checkable against the import graph instead of anyone's judgement of what 'accounting' means, and refuses to let the exception be read as a security sign-off.",
+        "status": "approved",
+        "owner_approval": "approved-2026-11-29",
+        "created_at": "2026-11-29T14:15:00Z",
+        "affected_packages": [
+          "pkg-backend-002"
+        ],
+        "evidence": [
+          "ev-p1-work-order-registration-20261129"
+        ]
+      },
+      {
+        "decision_id": "ADR-P1-002",
+        "title": "C02/C03 frozen; no DDL or migrations before Owner approval of ADR-056",
+        "context": "Canonical D9 tables already exist (app.financial_intents, app.ledger_entries, app.posting_legs, app.chart_of_accounts). Accounting periods, balance-after semantics, bank reconciliation, bank-to-ledger linkage and tax periods are undecided; writing migrations first would pre-empt the ADR.",
+        "decision": "Until Owner approves ADR-056: no DDL, no migrations, no changes to C02 (public/app/outbox/audit) or C03 objects, and no separate 'accounting' schema. ADR-056 is a structural blocked_by dependency of P1.3-B, P1.3-C and P1.4. Allowed meanwhile: read-only inventory of backend/accounting/** and P1.2-A analysis.",
+        "rationale": "Prevents schema decisions being made implicitly by the first migration written, and keeps a separate accounting schema from appearing without a dedicated architectural decision.",
+        "status": "approved",
+        "owner_approval": "approved-2026-11-29",
+        "created_at": "2026-11-29T14:15:00Z",
+        "affected_packages": [
+          "pkg-backend-002"
+        ],
+        "evidence": [
+          "ev-p1-work-order-registration-20261129"
+        ]
       }
     ],
-    "last_updated": "2026-11-22T14:34:02Z",
+    "last_updated": "2026-11-29T14:14:34Z",
     "updated_by": "hermes"
   }
 }

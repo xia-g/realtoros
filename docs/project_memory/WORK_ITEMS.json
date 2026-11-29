@@ -2846,9 +2846,251 @@
         "phase": "P0.6",
         "created_at": "2026-11-29T12:14:00Z",
         "updated_at": "2026-11-29T12:14:00Z"
+      },
+      {
+        "task_id": "p1-1-accounting-http-isolation",
+        "title": "P1.1 — Accounting HTTP isolation (feature flag, default OFF)",
+        "description": "Ввести единый флаг ACCOUNTING_HTTP_API_ENABLED (default OFF) и монтировать шесть accounting-роутеров только при включённом флаге. Роутеры, импортируемые в backend/api/router.py:29-34 и монтируемые в :68-73: accounting_router (backend.accounting.api.routes), ledger_router (backend.accounting.ledger.api.routes), tax_router (backend.accounting.tax.api.routes), report_router (backend.accounting.report.routes), reconciliation_router (backend.accounting.reconciliation.routes), control_router (backend.accounting.control.routes). P0 exit gate: эти шесть роутеров — явное исключение из P0 acceptance scope только до P1.1; они не считаются исправленными или безопасными. Accounting обязателен для production MVP, поэтому OFF — режим разработки, не production-конфигурация. Регистрация не является принятием P1 и не разрешает изменение финансовой схемы. C02/C03 не меняются без нового решения Owner.",
+        "phase": "P1",
+        "architecture_package": "pkg-backend-002",
+        "status": "pending",
+        "priority": "critical",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-11-29T14:13:52Z",
+        "acceptance_criteria": [
+          "ACCOUNTING_HTTP_API_ENABLED отсутствует/False по умолчанию; флаг читается в backend/config.py",
+          "При OFF ни один из шести роутеров не смонтирован: OpenAPI не содержит их путей",
+          "При ON монтируются ровно шесть роутеров из backend/api/router.py:29-34",
+          "Документировано, что OFF — dev/testing режим, не production",
+          "Тест: сборка приложения при OFF и ON, сравнение путей",
+          "C02/C03 без изменений"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Ввести флаг и условное монтирование; P0 acceptance читается с явным исключением шести роутеров."
+      },
+      {
+        "task_id": "p1-2-a-domain-ddl-alignment",
+        "title": "P1.2-A — Domain/DDL alignment to existing canonical D9 tables",
+        "description": "Привести доменные модели к существующим canonical-таблицам app.financial_intents, app.ledger_entries, app.posting_legs, app.chart_of_accounts (canonical_schema_bootstrap.sql:1257-1317, :1799). Расхождения: FinancialIntent escrow_deposit/pending (backend/domains/settlement/models.py:13,16) вместо canonical CHECK; PostingLeg debit_amount/credit_amount (backend/domains/accounting/models.py:30-31) вместо amount/direction. Новых таблиц не создавать. Обязательна проверка repository mapping и фактической записи через PostgreSQL, а не только Python-моделей. Регистрация не является принятием P1 и не разрешает изменение финансовой схемы. C02/C03 не меняются без нового решения Owner.",
+        "phase": "P1",
+        "architecture_package": "pkg-backend-002",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-11-29T14:13:52Z",
+        "acceptance_criteria": [
+          "Значения intent_type/status соответствуют canonical CHECK",
+          "PostingLeg использует amount/direction",
+          "LedgerEntry соответствует canonical columns",
+          "Запись проверена через PostgreSQL (не только модели)",
+          "DDL не изменяется"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Analysis может идти параллельно с подготовкой ADR."
+      },
+      {
+        "task_id": "p1-2-b-financial-architecture-adr",
+        "title": "P1.2-B — ADR-056: Financial architecture (periods, balances, reconciliation)",
+        "description": "ADR-056 (номер зарезервирован; docs/adr/ADR-056 свободен на HEAD). Обязательные предметные вопросы: accounting period; семантика balance_after и баланса; банковская сверка; связь банковских операций с ledger; налоговые периоды и расчёты. Минимум три варианта: (1) расширить C03 и утвердить дополнительные canonical objects; (2) хранить часть данных как производные/вычисляемые; (3) вынести periods/balances/reconciliation в отдельный bounded context. Заранее нельзя решать, что всё это добавляется в четыре существующие таблицы. ADR — обязательная зависимость для P1.3-B, P1.3-C, P1.4. Регистрация не является принятием P1 и не разрешает изменение финансовой схемы. C02/C03 не меняются без нового решения Owner.",
+        "phase": "P1",
+        "architecture_package": "",
+        "status": "pending",
+        "priority": "critical",
+        "dependencies": [
+          "p1-2-a-domain-ddl-alignment"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-11-29T14:13:52Z",
+        "acceptance_criteria": [
+          "ADR-056 в docs/adr с контекстом, решением, последствиями и альтернативами",
+          "Каждый из пяти предметных вопросов закрыт решением или явно отложен с причиной",
+          "Три варианта сравнены по стоимости, риску и влиянию на C02/C03",
+          "Risk/rollback для выбранного варианта описан",
+          "Owner approval получен и записан в Project Memory",
+          "До approval: никаких DDL, миграций и изменений финансовой модели"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "После P1.2-A mapping: подготовить ADR на утверждение Owner."
+      },
+      {
+        "task_id": "p1-3-a-http-canonical-repository",
+        "title": "P1.3-A — Accounting HTTP → canonical repository",
+        "description": "Перевести HTTP-слой accounting на canonical repository после архитектурного mapping из P1.2-A. API-контракты не менять без отдельного решения Owner. Регистрация не является принятием P1 и не разрешает изменение финансовой схемы. C02/C03 не меняются без нового решения Owner.",
+        "phase": "P1",
+        "architecture_package": "pkg-backend-002",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          "p1-2-a-domain-ddl-alignment"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-11-29T14:13:52Z",
+        "acceptance_criteria": [
+          "Роутеры используют canonical repository, не legacy ORM-модели",
+          "API-контракты не изменены без решения Owner",
+          "Тесты против PostgreSQL, tenant isolation сохранён"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Старт после P1.2-A mapping."
+      },
+      {
+        "task_id": "p1-3-b-legacy-package-consolidation",
+        "title": "P1.3-B — Legacy accounting package consolidation (84 files)",
+        "description": "Инвентаризация backend/accounting/**: 84 Python-файла, 17 верхнеуровневых пакетов (api, audit, control, db, ddl, ledger, metrics, models, orchestrator, recognition, reconciliation, replay, report, rules, services, tax, tracing), used/unused split неизвестен до inventory. Оценка 3–7 дней предварительная, пересчитать после inventory. Цифра 62 относилась к файлам-ссылкам на accounting.* по backend, а не к размеру пакета (в текущем дереве воспроизводится как 83 файла по word-boundary шаблону и 38 по import-шаблону — использовать как ориентир, не как норму). BLOCKED BY ADR-056: не переходить в executable status и не писать миграции до Owner approval ADR. Регистрация не является принятием P1 и не разрешает изменение финансовой схемы. C02/C03 не меняются без нового решения Owner.",
+        "phase": "P1",
+        "architecture_package": "pkg-backend-002",
+        "status": "blocked",
+        "priority": "high",
+        "dependencies": [
+          "p1-2-b-financial-architecture-adr"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-11-29T14:13:52Z",
+        "acceptance_criteria": [
+          "Inventory: каждый из 84 файлов классифицирован used/unused с доказательством (импорт или отсутствие)",
+          "Оценка пересчитана по факту inventory",
+          "Консолидация выполнена только после Owner approval ADR-056",
+          "Ни одна используемая таблица не удалена без миграционного плана и rollback",
+          "Никаких DDL/миграций до approval"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Ожидает Owner approval ADR-056; до этого допустим только read-only inventory."
+      },
+      {
+        "task_id": "p1-3-c-third-ledger-consolidation",
+        "title": "P1.3-C — Third ledger consolidation (posledger/journal_sequences)",
+        "description": "backend/services/accounting/posting.py:37-47 владеет journal_sequences с period_id — третий ledger-контур помимо backend/accounting/** и app.*. Свести к одному контуру можно только после решения по accounting period и balances в ADR-056; финансовая модель до этого не меняется. Регистрация не является принятием P1 и не разрешает изменение финансовой схемы. C02/C03 не меняются без нового решения Owner.",
+        "phase": "P1",
+        "architecture_package": "pkg-backend-002",
+        "status": "blocked",
+        "priority": "high",
+        "dependencies": [
+          "p1-2-b-financial-architecture-adr"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-11-29T14:13:52Z",
+        "acceptance_criteria": [
+          "Определено целевое место периодов/последовательностей по ADR-056",
+          "Единый контур записи, нет двойного учёта",
+          "Миграция данных с проверкой баланса и rollback",
+          "Начато не раньше Owner approval ADR-056"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Ожидает Owner approval ADR-056."
+      },
+      {
+        "task_id": "p1-3-d-unmounted-api-classification",
+        "title": "P1.3-D — Unmounted accounting API classification",
+        "description": "backend/api/routes/accounting.py не импортируется ни из backend/api/router.py, ни из backend/main.py. Только классификация: используется/мертвый код/подлежит консолидации. Кода не менять.",
+        "phase": "P1",
+        "architecture_package": "pkg-backend-002",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-11-29T14:13:52Z",
+        "acceptance_criteria": [
+          "Классификация файла с доказательством отсутствия ссылок",
+          "Решение (удалить/влить/оставить) зафиксировано, но не исполняется без P1.3-B",
+          "Runtime не изменён"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Read-only классификация, можно параллельно."
+      },
+      {
+        "task_id": "p1-4-accounting-acceptance",
+        "title": "P1.4 — Accounting acceptance (полная accounting-функциональность)",
+        "description": "Acceptance всей accounting-функциональности в согласованной архитектуре. Accounting обязателен для production MVP, поэтому acceptance не может опираться на OFF-режим P1.1. Не переходить в executable status до Owner approval ADR-056. Регистрация не является принятием P1 и не разрешает изменение финансовой схемы. C02/C03 не меняются без нового решения Owner.",
+        "phase": "P1",
+        "architecture_package": "",
+        "status": "blocked",
+        "priority": "critical",
+        "dependencies": [
+          "p1-2-b-financial-architecture-adr",
+          "p1-3-b-legacy-package-consolidation",
+          "p1-3-c-third-ledger-consolidation"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-11-29T14:13:52Z",
+        "acceptance_criteria": [
+          "Интеграционный прогон accounting-контура зелёный на canonical схеме",
+          "Tenant isolation не ослаблена",
+          "Acceptance выполнен с включённым ACCOUNTING_HTTP_API_ENABLED",
+          "Нет открытых blocker'ов P1"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Ожидает Owner approval ADR-056 и завершения P1.3-B/P1.3-C."
+      },
+      {
+        "task_id": "p1-5-accounting-production-readiness",
+        "title": "P1.5 — Accounting production readiness",
+        "description": "Production-конфигурация с включённым accounting: флаги, миграции, rollback, наблюдаемость. Старт только после принятого P1.4. Регистрация не является принятием P1 и не разрешает изменение финансовой схемы. C02/C03 не меняются без нового решения Owner.",
+        "phase": "P1",
+        "architecture_package": "",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          "p1-4-accounting-acceptance"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-11-29T14:13:52Z",
+        "acceptance_criteria": [
+          "Production-профиль с ACCOUNTING_HTTP_API_ENABLED=ON проверен на staging",
+          "Миграции и rollback проверены",
+          "Health/readiness и логи покрывают accounting-роутеры"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "После принятого P1.4."
       }
     ],
-    "last_updated": "2026-11-29T12:22:00Z",
+    "last_updated": "2026-11-29T14:13:52Z",
     "updated_by": "hermes"
   }
 }

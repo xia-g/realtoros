@@ -721,17 +721,28 @@
       },
       {
         "evidence_id": "ev-workorder-accounting-item1-2ab-20261129",
-        "task_id": "p0-6-accounting-item1-2ab",
+        "task_id": "p0-6-accounting-item1-flag",
         "evidence_type": "implementation_change_verification",
-        "description": "Work order executed (owner-approved variant 2A(b)). Item 1: new setting ACCOUNTING_EVENT_INTEGRATION_ENABLED (default False, env override verified True) is the single flag for the deal->accounting handoff: it gates the deal.accounting_ready emission in DealContextResolutionConsumer (step 5) and the DealAccountingConsumer registration in main.py. When OFF the DCR deal update still commits (step 6) and no accounting_ready row is written; the consumer constructor keeps a True default so existing callers/tests are unchanged. 2A(b): backend/migrations/ddl/accounting_full_schema.sql moved to backend/accounting/ddl/ with a provenance header; repo-wide grep finds no reference outside this evidence file, so it stays outside the canonical bootstrap, migrations, CI and startup. Docstrings: xml_detector.py now documents all three catalog patterns incl. xml_nested_block; sla_scan.py states the two independent filters (deal_slas.status IN pending/active/warning and deals.deal_stage NOT IN COMPLETED/CANCELLED/ARCHIVED); its SQL was not touched. adapters.py and property_resolver.py left unchanged (docstrings already match the code). Checks run: pytest backend/tests/unit -> 3077 passed, 11 skipped (exit 0); pytest backend/tests/integration/test_deal_context_resolution.py -> 9 passed including the two new gating tests (OFF: no emission + commit awaited; ON: one emission + commit). Not run: full backend/tests/integration acceptance (still red from 5df0080, unrelated to this change).",
+        "description": "[task_id repair 2026-11-29: this evidence covers p0-6-accounting-item1-flag AND p0-6-accounting-2ab-ddl-isolation; original value p0-6-accounting-item1-2ab was never a registered task id, which made every VERIFICATION_EVIDENCE.json write fail validation] Work order executed (owner-approved variant 2A(b)). Item 1: new setting ACCOUNTING_EVENT_INTEGRATION_ENABLED (default False, env override verified True) is the single flag for the deal->accounting handoff: it gates the deal.accounting_ready emission in DealContextResolutionConsumer (step 5) and the DealAccountingConsumer registration in main.py. When OFF the DCR deal update still commits (step 6) and no accounting_ready row is written; the consumer constructor keeps a True default so existing callers/tests are unchanged. 2A(b): backend/migrations/ddl/accounting_full_schema.sql moved to backend/accounting/ddl/ with a provenance header; repo-wide grep finds no reference outside this evidence file, so it stays outside the canonical bootstrap, migrations, CI and startup. Docstrings: xml_detector.py now documents all three catalog patterns incl. xml_nested_block; sla_scan.py states the two independent filters (deal_slas.status IN pending/active/warning and deals.deal_stage NOT IN COMPLETED/CANCELLED/ARCHIVED); its SQL was not touched. adapters.py and property_resolver.py left unchanged (docstrings already match the code). Checks run: pytest backend/tests/unit -> 3077 passed, 11 skipped (exit 0); pytest backend/tests/integration/test_deal_context_resolution.py -> 9 passed including the two new gating tests (OFF: no emission + commit awaited; ON: one emission + commit). Not run: full backend/tests/integration acceptance (still red from 5df0080, unrelated to this change).",
         "source_path_or_reference": "commit 428813e",
         "sha256_if_available": "",
         "verification_date": "2026-11-29T12:14:00Z",
         "verification_result": "passed",
         "verified_by": "opus-5.5r"
+      },
+      {
+        "evidence_id": "ev-p1-work-order-registration-20261129",
+        "task_id": "p1-2-b-financial-architecture-adr",
+        "evidence_type": "measurement",
+        "description": "Registration inputs measured on HEAD 7b5b5d0 before registering P1. find backend/accounting -name '*.py' -type f | wc -l => 84. top-level packages: 17 (api audit control db ddl ledger metrics models orchestrator recognition reconciliation replay report rules services tax tracing); no __init__.py at package root. Former '62' is NOT reproducible on this tree: files outside the package matching word-boundary 'accounting.<name>' => 83; files importing backend.accounting => 38; files mentioning 'accounting' => 127. So 62 is not the current reference count and is not used for sizing. used/unused split unknown. backend/api/router.py:29-34 imports exactly six accounting routers; :68-73 mounts them unconditionally; grep ACCOUNTING_HTTP_API_ENABLED backend/ => none. Registration itself: 9 P1 work items created via MCP create_task (actor hermes); p1-3-b, p1-3-c, p1-4 have status=blocked with p1-2-b-financial-architecture-adr in dependencies; blocker blk-p1-financial-ddl-freeze covers p1-3-b/p1-3-c/p1-4/p1-5; decisions ADR-P1-001 (six-router P0 exception) and ADR-P1-002 (C02/C03 freeze, no DDL before ADR-056 approval) recorded.",
+        "source_path_or_reference": "realtoros/backend/accounting/**, backend/api/router.py:29-34,68-73, docs/project_memory/*.json",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T00:00:00Z",
+        "verification_result": "verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-11-29T09:56:08Z",
+    "last_updated": "2026-11-29T14:14:29Z",
     "updated_by": "hermes"
   }
 }
