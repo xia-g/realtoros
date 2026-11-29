@@ -510,9 +510,21 @@
           "docs/project_memory/VERIFICATION_EVIDENCE.json"
         ],
         "result": "auth-flow and browser guard verification_status=verified via Hermes pm tools"
+      },
+      {
+        "activity_id": "act-integration-acceptance-20261129",
+        "task_id": "p0-6-f-api-postgres-integration",
+        "activity_type": "verification",
+        "summary": "Independent acceptance run of full integration suite on a fresh disposable cluster. 228 passed / 131 failed / 34 errors / 111 skipped. Blockers recorded: accounting DDL not replayable and behind code; legacy public.* test surface; missing alembic 060. Four docstrings audited: 3 exact, 1 wording drift in sla_scan.py.",
+        "timestamp": "2026-11-29T09:56:08Z",
+        "affected_artifacts": [
+          "docs/project_memory/VERIFICATION_EVIDENCE.json",
+          "backend/infrastructure/automation/sla_scan.py"
+        ],
+        "result": "fail_full_acceptance"
       }
     ],
-    "last_updated": "2026-11-29T08:59:08Z",
+    "last_updated": "2026-11-29T09:56:08Z",
     "updated_by": "hermes"
   },
   "activities": [

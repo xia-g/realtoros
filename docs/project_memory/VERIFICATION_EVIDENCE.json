@@ -696,9 +696,31 @@
         "verification_date": "2026-11-29T09:05:00Z",
         "verification_result": "passed",
         "verified_by": "opus-5.5r"
+      },
+      {
+        "evidence_id": "ev-integration-acceptance-20261129",
+        "task_id": "p0-6-f-api-postgres-integration",
+        "evidence_type": "integration_acceptance_run",
+        "description": "Full `pytest backend/tests/integration` against a freshly bootstrapped disposable PostgreSQL 18 cluster (/tmp/hermes-pg-acc, DB realtoros_mig): 228 passed, 131 failed, 34 errors, 111 skipped (in 36s). Schema built from canonical_schema_bootstrap.sql (app 75 / public 11 / outbox 10 / audit 4), accounting 37 tables restored from the live dev DB because accounting_full_schema.sql is NOT replayable: 4 FKs reference partitioned accounting.accounting_event(id) while PK is (id, event_date). Root cases: (1) accounting DDL behind the code - is_synthetic/canary columns only exist in legacy_archive/069_canary_event_columns.py, accounting.create_monthly_partition and accounting.document_intake absent (28+13+12+9+8+4+1 failures); (2) tests still target legacy public.* surface public.roles/public.deals/public.documents that bootstrap no longer creates (11+9); (3) alembic revision 060_normalize_deal_workflow missing (3). Verdict: full integration acceptance NOT achieved; not attributable to the four audited docstrings.",
+        "source_path_or_reference": "SECRET_KEY=devsecret AI_CHATGPT_API_KEY=x PYTHONPATH=$PWD/backend:$PWD REALTOROS_DISPOSABLE_DSN=postgresql://postgres@/realtoros_mig?host=/tmp/hermes-pg-acc/sock&port=55433 .venv/bin/python3 -m pytest backend/tests/integration -q --tb=line -rfE | commit d5f4b4b | log /tmp/integ_final.log",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T09:56:08Z",
+        "verification_result": "failed",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-docstring-audit-20261129",
+        "task_id": "sync-docs-mcp",
+        "evidence_type": "documentation_contract_audit",
+        "description": "Four docstrings verified against code and schema on clean DB. 1) infrastructure/automation/adapters.py: SQLAlchemyDealGateway reads organization_id from app.organizations joined by tenant_id, never substituting tenant id (app.deals has no organization_id); uq_organizations_tenant is a partial unique index (bootstrap line 605) so the join is at most one row - MATCH. 2) services/knowledge/security/xml_detector.py: only closing-tag and CDATA-breakout patterns are implemented, no XML parser call - MATCH. 3) services/deal_context_resolution/property_resolver.py: cadastral -> address -> DRAFT creation, refuses without either, UNKNOWN type only while DRAFT - MATCH. 4) infrastructure/automation/sla_scan.py: query over app.deal_slas JOIN app.deals is correct, but the docstring says 'status not in completed/cancelled/archived' while the filter is d.deal_stage NOT IN (COMPLETED, CANCELLED, ARCHIVED) - wording drift: field named deal_stage, not status. Net: three exact, one wording-level inaccuracy; no behaviour/contract mismatch.",
+        "source_path_or_reference": "commit d5f4b4b; backend/infrastructure/automation/sla_scan.py:1-30,53",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T09:56:08Z",
+        "verification_result": "passed_with_findings",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-11-29T08:58:07Z",
+    "last_updated": "2026-11-29T09:56:08Z",
     "updated_by": "hermes"
   }
 }
