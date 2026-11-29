@@ -2812,7 +2812,7 @@
         "priority": "P0",
         "completed_at": "2026-11-29T12:14:00Z",
         "verification_status": "verified",
-        "evidence": "ev-workorder-accounting-item1-2ab-20261129; DCR gating tests OFF/ON pass, 3077 unit passed",
+        "evidence": "ev-workorder-accounting-item1-2ab-20261129; DCR gating tests OFF/ON pass, 3077 unit passed; design: docs/adr/ADR-055-accounting-handoff-flag-and-ddl-isolation.md",
         "commit": "428813e",
         "task_id": "p0-6-accounting-item1-flag",
         "phase": "P0.6",
@@ -2826,7 +2826,7 @@
         "priority": "P0",
         "completed_at": "2026-11-29T12:14:00Z",
         "verification_status": "verified",
-        "evidence": "ev-workorder-accounting-item1-2ab-20261129; repo-wide grep: no reference to accounting_full_schema.sql outside evidence; file moved to backend/accounting/ddl/ with provenance header",
+        "evidence": "ev-workorder-accounting-item1-2ab-20261129; repo-wide grep: no reference to accounting_full_schema.sql outside evidence; file moved to backend/accounting/ddl/ with provenance header; design: docs/adr/ADR-055-accounting-handoff-flag-and-ddl-isolation.md",
         "commit": "428813e",
         "task_id": "p0-6-accounting-2ab-ddl-isolation",
         "phase": "P0.6",
@@ -2848,7 +2848,7 @@
         "updated_at": "2026-11-29T12:14:00Z"
       }
     ],
-    "last_updated": "2026-11-29T08:59:08Z",
+    "last_updated": "2026-11-29T12:22:00Z",
     "updated_by": "hermes"
   }
 }
