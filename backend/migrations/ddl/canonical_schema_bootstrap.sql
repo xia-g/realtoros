@@ -3021,7 +3021,6 @@ CREATE TABLE IF NOT EXISTS compliance.company_organization_mapping (
     is_default      BOOLEAN         NOT NULL DEFAULT false,
     status          VARCHAR(20)     NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
     created_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
-    created_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ     NOT NULL DEFAULT now(),
     created_by      VARCHAR(100),
     updated_by      VARCHAR(100),

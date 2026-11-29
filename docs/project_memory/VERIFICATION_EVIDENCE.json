@@ -674,9 +674,31 @@
           "npm run build -> compiled successfully, 40/40 static pages"
         ],
         "notes": "Root causes found while removing the goto: (1) Next dev blocked cross-origin /_next/* from the preview host, so React never hydrated and the form fell back to a native GET that put the password in the URL - fixed with allowedDevOrigins; (2) no hydration gate on submit - the button is now disabled until hydrated; (3) frontend/.env.local still pointed at the retired https://ai.spcnn.ru API - now relative through the rewrite. Pre-existing failures in frontend/tests/{integration,properties,...}.test.ts (23) call a live backend with test@example.com credentials that the seeded dev database does not have; untouched by this change."
+      },
+      {
+        "evidence_id": "ev-auth-flow-closure-20261129",
+        "task_id": "p0-6-g-r1-auth-frontend-verification",
+        "evidence_type": "closure_reference",
+        "description": "auth-flow closed by reference to existing evidence ev-1795902048; no new runs performed. frontend/tests/auth-flow.test.tsx: 5/5 passed (login calls API then redirects, native submit prevented, 401 stays inline, /clients guard redirects and fetches nothing, authenticated /clients renders server rows). Code state is commit b1b9333, unchanged.",
+        "source_path_or_reference": "frontend/tests/auth-flow.test.tsx",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T09:05:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus-5.5r"
+      },
+      {
+        "evidence_id": "ev-browser-guard-closure-20261129",
+        "task_id": "p0-6-browser-e2e-env-1",
+        "evidence_type": "closure_reference",
+        "description": "browser guard closed by reference to existing evidence ev-1795902048; no new runs performed. Fresh browser profile opening /clients/ is redirected to /login/ at 390x844 and 1280x900; after login the app drives the redirect itself and a full page load of /clients/ keeps the session. Code state is commit b1b9333, unchanged.",
+        "source_path_or_reference": "frontend/providers/auth-provider.tsx",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T09:05:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus-5.5r"
       }
     ],
-    "last_updated": "2026-11-28T21:40:48Z",
-    "updated_by": "opus-5.5r"
+    "last_updated": "2026-11-29T08:58:07Z",
+    "updated_by": "hermes"
   }
 }

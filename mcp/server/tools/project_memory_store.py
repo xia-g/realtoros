@@ -451,7 +451,12 @@ class ProjectMemoryStore:
             items = obj["data"].get("work_items", [])
             if not isinstance(items, list):
                 return set()
-            return {it["task_id"] for it in items if isinstance(it, dict)}
+            # Older rows identify themselves with ``id`` instead of ``task_id``.
+            return {
+                it.get("task_id") or it.get("id")
+                for it in items
+                if isinstance(it, dict) and (it.get("task_id") or it.get("id"))
+            }
         except ProjectMemoryError:
             return set()
 

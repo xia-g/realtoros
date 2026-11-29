@@ -292,7 +292,7 @@ class WorkerSupervisor:
             asyncio.create_task(
                 loop.run(
                     self.stop_event,
-                    max_total_events=self.max_total_events,
+                    execution_budget=self._execution_budget,
                 ),
                 name=f"accounting_worker_{name}",
             )

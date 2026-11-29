@@ -285,7 +285,7 @@
         "activity_id": "act-013",
         "task_id": "p0-6-c-r2-r2",
         "activity_type": "architecture_remediation",
-        "summary": "Completed P0.6-C-R2-R2 targeted remediation for Package C Database Architecture. Scoped C10 \u00a717.4 outbox tenant_isolation_hard and tenant_isolation_allow to app_runtime, app_readonly_rep, resolving R2-RR-01 without BYPASSRLS or current_user exceptions. Restructured app.bind_session in C10 \u00a76 to eliminate 3-arg call ambiguity. Authored 5 deliverables (R2_R2_REMEDIATION_REPORT, R2_R2_RLS_POLICY_ANALYSIS, R2_R2_FINDINGS_REGISTER_RECONCILIATION, R2_R2_BIND_SESSION_CONTRACT_RECONCILIATION, R2_R2_AGGREGATE_PERSISTENCE_TRACEABILITY). Regenerated EVIDENCE_MANIFEST.md (41/41 OK). Registered ev-023. Package C status: READY_FOR_INDEPENDENT_RE-REVIEW.",
+        "summary": "Completed P0.6-C-R2-R2 targeted remediation for Package C Database Architecture. Scoped C10 §17.4 outbox tenant_isolation_hard and tenant_isolation_allow to app_runtime, app_readonly_rep, resolving R2-RR-01 without BYPASSRLS or current_user exceptions. Restructured app.bind_session in C10 §6 to eliminate 3-arg call ambiguity. Authored 5 deliverables (R2_R2_REMEDIATION_REPORT, R2_R2_RLS_POLICY_ANALYSIS, R2_R2_FINDINGS_REGISTER_RECONCILIATION, R2_R2_BIND_SESSION_CONTRACT_RECONCILIATION, R2_R2_AGGREGATE_PERSISTENCE_TRACEABILITY). Regenerated EVIDENCE_MANIFEST.md (41/41 OK). Registered ev-023. Package C status: READY_FOR_INDEPENDENT_RE-REVIEW.",
         "timestamp": "2026-11-22T13:48:00Z",
         "affected_artifacts": [
           "docs/architecture/P0.6/C_DATABASE/C10_BOOTSTRAP_AND_INITIALIZATION_ARCHITECTURE.md",
@@ -498,9 +498,21 @@
         "timestamp": "2026-11-25T11:43:07Z",
         "affected_artifacts": [],
         "result": "conditional_pass"
+      },
+      {
+        "activity_id": "act-025",
+        "task_id": "p0-6-g-r1-auth-frontend-verification",
+        "activity_type": "closure_by_existing_evidence",
+        "summary": "Closed auth-flow and browser guard without new executions, referencing recorded evidence ev-1795902048 (vitest 5/5; browser 390/1280 login->/clients with session survival; fresh profile /clients->/login). Commit b1b9333 untouched.",
+        "timestamp": "2026-11-29T08:59:08Z",
+        "affected_artifacts": [
+          "docs/project_memory/WORK_ITEMS.json",
+          "docs/project_memory/VERIFICATION_EVIDENCE.json"
+        ],
+        "result": "auth-flow and browser guard verification_status=verified via Hermes pm tools"
       }
     ],
-    "last_updated": "2026-11-25T11:43:07Z",
+    "last_updated": "2026-11-29T08:59:08Z",
     "updated_by": "hermes"
   },
   "activities": [
@@ -530,7 +542,7 @@
         "frontend_vitest": "24/24 passed",
         "tsc": "0 errors",
         "eslint": "0 errors on changed files",
-        "browser_e2e": "BLOCKED \u2014 pre-existing AuthProvider.session() bug"
+        "browser_e2e": "BLOCKED — pre-existing AuthProvider.session() bug"
       }
     },
     {
@@ -538,7 +550,7 @@
       "task_id": "p0-6-c-c1",
       "agent": "antigravity",
       "activity_type": "independent_architecture_review",
-      "summary": "Independent architecture review of C1 Hybrid Extracted-Data Persistence (F-MED-B01). Reviewed C1 design document, C07 hybrid storage spec, C10 S7.22 canonical DDL, C03/C04/C05/C06/C09 supporting artifacts, C18 invariants INV-031..033, and ADR-P0.6-B-007 + ADR-P0.6-C-001..008. Verdict: CONDITIONAL PASS \u2014 NOT READY FOR OWNER APPROVAL. 5 critical findings (missing schema_version column, ocr_metadata omitted from catalogue, non-composite FK cross-tenant bypass, missing (tenant_id,document_id) index for Q1, validation triggers defined but not attached in DDL), 6 major findings, 4 minor findings. Review deliverables registered under docs/architecture/P0.6/C_DATABASE/c1/independent_review/.",
+      "summary": "Independent architecture review of C1 Hybrid Extracted-Data Persistence (F-MED-B01). Reviewed C1 design document, C07 hybrid storage spec, C10 S7.22 canonical DDL, C03/C04/C05/C06/C09 supporting artifacts, C18 invariants INV-031..033, and ADR-P0.6-B-007 + ADR-P0.6-C-001..008. Verdict: CONDITIONAL PASS — NOT READY FOR OWNER APPROVAL. 5 critical findings (missing schema_version column, ocr_metadata omitted from catalogue, non-composite FK cross-tenant bypass, missing (tenant_id,document_id) index for Q1, validation triggers defined but not attached in DDL), 6 major findings, 4 minor findings. Review deliverables registered under docs/architecture/P0.6/C_DATABASE/c1/independent_review/.",
       "timestamp": "2026-11-26T10:12:38.444916Z",
       "affected_artifacts": [
         "docs/architecture/P0.6/C_DATABASE/c1/C1_HYBRID_EXTRACTED_DATA_PERSISTENCE.md",

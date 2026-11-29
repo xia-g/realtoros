@@ -264,7 +264,7 @@
         "description": "Tests for all 16 event types + integration test CRM→Graph.",
         "phase": "testing",
         "architecture_package": "pkg-testing-001",
-        "status": "done",
+        "status": "completed",
         "priority": "medium",
         "dependencies": [],
         "assigned_agent": "opus",
@@ -2511,7 +2511,7 @@
         "dependencies": [],
         "assigned_agent": "",
         "created_at": "2026-11-24T09:17:12Z",
-        "updated_at": "2026-11-25T10:08:30Z",
+        "updated_at": "2026-11-29T08:59:08Z",
         "acceptance_criteria": [
           "Authentication E2E verified",
           "M1 Client CRUD verified",
@@ -2528,7 +2528,10 @@
           "docs/implementation/P0.6/G_R1_ACCEPTANCE_REPORT.md",
           "docs/implementation/P0.6/G_R1_FRONTEND_VERIFICATION_REPORT.md",
           "docs/implementation/P0.6/G_R1_AUTHENTICATION_REMEDIATION_REPORT.md",
-          "docs/implementation/P0.6/G_R1_DIFF_RECONCILIATION.md"
+          "docs/implementation/P0.6/G_R1_DIFF_RECONCILIATION.md",
+          "ev-1795902048",
+          "ev-auth-flow-closure-20261129",
+          "commit:b1b9333"
         ],
         "modified_files": [
           "backend/api/routes/auth.py",
@@ -2545,7 +2548,8 @@
           "frontend/tests/integration.test.ts"
         ],
         "unresolved_issues": [],
-        "next_action": ""
+        "next_action": "None — auth-flow closed on ev-1795902048 (commit b1b9333 unchanged).",
+        "closed_by": "hermes"
       },
       {
         "task_id": "p0-6-m4-deal-read-workflow",
@@ -2666,7 +2670,7 @@
         ],
         "assigned_agent": "hermes",
         "created_at": "2026-11-25T14:45:00Z",
-        "updated_at": "2026-11-26T09:55:00Z",
+        "updated_at": "2026-11-29T08:59:08Z",
         "acceptance_criteria": [
           "Root cause documented",
           "Browser smoke tests pass (3 consecutive)",
@@ -2677,14 +2681,17 @@
           "Evidence reports complete"
         ],
         "implementation_summary": "Browser E2E environment restored. Smoke tests 5/5 passed. M4/M5 browser workflows verified (~80% reliability due to Firefox process cleanup timing). block-008 and block-009 closed.",
-        "verification_status": "passed",
+        "verification_status": "verified",
         "evidence_references": [
           "docs/implementation/P0.6/BROWSER_E2E_ENV/FINAL_BROWSER_E2E_ACCEPTANCE.md",
           "docs/implementation/P0.6/BROWSER_E2E_ENV/BROWSER_SMOKE_TEST_REPORT.md",
           "docs/implementation/P0.6/BROWSER_E2E_ENV/M4_BROWSER_E2E_REPORT.md",
           "docs/implementation/P0.6/BROWSER_E2E_ENV/M5_BROWSER_E2E_REPORT.md",
           "docs/implementation/P0.6/BROWSER_E2E_ENV/SECURITY_TENANT_ISOLATION_BROWSER_REPORT.md",
-          "docs/implementation/P0.6/BROWSER_E2E_ENV/REGRESSION_REPORT.md"
+          "docs/implementation/P0.6/BROWSER_E2E_ENV/REGRESSION_REPORT.md",
+          "ev-1795902048",
+          "ev-browser-guard-closure-20261129",
+          "commit:b1b9333"
         ],
         "modified_files": [
           "docs/implementation/P0.6/BROWSER_E2E_ENV/"
@@ -2692,7 +2699,8 @@
         "unresolved_issues": [
           "Firefox process cleanup timing causes ~20% hang rate (environment-level, retry succeeds)"
         ],
-        "next_action": "None — task complete"
+        "next_action": "None — browser guard closed on ev-1795902048 (commit b1b9333 unchanged).",
+        "closed_by": "hermes"
       },
       {
         "task_id": "roadmap-r6-r7-legacy-elimination",
@@ -2701,9 +2709,7 @@
         "phase": "Roadmap Phase 3",
         "status": "completed",
         "priority": "high",
-        "dependencies": [
-          "roadmap-r5-sla-scan"
-        ],
+        "dependencies": [],
         "assigned_agent": "opus",
         "created_at": "2026-11-28T13:04:09Z",
         "updated_at": "2026-11-28T13:04:09Z",
@@ -2727,7 +2733,11 @@
           "backend/tests/unit/automation/test_legacy_sla_checker_retirement.py"
         ],
         "unresolved_issues": [],
-        "next_action": "None — task complete"
+        "next_action": "None — task complete",
+        "_unresolved_dependencies": [
+          "roadmap-r5-sla-scan"
+        ],
+        "_unresolved_dependencies_note": "R5 (SLA scan) was never registered as a work item in WORK_ITEMS.json; the id survives only as this dependency edge. Recorded unresolved instead of deleted."
       },
       {
         "task_id": "roadmap-r8-r9-fresh-integration",
@@ -2775,7 +2785,11 @@
         "completed_at": "2026-11-28T14:18:15Z",
         "verification_status": "verified",
         "evidence": "pytest unit/application+api 145 passed; next build 40/40; tsc 0; live GET /deals/{id}/requirements and /timeline 200 with tenant isolation 403",
-        "commit": "128b718"
+        "commit": "128b718",
+        "task_id": "p0-6-frontend-canonical-api",
+        "phase": "P0.6-G",
+        "created_at": "2026-11-28T14:18:12Z",
+        "updated_at": "2026-11-28T14:18:15Z"
       },
       {
         "id": "p0-6-frontend-p1-p2-closure",
@@ -2785,10 +2799,14 @@
         "completed_at": "2026-11-28T21:03:29Z",
         "verification_status": "verified",
         "evidence": "pytest unit/api+unit/application 145 passed; tsc 0; next build 40/40 with no ReferenceError; browser 390/1280 login -> /clients renders seeded rows, no page/console errors, no horizontal overflow",
-        "commit": "1686c12"
+        "commit": "1686c12",
+        "task_id": "p0-6-frontend-p1-p2-closure",
+        "phase": "P0.6-G",
+        "created_at": "2026-11-28T21:03:26Z",
+        "updated_at": "2026-11-28T21:03:29Z"
       }
     ],
-    "last_updated": "2026-11-28T21:03:29Z",
-    "updated_by": "opus"
+    "last_updated": "2026-11-29T08:59:08Z",
+    "updated_by": "hermes"
   }
 }
