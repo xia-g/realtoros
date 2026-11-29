@@ -751,9 +751,20 @@
         "verification_date": "2026-11-29T00:00:00Z",
         "verification_result": "verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-p0-6-f-api-postgres-reconciliation-20261129",
+        "task_id": "p0-6-f-api-postgres-integration",
+        "evidence_type": "measurement",
+        "description": "Reconciled the contradictory record (status=blocked + verification_status=verified + completed_at). Previous evidence ev-034 has empty description/source and verification_result=not_verified, so 'verified' was not backed. Report claims 90 passed (tests/integration/app 11 + tests/integration/database 47 + tests/target 32); those paths exist at repo root tests/, not backend/tests/. Re-ran all three suites on 2026-11-29 against the dev DB realtoros: 87 passed, 9 failed (runner summary '9 failed, 87 passed'). Decomposition: 3 x 'Deal.__init__() got an unexpected keyword argument property_id' (test/code contract drift: tests/target/test_api_routes.py, tests/integration/app/test_api_attribution_and_atomicity.py, tests/integration/app/test_api_postgres_persistence.py); 1 x audit trigger raises ProgrammingError where test_audit_immutability expects a silent block; 5 x tenant-isolation assertions (test_tenant_a_cannot_read_tenant_b_records, test_unbound_session_cannot_read_tenant_scoped_rows, test_cross_tenant_read_isolation, test_cross_tenant_write_isolation, test_unbound_session_denies_access) which are INCONCLUSIVE in this environment: every available role (postgres, realtoros, ubuntu) is superuser and bypasses RLS, so those assertions cannot distinguish a working policy from a missing one. Acceptance criterion '90 tests pass' is therefore NOT met and not provable as configured. No code changed.",
+        "source_path_or_reference": "tests/integration/app, tests/integration/database, tests/target, docs/project_memory/VERIFICATION_EVIDENCE.json (ev-034)",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T00:00:00Z",
+        "verification_result": "not_verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-11-29T14:16:12Z",
+    "last_updated": "2026-11-29T14:27:01Z",
     "updated_by": "hermes"
   }
 }

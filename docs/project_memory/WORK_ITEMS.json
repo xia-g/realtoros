@@ -2286,7 +2286,7 @@
         ],
         "assigned_agent": "",
         "created_at": "2026-11-23T11:27:43Z",
-        "updated_at": "2026-11-23T12:13:17Z",
+        "updated_at": "2026-11-29T14:40:00Z",
         "acceptance_criteria": [
           "All API routes use real PostgreSQL persistence",
           "Tenant context bound and cleared per request",
@@ -2295,15 +2295,22 @@
           "90 tests pass across app/database/target suites"
         ],
         "implementation_summary": "",
-        "verification_status": "verified",
+        "verification_status": "not_verified",
         "evidence_references": [],
         "modified_files": [],
-        "unresolved_issues": [],
-        "next_action": "",
-        "completed_at": "2026-11-23T11:28:30Z",
-        "summary": "API fully wired to PostgreSQL: per-request PostgresUnitOfWork with tenant binding, actor attribution, field-alias mapping, Decimal support, NullPool engine. 8/8 security and transaction properties verified. 90 tests passed (11 app + 47 database + 32 target), 0 failed, 0 skipped.",
+        "unresolved_issues": [
+          "Acceptance '90 tests pass' not met: 87 passed / 9 failed on re-run 2026-11-29",
+          "3 failures: Deal.__init__() property_id contract drift between tests and domain model",
+          "5 tenant-isolation assertions inconclusive: no non-superuser DB role exists, RLS bypassed",
+          "1 audit-immutability failure: trigger raises instead of silently blocking as test expects",
+          "ev-034 empty with verification_result=not_verified; 'verified' was unbacked"
+        ],
+        "next_action": "Re-verify against a canonical fresh DB with a non-BYPASSRLS app role; classify the property_id drift as test bug or model regression; resolve audit trigger vs test contract; only then decide verification_status.",
+        "completed_at": null,
+        "summary": "API fully wired to PostgreSQL: per-request PostgresUnitOfWork with tenant binding, actor attribution, field-alias mapping, Decimal support, NullPool engine. 8/8 security and transaction properties verified. 90 tests passed (11 app + 47 database + 32 target), 0 failed, 0 skipped. [2026-11-29 reconciliation: this summary is the 2026-11-23 report claim; evidence ev-034 is empty/not_verified and current re-run gives 87 passed / 9 failed, so acceptance is unproven]",
         "evidence_refs": [
-          "ev-034"
+          "ev-034",
+          "ev-p0-6-f-api-postgres-reconciliation-20261129"
         ],
         "report": "docs/implementation/P0.6/F_API_POSTGRES_INTEGRATION_REPORT.md"
       },
@@ -3045,7 +3052,9 @@
         "dependencies": [
           "p1-2-b-financial-architecture-adr",
           "p1-3-b-legacy-package-consolidation",
-          "p1-3-c-third-ledger-consolidation"
+          "p1-3-c-third-ledger-consolidation",
+          "p1-1-accounting-http-isolation",
+          "p1-3-a-http-canonical-repository"
         ],
         "assigned_agent": "",
         "created_at": "2026-11-29T14:13:52Z",
@@ -3069,7 +3078,7 @@
         "description": "Production-конфигурация с включённым accounting: флаги, миграции, rollback, наблюдаемость. Старт только после принятого P1.4. Регистрация не является принятием P1 и не разрешает изменение финансовой схемы. C02/C03 не меняются без нового решения Owner.",
         "phase": "P1",
         "architecture_package": "",
-        "status": "pending",
+        "status": "blocked",
         "priority": "high",
         "dependencies": [
           "p1-4-accounting-acceptance"
@@ -3090,7 +3099,7 @@
         "next_action": "После принятого P1.4."
       }
     ],
-    "last_updated": "2026-11-29T14:13:52Z",
+    "last_updated": "2026-11-29T14:27:01Z",
     "updated_by": "hermes"
   }
 }
