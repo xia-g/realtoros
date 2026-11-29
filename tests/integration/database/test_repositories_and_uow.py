@@ -1,5 +1,6 @@
 """Tests for Domain Repositories and PostgresUnitOfWork: CRUD, optimistic concurrency, and soft delete."""
 import random
+from decimal import Decimal
 from uuid import uuid4
 import pytest
 from sqlalchemy import text
@@ -141,3 +142,99 @@ async def test_soft_delete_and_retrieval(
         with_del = await repo.get_by_id(org_id, include_deleted=True)
         assert with_del is not None
         assert with_del.is_deleted is True
+
+
+@pytest.mark.asyncio
+async def test_deal_repository_round_trip_canonical_columns(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """Deal persists to app.deals through canonical columns only, with actor attribution."""
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    user_a = seeded_tenants_and_users["user_a"]
+    property_id = uuid4()
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        await session.execute(
+            text(
+                """
+                INSERT INTO app.properties
+                    (property_id, tenant_id, property_type, status, address_raw, address_parsed, created_by, updated_by)
+                VALUES (:p, :t, 'APARTMENT', 'DRAFT', 'Москва, ул. Тестовая, 1', '{}'::jsonb, :u, :u)
+                """
+            ),
+            {"p": str(property_id), "t": str(tenant_a), "u": str(user_a)},
+        )
+        await session.commit()
+
+    deal = Deal(
+        tenant_id=tenant_a,
+        deal_number=f"D-{property_id.hex[:8]}",
+        property_id=property_id,
+        lead_agent_id=user_a,
+        transaction_price=18500000.0,
+    )
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        repo = create_repository(session, Deal, actor_id=user_a)
+        await repo.save(deal)
+        await session.commit()
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        repo = create_repository(session, Deal, actor_id=user_a)
+        loaded = await repo.get_by_id(deal.id)
+        assert loaded is not None
+        assert loaded.deal_stage == "INITIATION"
+        assert loaded.property_id == property_id
+        assert loaded.lead_agent_id == user_a
+        assert loaded.transaction_price == Decimal("18500000")
+
+        row = (
+            await session.execute(
+                text(
+                    "SELECT deal_stage::text AS deal_stage, created_by, updated_by"
+                    " FROM app.deals WHERE deal_id = :d"
+                ),
+                {"d": str(deal.id)},
+            )
+        ).mappings().one()
+        assert row["deal_stage"] == "INITIATION"
+        assert str(row["created_by"]) == str(user_a)
+        assert str(row["updated_by"]) == str(user_a)
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        repo = create_repository(session, Deal, actor_id=user_a)
+        loaded = await repo.get_by_id(deal.id)
+        loaded.advance_stage("VERIFICATION")
+        await repo.save(loaded)
+        await session.commit()
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        row = (
+            await session.execute(
+                text("SELECT deal_stage::text AS deal_stage, version FROM app.deals WHERE deal_id = :d"),
+                {"d": str(deal.id)},
+            )
+        ).mappings().one()
+        assert row["deal_stage"] == "VERIFICATION"
+        assert row["version"] == 2

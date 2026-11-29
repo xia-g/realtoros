@@ -54,21 +54,23 @@ class ClientResponse(BaseSchema):
 # Deal Schemas
 class CreateDealRequest(BaseSchema):
     deal_number: str
-    agreed_price: float
-    property_id: Optional[UUID] = None
+    transaction_price: float
+    property_id: UUID
 
 
 class AdvanceDealStageRequest(BaseSchema):
     target_stage: str
+    cancellation_reason: Optional[str] = None
 
 
 class DealResponse(BaseSchema):
     id: UUID
     tenant_id: UUID
     deal_number: str
-    agreed_price: float
-    status: str
-    current_stage: str
+    property_id: UUID
+    lead_agent_id: UUID
+    transaction_price: float
+    deal_stage: str
     version: int
 
 

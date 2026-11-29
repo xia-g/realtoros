@@ -3097,9 +3097,145 @@
         "modified_files": [],
         "unresolved_issues": [],
         "next_action": "После принятого P1.4."
+      },
+      {
+        "task_id": "p0-6-g-deal-domain-ddl-alignment",
+        "title": "Deal aggregate alignment to canonical app.deals",
+        "description": "Align the Deal aggregate, application service and repository mapping to the frozen canonical app.deals contract: property_id, lead_agent_id, transaction_price, the eight deal_stage values, actor attribution from TenantContext.user_id, and the false status -> qualification_status alias. No DDL changes, no legacy compatibility columns.",
+        "phase": "P0.6",
+        "architecture_package": "C02/C03 canonical schema",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [],
+        "assigned_agent": "opus",
+        "created_at": "2026-11-29T18:59:36Z",
+        "updated_at": "2026-11-29T18:59:36Z",
+        "acceptance_criteria": [
+          "Deal aggregate exposes only canonical app.deals fields",
+          "All eight canonical deal_stage values addressable; illegal transitions rejected",
+          "property_id/lead_agent_id/transaction_price required before persistence",
+          "lead_agent_id derived from trusted TenantContext.user_id",
+          "Repository round-trip against PostgreSQL",
+          "Tenant A cannot read or modify a Deal of Tenant B",
+          "No SQL against non-existent status or organization_id columns",
+          "Canonical DDL unchanged",
+          "Legacy create endpoint not treated as production API"
+        ],
+        "implementation_summary": "backend/domains/deal/models.py rewritten: deal_stage/DEAL_STAGES/ALLOWED_STAGE_TRANSITIONS, property_id, lead_agent_id, transaction_price (Decimal), deposit/commission/closing fields; validate_canonical_fields() enforces NOT NULL and ck_deals_price; advance_stage() enforces the eight-stage graph. deal_service.py takes transaction_price and derives lead_agent_id from ctx.user_id (rejects non-USER actors). postgres_repository.py alias resolution is now table-aware and the agreed_price alias removed, so status no longer maps onto app.deals.qualification_status. backend/app schemas/router speak canonical names.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-p0-6-g-deal-domain-ddl-alignment-20261129"
+        ],
+        "modified_files": [
+          "backend/domains/deal/models.py",
+          "backend/domains/deal/application/deal_service.py",
+          "backend/platform/database/postgres_repository.py",
+          "backend/app/schemas.py",
+          "backend/app/router.py",
+          "tests/target/test_domain_aggregates.py",
+          "tests/target/test_application_services.py",
+          "tests/target/test_api_routes.py",
+          "tests/integration/app/test_api_attribution_and_atomicity.py",
+          "tests/integration/app/test_api_postgres_persistence.py",
+          "tests/integration/database/test_repositories_and_uow.py",
+          "tests/integration/database/test_deal_isolation_rls.py"
+        ],
+        "unresolved_issues": [
+          "POST /api/v1/deals exists only in the legacy backend.app:create_app stack, not in backend.main:app",
+          "Deal creation workflow and its architectural entry point still need an Owner decision"
+        ],
+        "next_action": "Owner decides the target create workflow (see p0-6-g-legacy-create-path-target-decision)"
+      },
+      {
+        "task_id": "p0-6-g-audit-immutability-test-correction",
+        "title": "Audit immutability test asserts the INV-070 invariant",
+        "description": "Replace the rowcount == 0 mechanism assertion with the real invariant: UPDATE/DELETE on audit.audit_records is rejected with SQLSTATE 42501 and the row stays unchanged. The fn_prevent_audit_tampering trigger is not modified or weakened.",
+        "phase": "P0.6",
+        "architecture_package": "C02/C03 canonical schema",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "opus",
+        "created_at": "2026-11-29T18:59:36Z",
+        "updated_at": "2026-11-29T18:59:36Z",
+        "acceptance_criteria": [
+          "UPDATE rejected with SQLSTATE 42501",
+          "DELETE rejected with SQLSTATE 42501",
+          "Audit record byte-identical after both attempts",
+          "RLS layer verified separately under a NOBYPASSRLS role",
+          "Trigger unchanged"
+        ],
+        "implementation_summary": "tests/integration/database/test_audit_immutability.py now expects DBAPIError with SQLSTATE 42501 for UPDATE and DELETE (audit.fn_prevent_audit_tampering already raises insufficient_privilege) and re-reads the record to prove it is unchanged. No change to the trigger or the DDL.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-p0-6-g-audit-immutability-correction-20261129"
+        ],
+        "modified_files": [
+          "tests/integration/database/test_audit_immutability.py"
+        ],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "p0-6-g-tenant-isolation-nobypassrls",
+        "title": "Tenant isolation verified under a NOBYPASSRLS PostgreSQL role",
+        "description": "Tenant isolation can only be proven with an unprivileged role: superuser/BYPASSRLS runs see every row. Added regression coverage that requires REALTOROS_RLS_DSN and refuses to run against a privileged connection. Existing tests and RLS policies were not modified.",
+        "phase": "P0.6",
+        "architecture_package": "C02/C03 canonical schema",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [],
+        "assigned_agent": "opus",
+        "created_at": "2026-11-29T18:59:36Z",
+        "updated_at": "2026-11-29T18:59:36Z",
+        "acceptance_criteria": [
+          "Dedicated NOBYPASSRLS login role created and used for the run",
+          "Tenant B cannot read or modify a Tenant A deal (raw SQL and repository)",
+          "Unbound session sees no tenant-scoped deals",
+          "RLS and FORCE RLS enabled on app.deals",
+          "Negative control: Tenant A still reads its own deal"
+        ],
+        "implementation_summary": "Created role realtoros_rls (NOSUPERUSER NOBYPASSRLS) with schema/table/function grants. New tests/integration/database/test_deal_isolation_rls.py runs only against REALTOROS_RLS_DSN and asserts pg_roles shows rolsuper=false and rolbypassrls=false before any isolation claim.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-p0-6-g-tenant-isolation-nobypassrls-20261129"
+        ],
+        "modified_files": [
+          "tests/integration/database/test_deal_isolation_rls.py"
+        ],
+        "unresolved_issues": [
+          "tests/integration/app/test_api_security_and_transactions.py and tests/integration/database/test_tenant_isolation_rls.py still run on the superuser DSN and remain red by construction; they are not evidence of isolation either way."
+        ],
+        "next_action": "Point the shared conftest DSN at a NOBYPASSRLS role when the Owner approves it"
+      },
+      {
+        "task_id": "p0-6-g-legacy-create-path-target-decision",
+        "title": "Decide the target Deal create workflow and its entry point",
+        "description": "The three Deal API tests exercise POST /api/v1/deals in the legacy backend.app:create_app stack. The shipped backend.main:app mounts backend/api/router.py, which exposes only GET and PATCH for deals and has no create endpoint. The legacy endpoint was not ported to the production router; the target create workflow and its architectural entry point need an explicit Owner decision.",
+        "phase": "P0.6",
+        "architecture_package": "",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-11-29T18:59:36Z",
+        "updated_at": "2026-11-29T18:59:36Z",
+        "acceptance_criteria": [
+          "Owner ratifies the target create workflow",
+          "Entry point documented before any router change",
+          "Legacy endpoint not mounted in production without that decision"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [
+          "ev-p0-6-g-deal-domain-ddl-alignment-20261129"
+        ],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Owner decision on create workflow and entry point"
       }
     ],
-    "last_updated": "2026-11-29T14:27:01Z",
+    "last_updated": "2026-11-29T18:59:36Z",
     "updated_by": "hermes"
   }
 }

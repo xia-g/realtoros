@@ -154,7 +154,7 @@ async def test_deal_api_actor_attribution_and_lead_agent(request, session_factor
         resp = await client.post(
             "/api/v1/deals",
             headers=headers,
-            json={"deal_number": f"D-{tid.hex[:6]}", "agreed_price": 1.0, "property_id": str(prop_id)},
+            json={"deal_number": f"D-{tid.hex[:6]}", "transaction_price": 1.0, "property_id": str(prop_id)},
         )
         assert resp.status_code == 201, resp.text
         deal_id = resp.json()["id"]

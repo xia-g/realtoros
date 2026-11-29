@@ -70,3 +70,39 @@ async def test_accounting_service_balanced_transaction():
     ]
     with pytest.raises(DomainInvariantError):
         await service.record_transaction(ctx, "Unbalanced deposit", bad_legs)
+
+
+@pytest.mark.asyncio
+async def test_deal_service_actor_attribution_from_trusted_context():
+    """lead_agent_id comes from TenantContext.user_id; the request body cannot set it."""
+    repo = InMemoryRepository[Deal]()
+    uow = InMemoryUnitOfWork()
+    service = DealApplicationService(repo, uow)
+
+    tenant_id, actor_id, property_id = uuid4(), uuid4(), uuid4()
+    ctx = TenantContext(tenant_id=tenant_id, user_id=actor_id, actor_type="USER")
+
+    deal = await service.create_deal(
+        ctx, "DEAL-2026-001", transaction_price=15000000.0, property_id=property_id
+    )
+    assert deal.tenant_id == tenant_id
+    assert deal.lead_agent_id == actor_id
+    assert deal.deal_stage == "INITIATION"
+    assert uow.is_committed
+
+    stored = await repo.get_by_id(deal.id)
+    assert stored is not None
+    assert stored.lead_agent_id == actor_id
+
+    with pytest.raises(DomainInvariantError) as exc_info:
+        await service.create_deal(ctx, "DEAL-2026-002", transaction_price=0.0, property_id=property_id)
+    assert "transaction_price" in str(exc_info.value)
+
+    with pytest.raises(DomainInvariantError):
+        await service.advance_stage(ctx, deal.id, "ESCROW")
+    assert (await repo.get_by_id(deal.id)).deal_stage == "INITIATION"
+
+    worker_ctx = TenantContext(tenant_id=tenant_id, actor_type="WORKER", service_id="worker:outbox")
+    with pytest.raises(DomainInvariantError) as exc_info:
+        await service.create_deal(worker_ctx, "DEAL-2026-003", transaction_price=1.0, property_id=property_id)
+    assert "authenticated USER actor" in str(exc_info.value)

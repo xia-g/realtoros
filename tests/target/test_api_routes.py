@@ -159,21 +159,22 @@ async def test_crm_and_deal_api_lifecycle(client_transport, session_factory):
         deal_res = await client.post(
             "/api/v1/deals",
             headers=headers,
-            json={"deal_number": "D-2026-001", "agreed_price": 18500000.0, "property_id": property_id},
+            json={"deal_number": "D-2026-001", "transaction_price": 18500000.0, "property_id": property_id},
         )
         assert deal_res.status_code == 201, deal_res.text
         deal_data = deal_res.json()
         assert deal_data["deal_number"] == "D-2026-001"
-        assert deal_data["agreed_price"] == 18500000.0
+        assert deal_data["transaction_price"] == 18500000.0
+        assert deal_data["deal_stage"] == "INITIATION"
         deal_id = deal_data["id"]
 
         advance_res = await client.post(
             f"/api/v1/deals/{deal_id}/advance-stage",
             headers=headers,
-            json={"target_stage": "verification"},
+            json={"target_stage": "VERIFICATION"},
         )
         assert advance_res.status_code == 200, advance_res.text
-        assert advance_res.json()["current_stage"] == "verification"
+        assert advance_res.json()["deal_stage"] == "VERIFICATION"
 
 
 @pytest.mark.asyncio

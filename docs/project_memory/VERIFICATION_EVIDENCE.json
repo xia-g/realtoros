@@ -762,9 +762,42 @@
         "verification_date": "2026-11-29T00:00:00Z",
         "verification_result": "not_verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-deal-domain-ddl-alignment-20261129",
+        "task_id": "p0-6-g-deal-domain-ddl-alignment",
+        "evidence_type": "test_result",
+        "description": "pytest tests/target -> 44 passed. pytest tests/integration/app -> 2 failed, 15 passed (the 2 failures are the superuser tenant-isolation tests, unrelated to Deal). pytest tests/integration/database/test_repositories_and_uow.py -> passed, including test_deal_repository_round_trip_canonical_columns (app.deals row with deal_stage INITIATION, property_id, lead_agent_id=actor, created_by/updated_by=actor, version bump on VERIFICATION). Three previously failing Deal tests now pass: test_api_attribution_and_atomicity::test_deal_api_actor_attribution_and_lead_agent, test_api_postgres_persistence::test_deal_api_persists_to_postgres, tests/target/test_api_routes.py::test_crm_and_deal_api_lifecycle.",
+        "source_path_or_reference": "tests/target; tests/integration/app; tests/integration/database",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T18:59:36Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-audit-immutability-correction-20261129",
+        "task_id": "p0-6-g-audit-immutability-test-correction",
+        "evidence_type": "test_result",
+        "description": "pytest tests/integration/database/test_audit_immutability.py -> 2 passed. test_audit_record_immutability_enforced observes DBAPIError with SQLSTATE 42501 on UPDATE and DELETE from audit.fn_prevent_audit_tampering and re-reads the record to prove it is unchanged. The trigger and DDL were not modified.",
+        "source_path_or_reference": "tests/integration/database/test_audit_immutability.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T18:59:36Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-tenant-isolation-nobypassrls-20261129",
+        "task_id": "p0-6-g-tenant-isolation-nobypassrls",
+        "evidence_type": "test_result",
+        "description": "Role realtoros_rls created with NOSUPERUSER NOBYPASSRLS (pg_roles shows rolsuper=false, rolbypassrls=false). REALTOROS_RLS_DSN set to that role: pytest tests/integration/database/test_deal_isolation_rls.py -> 4 passed. Covered: Tenant B sees 0 rows and UPDATE rowcount 0 on a Tenant A deal, repository get_by_id returns None, unbound session sees 0 deals, RLS and FORCE RLS enabled on app.deals, and Tenant A still reads its own deal.",
+        "source_path_or_reference": "tests/integration/database/test_deal_isolation_rls.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T18:59:36Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
       }
     ],
-    "last_updated": "2026-11-29T14:27:01Z",
+    "last_updated": "2026-11-29T18:59:36Z",
     "updated_by": "hermes"
   }
 }

@@ -55,25 +55,32 @@ _TABLE_COLUMNS_CACHE: Dict[tuple[str, str], Dict[str, Any]] = {}
 # Domain-field → database-column aliases (field names that differ from column names).
 # `split` marks a single domain field that must be decomposed into several columns.
 _FIELD_ALIASES: Dict[str, str] = {
-    "agreed_price": "transaction_price",
     "status": "qualification_status",
 }
 
 
-def _expand_aliases(attr: str, val: Any) -> Dict[str, Any]:
+def _expand_aliases(attr: str, val: Any, valid_cols: set) -> Dict[str, Any]:
     """Map one domain attribute to its database column(s).
 
     Handles multi-column decomposition for fields whose single value has no
     direct column (e.g. ``full_name`` -> ``first_name`` + ``last_name``) and
     case normalisation for enum-backed status columns.
+
+    Aliases are applied only when the target table actually owns the aliased
+    column; otherwise the attribute is written under its own name. Without that
+    check an alias borrowed from another aggregate (``status`` ->
+    ``qualification_status`` belongs to ``app.clients``) would silently drop or
+    mis-write the value on a table that has ``status`` or lacks the alias.
     """
     if attr == "full_name" and isinstance(val, str):
         first, _, last = val.strip().partition(" ")
         return {"first_name": first or "UNKNOWN", "last_name": last or "UNKNOWN"}
-    if attr == "status" and isinstance(val, str):
+    db_col = _FIELD_ALIASES.get(attr, attr)
+    if db_col not in valid_cols and attr in valid_cols:
+        db_col = attr
+    if db_col == "qualification_status" and isinstance(val, str):
         # DB enum is upper-case while the domain/API vocabulary is lower-case.
         return {"qualification_status": val.upper()}
-    db_col = _FIELD_ALIASES.get(attr, attr)
     return {db_col: val}
 
 
@@ -294,6 +301,10 @@ class PostgresRepository(Generic[T_Aggregate]):
                     kwargs[fname] = val
                 continue
             db_col = _FIELD_ALIASES.get(fname, fname)
+            if db_col not in row and fname in row:
+                # Alias belongs to another aggregate's table; read this table's
+                # own column instead of missing the value.
+                db_col = fname
             if db_col in row and row[db_col] is not None:
                 val = row[db_col]
                 if isinstance(val, str) and (fname.endswith("_payload") or fname.endswith("_config")):
@@ -342,7 +353,7 @@ class PostgresRepository(Generic[T_Aggregate]):
             if attr.startswith("_") or attr in ("id", self.pk_column, "version", "deleted_at", "tenant_id"):
                 continue
 
-            for db_col, col_val in _expand_aliases(attr, val).items():
+            for db_col, col_val in _expand_aliases(attr, val, valid_cols).items():
                 if db_col not in valid_cols:
                     continue
                 cinfo = (self._columns_meta or {}).get(db_col, {})

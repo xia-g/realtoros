@@ -5,7 +5,7 @@ from backend.domains.identity.models import User
 from backend.domains.organization.models import Organization, Tenant
 from backend.domains.crm.models import Client, ClientPreference
 from backend.domains.property.models import Property
-from backend.domains.deal.models import Deal
+from backend.domains.deal.models import DEAL_STAGES, Deal
 from backend.domains.accounting.models import LedgerEntry, ChartOfAccounts
 from backend.domains.shared.repository import InMemoryRepository
 from backend.platform.errors.base import DomainInvariantError, ConcurrencyError, EntityNotFoundError
@@ -63,24 +63,93 @@ async def test_soft_delete_semantics():
     assert raw_fetch.deleted_at is not None
 
 
-def test_deal_stage_transition_invariants():
-    """Verify deal state machine transitions and invalid jump rejections."""
-    tid = uuid4()
-    deal = Deal(tenant_id=tid, deal_number="DEAL-2026-001", agreed_price=15000000.0)
-    
-    # Valid initial transition
-    deal.advance_stage("verification")
-    assert deal.workflow_instance.current_stage == "verification"
-    assert deal.version == 2
+def _deal(**overrides):
+    kwargs = dict(
+        tenant_id=uuid4(),
+        deal_number="DEAL-2026-001",
+        property_id=uuid4(),
+        lead_agent_id=uuid4(),
+        transaction_price=15000000.0,
+    )
+    kwargs.update(overrides)
+    return Deal(**kwargs)
 
-    # Advance to escrow
-    deal.advance_stage("escrow")
-    assert deal.workflow_instance.current_stage == "escrow"
 
-    # Invalid illegal transition (escrow -> closed directly, skipping registration)
+def test_deal_mirrors_canonical_app_deals_columns():
+    """The aggregate speaks the canonical column vocabulary, nothing else."""
+    deal = _deal()
+
+    assert deal.deal_stage == "INITIATION"
+    assert str(deal.transaction_price) == "15000000.0"
+    assert not hasattr(deal, "status"), "app.deals has no status column"
+    assert not hasattr(deal, "agreed_price"), "canonical column is transaction_price"
+    assert not hasattr(deal, "organization_id"), "deals are scoped by tenant_id"
+
+
+@pytest.mark.parametrize("missing", ["tenant_id", "property_id", "lead_agent_id"])
+def test_deal_requires_canonical_not_null_fields(missing):
+    """property_id and lead_agent_id are NOT NULL in app.deals and cannot be defaulted."""
     with pytest.raises(DomainInvariantError) as exc_info:
-        deal.advance_stage("closed")
+        _deal(**{missing: None})
+    assert missing in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"deal_number": "   "},
+        {"transaction_price": 0.0},
+        {"transaction_price": -1.0},
+        {"deal_stage": "ESCROW"},
+        {"deal_stage": "initiation"},
+    ],
+)
+def test_deal_rejects_values_outside_canonical_ddl(invalid):
+    """Blank number, non-positive price and non-canonical stages are refused."""
+    with pytest.raises(DomainInvariantError):
+        _deal(**invalid)
+
+
+def test_deal_stage_transition_invariants():
+    """Walk all eight canonical stages; illegal jumps are rejected."""
+    deal = _deal()
+    for stage in ("VERIFICATION", "MORTGAGE", "REGISTRATION", "CLOSING", "COMPLETED", "ARCHIVED"):
+        deal.advance_stage(stage)
+        assert deal.deal_stage == stage
+    assert deal.version == 7  # initial version + six transitions
+    assert deal.actual_closing_date is not None, "COMPLETED must stamp actual_closing_date"
+
+    with pytest.raises(DomainInvariantError) as exc_info:
+        deal.advance_stage("VERIFICATION")
     assert "Invalid deal stage transition" in str(exc_info.value)
+
+    with pytest.raises(DomainInvariantError):
+        deal.advance_stage("ESCROW")
+
+
+def test_deal_cancellation_from_active_stages():
+    """CANCELLED is reachable from every active stage and records the reason."""
+    for path in ((), ("VERIFICATION",), ("VERIFICATION", "MORTGAGE")):
+        deal = _deal()
+        for stage in path:
+            deal.advance_stage(stage)
+        deal.advance_stage("CANCELLED", cancellation_reason="Buyer withdrew")
+        assert deal.deal_stage == "CANCELLED"
+        assert deal.cancellation_reason == "Buyer withdrew"
+
+
+def test_canonical_stage_vocabulary_is_exactly_eight_values():
+    """The stage tuple matches the CHECK constraint on app.deals.deal_stage."""
+    assert set(DEAL_STAGES) == {
+        "INITIATION",
+        "VERIFICATION",
+        "MORTGAGE",
+        "REGISTRATION",
+        "CLOSING",
+        "COMPLETED",
+        "CANCELLED",
+        "ARCHIVED",
+    }
 
 
 def test_double_entry_balance_invariant():

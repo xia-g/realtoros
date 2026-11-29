@@ -150,7 +150,7 @@ async def test_deal_api_persists_to_postgres(
     resp = await client.post(
         "/api/v1/deals",
         headers=headers,
-        json={"deal_number": "D-2026-001", "agreed_price": 18500000.0, "property_id": prop_id},
+        json={"deal_number": "D-2026-001", "transaction_price": 18500000.0, "property_id": prop_id},
     )
     assert resp.status_code == 201, resp.text
     deal_id = resp.json()["id"]

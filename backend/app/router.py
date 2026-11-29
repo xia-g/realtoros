@@ -64,9 +64,10 @@ def _deal_response(deal: Deal) -> DealResponse:
         id=deal.id,
         tenant_id=deal.tenant_id,
         deal_number=deal.deal_number,
-        agreed_price=deal.agreed_price,
-        status=deal.status,
-        current_stage=deal.workflow_instance.current_stage if deal.workflow_instance else "intake",
+        property_id=deal.property_id,
+        lead_agent_id=deal.lead_agent_id,
+        transaction_price=deal.transaction_price,
+        deal_stage=deal.deal_stage,
         version=deal.version,
     )
 
@@ -130,7 +131,12 @@ async def create_deal(
 ):
     deal_repo = create_repository(uow.session, Deal, actor_id=ctx.user_id)
     deal_service = DealApplicationService(deal_repo, uow)
-    deal = await deal_service.create_deal(ctx, req.deal_number, req.agreed_price, req.property_id)
+    deal = await deal_service.create_deal(
+        ctx,
+        req.deal_number,
+        transaction_price=req.transaction_price,
+        property_id=req.property_id,
+    )
     return _deal_response(deal)
 
 
@@ -143,7 +149,7 @@ async def advance_deal_stage(
 ):
     deal_repo = create_repository(uow.session, Deal, actor_id=ctx.user_id)
     deal_service = DealApplicationService(deal_repo, uow)
-    deal = await deal_service.advance_stage(ctx, deal_id, req.target_stage)
+    deal = await deal_service.advance_stage(ctx, deal_id, req.target_stage, req.cancellation_reason)
     return _deal_response(deal)
 
 

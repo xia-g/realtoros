@@ -3,6 +3,7 @@ import random
 from uuid import uuid4
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 
 from backend.domains.organization.models import Organization
@@ -48,7 +49,14 @@ async def test_audit_record_immutability_enforced(
     session_factory: async_sessionmaker[AsyncSession],
     seeded_tenants_and_users: dict,
 ):
-    """Verify Layer 1 (RLS) and Layer 2 (Tamper trigger) completely reject updates/deletes to audit rows."""
+    """INV-070: tampering is rejected with SQLSTATE 42501 and the row stays unchanged.
+
+    The invariant is "the mutation is refused and the audit record is not
+    modified" — not a particular refusal mechanism such as ``rowcount == 0``.
+    The canonical implementation is ``audit.fn_prevent_audit_tampering``, which
+    raises ``insufficient_privilege`` (42501) before any row is touched. RLS as
+    the second layer is proven separately, under a NOBYPASSRLS role.
+    """
     tenant_a = seeded_tenants_and_users["tenant_a"]
     user_a = seeded_tenants_and_users["user_a"]
     org_id = uuid4()
@@ -72,22 +80,48 @@ async def test_audit_record_immutability_enforced(
         rec_at = target["recorded_at"]
         orig_action = target["action_type"]
 
-        # Attempt UPDATE: must update 0 rows (RLS blocks UPDATE on append-only table)
-        res = await session.execute(text("""
-            UPDATE audit.audit_records SET action_type = 'TAMPERED'
-            WHERE audit_record_id = :id AND recorded_at = :rec_at;
-        """), {"id": str(rec_id), "rec_at": rec_at})
-        assert res.rowcount == 0, "SECURITY BREACH: RLS allowed UPDATE on audit table!"
+    # Attempt UPDATE: the tamper trigger must refuse it with insufficient_privilege.
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'USER')"), {"t": str(tenant_a), "u": str(user_a)})
+        with pytest.raises(DBAPIError) as update_error:
+            await session.execute(text("""
+                UPDATE audit.audit_records SET action_type = 'TAMPERED'
+                WHERE audit_record_id = :id AND recorded_at = :rec_at;
+            """), {"id": str(rec_id), "rec_at": rec_at})
+        await session.rollback()
 
-        # Attempt DELETE: must delete 0 rows
-        del_res = await session.execute(text("""
-            DELETE FROM audit.audit_records
-            WHERE audit_record_id = :id AND recorded_at = :rec_at;
-        """), {"id": str(rec_id), "rec_at": rec_at})
-        assert del_res.rowcount == 0, "SECURITY BREACH: RLS allowed DELETE on audit table!"
+    assert _sqlstate(update_error.value) == "42501", (
+        f"audit UPDATE must be rejected with SQLSTATE 42501, got {update_error.value!r}"
+    )
+    assert "INV-070" in str(update_error.value)
 
-        # Verify record in database remains 100% unaltered
-        current_action = (await session.execute(text("""
-            SELECT action_type FROM audit.audit_records WHERE audit_record_id = :id AND recorded_at = :rec_at;
-        """), {"id": str(rec_id), "rec_at": rec_at})).scalar_one()
-        assert current_action == orig_action
+    # Attempt DELETE: refused the same way.
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'USER')"), {"t": str(tenant_a), "u": str(user_a)})
+        with pytest.raises(DBAPIError) as delete_error:
+            await session.execute(text("""
+                DELETE FROM audit.audit_records
+                WHERE audit_record_id = :id AND recorded_at = :rec_at;
+            """), {"id": str(rec_id), "rec_at": rec_at})
+        await session.rollback()
+
+    assert _sqlstate(delete_error.value) == "42501", (
+        f"audit DELETE must be rejected with SQLSTATE 42501, got {delete_error.value!r}"
+    )
+
+    # The record must be byte-identical after both attempts.
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'USER')"), {"t": str(tenant_a), "u": str(user_a)})
+        after = (await session.execute(text("""
+            SELECT action_type, recorded_at FROM audit.audit_records
+            WHERE audit_record_id = :id AND recorded_at = :rec_at;
+        """), {"id": str(rec_id), "rec_at": rec_at})).mappings().one()
+        assert after["action_type"] == orig_action
+        assert after["recorded_at"] == rec_at
+
+
+def _sqlstate(error: DBAPIError) -> str:
+    """SQLSTATE of a DBAPI error, across the asyncpg wrapper's attributes."""
+    orig = getattr(error, "orig", None)
+    return str(getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None) or "")
+
