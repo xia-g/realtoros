@@ -136,7 +136,10 @@ async def test_api_write_then_read_roundtrip(client_transport, session_factory):
 # 3: tenant isolation — A cannot read or modify B's records
 # --------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_tenant_a_cannot_read_tenant_b_records(client_transport, session_factory):
+@pytest.mark.rls
+async def test_tenant_a_cannot_read_tenant_b_records(
+    client_transport, session_factory, rls_session_factory
+):
     tid_a, uid_a, _ = await _seed_tenant(session_factory)
     tid_b, uid_b, _ = await _seed_tenant(session_factory)
 
@@ -162,7 +165,7 @@ async def test_tenant_a_cannot_read_tenant_b_records(client_transport, session_f
         )
 
     # Direct SQL under tenant A's binding must not surface tenant B's row.
-    async with session_factory() as session:
+    async with rls_session_factory() as session:
         await session.execute(
             text("SELECT app.bind_session(:t, :u, 'SERVICE', 'read')"),
             {"t": str(tid_a), "u": str(tid_a)},
@@ -179,7 +182,8 @@ async def test_tenant_a_cannot_read_tenant_b_records(client_transport, session_f
 # 4: unbound session cannot access tenant-scoped data
 # --------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_unbound_session_cannot_read_tenant_scoped_rows(session_factory):
+@pytest.mark.rls
+async def test_unbound_session_cannot_read_tenant_scoped_rows(session_factory, rls_session_factory):
     tid, uid, _ = await _seed_tenant(session_factory)
 
     async with session_factory() as session:
@@ -197,7 +201,7 @@ async def test_unbound_session_cannot_read_tenant_scoped_rows(session_factory):
         await session.commit()
 
     # Fresh session, never bound: exhaustive scan must return nothing.
-    async with session_factory() as session:
+    async with rls_session_factory() as session:
         visible = (
             await session.execute(
                 text("SELECT 1 FROM app.clients WHERE tenant_id = :t LIMIT 1"),
