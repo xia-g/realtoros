@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-11-28T21:40:48Z",
+  "last_updated": "2026-11-29T12:14:00Z",
   "updated_by": "opus-5.5r",
   "data": {
     "evidence": [
@@ -718,6 +718,17 @@
         "verification_date": "2026-11-29T09:56:08Z",
         "verification_result": "passed_with_findings",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-workorder-accounting-item1-2ab-20261129",
+        "task_id": "p0-6-accounting-item1-2ab",
+        "evidence_type": "implementation_change_verification",
+        "description": "Work order executed (owner-approved variant 2A(b)). Item 1: new setting ACCOUNTING_EVENT_INTEGRATION_ENABLED (default False, env override verified True) is the single flag for the deal->accounting handoff: it gates the deal.accounting_ready emission in DealContextResolutionConsumer (step 5) and the DealAccountingConsumer registration in main.py. When OFF the DCR deal update still commits (step 6) and no accounting_ready row is written; the consumer constructor keeps a True default so existing callers/tests are unchanged. 2A(b): backend/migrations/ddl/accounting_full_schema.sql moved to backend/accounting/ddl/ with a provenance header; repo-wide grep finds no reference outside this evidence file, so it stays outside the canonical bootstrap, migrations, CI and startup. Docstrings: xml_detector.py now documents all three catalog patterns incl. xml_nested_block; sla_scan.py states the two independent filters (deal_slas.status IN pending/active/warning and deals.deal_stage NOT IN COMPLETED/CANCELLED/ARCHIVED); its SQL was not touched. adapters.py and property_resolver.py left unchanged (docstrings already match the code). Checks run: pytest backend/tests/unit -> 3077 passed, 11 skipped (exit 0); pytest backend/tests/integration/test_deal_context_resolution.py -> 9 passed including the two new gating tests (OFF: no emission + commit awaited; ON: one emission + commit). Not run: full backend/tests/integration acceptance (still red from 5df0080, unrelated to this change).",
+        "source_path_or_reference": "commit 428813e",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-29T12:14:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus-5.5r"
       }
     ],
     "last_updated": "2026-11-29T09:56:08Z",

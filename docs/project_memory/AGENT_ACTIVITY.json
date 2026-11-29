@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-11-26T10:12:38.444916Z",
-  "updated_by": "antigravity",
+  "last_updated": "2026-11-29T12:14:00Z",
+  "updated_by": "opus-5.5r",
   "data": {
     "activities": [
       {
@@ -102,6 +102,24 @@
           "docs/project_memory/AGENT_ACTIVITY.json"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "act-006",
+        "task_id": "p0-6-accounting-item1-2ab",
+        "activity_type": "implementation_change",
+        "summary": "Executed the owner-approved work order items assigned to Opus: item 1 (single ACCOUNTING_EVENT_INTEGRATION_ENABLED flag for emitter + DealAccounting consumer, default off, DCR commit preserved), 2A(b) (accounting_full_schema.sql moved to backend/accounting/ddl/ with a provenance header, no runtime surface touched), and two docstring corrections (xml_detector.py xml_nested_block, sla_scan.py two independent filters; SQL untouched). adapters.py and property_resolver.py left as-is. Verified: 3077 unit passed / 11 skipped, DCR integration file 9 passed. Registered ev-workorder-accounting-item1-2ab-20261129. Protected commits b1b9333 / d5f4b4b / 5df0080 untouched; work committed as 428813e. ADR for the extra schemas (compliance/automation/knowledge/accounting) registered as an open work item, not closed.",
+        "timestamp": "2026-11-29T12:14:00Z",
+        "affected_artifacts": [
+          "backend/config.py",
+          "backend/main.py",
+          "backend/infrastructure/consumers/deal_context_resolution_consumer.py",
+          "backend/accounting/ddl/accounting_full_schema.sql",
+          "backend/services/knowledge/security/xml_detector.py",
+          "backend/infrastructure/automation/sla_scan.py",
+          "backend/tests/integration/test_deal_context_resolution.py",
+          "docs/project_memory/WORK_ITEMS.json",
+          "docs/project_memory/VERIFICATION_EVIDENCE.json"
+        ]
       }
     ],
     "activity": [

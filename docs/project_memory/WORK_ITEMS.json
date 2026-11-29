@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-11-27T21:20:00Z",
-  "updated_by": "opus",
+  "last_updated": "2026-11-29T12:14:00Z",
+  "updated_by": "opus-5.5r",
   "data": {
     "work_items": [
       {
@@ -2804,6 +2804,48 @@
         "phase": "P0.6-G",
         "created_at": "2026-11-28T21:03:26Z",
         "updated_at": "2026-11-28T21:03:29Z"
+      },
+      {
+        "id": "p0-6-accounting-item1-flag",
+        "title": "Single flag gates deal->accounting handoff (emitter + DealAccounting consumer)",
+        "status": "completed",
+        "priority": "P0",
+        "completed_at": "2026-11-29T12:14:00Z",
+        "verification_status": "verified",
+        "evidence": "ev-workorder-accounting-item1-2ab-20261129; DCR gating tests OFF/ON pass, 3077 unit passed",
+        "commit": "428813e",
+        "task_id": "p0-6-accounting-item1-flag",
+        "phase": "P0.6",
+        "created_at": "2026-11-29T12:14:00Z",
+        "updated_at": "2026-11-29T12:14:00Z"
+      },
+      {
+        "id": "p0-6-accounting-2ab-ddl-isolation",
+        "title": "2A(b): isolate accounting DDL from canonical schema without touching runtime",
+        "status": "completed",
+        "priority": "P0",
+        "completed_at": "2026-11-29T12:14:00Z",
+        "verification_status": "verified",
+        "evidence": "ev-workorder-accounting-item1-2ab-20261129; repo-wide grep: no reference to accounting_full_schema.sql outside evidence; file moved to backend/accounting/ddl/ with provenance header",
+        "commit": "428813e",
+        "task_id": "p0-6-accounting-2ab-ddl-isolation",
+        "phase": "P0.6",
+        "created_at": "2026-11-29T12:14:00Z",
+        "updated_at": "2026-11-29T12:14:00Z"
+      },
+      {
+        "id": "adr-schema-namespace-boundary",
+        "title": "ADR: namespace boundary for compliance/automation/knowledge/accounting schemas",
+        "status": "pending",
+        "priority": "P1",
+        "completed_at": null,
+        "verification_status": "unverified",
+        "evidence": "C02_SCHEMA_AND_NAMESPACE_STRATEGY.md names only public/app/outbox/audit; the four extra schemas used at runtime have no owner-ratified ADR. Open architecture question, must not be treated as closed by work order 2A(b).",
+        "commit": null,
+        "task_id": "adr-schema-namespace-boundary",
+        "phase": "P0.6",
+        "created_at": "2026-11-29T12:14:00Z",
+        "updated_at": "2026-11-29T12:14:00Z"
       }
     ],
     "last_updated": "2026-11-29T08:59:08Z",
