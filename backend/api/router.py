@@ -35,6 +35,7 @@ from backend.accounting.control.routes import router as control_router
 from backend.api.routes.organizations_v2 import router as org_v2_router
 from backend.api.routes.deal_workflow import router as deal_workflow_router
 from backend.api.routes.deal_documents import router as deal_documents_router
+from backend.api.routes.deals_v2 import router as deals_v2_router
 from backend.api.routes.search import router as search_router
 from backend.api.routes.sla import router as sla_router
 from backend.api.routes.deal_workflow_start import router as deal_workflow_start_router
@@ -44,6 +45,8 @@ api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(clients_router, prefix="/clients", tags=["Clients"])
 api_router.include_router(properties_router, prefix="/properties", tags=["Properties"])
 api_router.include_router(deals_router, prefix="/deals", tags=["Deals"])
+# Canonical create only (app.deals); POST "" is the single production entry point.
+api_router.include_router(deals_v2_router, tags=["Deals"])
 api_router.include_router(users_router, prefix="/users", tags=["Users"])
 api_router.include_router(leads_router, prefix="/leads", tags=["Leads"])
 api_router.include_router(tasks_router, prefix="/tasks", tags=["Tasks"])

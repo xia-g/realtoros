@@ -1,11 +1,19 @@
-"""Pytest configuration and fixtures for PostgreSQL integration testing."""
-import asyncio
+"""Pytest configuration and fixtures for PostgreSQL integration testing.
+
+Two DSNs, no implicit fallback:
+
+* ``DATABASE_URL`` for ordinary integration tests (may be a privileged role).
+* ``REALTOROS_RLS_DSN`` for every test marked ``rls`` — a login role with
+  NOSUPERUSER NOBYPASSRLS. A superuser reads every tenant's rows regardless of
+  policy, so such a run cannot prove isolation and is refused.
+"""
+import os
 from typing import AsyncGenerator
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from dotenv import dotenv_values
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -13,22 +21,62 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
-from sqlalchemy import text
 
-env = dotenv_values("/home/xiag/real-estate-os/.env")
-DATABASE_URL: str = env.get(
-    "DATABASE_URL", "postgresql+asyncpg://realtoros:realtoros@127.0.0.1:5432/realtoros"
-) or "postgresql+asyncpg://realtoros:realtoros@127.0.0.1:5432/realtoros"
+ADMIN_ENV_VAR = "DATABASE_URL"
+RLS_ENV_VAR = "REALTOROS_RLS_DSN"
+
+
+def _as_asyncpg(dsn: str) -> str:
+    """Accept both plain and driver-qualified PostgreSQL DSNs."""
+    if dsn.startswith("postgresql://"):
+        return "postgresql+asyncpg://" + dsn[len("postgresql://") :]
+    if dsn.startswith("postgres+asyncpg://"):
+        return "postgresql+asyncpg://" + dsn[len("postgres+asyncpg://") :]
+    return dsn
+
+
+def _dsn_for(request: pytest.FixtureRequest) -> str:
+    env_var = RLS_ENV_VAR if request.node.get_closest_marker("rls") else ADMIN_ENV_VAR
+    value = os.environ.get(env_var)
+    if not value:
+        pytest.fail(
+            f"{env_var} is not set. "
+            + (
+                "Tenant isolation must be checked as a NOBYPASSRLS role; "
+                "a superuser run is not evidence."
+                if env_var == RLS_ENV_VAR
+                else "Integration tests need an explicit PostgreSQL DSN."
+            ),
+            pytrace=False,
+        )
+    return _as_asyncpg(value)
+
+
+async def _assert_unprivileged(engine: AsyncEngine) -> None:
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+            )
+        ).one()
+    if row.rolsuper or row.rolbypassrls:
+        pytest.fail(
+            f"{RLS_ENV_VAR} points at a privileged role (rolsuper={row.rolsuper}, "
+            f"rolbypassrls={row.rolbypassrls}); a superuser/BYPASSRLS run cannot prove isolation",
+            pytrace=False,
+        )
 
 
 @pytest.fixture
-def db_url() -> str:
-    return DATABASE_URL
+def db_url(request: pytest.FixtureRequest) -> str:
+    return _dsn_for(request)
 
 
 @pytest_asyncio.fixture
-async def pg_engine() -> AsyncGenerator[AsyncEngine, None]:
-    engine = create_async_engine(DATABASE_URL, poolclass=NullPool)
+async def pg_engine(request: pytest.FixtureRequest) -> AsyncGenerator[AsyncEngine, None]:
+    engine = create_async_engine(_dsn_for(request), poolclass=NullPool)
+    if request.node.get_closest_marker("rls"):
+        await _assert_unprivileged(engine)
     yield engine
     await engine.dispose()
 

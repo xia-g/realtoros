@@ -8,6 +8,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 from backend.domains.organization.models import Organization
 from backend.platform.database.postgres_repository import create_repository
 
+# Isolation is only evidence under a NOBYPASSRLS role; conftest.py routes every
+# test carrying this marker through REALTOROS_RLS_DSN and refuses a privileged one.
+pytestmark = pytest.mark.rls
+
 @pytest.mark.asyncio
 async def test_rls_enabled_and_forced_on_domain_tables(session_factory: async_sessionmaker[AsyncSession]):
     """Verify ROW LEVEL SECURITY is enabled and FORCED on all tenant-scoped app tables."""

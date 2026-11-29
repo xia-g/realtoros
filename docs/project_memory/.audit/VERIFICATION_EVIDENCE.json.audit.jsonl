@@ -54,3 +54,5 @@
 {"timestamp": "2026-11-29T19:39:44Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "0bf262b91b0fb9e244fe491aa5bc91bee8bb3b989f947ad92bd3809673bef0b6"}
 {"timestamp": "2026-11-29T19:39:44Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "7c761718378dae81ef22b93417bbd0040a5fda513d760dbaf4ae22efbd4b8504"}
 {"timestamp": "2026-11-29T19:50:58Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "0497be8e21c34371b64c4b307c84b9e4d1f4e529893bbb16b9444870f72ef49e"}
+{"timestamp": "2026-11-29T20:36:54Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "082bee74c39cdc32670189507426ea51243e33cd0f93ddd3ae27b89e837bc622"}
+{"timestamp": "2026-11-29T20:36:54Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "ff29b1792b8344dcf933c1ecd56073005eb50add3119d0d2e58873e72af9f6a0"}
