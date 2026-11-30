@@ -78,4 +78,23 @@ declared fixed.
 - Do not weaken tenant isolation, RLS or audit immutability to reach a green run.
 - Verdict in one of: `PASS` / `CONDITIONAL PASS` / `FAIL` / `BLOCKED` / `NOT VERIFIED`.
 
+## 5. Pre-review self-audit (not a substitute for the gate)
+
+Mechanical checks over `cb15aef..922d94b`:
+
+| Check | Result |
+|---|---|
+| Files changed under `backend/migrations` or platform migrations | 0 |
+| Static `@pytest.mark.skip` / `xfail` added | 0; the only skips are the fixture's dynamic ones with a stated reason |
+| `BYPASSRLS` / `row_security` in runtime code | only in comments |
+| Privileged DSN literals added to runtime code | none (`backend/config.py` default is pre-existing, see below) |
+| Test assertions removed | 3, each replaced by a stronger one (stage stays `INITIATION`, outbox count `== 0` for a rejected transition, extra forged attribution fields) |
+| Isolation assertions | run on `rls_session_factory`, which fails fast when the DSN is `rolsuper`/`rolbypassrls` |
+
+One pre-existing risk found, outside this item's scope: `backend/config.py:23` defaults
+`DATABASE_URL` to `postgresql+asyncpg://postgres:postgres@localhost:5432/realtoros`. A
+deployment that forgets the environment variable would run on a superuser and bypass RLS
+silently. The line is unchanged by `cb15aef..922d94b`; changing it needs its own work item
+and an Owner decision, so it is flagged, not fixed.
+
 Reference: `docs/implementation/P0.6/FINAL_REACCEPTANCE/P0_6_F_FINAL_ACCEPTANCE_CLASSIFICATION_20261130.md`.

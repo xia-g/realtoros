@@ -955,6 +955,16 @@
         "verification_date": "2026-11-30T11:55:00Z",
         "verification_result": "passed_with_open_review",
         "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0-6-f-pre-review-self-audit-20261130",
+        "task_id": "p0-6-f-api-postgres-integration",
+        "evidence_type": "static_analysis",
+        "description": "Pre-review self-audit over cb15aef..922d94b; it does not replace the independent review gate. DDL/platform migrations touched: 0 files. Static skip/xfail added: 0 (only the privileged_session_factory dynamic skips with a stated reason). BYPASSRLS/row_security in runtime code: comments only. Privileged DSN literals added to runtime code: none. Removed test assertions: 3, each replaced by a stronger one (stage stays INITIATION, outbox count == 0 for a rejected transition, extra forged attribution fields such as created_by/actor/tenant_id/role_code). Isolation assertions run on rls_session_factory, which fails fast on rolsuper/rolbypassrls. Brief claims verified: 11 files in d5e4050..922d94b; 2cbd933 has no backend files (tests/conftest only). One pre-existing risk flagged, unchanged by this item and out of scope: backend/config.py:23 defaults DATABASE_URL to postgresql+asyncpg://postgres:postgres@localhost:5432/realtoros, so a deployment without the environment variable would run on a superuser and bypass RLS silently; fixing it needs its own work item and an Owner decision.",
+        "source_path_or_reference": "git diff cb15aef..922d94b; docs/implementation/P0.6/FINAL_REACCEPTANCE/P0_6_F_INDEPENDENT_REVIEW_BRIEF.md section 5",
+        "verification_date": "2026-11-30T12:15:00Z",
+        "verification_result": "passed_with_open_review",
+        "verified_by": "opus"
       }
     ],
     "last_updated": "2026-11-30T09:23:18Z",
