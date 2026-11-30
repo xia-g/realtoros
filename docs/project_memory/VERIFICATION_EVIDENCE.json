@@ -905,9 +905,29 @@
         "verification_date": "2026-11-30T00:00:00Z",
         "verification_result": "verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-admin-only-ratification-20261130",
+        "task_id": "p0-6-g-lead-agent-assignment-permission",
+        "evidence_type": "owner_decision",
+        "description": "Owner ratified admin-only for deals.assign_lead_agent: canonical public.organization_members.role_code 'admin' may assign another agent; every other role may only set lead_agent_id to its own user_id. No canonical 'owner' code is added. Checks stay server-side: role from public.organization_members, target user active in the same organization and tenant, missing permission 403, missing/inactive target 404.",
+        "source_path_or_reference": "Owner message 2026-11-30 (task: ratify admin-only)",
+        "verification_date": "2026-11-30T00:00:00Z",
+        "verification_result": "passed",
+        "verified_by": "owner"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-admin-only-tenant-isolation-20261130",
+        "task_id": "p0-6-f-api-postgres-integration",
+        "evidence_type": "test_run",
+        "description": "Postgres integration run after admin-only ratification: tests/target + tests/integration = 144 passed with a privileged DATABASE_URL and REALTOROS_RLS_DSN on the NOBYPASSRLS role realtoros_rls. Diagnosis of the four reported RLS failures: they were fail-fast ERRORs from the guard because the run passed REALTOROS_RLS_DSN=realtoros (rolsuper), not an RLS regression; under realtoros_rls the whole database suite is 52 passed and RLS+FORCE RLS hold on all 49+ tenant-scoped app tables. New P0-class defect found and fixed: canonical clients/properties routes (GET by id, list, search, PATCH, DELETE) relied on RLS alone, so with a privileged API DSN tenant B read/modified tenant A rows (HTTP 200). App-level tenant_id predicates added; regression tests fail on HEAD~ and pass now. NUMERIC(15,2) boundaries: max 9999999999999.99 -> 201, 0.01 -> 201, 0 -> 422, 16 digits -> 422, extra precision -> 422 (no rounding); column is numeric(15,2).",
+        "source_path_or_reference": "realtoros tests/target + tests/integration; backend/api/clients.py; backend/api/properties.py; tests/integration/f2",
+        "verification_date": "2026-11-30T09:25:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
       }
     ],
-    "last_updated": "2026-11-30T09:01:48Z",
+    "last_updated": "2026-11-30T09:23:18Z",
     "updated_by": "hermes"
   }
 }

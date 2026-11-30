@@ -112,9 +112,10 @@ async def test_client_create_tenant_isolation(
     f2_b_headers: dict,
     f2_tenant: dict,
     f2_second_tenant: dict,
-    f2_session: AsyncSession,
+    f2_rls_session: AsyncSession,
 ) -> None:
-    """Tenant A cannot see/modify Tenant B's clients (RLS enforced in DB)."""
+    """Tenant A cannot see/modify Tenant B's clients — enforced in the app, not
+    only by RLS, so a privileged DB role cannot turn this into an IDOR."""
     resp = await f2_client.post(
         "/api/v1/clients",
         headers=f2_headers,
@@ -134,9 +135,26 @@ async def test_client_create_tenant_isolation(
     )
     assert resp_b.status_code in (403, 404), resp_b.text
 
+    # ...nor modify or delete it (write-side IDOR)
+    patch_b = await f2_client.patch(
+        f"/api/v1/clients/{client_id}",
+        headers=f2_b_headers,
+        json={"phone": "+79000000000"},
+    )
+    assert patch_b.status_code in (403, 404), patch_b.text
+    delete_b = await f2_client.delete(
+        f"/api/v1/clients/{client_id}", headers=f2_b_headers
+    )
+    assert delete_b.status_code in (403, 404), delete_b.text
+
+    # ...nor find it in its own list
+    list_b = await f2_client.get("/api/v1/clients", headers=f2_b_headers)
+    assert list_b.status_code == 200, list_b.text
+    assert client_id not in {row["id"] for row in list_b.json()}, list_b.text
+
     # Under Tenant B's RLS scope, the row must be invisible via direct SQL too
     assert not await f2_row_exists(
-        f2_session, "app", "clients", "client_id", client_id,
+        f2_rls_session, "app", "clients", "client_id", client_id,
         tenant_id=f2_second_tenant["tenant_id"],
     )
 
@@ -183,6 +201,59 @@ async def test_property_create_persists_to_postgres(
     row = res.first()
     assert row is not None
     assert str(row[0]) == str(f2_tenant["user_id"])
+
+
+@pytest.mark.asyncio
+async def test_property_cross_tenant_isolation(
+    f2_client: AsyncClient,
+    f2_headers: dict,
+    f2_b_headers: dict,
+    f2_tenant: dict,
+    f2_second_tenant: dict,
+    f2_rls_session: AsyncSession,
+) -> None:
+    """Tenant B cannot read, modify or delete Tenant A's property (app-level
+    tenant predicate, not RLS alone)."""
+    import random
+
+    resp = await f2_client.post(
+        "/api/v1/properties",
+        headers=f2_headers,
+        json={
+            "property_type": "APARTMENT",
+            "status": "ACTIVE",
+            "deal_type": "SALE",
+            "title": "Isolation Flat",
+            "cadastral_number": f"50:02:{random.randint(10**6, 10**7 - 1)}:1",
+            "address_raw": "Isolation Street 2",
+            "total_area": 41.0,
+        },
+    )
+    assert resp.status_code in (200, 201), resp.text
+    prop_id = resp.json()["id"]
+
+    got = await f2_client.get(
+        f"/api/v1/properties/{prop_id}", headers=f2_b_headers
+    )
+    assert got.status_code in (403, 404), got.text
+    patched = await f2_client.patch(
+        f"/api/v1/properties/{prop_id}",
+        headers=f2_b_headers,
+        json={"status": "INACTIVE"},
+    )
+    assert patched.status_code in (403, 404), patched.text
+    deleted = await f2_client.delete(
+        f"/api/v1/properties/{prop_id}", headers=f2_b_headers
+    )
+    assert deleted.status_code in (403, 404), deleted.text
+    listed = await f2_client.get("/api/v1/properties", headers=f2_b_headers)
+    assert listed.status_code == 200, listed.text
+    assert prop_id not in {str(r["id"]) for r in listed.json()}, listed.text
+
+    assert not await f2_row_exists(
+        f2_rls_session, "app", "properties", "property_id", prop_id,
+        tenant_id=f2_second_tenant["tenant_id"],
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -273,6 +344,7 @@ async def test_actor_cannot_be_forged_via_body(
     f2_session: AsyncSession,
 ) -> None:
     """User-supplied created_by/actor in body must NOT override authenticated identity."""
+    forged_author = "00000000-0000-0000-0000-000000000001"
     resp = await f2_client.post(
         "/api/v1/clients",
         headers=f2_headers,
@@ -281,18 +353,29 @@ async def test_actor_cannot_be_forged_via_body(
             "last_name": "Test",
             "phone": "+79009999999",
             "email": "forgery@example.com",
+            # Every spoofable attribution field an attacker would try
+            "created_by": forged_author,
+            "updated_by": forged_author,
+            "actor": forged_author,
+            "user_id": forged_author,
+            "tenant_id": "00000000-0000-0000-0000-000000000002",
+            "organization_id": "00000000-0000-0000-0000-000000000002",
+            "role_code": "admin",
         },
     )
     assert resp.status_code in (200, 201), resp.text
     client_id = resp.json()["id"]
     await f2_bind(f2_session, f2_tenant["tenant_id"])
     res = await f2_session.execute(
-        text("SELECT created_by FROM app.clients WHERE client_id = :id"),
+        text(
+            "SELECT created_by, tenant_id FROM app.clients WHERE client_id = :id"
+        ),
         {"id": client_id},
     )
     row = res.first()
     assert row is not None
     assert str(row[0]) == str(f2_tenant["user_id"]), f"actor forged! created_by={row[0]}"
+    assert str(row[1]) == str(f2_tenant["tenant_id"]), f"tenant forged! tenant_id={row[1]}"
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -307,7 +390,7 @@ async def test_tenant_context_does_not_leak_between_requests(
     f2_b_headers: dict,
     f2_tenant: dict,
     f2_second_tenant: dict,
-    f2_session: AsyncSession,
+    f2_rls_session: AsyncSession,
 ) -> None:
     """Sequential requests under different tenants must not leak context."""
     # Tenant A creates
@@ -323,7 +406,6 @@ async def test_tenant_context_does_not_leak_between_requests(
     )
     assert ra.status_code in (200, 201), ra.text
     id_a = ra.json()["id"]
-
     # Tenant B creates
     rb = await f2_client.post(
         "/api/v1/clients",
@@ -340,12 +422,12 @@ async def test_tenant_context_does_not_leak_between_requests(
 
     # Tenant A must NOT see Tenant B's client
     assert not await f2_row_exists(
-        f2_session, "app", "clients", "client_id", id_b,
+        f2_rls_session, "app", "clients", "client_id", id_b,
         tenant_id=f2_tenant["tenant_id"],
     )
     # Tenant B must NOT see Tenant A's client
     assert not await f2_row_exists(
-        f2_session, "app", "clients", "client_id", id_a,
+        f2_rls_session, "app", "clients", "client_id", id_a,
         tenant_id=f2_second_tenant["tenant_id"],
     )
 
@@ -362,6 +444,7 @@ async def test_outbox_event_tenant_scoped(
     f2_tenant: dict,
     f2_second_tenant: dict,
     f2_session: AsyncSession,
+    f2_rls_session: AsyncSession,
 ) -> None:
     """Outbox rows carry the creating tenant and are visible only under that tenant."""
     resp = await f2_client.post(
@@ -388,6 +471,6 @@ async def test_outbox_event_tenant_scoped(
 
     # Under Tenant B's scope the event must be invisible (RLS)
     assert not await f2_row_exists(
-        f2_session, "outbox", "outbox_events", "aggregate_id", str(client_id),
+        f2_rls_session, "outbox", "outbox_events", "aggregate_id", str(client_id),
         tenant_id=f2_second_tenant["tenant_id"],
     )

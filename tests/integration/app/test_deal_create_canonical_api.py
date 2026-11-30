@@ -486,10 +486,12 @@ async def test_admin_may_assign_themselves(client, session_factory):
     "price,expected",
     [
         ("9999999999999.99", 201),  # NUMERIC(15,2) maximum
-        ("0.01", 201),
+        ("0.01", 201),  # ck_deals_price > 0: smallest valid amount
+        ("0", 422),  # business rule: price must be positive
         ("10000000000000.00", 422),  # 16 digits: wider than the column
         ("-1", 422),
         ("5000000.001", 422),  # more decimal places than the column
+        ("9999999999999.999", 422),  # extra precision at the maximum
     ],
 )
 async def test_transaction_price_matches_numeric_15_2(client, session_factory, price, expected):

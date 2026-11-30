@@ -74,6 +74,59 @@ async def f2_session(f2_engine) -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
+_RLS_DSN = _env.get("REALTOROS_RLS_DSN") or ""
+
+
+@pytest_asyncio.fixture
+async def f2_rls_session() -> AsyncGenerator[AsyncSession, None]:
+    """Direct-SQL session on a NOBYPASSRLS role, for isolation assertions.
+
+    A privileged ``DATABASE_URL`` (superuser or BYPASSRLS) sees every row, so
+    "the row is invisible to the other tenant" would fail against the data and
+    prove nothing. This session fails fast instead of asserting on a role that
+    can bypass row-level security.
+    """
+    if not _RLS_DSN:
+        pytest.fail(
+            "REALTOROS_RLS_DSN is required for direct-SQL isolation assertions "
+            "(a NOBYPASSRLS role); refusing to assert on the app DSN"
+        )
+    dsn = _RLS_DSN if _RLS_DSN.startswith("postgresql+asyncpg://") else _RLS_DSN.replace(
+        "postgresql://", "postgresql+asyncpg://"
+    )
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import AsyncAdaptedQueuePool
+
+    engine = create_async_engine(
+        dsn,
+        poolclass=AsyncAdaptedQueuePool,
+        pool_size=2,
+        max_overflow=0,
+        pool_pre_ping=True,
+    )
+    try:
+        async_session = async_sessionmaker(
+            engine, class_=AsyncSession, expire_on_commit=False
+        )
+        async with async_session() as session:
+            row = (
+                await session.execute(
+                    text(
+                        "SELECT rolsuper OR rolbypassrls FROM pg_roles "
+                        "WHERE rolname = current_user"
+                    )
+                )
+            ).first()
+            if row is None or row[0]:
+                pytest.fail(
+                    "REALTOROS_RLS_DSN points at a privileged role "
+                    "(rolsuper or rolbypassrls); isolation assertions need NOBYPASSRLS"
+                )
+            yield session
+    finally:
+        await engine.dispose()
+
+
 def f2_make_jwt(tenant_id: uuid.UUID, user_id: uuid.UUID, actor_type: str = "USER", scopes=None) -> str:
     """Issue a JWT the deployed path accepts (Bearer -> verify via settings.SECRET_KEY)."""
     import time

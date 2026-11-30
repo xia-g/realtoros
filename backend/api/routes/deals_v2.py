@@ -25,8 +25,9 @@ create); the same key with a different payload answers 409
 
 ``lead_agent_id`` (Phase A, ``deals.assign_lead_agent``). A caller may name only
 themselves unless their canonical membership role — ``public.organization_members.role_code``
-— is ``admin``, the only canonical role code that maps to the owner-approved
-OWNER/ADMIN matrix (ADR-P0.6-G-001). The named agent must be an active member of
+— is ``admin``, the only canonical role code the owner ratified for this
+permission (ADR-P0.6-G-002; the canonical role vocabulary has no ``owner``). The
+named agent must be an active member of
 the caller's own organization; anything else answers 403/404. This permission
 covers assigning ``lead_agent_id`` only; it grants no general deal mutation.
 
@@ -66,7 +67,7 @@ DEAL_CREATE_ROLES: frozenset[str] = frozenset({"admin", "manager", "agent"})
 # Phase A ``deals.assign_lead_agent``: canonical role codes that may name
 # another agent. ``admin`` is the canonical code for the owner-approved ADMIN
 # row; OWNER has no canonical code in public.organization_members and no new
-# code is created (ADR-P0.6-G-001).
+# code is created (ADR-P0.6-G-002).
 LEAD_AGENT_ASSIGNMENT_ROLES: frozenset[str] = frozenset({"admin"})
 
 # app.deals.deal_number VARCHAR(64)
@@ -276,7 +277,7 @@ async def create_canonical_deal(
                     "error": {
                         "code": "FORBIDDEN",
                         "message": "Assigning another lead agent requires the organization "
-                        "permission deals.assign_lead_agent (OWNER/ADMIN).",
+                        "permission deals.assign_lead_agent (admin only).",
                     }
                 },
             )

@@ -5,3 +5,4 @@
 {"timestamp": "2026-11-29T14:14:34Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "7bcaea703f9163250f5b0d6597ccfb80344a852fa72ff9f6edc1cf9c74bcf6c8"}
 {"timestamp": "2026-11-29T14:14:34Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "9c3de0de08861baf590594707acad901b45343c166d41943ed603c6ea6f2bfd5"}
 {"timestamp": "2026-11-29T20:53:23Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "0f45959adbd54bf98a518d7c79afb41f960d7f94c65db98f96e83d4580348700"}
+{"timestamp": "2026-11-30T09:13:19Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "355dc52ddbafca61fdcf3b62718c12c37447d930687273e1a837af2737f322d3"}

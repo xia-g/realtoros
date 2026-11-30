@@ -130,9 +130,9 @@ async def list_clients(
                 "SELECT client_id AS id, first_name, last_name, phone, email, "
                 "qualification_status AS status, NULL AS source, NULL AS notes, "
                 "created_by, created_at, updated_at "
-                "FROM app.clients WHERE deleted_at IS NULL "
+                "FROM app.clients WHERE tenant_id = $3 AND deleted_at IS NULL "
                 "ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-                page_size, offset,
+                page_size, offset, str(actor.tenant_id),
             )
         return [_client_row_to_response(r) for r in rows]
     finally:
@@ -156,8 +156,9 @@ async def get_client(
                 "SELECT client_id AS id, first_name, last_name, phone, email, "
                 "qualification_status AS status, NULL AS source, NULL AS notes, "
                 "created_by, created_at, updated_at "
-                "FROM app.clients WHERE client_id = $1 AND deleted_at IS NULL",
-                str(client_id),
+                "FROM app.clients WHERE client_id = $1 AND tenant_id = $2 "
+                "AND deleted_at IS NULL",
+                str(client_id), str(actor.tenant_id),
             )
         if not r:
             raise HTTPException(status_code=404, detail="Client not found")
@@ -184,9 +185,10 @@ async def list_client_deals(
                 "d.created_at, dp.role "
                 "FROM app.deal_parties dp "
                 "JOIN app.deals d ON d.deal_id = dp.deal_id AND d.deleted_at IS NULL "
-                "WHERE dp.client_id = $1 "
+                "WHERE dp.client_id = $1 AND dp.tenant_id = $2 "
+                "AND d.tenant_id = $2 "
                 "ORDER BY d.created_at DESC",
-                str(client_id),
+                str(client_id), str(actor.tenant_id),
             )
         return [
             {
@@ -275,8 +277,8 @@ async def create_client(
                 "SELECT client_id AS id, first_name, last_name, phone, email, "
                 "qualification_status AS status, NULL AS source, NULL AS notes, "
                 "created_by, created_at, updated_at "
-                "FROM app.clients WHERE client_id = $1",
-                str(client_id),
+                "FROM app.clients WHERE client_id = $1 AND tenant_id = $2",
+                str(client_id), str(actor.tenant_id),
             )
         return _client_row_to_response(r)
     except HTTPException:
@@ -305,8 +307,9 @@ async def update_client(
             await bind_asyncpg_connection(conn, actor)
             # Verify existence + ownership within tenant scope (RLS enforces).
             existing = await conn.fetchrow(
-                "SELECT client_id FROM app.clients WHERE client_id = $1 AND deleted_at IS NULL",
-                str(client_id),
+                "SELECT client_id FROM app.clients WHERE client_id = $1 "
+                "AND tenant_id = $2 AND deleted_at IS NULL",
+                str(client_id), str(actor.tenant_id),
             )
             if not existing:
                 raise HTTPException(status_code=404, detail="Client not found")
@@ -340,8 +343,9 @@ async def update_client(
 
             upd_q = (
                 "UPDATE app.clients SET " + ", ".join(set_clauses) +
-                f" WHERE client_id = $1 AND deleted_at IS NULL"
+                f" WHERE client_id = $1 AND tenant_id = ${idx} AND deleted_at IS NULL"
             )
+            params.append(str(actor.tenant_id))
             await conn.execute(upd_q, *params)
 
             await stage_outbox_event_asyncpg(
@@ -370,8 +374,8 @@ async def update_client(
                 "SELECT client_id AS id, first_name, last_name, phone, email, "
                 "qualification_status AS status, NULL AS source, "
                 "created_by, created_at, updated_at "
-                "FROM app.clients WHERE client_id = $1",
-                str(client_id),
+                "FROM app.clients WHERE client_id = $1 AND tenant_id = $2",
+                str(client_id), str(actor.tenant_id),
             )
             if not r:
                 raise HTTPException(status_code=404, detail="Client not found")
@@ -400,8 +404,9 @@ async def delete_client(
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
             existing = await conn.fetchrow(
-                "SELECT client_id FROM app.clients WHERE client_id = $1 AND deleted_at IS NULL",
-                str(client_id),
+                "SELECT client_id FROM app.clients WHERE client_id = $1 "
+                "AND tenant_id = $2 AND deleted_at IS NULL",
+                str(client_id), str(actor.tenant_id),
             )
             if not existing:
                 raise HTTPException(status_code=404, detail="Client not found")
@@ -409,8 +414,8 @@ async def delete_client(
             await conn.execute(
                 "UPDATE app.clients SET deleted_at = clock_timestamp(), "
                 "updated_by = $2, updated_at = clock_timestamp() "
-                "WHERE client_id = $1 AND deleted_at IS NULL",
-                str(client_id), str(actor.user_id),
+                "WHERE client_id = $1 AND tenant_id = $3 AND deleted_at IS NULL",
+                str(client_id), str(actor.user_id), str(actor.tenant_id),
             )
 
             await stage_outbox_event_asyncpg(

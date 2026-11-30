@@ -125,9 +125,10 @@ async def list_properties(
             await bind_asyncpg_connection(conn, actor)
             offset = (page - 1) * page_size
             rows = await conn.fetch(
-                "SELECT * FROM app.properties WHERE deleted_at IS NULL "
+                "SELECT * FROM app.properties WHERE tenant_id = $3 "
+                "AND deleted_at IS NULL "
                 "ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-                page_size, offset,
+                page_size, offset, str(actor.tenant_id),
             )
         return [_prop(r) for r in rows]
     finally:
@@ -148,9 +149,10 @@ async def search_properties(
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
             rows = await conn.fetch(
-                "SELECT * FROM app.properties WHERE deleted_at IS NULL AND "
+                "SELECT * FROM app.properties WHERE tenant_id = $2 "
+                "AND deleted_at IS NULL AND "
                 "(cadastral_number ILIKE $1 OR address_raw ILIKE $1) LIMIT 20",
-                f"%{q}%",
+                f"%{q}%", str(actor.tenant_id),
             )
         return [_prop(r) for r in rows]
     finally:
@@ -171,8 +173,9 @@ async def get_property(
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
             r = await conn.fetchrow(
-                "SELECT * FROM app.properties WHERE property_id = $1 AND deleted_at IS NULL",
-                str(property_id),
+                "SELECT * FROM app.properties WHERE property_id = $1 "
+                "AND tenant_id = $2 AND deleted_at IS NULL",
+                str(property_id), str(actor.tenant_id),
             )
         if not r:
             raise HTTPException(status_code=404, detail="Property not found")
@@ -253,8 +256,9 @@ async def create_property(
             )
 
             r = await conn.fetchrow(
-                "SELECT * FROM app.properties WHERE property_id = $1 AND deleted_at IS NULL",
-                str(property_id),
+                "SELECT * FROM app.properties WHERE property_id = $1 "
+                "AND tenant_id = $2 AND deleted_at IS NULL",
+                str(property_id), str(actor.tenant_id),
             )
             if not r:
                 raise HTTPException(status_code=404, detail="Property not found")
@@ -284,8 +288,9 @@ async def update_property(
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
             existing = await conn.fetchrow(
-                "SELECT property_id FROM app.properties WHERE property_id = $1 AND deleted_at IS NULL",
-                str(property_id),
+                "SELECT property_id FROM app.properties WHERE property_id = $1 "
+                "AND tenant_id = $2 AND deleted_at IS NULL",
+                str(property_id), str(actor.tenant_id),
             )
             if not existing:
                 raise HTTPException(status_code=404, detail="Property not found")
@@ -319,8 +324,9 @@ async def update_property(
 
             upd_q = (
                 "UPDATE app.properties SET " + ", ".join(set_clauses) +
-                f" WHERE property_id = $1 AND deleted_at IS NULL"
+                f" WHERE property_id = $1 AND tenant_id = ${idx} AND deleted_at IS NULL"
             )
+            params.append(str(actor.tenant_id))
             await conn.execute(upd_q, *params)
 
             await stage_outbox_event_asyncpg(
@@ -342,8 +348,9 @@ async def update_property(
             )
 
             r = await conn.fetchrow(
-                "SELECT * FROM app.properties WHERE property_id = $1 AND deleted_at IS NULL",
-                str(property_id),
+                "SELECT * FROM app.properties WHERE property_id = $1 "
+                "AND tenant_id = $2 AND deleted_at IS NULL",
+                str(property_id), str(actor.tenant_id),
             )
             if not r:
                 raise HTTPException(status_code=404, detail="Property not found")
@@ -371,8 +378,9 @@ async def delete_property(
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
             existing = await conn.fetchrow(
-                "SELECT property_id FROM app.properties WHERE property_id = $1 AND deleted_at IS NULL",
-                str(property_id),
+                "SELECT property_id FROM app.properties WHERE property_id = $1 "
+                "AND tenant_id = $2 AND deleted_at IS NULL",
+                str(property_id), str(actor.tenant_id),
             )
             if not existing:
                 raise HTTPException(status_code=404, detail="Property not found")
@@ -380,8 +388,8 @@ async def delete_property(
             await conn.execute(
                 "UPDATE app.properties SET deleted_at = clock_timestamp(), "
                 "updated_by = $2, updated_at = clock_timestamp() "
-                "WHERE property_id = $1 AND deleted_at IS NULL",
-                str(property_id), str(actor.user_id),
+                "WHERE property_id = $1 AND tenant_id = $3 AND deleted_at IS NULL",
+                str(property_id), str(actor.user_id), str(actor.tenant_id),
             )
 
             await stage_outbox_event_asyncpg(

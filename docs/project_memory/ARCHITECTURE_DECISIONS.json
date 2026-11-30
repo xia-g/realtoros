@@ -867,9 +867,24 @@
         "evidence": [
           "ev-p0-6-g-rbac-permission-gap-20261129"
         ]
+      },
+      {
+        "decision_id": "ADR-P0.6-G-002",
+        "title": "deals.assign_lead_agent is admin-only in the canonical role model",
+        "context": "ADR-P0.6-G-001 required an organization permission for assigning another lead agent. The earlier Owner decision named OWNER and ADMIN, but the canonical table public.organization_members.role_code has no 'owner' code (V1_ROLE_CODES = manager, agent, admin, viewer) and the work order forbids inventing one for a single permission.",
+        "decision": "Ratify admin-only. Only a caller whose actual public.organization_members.role_code is 'admin' (in the active organization) may set lead_agent_id to another user. Every other role may only assign itself (lead_agent_id == TenantContext.user_id). The target user must be active and a member of the same organization and tenant; otherwise 404. Missing permission returns 403. Role is read from public.organization_members on the server; JWT scopes and client-supplied role_code/tenant_id/organization_id never grant authority. This supersedes only the OWNER+ADMIN role set of ADR-P0.6-G-001, not its server-side evaluation rules. No new role_code, no permissions table, no DDL change.",
+        "rationale": "The canonical role vocabulary is the only source of truth; inventing 'owner' for one permission would create a role with no other semantics and no data to back it. admin is an actually assignable canonical code, so the permission can be enforced today with fail-closed defaults.",
+        "status": "approved",
+        "owner_approval": "approved-2026-11-30",
+        "created_at": "2026-11-30T09:30:00Z",
+        "supersedes": "ADR-P0.6-G-001",
+        "affected_packages": [],
+        "evidence": [
+          "ev-p0-6-g-admin-only-ratification-20261130"
+        ]
       }
     ],
-    "last_updated": "2026-11-29T20:53:23Z",
+    "last_updated": "2026-11-30T09:13:19Z",
     "updated_by": "hermes"
   }
 }
