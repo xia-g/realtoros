@@ -44,7 +44,9 @@ async def test_outbox_claim_batch_skip_locked(
 
     # Claimed row must be markable as PUBLISHED
     claimed_ev = next(r for r in batch if r["event_id"] == ev_id)
-    await publisher.mark_published(claimed_ev["event_id"], claimed_ev["occurred_at"])
+    await publisher.mark_published(
+        claimed_ev["event_id"], claimed_ev["occurred_at"], tenant_id=claimed_ev["tenant_id"]
+    )
 
     # Verify status in database
     async with session_factory() as session:
@@ -224,6 +226,189 @@ async def test_mark_failed_rejects_foreign_tenant(
 
 
 @pytest.mark.asyncio
+async def test_mark_failed_wrong_tenant_writes_nothing(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """The tenant gate is a SQL predicate, not a reliance on RLS being enforced.
+
+    This test is deliberately unmarked: in the privileged mode the session bypasses RLS
+    entirely, so only the explicit ``tenant_id`` predicates in the publisher can stop a
+    worker from reading or rewriting another tenant's event. The same assertions then
+    hold in the unprivileged mode, where RLS is enforced as well.
+    """
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    tenant_b = seeded_tenants_and_users["tenant_b"]
+    user_a = seeded_tenants_and_users["user_a"]
+    ev_id = uuid4()
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        await session.execute(
+            text("""
+                INSERT INTO outbox.outbox_events (
+                    event_id, occurred_at, tenant_id, aggregate_type, aggregate_id, aggregate_seq,
+                    event_type, event_version, event_payload, status, attempts, next_attempt_at
+                ) VALUES (
+                    :ev, clock_timestamp(), :t, 'Deal', :agg, 1,
+                    'WrongTenantFailureEvent', '1.0.0', '{}'::jsonb, 'PENDING', 0, clock_timestamp()
+                );
+            """),
+            {"ev": str(ev_id), "t": str(tenant_a), "agg": str(uuid4())},
+        )
+        await session.commit()
+
+    publisher = PostgresOutboxPublisher(
+        session_factory=session_factory, worker_id="worker-wrong-tenant"
+    )
+    claimed = await publisher.claim_batch(batch_size=10, lease_seconds=30)
+    ev_row = next(r for r in claimed if r["event_id"] == ev_id)
+    occ_at = ev_row["occurred_at"]
+
+    with pytest.raises(OutboxEventNotVisibleError):
+        await publisher.mark_failed(
+            ev_id, occ_at, "foreign tenant failure", tenant_id=tenant_b
+        )
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        row = (
+            await session.execute(
+                text("""
+                    SELECT status, attempts, last_error, next_attempt_at
+                    FROM outbox.outbox_events
+                    WHERE event_id = :id AND occurred_at = :occ;
+                """),
+                {"id": str(ev_id), "occ": occ_at},
+            )
+        ).mappings().one()
+        assert row["status"] == "PROCESSING"
+        assert row["attempts"] == 0
+        assert row["last_error"] is None
+
+        dlq_count = (
+            await session.execute(
+                text("""
+                    SELECT count(*) FROM outbox.outbox_dead_letter
+                    WHERE event_id = :id AND occurred_at = :occ;
+                """),
+                {"id": str(ev_id), "occ": occ_at},
+            )
+        ).scalar_one()
+        assert dlq_count == 0
+
+    # The owner's failure is still recorded: the gate refuses the wrong tenant, not all.
+    await publisher.mark_failed(ev_id, occ_at, "owner tenant failure", tenant_id=tenant_a)
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        row = (
+            await session.execute(
+                text("""
+                    SELECT status, attempts FROM outbox.outbox_events
+                    WHERE event_id = :id AND occurred_at = :occ;
+                """),
+                {"id": str(ev_id), "occ": occ_at},
+            )
+        ).mappings().one()
+        assert row["status"] == "PENDING"
+        assert row["attempts"] == 1
+
+
+@pytest.mark.asyncio
+async def test_mark_published_requires_owner_tenant(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """The definer acknowledgement has no tenant of its own, so the publisher gates it.
+
+    ``outbox.mark_published()`` rewrites whatever (event_id, occurred_at) pair it is given,
+    for whichever tenant owns the row. A worker must not acknowledge another tenant's event
+    and must not acknowledge an event whose owner it does not know: both are refused and the
+    row stays PROCESSING until the real owner (or its lease) decides otherwise.
+    """
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    tenant_b = seeded_tenants_and_users["tenant_b"]
+    user_a = seeded_tenants_and_users["user_a"]
+    ev_id = uuid4()
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        await session.execute(
+            text("""
+                INSERT INTO outbox.outbox_events (
+                    event_id, occurred_at, tenant_id, aggregate_type, aggregate_id, aggregate_seq,
+                    event_type, event_version, event_payload, status, attempts, next_attempt_at
+                ) VALUES (
+                    :ev, clock_timestamp(), :t, 'Deal', :agg, 1,
+                    'ForeignAckEvent', '1.0.0', '{}'::jsonb, 'PENDING', 0, clock_timestamp()
+                );
+            """),
+            {"ev": str(ev_id), "t": str(tenant_a), "agg": str(uuid4())},
+        )
+        await session.commit()
+
+    publisher = PostgresOutboxPublisher(
+        session_factory=session_factory, worker_id="worker-foreign-ack"
+    )
+    claimed = await publisher.claim_batch(batch_size=10, lease_seconds=30)
+    ev_row = next(r for r in claimed if r["event_id"] == ev_id)
+    occ_at = ev_row["occurred_at"]
+
+    with pytest.raises(OutboxEventNotVisibleError):
+        await publisher.mark_published(ev_id, occ_at, tenant_id=tenant_b)
+
+    with pytest.raises(OutboxEventNotVisibleError):
+        await publisher.mark_published(ev_id, occ_at)
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        status = (
+            await session.execute(
+                text("""
+                    SELECT status FROM outbox.outbox_events
+                    WHERE event_id = :id AND occurred_at = :occ;
+                """),
+                {"id": str(ev_id), "occ": occ_at},
+            )
+        ).scalar_one()
+        assert status == "PROCESSING"
+
+    await publisher.mark_published(ev_id, occ_at, tenant_id=tenant_a)
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
+        status = (
+            await session.execute(
+                text("""
+                    SELECT status FROM outbox.outbox_events
+                    WHERE event_id = :id AND occurred_at = :occ;
+                """),
+                {"id": str(ev_id), "occ": occ_at},
+            )
+        ).scalar_one()
+        assert status == "PUBLISHED"
+
+
+@pytest.mark.asyncio
 async def test_mark_failed_after_expired_lease_retries_event(
     session_factory: async_sessionmaker[AsyncSession],
     seeded_tenants_and_users: dict,
@@ -330,8 +515,8 @@ class _FailingUpdateSession:
         return await self._inner.__aexit__(*args)
 
     async def execute(self, statement, params=None):
-        if "UPDATE outbox.outbox_events" in str(statement):
-            raise DBAPIError("UPDATE outbox.outbox_events", params, Exception("simulated write failure"), False)
+        if "outbox.mark_failed" in str(statement) or "UPDATE outbox.outbox_events" in str(statement):
+            raise DBAPIError("outbox mark_failed write", params, Exception("simulated write failure"), False)
         return await self._inner.execute(statement, params)
 
     async def commit(self):

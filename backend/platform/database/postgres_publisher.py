@@ -1,11 +1,10 @@
 """PostgreSQL Transactional Outbox Publisher with SKIP LOCKED claiming and DLQ triage."""
 from __future__ import annotations
 
-import json
 import random
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -74,12 +73,62 @@ class PostgresOutboxPublisher:
             await session.commit()
             return [dict(r) for r in rows]
 
-    async def mark_published(self, event_id: UUID, occurred_at: datetime) -> None:
-        """Mark event as PUBLISHED using canonical outbox.mark_published()."""
+    async def mark_published(
+        self,
+        event_id: UUID,
+        occurred_at: datetime,
+        tenant_id: Optional[UUID] = None,
+    ) -> None:
+        """Acknowledge delivery using canonical outbox.mark_published(), gated on the owner.
+
+        ``outbox.mark_published()`` is a SECURITY DEFINER function without a tenant
+        parameter: handed any (event_id, occurred_at) pair it rewrites the row whichever
+        tenant owns it. The publisher therefore proves ownership first with a
+        tenant-scoped lookup and refuses the acknowledgement when the tenant is missing
+        or does not own the row. The predicate lives in SQL instead of being left to
+        RLS, so it holds even when the worker connects with a role that bypasses RLS.
+        """
+        if tenant_id is None:
+            raise OutboxEventNotVisibleError(
+                f"mark_published needs the tenant of event {event_id}: refusing to "
+                "acknowledge an event whose owner is unknown"
+            )
         async with self._session_factory() as session:
             await session.execute(
-                text("SELECT outbox.mark_published(:event_id, :occurred_at, 'PUBLISHED')"),
-                {"event_id": str(event_id), "occurred_at": occurred_at},
+                text("SELECT app.bind_session(:tenant_id, NULL, 'WORKER', :service_id)"),
+                {"tenant_id": str(tenant_id), "service_id": self._worker_id},
+            )
+            owned = (
+                await session.execute(
+                    text("""
+                        SELECT 1
+                        FROM outbox.outbox_events
+                        WHERE event_id = :event_id
+                          AND occurred_at = :occurred_at
+                          AND tenant_id = :tenant_id;
+                    """),
+                    {
+                        "event_id": str(event_id),
+                        "occurred_at": occurred_at,
+                        "tenant_id": str(tenant_id),
+                    },
+                )
+            ).first()
+            if owned is None:
+                raise OutboxEventNotVisibleError(
+                    f"event {event_id} does not belong to tenant {tenant_id}; "
+                    "no acknowledgement was written"
+                )
+            await session.execute(
+                text("""
+                    SELECT outbox.mark_published(
+                        :event_id, :occurred_at, 'PUBLISHED', NULL, :tenant_id)
+                """),
+                {
+                    "event_id": str(event_id),
+                    "occurred_at": occurred_at,
+                    "tenant_id": str(tenant_id),
+                },
             )
             await session.commit()
 
@@ -90,12 +139,18 @@ class PostgresOutboxPublisher:
         error_message: str,
         tenant_id: Optional[UUID] = None,
     ) -> None:
-        """Record failure, increment attempts, apply backoff or quarantine to dead-letter queue.
+        """Record failure: increment attempts, re-arm PENDING with backoff or quarantine.
 
-        ``tenant_id`` is the tenant the event belongs to (``claim_batch`` returns it).
-        It is bound to the session so the RLS policy decides visibility; the publisher
-        never bypasses RLS. A missing tenant or an invisible row raises
-        ``OutboxEventNotVisibleError`` instead of silently leaving the event PROCESSING.
+        Delegates the state transition to outbox.mark_failed (SECURITY DEFINER owned
+        by outbox_definer), which carries the event tenant and refuses anything that
+        is not a PROCESSING event of that tenant. The publisher keeps deciding HOW
+        MUCH was attempted: it reads the attempts it claimed, computes the next
+        attempt count and either re-arms PENDING with the calculated backoff
+        (next_attempt_at) or routes the poison pill to DEAD_LETTER at
+        MAX_ATTEMPTS (the function archives MAX_ATTEMPTS into
+        outbox.outbox_dead_letter). A missing tenant or an invisible row raises
+        ``OutboxEventNotVisibleError`` instead of silently leaving the event
+        PROCESSING.
         """
         if tenant_id is None:
             raise OutboxEventNotVisibleError(
@@ -107,89 +162,69 @@ class PostgresOutboxPublisher:
                 text("SELECT app.bind_session(:tenant_id, NULL, 'WORKER', :service_id)"),
                 {"tenant_id": str(tenant_id), "service_id": self._worker_id},
             )
-            # Check current attempts
-            fetch_query = text("""
-                SELECT attempts, tenant_id, aggregate_type, aggregate_id, aggregate_seq,
-                       event_type, event_version, event_payload
-                FROM outbox.outbox_events
-                WHERE event_id = :event_id AND occurred_at = :occurred_at;
-            """)
-            row = (await session.execute(fetch_query, {"event_id": str(event_id), "occurred_at": occurred_at})).mappings().first()
-            if not row:
+            owned = (
+                await session.execute(
+                    text("""
+                        SELECT 1
+                        FROM outbox.outbox_events
+                        WHERE event_id = :event_id AND occurred_at = :occurred_at
+                          AND tenant_id = :tenant_id AND status = 'PROCESSING'
+                    """),
+                    {
+                        "event_id": str(event_id),
+                        "occurred_at": occurred_at,
+                        "tenant_id": str(tenant_id),
+                    },
+                )
+            ).scalar()
+            if owned is None:
                 raise OutboxEventNotVisibleError(
-                    f"event {event_id} is not visible to tenant {tenant_id}; "
+                    f"event {event_id} is not a PROCESSING event of tenant {tenant_id}; "
                     "no failure state was written"
                 )
 
-            new_attempts = row["attempts"] + 1
-            if new_attempts >= self.MAX_ATTEMPTS:
-                # Poison pill -> DEAD_LETTER
-                dl_update = text("""
-                    UPDATE outbox.outbox_events
-                    SET status = 'DEAD_LETTER',
-                        attempts = :attempts,
-                        last_error = :error,
-                        claimed_at = NULL,
-                        claimed_by = NULL,
-                        locked_until = NULL
-                    WHERE event_id = :event_id AND occurred_at = :occurred_at;
-                """)
-                dl_result = await session.execute(dl_update, {"event_id": str(event_id), "occurred_at": occurred_at, "attempts": new_attempts, "error": error_message})
-                self._require_written(dl_result.rowcount, "DEAD_LETTER", event_id, tenant_id)
-
-                # Insert into dead letter queue
-                dl_insert = text("""
-                    INSERT INTO outbox.outbox_dead_letter (
-                        dead_letter_id, event_id, occurred_at, tenant_id, aggregate_type, aggregate_id,
-                        aggregate_seq, event_type, event_version, event_payload, total_attempts,
-                        dead_letter_reason, last_error, archived_at
-                    ) VALUES (
-                        :dl_id, :event_id, :occurred_at, :tenant_id, :aggregate_type, :aggregate_id,
-                        :aggregate_seq, :event_type, :event_version, :payload, :attempts,
-                        'MAX_ATTEMPTS', :last_error, clock_timestamp()
-                    )
-                    ON CONFLICT (dead_letter_id) DO NOTHING;
-                """)
+            current_attempts = (
                 await session.execute(
-                    dl_insert,
+                    text("""
+                        SELECT attempts FROM outbox.outbox_events
+                        WHERE event_id = :event_id AND occurred_at = :occurred_at
+                          AND tenant_id = :tenant_id
+                    """),
                     {
-                        "dl_id": str(uuid4()),
                         "event_id": str(event_id),
                         "occurred_at": occurred_at,
-                        "tenant_id": str(row["tenant_id"]),
-                        "aggregate_type": row["aggregate_type"],
-                        "aggregate_id": str(row["aggregate_id"]),
-                        "aggregate_seq": row["aggregate_seq"],
-                        "event_type": row["event_type"],
-                        "event_version": row["event_version"],
-                        "payload": json.dumps(row["event_payload"]) if not isinstance(row["event_payload"], str) else row["event_payload"],
-                        "attempts": new_attempts,
-                        "last_error": error_message,
+                        "tenant_id": str(tenant_id),
                     },
                 )
+            ).scalar()
+            new_attempts = current_attempts + 1
+
+            if new_attempts >= self.MAX_ATTEMPTS:
+                fn_status = "DEAD_LETTER"
+                next_attempt_at = None
             else:
-                backoff_secs = self.calculate_backoff(new_attempts)
-                retry_update = text("""
-                    UPDATE outbox.outbox_events
-                    SET status = 'PENDING',
-                        attempts = :attempts,
-                        last_error = :error,
-                        claimed_at = NULL,
-                        claimed_by = NULL,
-                        locked_until = NULL,
-                        next_attempt_at = clock_timestamp() + (INTERVAL '1 second' * :backoff)
-                    WHERE event_id = :event_id AND occurred_at = :occurred_at;
-                """)
-                retry_result = await session.execute(
-                    retry_update,
-                    {
-                        "event_id": str(event_id),
-                        "occurred_at": occurred_at,
-                        "attempts": new_attempts,
-                        "error": error_message,
-                        "backoff": backoff_secs,
-                    },
+                fn_status = "PENDING"
+                next_attempt_at = (
+                    datetime.now(timezone.utc)
+                    + timedelta(seconds=self.calculate_backoff(new_attempts))
                 )
-                self._require_written(retry_result.rowcount, "PENDING", event_id, tenant_id)
+
+            await session.execute(
+                text("""
+                    SELECT outbox.mark_failed(
+                        :event_id, :occurred_at, :tenant_id, :status, :error,
+                        :attempts, :next_attempt_at)
+                """),
+                {
+                    "event_id": str(event_id),
+                    "occurred_at": occurred_at,
+                    "tenant_id": str(tenant_id),
+                    "status": fn_status,
+                    "error": error_message,
+                    "attempts": new_attempts,
+                    "next_attempt_at": next_attempt_at,
+                },
+            )
+            self._require_written(1, fn_status, event_id, tenant_id)
 
             await session.commit()

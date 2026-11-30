@@ -85,7 +85,12 @@ class CanonicalOutboxRepository:
     async def mark_published(self, event_id: Any) -> None:
         key = str(event_id)
         occurred_at = self._occurred_at.pop(key, None) or datetime.now(timezone.utc)
-        await self._publisher.mark_published(UUID(key), occurred_at)
+        tenant_id = self._tenant_id.pop(key, None)
+        # tenant_id is required: the definer acknowledgement has no tenant of its own,
+        # so the publisher refuses to ack an event it cannot attribute.
+        await self._publisher.mark_published(
+            UUID(key), occurred_at, tenant_id=tenant_id
+        )
 
     async def mark_failed(self, event_id: Any, error: str, max_retries: int = 3) -> None:
         key = str(event_id)
