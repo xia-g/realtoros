@@ -162,11 +162,17 @@ class DealApplicationService:
 
     # ── Deal queries ──────────────────────────────────────────────
 
-    async def get_deal(self, deal_id: str) -> DealResponse:
-        """Get a single deal by ID."""
+    async def get_deal(self, deal_id: str, tenant_id: str) -> DealResponse:
+        """Get a single deal by ID, scoped to the caller's tenant.
+
+        A deal that exists in another tenant is indistinguishable from a
+        missing one (NotFoundError → 404).
+        """
         from uuid import UUID
 
-        row = await self._deal_repo.find_by_id(self._session, UUID(deal_id))
+        row = await self._deal_repo.find_by_id(
+            self._session, UUID(deal_id), UUID(tenant_id)
+        )
         if row is None:
             raise NotFoundError(message=f"Deal {deal_id} not found")
         return _row_to_deal_response(row)

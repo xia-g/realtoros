@@ -45,6 +45,10 @@ async def test_outbox_claim_batch_skip_locked(
     # Verify status in database
     async with session_factory() as session:
         await session.execute(text("SELECT set_config('app.worker_mode', 'true', true);"))
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
         status = (await session.execute(text("""
             SELECT status FROM outbox.outbox_events WHERE event_id = :id AND occurred_at = :occ;
         """), {"id": str(ev_id), "occ": claimed_ev["occurred_at"]})).scalar_one()
@@ -89,6 +93,10 @@ async def test_outbox_retry_and_dead_letter_quarantine(
     # Verify moved to DEAD_LETTER and inserted in outbox.outbox_dead_letter
     async with session_factory() as session:
         await session.execute(text("SELECT set_config('app.worker_mode', 'true', true);"))
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"),
+            {"t": str(tenant_a), "u": str(user_a)},
+        )
         row = (await session.execute(text("""
             SELECT status, attempts FROM outbox.outbox_events WHERE event_id = :id AND occurred_at = :occ;
         """), {"id": str(ev_id), "occ": occ_at})).mappings().one()

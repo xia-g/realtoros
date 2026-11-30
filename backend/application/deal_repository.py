@@ -233,8 +233,10 @@ class DealRepository(ABC):
     """
 
     @abstractmethod
-    async def find_by_id(self, session: AsyncSession, deal_id: UUID) -> dict[str, Any] | None:
-        """Find a deal by its UUID. Returns None if not found."""
+    async def find_by_id(
+        self, session: AsyncSession, deal_id: UUID, tenant_id: UUID
+    ) -> dict[str, Any] | None:
+        """Find a deal by its UUID within one tenant. Returns None if not found."""
         ...
 
     @abstractmethod
@@ -268,15 +270,22 @@ class SQLAlchemyDealRepository(DealRepository):
     actual SQL generation logic — Application Services delegate to it.
     """
 
-    async def find_by_id(self, session: AsyncSession, deal_id: UUID) -> dict[str, Any] | None:
-        """Find a single deal by ID.
+    async def find_by_id(
+        self, session: AsyncSession, deal_id: UUID, tenant_id: UUID
+    ) -> dict[str, Any] | None:
+        """Find a single deal by ID inside one tenant.
+
+        The tenant predicate is explicit so isolation holds even when the
+        connection is privileged and RLS is bypassed.
 
         Returns a dict of column values (keyed by column name),
-        or None if the deal doesn't exist or is soft-deleted.
+        or None if the deal doesn't exist, belongs to another tenant,
+        or is soft-deleted.
         """
         stmt = (
             select(Deal)
             .where(Deal.id == deal_id)
+            .where(Deal.tenant_id == tenant_id)
             .where(Deal.deleted_at.is_(None))
         )
         result = await session.execute(stmt)

@@ -132,6 +132,7 @@ async def test_tenant_b_cannot_read_or_modify_tenant_a_deal(
         assert await repo.list_by_tenant(tenant_a) == [], "tenant B listed tenant A's deals"
 
     async with session_factory() as session:
+        await _bind(session, tenant_a, user_a)
         stage = (
             await session.execute(
                 text("SELECT deal_stage::text AS deal_stage FROM app.deals WHERE deal_id = :d"),

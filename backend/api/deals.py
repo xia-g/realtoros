@@ -264,12 +264,16 @@ async def list_deals(
 async def get_deal(
     deal_id: str,
     service: DealApplicationService = Depends(get_deal_service),
+    tenant: TenantContext = Depends(get_active_tenant_context),
 ) -> DealResponse:
     """Get a single deal by its UUID.
 
+    Tenant-scoped: ``app.current_tenant`` comes from the trusted context and
+    the repository filters on it, so a cross-tenant id answers 404 even when
+    the connection is privileged and RLS is bypassed.
     Returns 404 if the deal doesn't exist or is soft-deleted.
     """
-    dto = await service.get_deal(deal_id)
+    dto = await service.get_deal(deal_id, str(require_tenant_id(tenant)))
     return _to_deal_response(dto)
 
 

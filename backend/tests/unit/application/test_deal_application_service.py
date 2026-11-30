@@ -178,7 +178,7 @@ class TestGetDeal:
         }
         service._deal_repo.find_by_id = AsyncMock(return_value=mock_row)
 
-        result = await service.get_deal(str(uuid.uuid4()))
+        result = await service.get_deal(str(uuid.uuid4()), str(uuid.uuid4()))
         assert isinstance(result, DealResponse)
         assert result.deal_type == "purchase"
 
@@ -186,7 +186,7 @@ class TestGetDeal:
         service._deal_repo.find_by_id = AsyncMock(return_value=None)
 
         with pytest.raises(NotFoundError):
-            await service.get_deal(str(uuid.uuid4()))
+            await service.get_deal(str(uuid.uuid4()), str(uuid.uuid4()))
 
 
 class TestListDeals:
