@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 
 from backend.platform.database.postgres_publisher import (
@@ -220,3 +221,171 @@ async def test_mark_failed_rejects_foreign_tenant(
             SELECT count(*) FROM outbox.outbox_dead_letter WHERE event_id = :id AND occurred_at = :occ;
         """), {"id": str(ev_id), "occ": occ_at})).scalar_one()
         assert dlq_count == 0
+
+
+@pytest.mark.asyncio
+async def test_mark_failed_after_expired_lease_retries_event(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """An event whose lease expired is claimed again and then retried, not duplicated.
+
+    Reprocessing path: the second claim must not add attempts (only a recorded failure
+    does), the recorded failure moves the event to PENDING with attempts+1 and a
+    next_attempt_at in the future, and the backoff — not luck — is what gates the
+    next claim.
+    """
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    user_a = seeded_tenants_and_users["user_a"]
+    ev_id = uuid4()
+
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        await session.execute(text("""
+            INSERT INTO outbox.outbox_events (
+                event_id, occurred_at, tenant_id, aggregate_type, aggregate_id, aggregate_seq,
+                event_type, event_version, event_payload, status, attempts, next_attempt_at
+            ) VALUES (
+                :ev, clock_timestamp(), :t, 'Deal', :agg, 1,
+                'ExpiredLeaseEvent', '1.0.0', '{}'::jsonb, 'PENDING', 0, clock_timestamp()
+            );
+        """), {"ev": str(ev_id), "t": str(tenant_a), "agg": str(uuid4())})
+        await session.commit()
+
+    publisher = PostgresOutboxPublisher(session_factory=session_factory, worker_id="worker-expired-lease")
+
+    first = await publisher.claim_batch(batch_size=10, lease_seconds=30)
+    ev_row = next(r for r in first if r["event_id"] == ev_id)
+    occ_at = ev_row["occurred_at"]
+
+    # Let the lease expire, then claim again: same event, no extra attempts.
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        await session.execute(text("""
+            UPDATE outbox.outbox_events SET locked_until = clock_timestamp() - interval '1 second'
+            WHERE event_id = :id AND occurred_at = :occ;
+        """), {"id": str(ev_id), "occ": occ_at})
+        await session.commit()
+
+    second = await publisher.claim_batch(batch_size=10, lease_seconds=30)
+    assert ev_id in {r["event_id"] for r in second}
+
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        attempts = (await session.execute(text("""
+            SELECT attempts FROM outbox.outbox_events WHERE event_id = :id AND occurred_at = :occ;
+        """), {"id": str(ev_id), "occ": occ_at})).scalar_one()
+    assert attempts == 0, "re-claiming after a lapsed lease must not consume an attempt"
+
+    # Record one failure: retry path, not DLQ.
+    await publisher.mark_failed(ev_id, occ_at, "transient broker error", tenant_id=tenant_a)
+
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        row = (await session.execute(text("""
+            SELECT status, attempts, last_error, next_attempt_at,
+                   (next_attempt_at > clock_timestamp()) AS in_future
+            FROM outbox.outbox_events WHERE event_id = :id AND occurred_at = :occ;
+        """), {"id": str(ev_id), "occ": occ_at})).mappings().one()
+    assert row["status"] == "PENDING"
+    assert row["attempts"] == 1
+    assert row["in_future"] is True
+    assert "transient broker error" in row["last_error"]
+
+    # Backoff gates the next claim: not claimable before next_attempt_at.
+    immediate = await publisher.claim_batch(batch_size=10, lease_seconds=30)
+    assert ev_id not in {r["event_id"] for r in immediate}
+
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        await session.execute(text("""
+            UPDATE outbox.outbox_events SET next_attempt_at = clock_timestamp() - interval '1 second'
+            WHERE event_id = :id AND occurred_at = :occ;
+        """), {"id": str(ev_id), "occ": occ_at})
+        await session.commit()
+
+    after_backoff = await publisher.claim_batch(batch_size=10, lease_seconds=30)
+    assert ev_id in {r["event_id"] for r in after_backoff}
+
+
+class _FailingUpdateSessionFactory:
+    """Fault injection: the state UPDATE raises, everything else passes through."""
+
+    def __init__(self, inner_factory):
+        self._inner_factory = inner_factory
+
+    def __call__(self):
+        return _FailingUpdateSession(self._inner_factory())
+
+
+class _FailingUpdateSession:
+    def __init__(self, inner):
+        self._inner = inner
+
+    async def __aenter__(self):
+        await self._inner.__aenter__()
+        return self
+
+    async def __aexit__(self, *args):
+        return await self._inner.__aexit__(*args)
+
+    async def execute(self, statement, params=None):
+        if "UPDATE outbox.outbox_events" in str(statement):
+            raise DBAPIError("UPDATE outbox.outbox_events", params, Exception("simulated write failure"), False)
+        return await self._inner.execute(statement, params)
+
+    async def commit(self):
+        return await self._inner.commit()
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+@pytest.mark.asyncio
+async def test_mark_failed_update_error_propagates_and_writes_nothing(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """A failed UPDATE must surface to the caller and leave the row untouched.
+
+    The transaction is never committed, so the event keeps its PROCESSING state and
+    its attempt count: the caller cannot mistake a failed write for a recorded failure.
+    """
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    user_a = seeded_tenants_and_users["user_a"]
+    ev_id = uuid4()
+
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        await session.execute(text("""
+            INSERT INTO outbox.outbox_events (
+                event_id, occurred_at, tenant_id, aggregate_type, aggregate_id, aggregate_seq,
+                event_type, event_version, event_payload, status, attempts, next_attempt_at
+            ) VALUES (
+                :ev, clock_timestamp(), :t, 'Deal', :agg, 1,
+                'UpdateErrorEvent', '1.0.0', '{}'::jsonb, 'PENDING', 0, clock_timestamp()
+            );
+        """), {"ev": str(ev_id), "t": str(tenant_a), "agg": str(uuid4())})
+        await session.commit()
+
+    publisher = PostgresOutboxPublisher(session_factory=session_factory, worker_id="worker-update-error")
+    claimed = await publisher.claim_batch(batch_size=10, lease_seconds=30)
+    ev_row = next(r for r in claimed if r["event_id"] == ev_id)
+    occ_at = ev_row["occurred_at"]
+
+    failing_publisher = PostgresOutboxPublisher(
+        session_factory=_FailingUpdateSessionFactory(session_factory),
+        worker_id="worker-update-error",
+    )
+    with pytest.raises(DBAPIError):
+        await failing_publisher.mark_failed(ev_id, occ_at, "write must not be pretended", tenant_id=tenant_a)
+
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        row = (await session.execute(text("""
+            SELECT status, attempts, last_error FROM outbox.outbox_events
+            WHERE event_id = :id AND occurred_at = :occ;
+        """), {"id": str(ev_id), "occ": occ_at})).mappings().one()
+        assert row["status"] == "PROCESSING"
+        assert row["attempts"] == 0
+        assert row["last_error"] is None

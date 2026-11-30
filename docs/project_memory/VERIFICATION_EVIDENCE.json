@@ -935,6 +935,16 @@
         "verification_date": "2026-11-30T10:35:00Z",
         "verification_result": "passed",
         "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0-6-f-final-acceptance-classification-20261130",
+        "task_id": "p0-6-f-api-postgres-integration",
+        "evidence_type": "test_run",
+        "description": "Final acceptance at b81a749 with every failure classified; report docs/implementation/P0.6/FINAL_REACCEPTANCE/P0_6_F_FINAL_ACCEPTANCE_CLASSIFICATION_20261130.md. Acceptance scope has no failures: DATABASE_URL=realtoros (privileged, setup only) + REALTOROS_RLS_DSN=realtoros_rls = 154 passed; DATABASE_URL=realtoros_rls fully unprivileged = 152 passed, 2 skipped (the audit-trigger and soft-delete behaviour tests need a session that can see the row). Baseline measured on a worktree at d5e4050 with the same commands: 148 passed / 145 passed + 3 failed. Out-of-scope suites tests/accounting + tests/validation + tests/mcp: 419 passed, 31 failed, 5 errors on BOTH commits, failing test ids byte-identical (diff empty), so none is caused by this change: accounting.accounting_batch absent (P1 inactive), validation smoke needs a live API (0/12, 0/20), MCP hardcoded venv/bin/python path and tool-inventory drift. Classification: audit = contract split (RLS filters before the trigger; no permissive policy added), outbox = implementation defect (silent no-op, fixed), soft delete 42501 = frozen policy behaviour, soft delete 42601 = pre-existing repository defect (fixed). mark_failed now covered for missing tenant, foreign tenant, expired lease with re-claim and backoff gating, UPDATE error (fault injection: propagates, nothing committed), and attempt-5 DLQ. Closure condition 1 (full acceptance with classified results) satisfied; condition 2 (independent Antigravity review in a separate session with another model) not performed, so p0-6-f stays blocked/not_verified. No DDL, RLS policy or docstring changed.",
+        "source_path_or_reference": "realtoros tests/target + tests/integration + tests/accounting + tests/validation + tests/mcp; baseline worktree at d5e4050; tests/integration/database/test_outbox_publisher.py",
+        "verification_date": "2026-11-30T11:20:00Z",
+        "verification_result": "passed_with_open_review",
+        "verified_by": "opus"
       }
     ],
     "last_updated": "2026-11-30T09:23:18Z",

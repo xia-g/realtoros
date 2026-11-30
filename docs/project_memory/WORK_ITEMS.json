@@ -2299,13 +2299,14 @@
         "evidence_references": [
           "ev-p0-6-f-full-integration-acceptance-20261129",
           "ev-p0-6-g-review-2cbd933-cb15aef-20261129",
-          "ev-p0-6-f-rls-classification-and-splits-20261130"
+          "ev-p0-6-f-rls-classification-and-splits-20261130",
+          "ev-p0-6-f-final-acceptance-classification-20261130"
         ],
         "modified_files": [],
         "unresolved_issues": [
-          "Independent Antigravity review of cb15aef, 2cbd933, b4c16ad, d5e4050 and the RLS classification changes not performed by a separate reviewer/model yet.",
-          "Three failures of the earlier fully unprivileged run are now classified and fixed (audit split, outbox mark_failed no-op, soft-delete column metadata); P0.6-F still needs the independent review before closure.",
-          "Legacy GET /deals/{id} is tenant-scoped since d5e4050, so the remaining blocker is the review, not a known route defect."
+          "Closure condition 1 is satisfied at b81a749: acceptance scope green (154 passed with privileged setup + realtoros_rls assertions; 152 passed, 2 skipped fully unprivileged) and every failure classified in P0_6_F_FINAL_ACCEPTANCE_CLASSIFICATION_20261130.md.",
+          "Closure condition 2 is open: independent Antigravity review in a separate session with another model of cb15aef, 2cbd933, b4c16ad, d5e4050 and b81a749 has not been performed.",
+          "Out-of-scope suites tests/accounting, tests/validation and tests/mcp stay red for infrastructure reasons (missing accounting schema, no live API, hardcoded venv path, MCP tool inventory drift); identical on d5e4050 and not caused by this work item."
         ],
         "next_action": "Independent Antigravity review of the final diff; P0.6-F stays blocked/not_verified until it passes.",
         "completed_at": null,
