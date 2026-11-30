@@ -945,6 +945,16 @@
         "verification_date": "2026-11-30T11:20:00Z",
         "verification_result": "passed_with_open_review",
         "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0-6-f-handover-targeted-rerun-20261130",
+        "task_id": "p0-6-f-api-postgres-integration",
+        "evidence_type": "test_run",
+        "description": "Targeted re-run at 922d94b before handover, covering the files changed by b81a749 and 922d94b: tests/integration/database/{test_outbox_publisher,test_audit_immutability,test_repositories_and_uow,test_deal_isolation_rls}.py = 19 passed with a privileged setup DSN + REALTOROS_RLS_DSN on realtoros_rls, and 17 passed + 2 skipped fully unprivileged (the two mechanism tests that need a session able to see the row; both pass in mode 1). Full scope re-run on the same commit: 154 passed / 152 passed + 2 skipped. 922d94b contains no backend code (only tests, the acceptance report and Project Memory), so the last code change is b81a749 and it is covered. Review package prepared: docs/implementation/P0.6/FINAL_REACCEPTANCE/P0_6_F_INDEPENDENT_REVIEW_BRIEF.md with commits cb15aef, 2cbd933, b4c16ad, d5e4050, b81a749, 922d94b, the six questions to answer, reproduction commands and reviewer constraints. Independent opencode deepseek review is not performed in this session; p0-6-f stays blocked/not_verified.",
+        "source_path_or_reference": "realtoros tests/integration/database (targeted) and tests/target + tests/integration (full); docs/implementation/P0.6/FINAL_REACCEPTANCE/P0_6_F_INDEPENDENT_REVIEW_BRIEF.md",
+        "verification_date": "2026-11-30T11:55:00Z",
+        "verification_result": "passed_with_open_review",
+        "verified_by": "opus"
       }
     ],
     "last_updated": "2026-11-30T09:23:18Z",

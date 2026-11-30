@@ -2300,7 +2300,8 @@
           "ev-p0-6-f-full-integration-acceptance-20261129",
           "ev-p0-6-g-review-2cbd933-cb15aef-20261129",
           "ev-p0-6-f-rls-classification-and-splits-20261130",
-          "ev-p0-6-f-final-acceptance-classification-20261130"
+          "ev-p0-6-f-final-acceptance-classification-20261130",
+          "ev-p0-6-f-handover-targeted-rerun-20261130"
         ],
         "modified_files": [],
         "unresolved_issues": [
