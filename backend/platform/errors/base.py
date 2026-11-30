@@ -50,6 +50,17 @@ class EntityNotFoundError(RealtorOSError):
         )
 
 
+class UnsupportedOperationError(RealtorOSError):
+    """Raised when an operation has no meaning for the target table or aggregate."""
+    def __init__(self, message: str):
+        super().__init__(
+            message=message,
+            code="UNSUPPORTED_OPERATION",
+            status_code=400,
+            details={},
+        )
+
+
 class AuthenticationError(RealtorOSError):
     """Raised when user or service authentication fails."""
     def __init__(self, message: str = "Authentication credentials invalid or missing."):

@@ -925,6 +925,16 @@
         "verification_date": "2026-11-30T09:25:00Z",
         "verification_result": "passed",
         "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0-6-f-rls-classification-and-splits-20261130",
+        "task_id": "p0-6-f-api-postgres-integration",
+        "evidence_type": "test_run",
+        "description": "Three failures of the fully unprivileged run classified under realtoros_rls (NOBYPASSRLS) and fixed without touching DDL or RLS policies. (1) audit immutability: split into two scenarios - under RLS the tampering UPDATE/DELETE against audit.audit_records match zero rows with no error because the table has no permissive policy for UPDATE/DELETE, while the trigger path (SQLSTATE 42501, INV-070) needs a session that can see the row and is covered from a privileged session that skips when DATABASE_URL is unprivileged; the record is verified unchanged in both. (2) outbox mark_failed was a silent no-op: with no tenant bound app.require_tenant_id() returns NULL, the restrictive policy hides the row and the UPDATE wrote nothing while the caller believed the event FAILED. It now binds the event tenant returned by claim_batch (no privilege change, RLS still decides visibility), raises OutboxEventNotVisibleError when the tenant is missing/invisible, and checks rowcount on both the DEAD_LETTER and backoff UPDATEs; the dead app.worker_mode GUC was removed. New tests cover the missing-tenant and foreign-tenant paths and prove the event is re-claimable after its lease expires instead of sitting in PROCESSING. (3) soft delete of app.organizations: genuine implementation defect in PostgresRepository.delete - it read _columns_meta without loading it, so on a fresh repository instance the UPDATE was emitted as 'SET  WHERE ...' (SQLSTATE 42601); it now loads column metadata and raises UnsupportedOperationError when a table has no deleted_at. The 42501 seen under RLS is the frozen policy tenant_read_not_deleted (restrictive SELECT applied to the new row of the UPDATE), so it is classified as the policy's declared behaviour, not a bug: refused write leaves deleted_at NULL and version unchanged, and a separate privileged-session test keeps covering the soft-delete behaviour. Acceptance, role recorded per run: DATABASE_URL=realtoros (privileged) setup + REALTOROS_RLS_DSN=realtoros_rls assertions = 152 passed; DATABASE_URL=realtoros_rls (fully unprivileged) = 150 passed, 2 skipped (the two trigger/behaviour tests that need a privileged session). test_tenant_b_cannot_read_or_modify_tenant_a_deal and test_outbox_claim_batch_skip_locked pass in both modes. No DDL, RLS policy or docstring changed.",
+        "source_path_or_reference": "realtoros tests/target + tests/integration; backend/platform/database/postgres_publisher.py; backend/infrastructure/canonical_outbox_repository.py; backend/platform/database/postgres_repository.py; backend/platform/errors/base.py; tests/integration/database/{conftest,test_audit_immutability,test_outbox_publisher,test_repositories_and_uow}.py",
+        "verification_date": "2026-11-30T10:35:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
       }
     ],
     "last_updated": "2026-11-30T09:23:18Z",

@@ -14,6 +14,16 @@ from backend.database import async_session_factory
 from backend.platform.outbox.models import OutboxEvent
 
 
+class OutboxEventNotVisibleError(RuntimeError):
+    """The failure state was not written: the event row is not visible to its tenant.
+
+    ``outbox.outbox_events`` is protected by FORCE RLS, so an UPDATE without the
+    event's tenant bound in the session matches zero rows and PostgreSQL reports
+    no error. Treating that as success would tell the caller an event is FAILED or
+    DEAD_LETTER while it stays in PROCESSING until its lease expires.
+    """
+
+
 class PostgresOutboxPublisher:
     """Outbox publisher daemon claiming events via FOR UPDATE SKIP LOCKED.
     
@@ -42,6 +52,14 @@ class PostgresOutboxPublisher:
         jitter = random.uniform(0, 0.5 * nominal_delay)
         return nominal_delay + jitter
 
+    def _require_written(self, rowcount: int, target_status: str, event_id: UUID, tenant_id: UUID) -> None:
+        """A failed UPDATE reports itself; it must never be reported as a state change."""
+        if rowcount != 1:
+            raise OutboxEventNotVisibleError(
+                f"event {event_id} was not moved to {target_status}: UPDATE for tenant "
+                f"{tenant_id} affected {rowcount} rows"
+            )
+
     async def claim_batch(self, batch_size: int = 50, lease_seconds: int = 60) -> List[Dict[str, Any]]:
         """Claim a batch of pending events using canonical outbox.claim_batch()."""
         async with self._session_factory() as session:
@@ -65,10 +83,30 @@ class PostgresOutboxPublisher:
             )
             await session.commit()
 
-    async def mark_failed(self, event_id: UUID, occurred_at: datetime, error_message: str) -> None:
-        """Record failure, increment attempts, apply backoff or quarantine to dead-letter queue."""
+    async def mark_failed(
+        self,
+        event_id: UUID,
+        occurred_at: datetime,
+        error_message: str,
+        tenant_id: Optional[UUID] = None,
+    ) -> None:
+        """Record failure, increment attempts, apply backoff or quarantine to dead-letter queue.
+
+        ``tenant_id`` is the tenant the event belongs to (``claim_batch`` returns it).
+        It is bound to the session so the RLS policy decides visibility; the publisher
+        never bypasses RLS. A missing tenant or an invisible row raises
+        ``OutboxEventNotVisibleError`` instead of silently leaving the event PROCESSING.
+        """
+        if tenant_id is None:
+            raise OutboxEventNotVisibleError(
+                f"mark_failed needs the tenant of event {event_id}: without it the RLS "
+                "policy hides the row and no failure state can be written"
+            )
         async with self._session_factory() as session:
-            await session.execute(text("SELECT set_config('app.worker_mode', 'true', true);"))
+            await session.execute(
+                text("SELECT app.bind_session(:tenant_id, NULL, 'WORKER', :service_id)"),
+                {"tenant_id": str(tenant_id), "service_id": self._worker_id},
+            )
             # Check current attempts
             fetch_query = text("""
                 SELECT attempts, tenant_id, aggregate_type, aggregate_id, aggregate_seq,
@@ -78,7 +116,10 @@ class PostgresOutboxPublisher:
             """)
             row = (await session.execute(fetch_query, {"event_id": str(event_id), "occurred_at": occurred_at})).mappings().first()
             if not row:
-                return
+                raise OutboxEventNotVisibleError(
+                    f"event {event_id} is not visible to tenant {tenant_id}; "
+                    "no failure state was written"
+                )
 
             new_attempts = row["attempts"] + 1
             if new_attempts >= self.MAX_ATTEMPTS:
@@ -93,7 +134,8 @@ class PostgresOutboxPublisher:
                         locked_until = NULL
                     WHERE event_id = :event_id AND occurred_at = :occurred_at;
                 """)
-                await session.execute(dl_update, {"event_id": str(event_id), "occurred_at": occurred_at, "attempts": new_attempts, "error": error_message})
+                dl_result = await session.execute(dl_update, {"event_id": str(event_id), "occurred_at": occurred_at, "attempts": new_attempts, "error": error_message})
+                self._require_written(dl_result.rowcount, "DEAD_LETTER", event_id, tenant_id)
 
                 # Insert into dead letter queue
                 dl_insert = text("""
@@ -138,7 +180,7 @@ class PostgresOutboxPublisher:
                         next_attempt_at = clock_timestamp() + (INTERVAL '1 second' * :backoff)
                     WHERE event_id = :event_id AND occurred_at = :occurred_at;
                 """)
-                await session.execute(
+                retry_result = await session.execute(
                     retry_update,
                     {
                         "event_id": str(event_id),
@@ -148,5 +190,6 @@ class PostgresOutboxPublisher:
                         "backoff": backoff_secs,
                     },
                 )
+                self._require_written(retry_result.rowcount, "PENDING", event_id, tenant_id)
 
             await session.commit()

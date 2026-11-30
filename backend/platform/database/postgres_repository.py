@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.domains.shared.models import AggregateRoot
 from backend.domains.shared.repository import Repository
-from backend.platform.errors.base import ConcurrencyError, EntityNotFoundError
+from backend.platform.errors.base import ConcurrencyError, EntityNotFoundError, UnsupportedOperationError
 
 T_Aggregate = TypeVar("T_Aggregate", bound=AggregateRoot)
 
@@ -246,20 +246,22 @@ class PostgresRepository(Generic[T_Aggregate]):
 
     async def delete(self, entity_id: UUID) -> None:
         """Soft delete aggregate by recording deleted_at timestamp."""
+        await self._ensure_columns_meta()
         valid_cols = set((self._columns_meta or {}).keys())
         has_deleted_at = "deleted_at" in valid_cols
         has_version = "version" in valid_cols
 
-        set_clauses = []
+        if not has_deleted_at:
+            raise UnsupportedOperationError(
+                f"{self.schema_name}.{self.table_name} has no deleted_at column; soft delete is unavailable"
+            )
+
+        set_clauses = ["deleted_at = clock_timestamp()"]
         params = {"entity_id": str(entity_id)}
-        if has_deleted_at:
-            set_clauses.append("deleted_at = clock_timestamp()")
         if has_version:
             set_clauses.append("version = version + 1")
 
-        where = f"WHERE {self.pk_column} = :entity_id"
-        if has_deleted_at:
-            where += " AND deleted_at IS NULL"
+        where = f"WHERE {self.pk_column} = :entity_id AND deleted_at IS NULL"
 
         upd_q = f"""
             UPDATE {self.schema_name}.{self.table_name}

@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import uuid4
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 
 from backend.domains.organization.models import Organization
@@ -13,6 +14,12 @@ from backend.domains.deal.models import Deal
 from backend.platform.database.postgres_repository import create_repository
 from backend.platform.database.postgres_uow import PostgresUnitOfWork
 from backend.platform.errors.base import ConcurrencyError
+
+
+def _sqlstate(error: DBAPIError) -> str:
+    """SQLSTATE of a DBAPI error, across the asyncpg wrapper's attributes."""
+    orig = getattr(error, "orig", None)
+    return str(getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None) or "")
 
 @pytest.mark.asyncio
 async def test_uow_transactional_commit(
@@ -117,12 +124,21 @@ async def test_optimistic_concurrency_conflict(
         with pytest.raises(ConcurrencyError):
             await repo.save(stale_update)
 
+@pytest.mark.rls
 @pytest.mark.asyncio
-async def test_soft_delete_and_retrieval(
+async def test_soft_delete_refused_by_rls_policy(
     session_factory: async_sessionmaker[AsyncSession],
     seeded_tenants_and_users: dict,
 ):
-    """Verify soft deletion sets is_deleted and filters by default."""
+    """The frozen RLS policy does not permit soft-deleting an organization.
+
+    ``tenant_read_not_deleted`` is a RESTRICTIVE policy whose USING expression
+    PostgreSQL applies to the new row of an UPDATE, so setting ``deleted_at``
+    violates it and the statement fails with 42501. That is the policy's declared
+    behaviour, not a defect of the soft-delete implementation: nothing is written,
+    the row keeps its version and stays readable. Permitting the operation needs
+    an explicit UPDATE policy and a separate architectural decision.
+    """
     tenant_a = seeded_tenants_and_users["tenant_a"]
     user_a = seeded_tenants_and_users["user_a"]
     org_id = uuid4()
@@ -132,10 +148,55 @@ async def test_soft_delete_and_retrieval(
     async with PostgresUnitOfWork(session_factory=session_factory, tenant_id=tenant_a, user_id=user_a) as uow:
         repo = create_repository(uow.session, Organization)
         await repo.save(org)
-        await repo.delete(org_id)
         await uow.commit()
 
     async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        repo = create_repository(session, Organization)
+        with pytest.raises(DBAPIError) as excinfo:
+            await repo.delete(org_id)
+        await session.rollback()
+
+    assert _sqlstate(excinfo.value) == "42501", (
+        f"soft delete must be refused by RLS with SQLSTATE 42501, got {excinfo.value!r}"
+    )
+
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
+        row = (await session.execute(text("""
+            SELECT deleted_at, version FROM app.organizations WHERE organization_id = :id;
+        """), {"id": str(org_id)})).mappings().one()
+        assert row["deleted_at"] is None, "the refused UPDATE must not write deleted_at"
+        assert row["version"] == 1, "the refused UPDATE must not bump the version"
+
+        repo = create_repository(session, Organization)
+        assert await repo.get_by_id(org_id) is not None
+
+
+@pytest.mark.asyncio
+async def test_soft_delete_and_retrieval(
+    privileged_session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """Verify soft deletion sets is_deleted and filters by default.
+
+    Runs in a privileged session: under a NOBYPASSRLS role the frozen policy
+    refuses the UPDATE before this behaviour is reached, as proven by
+    ``test_soft_delete_refused_by_rls_policy``.
+    """
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    user_a = seeded_tenants_and_users["user_a"]
+    org_id = uuid4()
+    rand_inn = f"77{random.randint(10000000, 99999999)}"
+
+    org = Organization(id=org_id, tenant_id=tenant_a, version=1, name="To Delete Agency", inn=rand_inn)
+    async with PostgresUnitOfWork(session_factory=privileged_session_factory, tenant_id=tenant_a, user_id=user_a) as uow:
+        repo = create_repository(uow.session, Organization)
+        await repo.save(org)
+        await repo.delete(org_id)
+        await uow.commit()
+
+    async with privileged_session_factory() as session:
         await session.execute(text("SELECT app.bind_session(:t, :u, 'SERVICE', 'test')"), {"t": str(tenant_a), "u": str(user_a)})
         repo = create_repository(session, Organization)
         assert await repo.get_by_id(org_id) is None

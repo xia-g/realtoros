@@ -87,6 +87,38 @@ async def session_factory(pg_engine: AsyncEngine) -> async_sessionmaker[AsyncSes
 
 
 @pytest_asyncio.fixture
+async def privileged_session_factory(
+    request: pytest.FixtureRequest,
+) -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
+    """Sessions that bypass RLS, for tables whose only defence is a trigger.
+
+    ``audit.audit_records`` refuses UPDATE through its trigger, but under a
+    NOBYPASSRLS role the same UPDATE matches zero rows before any trigger runs.
+    The trigger path can therefore only be observed from a privileged session.
+    Skips — never fails — when ``DATABASE_URL`` itself is unprivileged.
+    """
+    dsn = os.environ.get(ADMIN_ENV_VAR)
+    if not dsn:
+        pytest.skip(f"{ADMIN_ENV_VAR} is not set; no privileged session is available")
+    engine = create_async_engine(_as_asyncpg(dsn), poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+                )
+            ).one()
+        if not (row.rolsuper or row.rolbypassrls):
+            pytest.skip(
+                f"{ADMIN_ENV_VAR} is not a privileged role; the 42501 trigger path is "
+                "unreachable under RLS and is covered by the RLS scenario instead"
+            )
+        yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
 async def seeded_tenants_and_users(session_factory: async_sessionmaker[AsyncSession]):
     tenant_a = uuid4()
     tenant_b = uuid4()

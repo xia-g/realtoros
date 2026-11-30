@@ -45,17 +45,16 @@ async def test_audit_records_automatically_generated(
         assert rec["action_type"] in ("INSERT", "UPDATE")
 
 @pytest.mark.asyncio
-async def test_audit_record_immutability_enforced(
-    session_factory: async_sessionmaker[AsyncSession],
+async def test_audit_record_immutability_trigger_raises_42501(
+    privileged_session_factory: async_sessionmaker[AsyncSession],
     seeded_tenants_and_users: dict,
 ):
-    """INV-070: tampering is rejected with SQLSTATE 42501 and the row stays unchanged.
+    """Layer 1, trigger: a visible row cannot be tampered with.
 
-    The invariant is "the mutation is refused and the audit record is not
-    modified" — not a particular refusal mechanism such as ``rowcount == 0``.
-    The canonical implementation is ``audit.fn_prevent_audit_tampering``, which
-    raises ``insufficient_privilege`` (42501) before any row is touched. RLS as
-    the second layer is proven separately, under a NOBYPASSRLS role.
+    ``audit.fn_prevent_audit_tampering`` raises ``insufficient_privilege`` (42501)
+    before any row is touched. This path is only reachable from a session that can
+    see the row, i.e. a privileged one — under RLS the UPDATE matches no rows and
+    the trigger never fires (proven by the RLS scenario below).
     """
     tenant_a = seeded_tenants_and_users["tenant_a"]
     user_a = seeded_tenants_and_users["user_a"]
@@ -63,12 +62,12 @@ async def test_audit_record_immutability_enforced(
     rand_inn = f"77{random.randint(10000000, 99999999)}"
 
     # Generate an audit row deterministically
-    async with PostgresUnitOfWork(session_factory=session_factory, tenant_id=tenant_a, user_id=user_a, actor_type="USER") as uow:
+    async with PostgresUnitOfWork(session_factory=privileged_session_factory, tenant_id=tenant_a, user_id=user_a, actor_type="USER") as uow:
         repo = create_repository(uow.session, Organization)
         await repo.save(Organization(id=org_id, tenant_id=tenant_a, version=1, name="Tamper Test Agency", inn=rand_inn))
         await uow.commit()
 
-    async with session_factory() as session:
+    async with privileged_session_factory() as session:
         await session.execute(text("SELECT app.bind_session(:t, :u, 'USER')"), {"t": str(tenant_a), "u": str(user_a)})
         rows = (await session.execute(text("""
             SELECT audit_record_id, recorded_at, action_type FROM audit.audit_records WHERE entity_id = :id;
@@ -81,7 +80,7 @@ async def test_audit_record_immutability_enforced(
         orig_action = target["action_type"]
 
     # Attempt UPDATE: the tamper trigger must refuse it with insufficient_privilege.
-    async with session_factory() as session:
+    async with privileged_session_factory() as session:
         await session.execute(text("SELECT app.bind_session(:t, :u, 'USER')"), {"t": str(tenant_a), "u": str(user_a)})
         with pytest.raises(DBAPIError) as update_error:
             await session.execute(text("""
@@ -96,7 +95,7 @@ async def test_audit_record_immutability_enforced(
     assert "INV-070" in str(update_error.value)
 
     # Attempt DELETE: refused the same way.
-    async with session_factory() as session:
+    async with privileged_session_factory() as session:
         await session.execute(text("SELECT app.bind_session(:t, :u, 'USER')"), {"t": str(tenant_a), "u": str(user_a)})
         with pytest.raises(DBAPIError) as delete_error:
             await session.execute(text("""
@@ -110,6 +109,83 @@ async def test_audit_record_immutability_enforced(
     )
 
     # The record must be byte-identical after both attempts.
+    async with privileged_session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'USER')"), {"t": str(tenant_a), "u": str(user_a)})
+        after = (await session.execute(text("""
+            SELECT action_type, recorded_at FROM audit.audit_records
+            WHERE audit_record_id = :id AND recorded_at = :rec_at;
+        """), {"id": str(rec_id), "rec_at": rec_at})).mappings().one()
+        assert after["action_type"] == orig_action
+        assert after["recorded_at"] == rec_at
+
+
+@pytest.mark.rls
+@pytest.mark.asyncio
+async def test_audit_record_immutability_rls_affects_zero_rows(
+    session_factory: async_sessionmaker[AsyncSession],
+    seeded_tenants_and_users: dict,
+):
+    """Layer 2, RLS: an UPDATE/DELETE that RLS filters out changes nothing.
+
+    Under a NOBYPASSRLS role the tamper attempt is settled by row-level security
+    before the trigger is reached, so PostgreSQL reports no error and returns
+    rowcount 0. That is the documented outcome of a restrictive policy over a
+    command with no permissive policy: zero rows, never a permission grant. The
+    contract is measured by the rowcount and by re-reading the record — an absent
+    exception must not be read as an allowed mutation.
+    """
+    tenant_a = seeded_tenants_and_users["tenant_a"]
+    tenant_b = seeded_tenants_and_users["tenant_b"]
+    user_a = seeded_tenants_and_users["user_a"]
+    user_b = seeded_tenants_and_users["user_b"]
+    org_id = uuid4()
+    rand_inn = f"77{random.randint(10000000, 99999999)}"
+
+    async with PostgresUnitOfWork(session_factory=session_factory, tenant_id=tenant_a, user_id=user_a, actor_type="USER") as uow:
+        repo = create_repository(uow.session, Organization)
+        await repo.save(Organization(id=org_id, tenant_id=tenant_a, version=1, name="RLS Tamper Test Agency", inn=rand_inn))
+        await uow.commit()
+
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'USER')"), {"t": str(tenant_a), "u": str(user_a)})
+        target = (await session.execute(text("""
+            SELECT audit_record_id, recorded_at, action_type FROM audit.audit_records WHERE entity_id = :id;
+        """), {"id": str(org_id)})).mappings().one()
+        rec_id = target["audit_record_id"]
+        rec_at = target["recorded_at"]
+        orig_action = target["action_type"]
+
+        # The row is visible to its own tenant: the zero-row result cannot be
+        # explained by the row being hidden from the caller.
+        visible = (await session.execute(text("""
+            SELECT count(*) AS n FROM audit.audit_records
+            WHERE audit_record_id = :id AND recorded_at = :rec_at;
+        """), {"id": str(rec_id), "rec_at": rec_at})).scalar_one()
+        assert visible == 1
+
+        update_result = await session.execute(text("""
+            UPDATE audit.audit_records SET action_type = 'TAMPERED'
+            WHERE audit_record_id = :id AND recorded_at = :rec_at;
+        """), {"id": str(rec_id), "rec_at": rec_at})
+        assert update_result.rowcount == 0, "RLS must filter the UPDATE instead of mutating the record"
+
+        delete_result = await session.execute(text("""
+            DELETE FROM audit.audit_records
+            WHERE audit_record_id = :id AND recorded_at = :rec_at;
+        """), {"id": str(rec_id), "rec_at": rec_at})
+        assert delete_result.rowcount == 0, "RLS must filter the DELETE instead of removing the record"
+        await session.commit()
+
+    # A foreign tenant sees nothing at all, and its attempt is equally inert.
+    async with session_factory() as session:
+        await session.execute(text("SELECT app.bind_session(:t, :u, 'USER')"), {"t": str(tenant_b), "u": str(user_b)})
+        cross_update = await session.execute(text("""
+            UPDATE audit.audit_records SET action_type = 'TAMPERED'
+            WHERE audit_record_id = :id AND recorded_at = :rec_at;
+        """), {"id": str(rec_id), "rec_at": rec_at})
+        assert cross_update.rowcount == 0
+        await session.rollback()
+
     async with session_factory() as session:
         await session.execute(text("SELECT app.bind_session(:t, :u, 'USER')"), {"t": str(tenant_a), "u": str(user_a)})
         after = (await session.execute(text("""
@@ -118,6 +194,17 @@ async def test_audit_record_immutability_enforced(
         """), {"id": str(rec_id), "rec_at": rec_at})).mappings().one()
         assert after["action_type"] == orig_action
         assert after["recorded_at"] == rec_at
+
+        # Why rowcount is 0 rather than 42501: the table has no permissive policy
+        # for UPDATE or DELETE, so both commands are filtered, not granted.
+        commands = set((await session.execute(text("""
+            SELECT DISTINCT cmd FROM pg_policies
+            WHERE schemaname = 'audit' AND tablename = 'audit_records'
+              AND permissive = 'PERMISSIVE';
+        """))).scalars().all())
+        assert "UPDATE" not in commands
+        assert "DELETE" not in commands
+        assert "ALL" not in commands
 
 
 def _sqlstate(error: DBAPIError) -> str:

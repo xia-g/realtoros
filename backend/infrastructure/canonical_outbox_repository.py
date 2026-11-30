@@ -24,6 +24,7 @@ class CanonicalOutboxRepository:
 
         self._publisher = PostgresOutboxPublisher(session_factory=session_factory)
         self._occurred_at: dict[str, datetime] = {}
+        self._tenant_id: dict[str, UUID] = {}
 
     async def fetch_pending(self, limit: int = 50) -> list[dict[str, Any]]:
         rows = await self._publisher.claim_batch(batch_size=limit)
@@ -34,6 +35,8 @@ class CanonicalOutboxRepository:
             if isinstance(occurred_at, str):
                 occurred_at = datetime.fromisoformat(occurred_at)
             self._occurred_at[str(event_id)] = occurred_at or datetime.now(timezone.utc)
+            if row.get("tenant_id"):
+                self._tenant_id[str(event_id)] = UUID(str(row["tenant_id"]))
 
             payload = row.get("event_payload")
             if isinstance(payload, str):
@@ -87,4 +90,5 @@ class CanonicalOutboxRepository:
     async def mark_failed(self, event_id: Any, error: str, max_retries: int = 3) -> None:
         key = str(event_id)
         occurred_at = self._occurred_at.pop(key, None) or datetime.now(timezone.utc)
-        await self._publisher.mark_failed(UUID(key), occurred_at, error)
+        tenant_id = self._tenant_id.pop(key, None)
+        await self._publisher.mark_failed(UUID(key), occurred_at, error, tenant_id=tenant_id)

@@ -2298,15 +2298,16 @@
         "verification_status": "not_verified",
         "evidence_references": [
           "ev-p0-6-f-full-integration-acceptance-20261129",
-          "ev-p0-6-g-review-2cbd933-cb15aef-20261129"
+          "ev-p0-6-g-review-2cbd933-cb15aef-20261129",
+          "ev-p0-6-f-rls-classification-and-splits-20261130"
         ],
         "modified_files": [],
         "unresolved_issues": [
-          "Independent Antigravity review of cb15aef, 2cbd933, b4c16ad not performed by a separate reviewer/model yet.",
-          "Legacy GET /deals/{id} (backend/api/deals.py -> SQLAlchemyDealRepository.find_by_id) has no tenant predicate; isolation relies on RLS and breaks with a privileged DATABASE_URL. Not fixed (legacy domain under redesign).",
-          "Full acceptance must run with DATABASE_URL on an unprivileged role in the target environment."
+          "Independent Antigravity review of cb15aef, 2cbd933, b4c16ad, d5e4050 and the RLS classification changes not performed by a separate reviewer/model yet.",
+          "Three failures of the earlier fully unprivileged run are now classified and fixed (audit split, outbox mark_failed no-op, soft-delete column metadata); P0.6-F still needs the independent review before closure.",
+          "Legacy GET /deals/{id} is tenant-scoped since d5e4050, so the remaining blocker is the review, not a known route defect."
         ],
-        "next_action": "Independent Antigravity review, then a full acceptance run with an unprivileged DATABASE_URL.",
+        "next_action": "Independent Antigravity review of the final diff; P0.6-F stays blocked/not_verified until it passes.",
         "completed_at": null,
         "summary": "Both previous app-suite failures are resolved: they were RLS assertions running on a privileged connection, now routed through rls_session_factory.",
         "evidence_refs": [
