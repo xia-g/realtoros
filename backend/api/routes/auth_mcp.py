@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Optional
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -29,6 +30,9 @@ class MCPUser(BaseModel):
     user_roles: list[str] = []
     # Server-side profile claim; only "full" and "read-only" are honoured.
     profile: str = "full"
+    # Signed tenant claim (``tid``). It selects the tenant scope only; it never
+    # grants a role or a permission.
+    tenant_id: Optional[str] = None
 
 
 async def get_current_mcp_user(
@@ -81,11 +85,13 @@ async def get_current_mcp_user(
         profile = payload.get("mcp_profile")
         if profile not in {"full", "read-only"}:
             profile = "full"
+        tenant_claim = payload.get("tid")
         return MCPUser(
             user_id=user_id_str,
             user_email=user_email,
             user_roles=user_roles,
             profile=profile,
+            tenant_id=str(tenant_claim) if tenant_claim is not None else None,
         )
         
     except (PyJWTError, ValueError) as e:
@@ -115,7 +121,34 @@ async def get_current_mcp_user_or_403(
     return user
 
 
-# ── JWT Token Generation (for testing) ───────────────────────────────────────
+async def get_current_tenant_claim(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+) -> "UUID | None":
+    """Return the signed ``tid`` tenant claim of the bearer token, if any.
+
+    The claim is read from an already verified token; it only selects the tenant
+    scope used to bind the RLS GUC before ``app.organizations`` is read. It never
+    grants a role or a permission, and a malformed or absent claim is reported as
+    ``None`` (the caller decides how to fail closed).
+    """
+    if credentials is None:
+        return None
+    try:
+        payload = jwt.decode(
+            credentials.credentials,
+            settings.SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+            options={"verify_exp": True},
+        )
+    except Exception:  # noqa: BLE001 — authentication is enforced elsewhere
+        return None
+    raw = payload.get("tid")
+    if raw is None:
+        return None
+    try:
+        return UUID(str(raw))
+    except (ValueError, AttributeError, TypeError):
+        return None
 
 def create_test_jwt_token(user_id: str, mcp_profile: str | None = None) -> str:
     """

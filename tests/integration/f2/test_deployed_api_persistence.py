@@ -8,7 +8,7 @@ Contracts (as implemented by coder on the deployed path):
   POST /api/v1/clients   {first_name, last_name, phone, email} -> app.clients + CLIENT_CREATED outbox
   PATCH  /api/v1/clients/{id}
   POST /api/v1/properties  {property_type, status, deal_type, title, ...} -> app.properties
-  PATCH /api/v1/deals/{id}/status  {status, actor, reason} -> app.deals + DEAL_STAGE_ADVANCED outbox
+  PATCH /api/v1/deals/{id}/status  {status, actor, reason} -> app.deals + DEAL_STAGE_ADVANCED outbox (rejected until lifecycle approved)
 """
 
 from __future__ import annotations
@@ -45,6 +45,18 @@ async def f2_row_exists(
         {"v": str(pk_val)},
     )
     return res.first() is not None
+
+
+async def f2_bind(session: AsyncSession, tenant_id: Any) -> None:
+    """Bind the tenant GUC before a direct-SQL read.
+
+    The acceptance run uses a NOBYPASSRLS role, so an unbound read returns zero
+    rows and would assert the wrong thing.
+    """
+    await session.execute(
+        text("SELECT app.bind_session(:t, :u, 'SERVICE', :s)"),
+        {"t": str(tenant_id), "u": str(tenant_id), "s": str(tenant_id)},
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -179,13 +191,18 @@ async def test_property_create_persists_to_postgres(
 
 
 @pytest.mark.asyncio
-async def test_deal_status_advance_persists_and_outbox(
+async def test_deal_status_advance_rejected_until_lifecycle_approved(
     f2_client: AsyncClient,
     f2_headers: dict,
     f2_tenant: dict,
     f2_session: AsyncSession,
 ) -> None:
-    """PATCH /api/v1/deals/{id}/status advances status + stages outbox atomically."""
+    """PATCH /api/v1/deals/{id}/status rejects an unapproved stage edge.
+
+    ``APPROVED_STAGE_TRANSITIONS`` is empty by Owner decision: the canonical
+    DDL fixes eight stages but no edges. The endpoint must answer 4xx, leave
+    ``deal_stage`` untouched and stage no outbox event.
+    """
     # Seed a deal owned by the tenant so there is something to advance.
     deal_id = uuid4()
     async with f2_session.begin():
@@ -210,23 +227,25 @@ async def test_deal_status_advance_persists_and_outbox(
         headers=f2_headers,
         json={"status": "verification", "actor": str(f2_tenant["user_id"]), "reason": "documents_collected"},
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code in (400, 409, 422), resp.text
 
-    # Verify status persisted in PostgreSQL
+    await f2_bind(f2_session, f2_tenant["tenant_id"])
+
+    # Stage must be unchanged.
     res = await f2_session.execute(
         text("SELECT deal_stage FROM app.deals WHERE deal_id = :id"),
         {"id": str(deal_id)},
     )
     row = res.first()
     assert row is not None
-    assert row[0] == "verification", f"stage={row[0]}"
+    assert row[0] == "INITIATION", f"stage={row[0]}"
 
-    # Outbox event atomically staged in same transaction
+    # No outbox event may be staged for a rejected transition.
     res = await f2_session.execute(
         text("SELECT count(*) FROM outbox.outbox_events WHERE aggregate_id = :id"),
         {"id": str(deal_id)},
     )
-    assert res.scalar() >= 1, "no outbox event staged for deal status advance"
+    assert res.scalar() == 0, "outbox event staged for a rejected transition"
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -266,6 +285,7 @@ async def test_actor_cannot_be_forged_via_body(
     )
     assert resp.status_code in (200, 201), resp.text
     client_id = resp.json()["id"]
+    await f2_bind(f2_session, f2_tenant["tenant_id"])
     res = await f2_session.execute(
         text("SELECT created_by FROM app.clients WHERE client_id = :id"),
         {"id": client_id},
@@ -357,6 +377,7 @@ async def test_outbox_event_tenant_scoped(
     assert resp.status_code in (200, 201), resp.text
     client_id = resp.json()["id"]
 
+    await f2_bind(f2_session, f2_tenant["tenant_id"])
     res = await f2_session.execute(
         text("SELECT tenant_id FROM outbox.outbox_events WHERE aggregate_id = :id LIMIT 1"),
         {"id": str(client_id)},

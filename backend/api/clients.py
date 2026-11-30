@@ -19,6 +19,7 @@ from backend.config import settings
 from backend.api.dependencies import (
     get_current_user_or_403,
     get_active_tenant_context,
+    require_tenant_id,
     TenantContext,
 )
 from backend.platform.database.tenant_binding import (
@@ -83,7 +84,7 @@ def _build_actor_context(
     """
     resolved_user_id = UUID(user_id) if user_id else tenant.user_id
     return ActorContext(
-        tenant_id=tenant.organization_id,
+        tenant_id=require_tenant_id(tenant),
         user_id=resolved_user_id,
         actor_type="USER",
     )

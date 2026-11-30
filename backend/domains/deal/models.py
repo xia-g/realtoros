@@ -35,6 +35,43 @@ DEAL_STAGES: Tuple[str, ...] = (
 APPROVED_STAGE_TRANSITIONS: Dict[str, Tuple[str, ...]] = {}
 
 
+def assert_stage_transition_approved(current_stage: str, target_stage: str) -> None:
+    """Refuse a stage edge that the Owner has not approved.
+
+    Shared by the aggregate and the ORM-backed status endpoint so both enforce
+    the same policy while ``APPROVED_STAGE_TRANSITIONS`` is empty.
+    """
+    if target_stage not in DEAL_STAGES:
+        raise DomainInvariantError(
+            f"Unknown deal stage '{target_stage}'. Canonical stages: {', '.join(DEAL_STAGES)}."
+        )
+    if target_stage not in APPROVED_STAGE_TRANSITIONS.get(current_stage, ()):
+        raise DomainInvariantError(
+            f"Deal stage transition '{current_stage}' -> '{target_stage}' is not approved: "
+            "the canonical DDL defines the eight deal_stage values but no transitions between "
+            "them. Approve the Deal lifecycle decision before enabling this edge."
+        )
+
+
+def _assert_numeric_15_2(value: Optional[Decimal], field_name: str) -> None:
+    """Reject amounts that do not fit the DDL's ``NUMERIC(15, 2)`` columns.
+
+    The database would round a third decimal and overflow above 13 integer
+    digits; both are data changes the caller must not get silently, so the
+    aggregate refuses them before persistence.
+    """
+    if value is None:
+        return
+    if value.as_tuple().exponent < -2:
+        raise DomainInvariantError(
+            f"Deal.{field_name} has more than 2 decimal places (app.deals NUMERIC(15, 2))."
+        )
+    if value.adjusted() > 12:
+        raise DomainInvariantError(
+            f"Deal.{field_name} exceeds NUMERIC(15, 2): at most 13 integer digits."
+        )
+
+
 def _as_money(value: object, field_name: str) -> Optional[Decimal]:
     """Coerce a value to Decimal without losing precision through binary float."""
     if value is None:
@@ -93,6 +130,10 @@ class Deal(AggregateRoot):
             raise DomainInvariantError(
                 "Deal.transaction_price must be greater than zero (app.deals ck_deals_price)."
             )
+        _assert_numeric_15_2(self.transaction_price, "transaction_price")
+        _assert_numeric_15_2(self.deposit_amount, "deposit_amount")
+        _assert_numeric_15_2(self.commission_expected, "commission_expected")
+        _assert_numeric_15_2(self.commission_agreed, "commission_agreed")
 
     def advance_stage(self, target_stage: str, cancellation_reason: Optional[str] = None) -> None:
         """Move the deal to an approved stage.
@@ -105,12 +146,7 @@ class Deal(AggregateRoot):
             raise DomainInvariantError(
                 f"Unknown deal stage '{target_stage}'. Canonical stages: {', '.join(DEAL_STAGES)}."
             )
-        if target_stage not in APPROVED_STAGE_TRANSITIONS.get(self.deal_stage, ()):
-            raise DomainInvariantError(
-                f"Deal stage transition '{self.deal_stage}' -> '{target_stage}' is not approved: "
-                "the canonical DDL defines the eight deal_stage values but no transitions between "
-                "them. Approve the Deal lifecycle decision before enabling this edge."
-            )
+        assert_stage_transition_approved(self.deal_stage, target_stage)
 
         self.deal_stage = target_stage
         if target_stage == "CANCELLED" and cancellation_reason:

@@ -17,6 +17,9 @@ from __future__ import annotations
 import uuid
 from typing import AsyncGenerator
 
+import os
+from pathlib import Path
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -28,8 +31,15 @@ from backend.main import app
 
 from dotenv import dotenv_values
 
-_env = dotenv_values("/home/xiag/real-estate-os/.env")
-_DSN = _env.get("DATABASE_URL") or "postgresql+asyncpg://realtoros:realtoros@127.0.0.1:5432/realtoros"
+# Environment first (CI, RLS acceptance runs), then this checkout's .env.
+# Never a hard-coded path from another machine: that silently fell back to the
+# privileged DSN and made "row is invisible" checks pass on a superuser.
+_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+_env = {**dotenv_values(_ENV_FILE), **os.environ}
+_DSN = (
+    _env.get("DATABASE_URL")
+    or "postgresql+asyncpg://realtoros:realtoros@127.0.0.1:5432/realtoros"
+)
 DSN_ASYNC = _DSN if _DSN.startswith("postgresql+asyncpg://") else _DSN.replace("postgresql://", "postgresql+asyncpg://")
 
 
@@ -92,8 +102,15 @@ async def f2_client() -> AsyncGenerator[AsyncClient, None]:
 
 @pytest_asyncio.fixture
 async def f2_tenant(f2_session):
-    """Seed one tenant + one user + one property (owner context), bind session."""
+    """Seed one tenant + one organization + one user + one property.
+
+    ``organization_id`` and ``tenant_id`` are different identifiers:
+    ``public.organization_members.organization_id`` references
+    ``app.organizations.organization_id``, so the membership must point at a
+    real organization row, never at the tenant UUID.
+    """
     tid = uuid.uuid4()
+    oid = uuid.uuid4()
     uid = uuid.uuid4()
     pid = uuid.uuid4()
     async with f2_session.begin():
@@ -124,12 +141,23 @@ async def f2_tenant(f2_session):
         await f2_session.execute(
             text(
                 """
+                INSERT INTO app.organizations (organization_id, tenant_id, name, legal_name,
+                    inn, legal_form, legal_address)
+                VALUES (:o, :t, 'F2 Alpha Org', 'F2 Alpha Org LLC', :inn, 'LLC', '{}'::jsonb)
+                ON CONFLICT (organization_id) DO NOTHING;
+                """
+            ),
+            {"o": str(oid), "t": str(tid), "inn": f"77{tid.int % 10**10:010d}"},
+        )
+        await f2_session.execute(
+            text(
+                """
                 INSERT INTO public.organization_members (id, organization_id, user_id, role_code, status)
-                VALUES (:mid, :o, :u, 'owner', 'active')
+                VALUES (:mid, :o, :u, 'admin', 'active')
                 ON CONFLICT DO NOTHING;
                 """
             ),
-            {"mid": str(uuid.uuid4()), "o": str(tid), "u": str(uid)},
+            {"mid": str(uuid.uuid4()), "o": str(oid), "u": str(uid)},
         )
         await f2_session.execute(
             text(
@@ -142,7 +170,7 @@ async def f2_tenant(f2_session):
             ),
             {"p": str(pid), "t": str(tid), "cad": f"77:01:{int(pid.hex,16) % 10**7:07d}:1"},
         )
-    return {"tenant_id": tid, "user_id": uid, "property_id": pid}
+    return {"tenant_id": tid, "organization_id": oid, "user_id": uid, "property_id": pid}
 
 
 @pytest_asyncio.fixture
@@ -153,8 +181,9 @@ async def f2_headers(f2_tenant) -> dict:
 
 @pytest_asyncio.fixture
 async def f2_second_tenant(f2_session):
-    """A second tenant (Tenant B) for cross-tenant isolation tests."""
+    """A second tenant (Tenant B) with its own organization, for isolation tests."""
     tid = uuid.uuid4()
+    oid = uuid.uuid4()
     uid = uuid.uuid4()
     async with f2_session.begin():
         await f2_session.execute(
@@ -184,14 +213,25 @@ async def f2_second_tenant(f2_session):
         await f2_session.execute(
             text(
                 """
+                INSERT INTO app.organizations (organization_id, tenant_id, name, legal_name,
+                    inn, legal_form, legal_address)
+                VALUES (:o, :t, 'F2 Beta Org', 'F2 Beta Org LLC', :inn, 'LLC', '{}'::jsonb)
+                ON CONFLICT (organization_id) DO NOTHING;
+                """
+            ),
+            {"o": str(oid), "t": str(tid), "inn": f"78{tid.int % 10**10:010d}"},
+        )
+        await f2_session.execute(
+            text(
+                """
                 INSERT INTO public.organization_members (id, organization_id, user_id, role_code, status)
-                VALUES (:mid, :o, :u, 'owner', 'active')
+                VALUES (:mid, :o, :u, 'admin', 'active')
                 ON CONFLICT DO NOTHING;
                 """
             ),
-            {"mid": str(uuid.uuid4()), "o": str(tid), "u": str(uid)},
+            {"mid": str(uuid.uuid4()), "o": str(oid), "u": str(uid)},
         )
-    return {"tenant_id": tid, "user_id": uid}
+    return {"tenant_id": tid, "organization_id": oid, "user_id": uid}
 
 
 @pytest_asyncio.fixture
@@ -200,11 +240,23 @@ async def f2_b_headers(f2_second_tenant) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+async def f2_bind(session: AsyncSession, tenant_id) -> None:
+    """Bind the tenant GUC on the direct-SQL session before reading tenant tables.
+
+    The session runs as a NOBYPASSRLS role in the acceptance run, so an unbound
+    read sees zero rows — which proves nothing about the data.
+    """
+    await session.execute(
+        text("SELECT app.bind_session(:t, NULL, 'SERVICE', 'integration-test')"),
+        {"t": str(tenant_id)},
+    )
+
+
 async def f2_row_exists(session: AsyncSession, schema: str, table: str, pk_col: str, pk_val, tenant_id=None) -> bool:
     if tenant_id is not None:
         await session.execute(
-            text("SELECT app.bind_session(:t, :u, 'SERVICE', NULL)"),
-            {"t": str(tenant_id), "u": str(tenant_id)},
+            text("SELECT app.bind_session(:t, NULL, 'SERVICE', 'integration-test')"),
+            {"t": str(tenant_id)},
         )
     res = await session.execute(
         text(f"SELECT 1 FROM {schema}.{table} WHERE {pk_col} = :v LIMIT 1"),
@@ -217,8 +269,8 @@ async def f2_clear_outbox(session: AsyncSession, tenant_id=None):
     """Clear outbox events for current tenant scope (avoid cross-tenant destruction)."""
     if tenant_id is not None:
         await session.execute(
-            text("SELECT app.bind_session(:t, :u, 'SERVICE', NULL)"),
-            {"t": str(tenant_id), "u": str(tenant_id)},
+            text("SELECT app.bind_session(:t, NULL, 'SERVICE', 'integration-test')"),
+            {"t": str(tenant_id)},
         )
     await session.execute(text("DELETE FROM outbox.outbox_events"))
     await session.commit()

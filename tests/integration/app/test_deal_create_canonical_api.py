@@ -128,6 +128,54 @@ def _headers(seed: dict) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+async def _seed_org_member(
+    session_factory: async_sessionmaker[AsyncSession],
+    seed: dict,
+    *,
+    role_code: str = "agent",
+    status: str = "active",
+) -> UUID:
+    """Seed another user + membership row in the seed's own organization."""
+    user_id = uuid4()
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'seed')"),
+            {"t": str(seed["tenant_id"]), "u": str(seed["tenant_id"])},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO public.users (user_id, email, first_name, last_name, is_active, is_verified) "
+                "VALUES (:u, :e, 'Other', 'Member', true, true)"
+            ),
+            {"u": str(user_id), "e": f"member_{user_id.hex[:8]}@example.com"},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO public.organization_members (id, organization_id, user_id, role_code, status) "
+                "VALUES (:mid, :o, :u, :r, :s)"
+            ),
+            {
+                "mid": str(uuid4()),
+                "o": str(seed["organization_id"]),
+                "u": str(user_id),
+                "r": role_code,
+                "s": status,
+            },
+        )
+        await session.commit()
+    return user_id
+
+
+def _deal_body(seed: dict, **overrides) -> dict:
+    body = {
+        "deal_number": f"D-{uuid4().hex[:10]}",
+        "property_id": str(seed["property_id"]),
+        "transaction_price": "7000000.00",
+    }
+    body.update(overrides)
+    return body
+
+
 async def _fetch_deal(session_factory, deal_id: UUID, tenant_id: UUID):
     async with session_factory() as session:
         await session.execute(
@@ -299,3 +347,200 @@ async def test_create_deal_writes_audit_record(client, session_factory):
     assert record.action_type == "INSERT"
     assert record.actor_type == "USER"
     assert record.actor_user_id == seed["user_id"]
+
+
+# ── Phase A: deals.assign_lead_agent ─────────────────────────────────────────
+# Canonical source of role: public.organization_members.role_code. The JWT
+# carries no role; scopes are ignored. Only ``admin`` may name another agent —
+# OWNER has no canonical role code yet (ADR-P0.6-G-001).
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role_code", ["agent", "manager", "viewer"])
+async def test_non_admin_roles_cannot_assign_another_agent(client, session_factory, role_code):
+    seed = await _seed_org_owner(session_factory, role_code)
+    target = await _seed_org_member(session_factory, seed)
+
+    resp = await client.post(
+        "/api/v1/deals",
+        headers=_headers(seed),
+        json=_deal_body(seed, lead_agent_id=str(target)),
+    )
+    assert resp.status_code == 403, resp.text
+    assert "FORBIDDEN" in resp.text
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'verify')"),
+            {"t": str(seed["tenant_id"]), "u": str(seed["tenant_id"])},
+        )
+        count = (
+            await session.execute(
+                text("SELECT count(*) FROM app.deals WHERE tenant_id = :t"),
+                {"t": str(seed["tenant_id"])},
+            )
+        ).scalar_one()
+    assert count == 0, "a refused assignment must not create a deal"
+
+
+@pytest.mark.asyncio
+async def test_non_admin_cannot_escalate_via_jwt_claims(client, session_factory):
+    """A custom role claim in the token is not an authorization source."""
+    seed = await _seed_org_owner(session_factory, "agent")
+    target = await _seed_org_member(session_factory, seed)
+
+    import time
+
+    import jwt
+
+    from backend.config import settings
+
+    payload = {
+        "tid": str(seed["tenant_id"]),
+        "sub": str(seed["user_id"]),
+        "actor_type": "USER",
+        "scopes": ["*"],
+        "role_code": "admin",
+        "role": "OWNER",
+        "iat": int(time.time()),
+        "exp": int(time.time()) + 3600,
+    }
+    token = jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    resp = await client.post(
+        "/api/v1/deals",
+        headers=headers,
+        json=_deal_body(seed, lead_agent_id=str(target)),
+    )
+    assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.asyncio
+async def test_admin_can_assign_active_member_of_same_organization(client, session_factory):
+    seed = await _seed_org_owner(session_factory, "admin")
+    target = await _seed_org_member(session_factory, seed, role_code="agent")
+
+    resp = await client.post(
+        "/api/v1/deals",
+        headers=_headers(seed),
+        json=_deal_body(seed, lead_agent_id=str(target)),
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert UUID(body["lead_agent_id"]) == target
+    assert body["deal_stage"] == "INITIATION"
+
+    row = await _fetch_deal(session_factory, UUID(body["deal_id"]), seed["tenant_id"])
+    assert row is not None
+    assert row[5] == target, "lead_agent_id must persist the named agent"
+
+
+@pytest.mark.asyncio
+async def test_admin_cannot_assign_non_active_member(client, session_factory):
+    seed = await _seed_org_owner(session_factory, "admin")
+    target = await _seed_org_member(session_factory, seed, status="suspended")
+
+    resp = await client.post(
+        "/api/v1/deals",
+        headers=_headers(seed),
+        json=_deal_body(seed, lead_agent_id=str(target)),
+    )
+    assert resp.status_code == 404, resp.text
+    assert "LEAD_AGENT_NOT_FOUND" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_admin_cannot_assign_member_of_another_tenant(client, session_factory):
+    seed = await _seed_org_owner(session_factory, "admin")
+    other = await _seed_org_owner(session_factory, "admin")
+    foreign_target = await _seed_org_member(session_factory, other)
+
+    resp = await client.post(
+        "/api/v1/deals",
+        headers=_headers(seed),
+        json=_deal_body(seed, lead_agent_id=str(foreign_target)),
+    )
+    assert resp.status_code == 404, resp.text
+    assert "LEAD_AGENT_NOT_FOUND" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_admin_may_assign_themselves(client, session_factory):
+    seed = await _seed_org_owner(session_factory, "admin")
+
+    resp = await client.post(
+        "/api/v1/deals",
+        headers=_headers(seed),
+        json=_deal_body(seed, lead_agent_id=str(seed["user_id"])),
+    )
+    assert resp.status_code == 201, resp.text
+    assert UUID(resp.json()["lead_agent_id"]) == seed["user_id"]
+
+
+# ── P0.6-G defects: price range and deal_number idempotency ──────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "price,expected",
+    [
+        ("9999999999999.99", 201),  # NUMERIC(15,2) maximum
+        ("0.01", 201),
+        ("10000000000000.00", 422),  # 16 digits: wider than the column
+        ("-1", 422),
+        ("5000000.001", 422),  # more decimal places than the column
+    ],
+)
+async def test_transaction_price_matches_numeric_15_2(client, session_factory, price, expected):
+    seed = await _seed_org_owner(session_factory, "agent")
+
+    resp = await client.post(
+        "/api/v1/deals",
+        headers=_headers(seed),
+        json=_deal_body(seed, transaction_price=price),
+    )
+    assert resp.status_code == expected, resp.text
+
+
+@pytest.mark.asyncio
+async def test_repeated_post_with_same_payload_is_idempotent(client, session_factory):
+    seed = await _seed_org_owner(session_factory, "agent")
+    body = _deal_body(seed)
+
+    first = await client.post("/api/v1/deals", headers=_headers(seed), json=body)
+    assert first.status_code == 201, first.text
+
+    second = await client.post("/api/v1/deals", headers=_headers(seed), json=body)
+    assert second.status_code == 200, second.text
+    assert second.json()["deal_id"] == first.json()["deal_id"]
+
+    async with session_factory() as session:
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'SERVICE', 'verify')"),
+            {"t": str(seed["tenant_id"]), "u": str(seed["tenant_id"])},
+        )
+        count = (
+            await session.execute(
+                text("SELECT count(*) FROM app.deals WHERE deal_number = :n"),
+                {"n": body["deal_number"]},
+            )
+        ).scalar_one()
+    assert count == 1, "a replay must not create a second deal"
+
+
+@pytest.mark.asyncio
+async def test_repeated_deal_number_with_different_payload_conflicts(client, session_factory):
+    seed = await _seed_org_owner(session_factory, "agent")
+    body = _deal_body(seed)
+
+    first = await client.post("/api/v1/deals", headers=_headers(seed), json=body)
+    assert first.status_code == 201, first.text
+
+    second = await client.post(
+        "/api/v1/deals",
+        headers=_headers(seed),
+        json=_deal_body(seed, deal_number=body["deal_number"], transaction_price="8000000.00"),
+    )
+    assert second.status_code == 409, second.text
+    assert "DEAL_NUMBER_CONFLICT" in second.text

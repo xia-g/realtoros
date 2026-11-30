@@ -47,6 +47,7 @@ from backend.core.domain_events import DomainEvent, EVENT_DOCUMENT_READY
 from backend.core.exceptions import InvalidTransitionError, NotFoundError, ValidationError
 from backend.core.integration_event import EventAdapter
 from backend.core.logging import get_logger
+from backend.platform.errors.base import DomainInvariantError
 from backend.models.deal import Deal
 from backend.models.deal_document_package import DealDocumentPackage
 from backend.models.deal_timeline_event import DealTimelineEvent
@@ -217,42 +218,46 @@ class DealApplicationService:
         actor: str = "api",
         reason: str = "",
     ) -> StatusTransitionResponse:
-        """Advance a deal's status via the lifecycle state machine.
+        """Advance a deal's stage through the canonical stage policy.
 
-        Delegates to DealLifecycleService.transition() — the canonical source of truth.
-        Compliance gate is applied before the transition.
+        ``app.deals`` fixes eight ``deal_stage`` values but defines no edges
+        between them. Until the Owner approves a lifecycle graph the policy
+        refuses every transition, so this endpoint rejects the request and
+        persists nothing.
         """
+        from backend.domains.deal.models import (
+            DEAL_STAGES,
+            assert_stage_transition_approved,
+        )
+        from backend.models.deal import DEAL_STAGE_TO_STATUS
+
         deal = await self._session.get(Deal, uuid.UUID(deal_id))
         if deal is None:
             raise NotFoundError(message=f"Deal {deal_id} not found")
 
-        compliance = ComplianceService(self._session)
-        result = await compliance.check_transition(deal, target)
-        if not result.is_allowed:
-            from backend.core.exceptions import TransitionBlocked
-
-            raise TransitionBlocked(
-                reasons=result.reasons,
-                current=deal.status,
-                target=target,
+        target_stage = target.upper()
+        if target_stage not in DEAL_STAGES:
+            raise ValidationError(
+                message=f"Unknown deal stage '{target}'. Canonical stages: {', '.join(DEAL_STAGES)}."
             )
 
         try:
-            await self._lifecycle.transition(deal, target, actor=actor, reason=reason)
-        except InvalidTransitionError as exc:
+            assert_stage_transition_approved(deal.deal_stage, target_stage)
+        except DomainInvariantError as exc:
             raise InvalidTransitionError(
                 message=exc.message,
-                current=exc.details.get("current", ""),
-                target=exc.details.get("target", ""),
+                current=deal.deal_stage,
+                target=target_stage,
             )
 
+        deal.status = DEAL_STAGE_TO_STATUS[target_stage]
         await self._session.commit()
 
         return StatusTransitionResponse(
             id=str(deal.id),
             status=deal.status,
             lifecycle_stage=deal.lifecycle_stage or "",
-            allowed_next=self._lifecycle.allowed_transitions(deal),
+            allowed_next=[],
         )
 
     # ── Timeline ──────────────────────────────────────────────────

@@ -3319,14 +3319,14 @@
         "description": "Implement ADR-P0.6-G-001. RBAC inventory result: no permission mechanism exists, so a proposal goes to the Owner first. Phase A (no DDL, code only): static grant map in backend/services/organization/domain/permissions.py, e.g. PERMISSION_ROLE_GRANTS = {'deals.assign_lead_agent': {'owner','admin','manager'}} - exact role set needs Owner sign-off, and the lowercase V1 codes must be reconciled with the uppercase app.memberships vocabulary before a map means anything. Route change in deals_v2.py: when body lead_agent_id != TenantContext.user_id, resolve the caller's membership server-side, check the permission, then verify the target user is an active member of the same organization and that the organization's tenant_id equals the resolved tenant; otherwise 403. Phase B (needs DDL, blocked by the DDL freeze): per-organization overrides in a dedicated table - deferred until Owner approves.",
         "phase": "P0.6-G",
         "architecture_package": "",
-        "status": "pending",
+        "status": "in_progress",
         "priority": "high",
         "dependencies": [
           "p0-6-g-canonical-deal-create-api"
         ],
         "assigned_agent": "",
         "created_at": "2026-11-29T20:53:23Z",
-        "updated_at": "2026-11-29T20:53:23Z",
+        "updated_at": "2026-11-30T09:01:48Z",
         "acceptance_criteria": [
           "Self-assignment still works unchanged.",
           "Assigning another agent without the permission returns 403, decided server-side.",
@@ -3334,19 +3334,30 @@
           "Client role_code or tenant_id in the body never influences the decision.",
           "Integration tests on real PostgreSQL prove both outcomes."
         ],
-        "implementation_summary": "",
-        "verification_status": "not_verified",
+        "implementation_summary": "Phase A (code only, no DDL): admin-only server-side assignment via public.organization_members.role_code; target must be an active member of the caller's organization/tenant; 403 otherwise; 404 for target not found. OWNER row deferred pending a canonical 'owner' role decision - no new code invented.",
+        "verification_status": "verified",
         "evidence_references": [
           "ev-p0-6-g-rbac-permission-gap-20261129"
         ],
-        "modified_files": [],
-        "unresolved_issues": [
-          "No permission catalogue exists and the two role vocabularies disagree."
+        "modified_files": [
+          "backend/config.py",
+          "backend/api/routes/deals_v2.py",
+          "backend/application/deal_application_service.py",
+          "backend/domains/deal/models.py",
+          "tests/integration/app/test_deal_create_canonical_api.py",
+          "tests/integration/f2/conftest.py",
+          "tests/integration/f2/test_deployed_api_persistence.py"
         ],
-        "next_action": "Owner approval of the Phase A role-grant map (and of the lowercase/uppercase role vocabulary reconciliation)."
+        "unresolved_issues": [
+          "OWNER has no canonical role_code (V1_ROLE_CODES = manager, agent, admin, viewer); the OWNER row cannot be implemented without a decision. The work order forbids inventing 'owner'."
+        ],
+        "next_action": "Owner decision: add a canonical OWNER role code (or ratify admin-only) before implementing the OWNER row; Phase B stays behind the DDL freeze. Antigravity review still required before closing P0.6-F.",
+        "evidence_ids": [
+          "ev-p0-6-g-phase-a-acceptance-20261130"
+        ]
       }
     ],
-    "last_updated": "2026-11-29T20:53:41Z",
+    "last_updated": "2026-11-30T09:01:48Z",
     "updated_by": "hermes"
   }
 }

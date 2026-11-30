@@ -14,7 +14,7 @@ from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.routes.auth_mcp import get_current_mcp_user, MCPUser
+from backend.api.routes.auth_mcp import get_current_mcp_user, get_current_tenant_claim, MCPUser
 from backend.database import async_session_factory
 from backend.config import settings
 from backend.infrastructure.organization.repositories.membership_repository import (
@@ -116,6 +116,10 @@ class TenantContext:
     organization_id: UUID
     role_code: str
     membership_id: UUID
+    #: Signed ``tid`` claim of the same token. ``organization_id`` and
+    #: ``tenant_id`` are different identifiers; this one is the only safe source
+    #: for tenant-scoped writes and for binding the RLS GUC.
+    tenant_id: UUID | None = None
 
 
 async def get_membership_repository(
@@ -129,6 +133,7 @@ async def _resolve_active_tenant_context(
     user_id_raw: str,
     repo: OrganizationMembershipRepository,
     x_organization_id: str | None,
+    tenant_id: UUID | None = None,
 ) -> TenantContext:
     """
     Shared tenant-resolution core (Sprint B-01A contract, reused by Phase 4G S1).
@@ -182,6 +187,7 @@ async def _resolve_active_tenant_context(
             organization_id=matching.organization_id,
             role_code=matching.role_code,
             membership_id=matching.id,
+            tenant_id=tenant_id,
         )
 
     # req_org_id is None
@@ -192,6 +198,7 @@ async def _resolve_active_tenant_context(
             organization_id=auto.organization_id,
             role_code=auto.role_code,
             membership_id=auto.id,
+            tenant_id=tenant_id,
         )
 
     # len(active_memberships) > 1 and no X-Organization-ID header:
@@ -206,9 +213,10 @@ async def get_active_tenant_context(
     user_id_raw: str = Depends(get_current_user_or_403),
     repo: OrganizationMembershipRepository = Depends(get_membership_repository),
     x_organization_id: str | None = Header(None, alias="X-Organization-ID"),
+    tenant_id: UUID | None = Depends(get_current_tenant_claim),
 ) -> TenantContext:
     """Resolve active tenant context for the authenticated user (HTTP dependency)."""
-    return await _resolve_active_tenant_context(user_id_raw, repo, x_organization_id)
+    return await _resolve_active_tenant_context(user_id_raw, repo, x_organization_id, tenant_id)
 
 
 async def resolve_mcp_tenant_context(
@@ -223,7 +231,31 @@ async def resolve_mcp_tenant_context(
     so the JWT is decoded exactly once per request. Error semantics are
     identical to ``get_active_tenant_context``.
     """
-    return await _resolve_active_tenant_context(user.user_id, repo, x_organization_id)
+    return await _resolve_active_tenant_context(
+        user.user_id, repo, x_organization_id, UUID(user.tenant_id) if user.tenant_id else None
+    )
+
+
+def require_tenant_id(tenant: TenantContext) -> UUID:
+    """Return the tenant of a tenant-scoped write — the signed ``tid`` claim only.
+
+    ``organization_id`` and ``tenant_id`` are different identifiers: an
+    organization row *belongs to* a tenant, it is not one. Using the
+    organization id as a tenant id silently targets a tenant that does not
+    exist, so a missing claim fails closed instead.
+    """
+    if tenant.tenant_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error": {
+                    "code": "TENANT_CONTEXT_REQUIRED",
+                    "message": "The token carries no tenant claim (tid); tenant-scoped "
+                    "writes need a tenant-scoped token.",
+                }
+            },
+        )
+    return tenant.tenant_id
 
 
 __all__ = [
@@ -233,6 +265,7 @@ __all__ = [
     "get_current_mcp_user_for_api",
     "get_membership_repository",
     "get_active_tenant_context",
+    "require_tenant_id",
     "resolve_mcp_tenant_context",
     "TenantContext",
     "MCPUser",

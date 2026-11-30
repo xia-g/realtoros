@@ -894,9 +894,20 @@
         "verification_date": "2026-11-29T20:53:35Z",
         "verification_result": "verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-p0-6-g-phase-a-acceptance-20261130",
+        "task_id": "p0-6-g-lead-agent-assignment-permission",
+        "evidence_type": "integration_test_run",
+        "description": "Phase A implemented and full acceptance re-run. (1) F2 fixtures now insert a real app.organizations row and seed membership role_code 'admin'; the 7 setup errors are gone. (2) backend/config.py derives DATABASE_SYNC_URL from DATABASE_URL unless set explicitly: the clients/properties routers previously used a pinned postgres superuser DSN, which bypassed RLS (measured: cross-tenant GET returned 200). After the change the same test returns 403 under realtoros_rls. (3) deals_v2 binds the tenant GUC from the verified tid claim before reading app.organizations; price validation matches the actual NUMERIC(15,2) column (the work order said 18,2 but the canonical DDL is 15,2 and DDL is frozen); a repeated POST with the same payload returns 200 with the same deal_id, a different payload on the same deal_number returns 409 DEAL_NUMBER_CONFLICT. (4) RBAC: role is read from public.organization_members via MembershipRepository, never from JWT scopes or custom claims. LEAD_AGENT_ASSIGNMENT_ROLES = {'admin'}. Tests cover agent/manager/viewer -> 403 with no row, agent+forged role claims -> 403, admin -> 201 for an active same-org member, suspended member -> 404, other tenant -> 404, self -> 201. (5) OWNER is NOT implemented: role_registry V1_ROLE_CODES is {manager, agent, admin, viewer}; no 'owner' code exists anywhere and the work order forbids inventing one, so the OWNER row needs an Owner decision. (6) The four docstrings were checked against code: adapters.py, property_resolver.py, xml_detector.py (all three detectors listed) and sla_scan.py (filters ds.status and d.deal_stage) already match behaviour; nothing changed.",
+        "source_path_or_reference": "backend/config.py; backend/api/routes/deals_v2.py:70; backend/application/deal_application_service.py:213; backend/domains/deal/models.py; tests/integration/app/test_deal_create_canonical_api.py; tests/integration/f2/",
+        "sha256_if_available": "",
+        "verification_date": "2026-11-30T00:00:00Z",
+        "verification_result": "verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-11-29T20:53:35Z",
+    "last_updated": "2026-11-30T09:01:48Z",
     "updated_by": "hermes"
   }
 }

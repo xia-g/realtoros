@@ -7,6 +7,7 @@ All settings validated by Pydantic.
 
 from __future__ import annotations
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 
@@ -21,10 +22,27 @@ class Settings(BaseSettings):
 
     # ── Database ──────────────────────────────────────────────────
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/realtoros"
-    DATABASE_SYNC_URL: str = "postgresql://postgres:postgres@localhost:5432/realtoros"
+    DATABASE_SYNC_URL: str = ""
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 10
     DB_ECHO: bool = False
+
+    @model_validator(mode="after")
+    def _derive_sync_dsn(self) -> "Settings":
+        """Keep the sync DSN on the same role as the async one.
+
+        The clients/properties routers use a sync asyncpg DSN. If it kept its
+        own default, an app running on an unprivileged role would still open a
+        superuser connection and silently bypass RLS. Derive it from
+        ``DATABASE_URL`` unless it was set explicitly.
+        """
+        if not self.DATABASE_SYNC_URL:
+            self.DATABASE_SYNC_URL = (
+                self.DATABASE_URL.replace("+asyncpg", "")
+                .replace("+psycopg", "")
+                .replace("+psycopg2", "")
+            )
+        return self
 
     # ── App ───────────────────────────────────────────────────────
     APP_HOST: str = "0.0.0.0"

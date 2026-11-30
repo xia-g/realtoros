@@ -31,6 +31,7 @@ from backend.api.dependencies import (
     get_session,
     get_current_user_or_403,
     get_active_tenant_context,
+    require_tenant_id,
     TenantContext,
 )
 from backend.platform.database.tenant_binding import (
@@ -153,7 +154,7 @@ async def get_bound_deal_session(
     (and clears it on release).
     """
     actor = ActorContext(
-        tenant_id=tenant.organization_id,
+        tenant_id=require_tenant_id(tenant),
         user_id=UUID(user_id),
         actor_type="USER",
     )
@@ -292,7 +293,7 @@ async def advance_deal_status(
     change.
     """
     actor = ActorContext(
-        tenant_id=tenant.organization_id,
+        tenant_id=require_tenant_id(tenant),
         user_id=UUID(user_id),
         actor_type="USER",
     )
