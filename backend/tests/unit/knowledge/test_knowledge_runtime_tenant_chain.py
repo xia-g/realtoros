@@ -215,6 +215,7 @@ class TestCanonicalOutboxEnvelope:
         repo = CanonicalOutboxRepository.__new__(CanonicalOutboxRepository)
         repo._publisher = _Publisher()
         repo._occurred_at = {}
+        repo._tenant_id = {}
         return asyncio.run(repo.fetch_pending(limit=1))[0]
 
     def test_producer_is_lifted_into_metadata(self):

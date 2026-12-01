@@ -220,24 +220,32 @@ class TestListDeals:
             return_value=PaginatedResult(items=[mock_row], total=1, limit=50, offset=0)
         )
 
-        result = await service.list_deals(DealFilters())
+        result = await service.list_deals(DealFilters(), str(uuid.uuid4()))
         assert len(result.items) == 1
         assert isinstance(result.items[0], DealResponse)
 
     async def test_filters_status(self, service, mock_session):
-        from backend.application.deal_repository import PaginatedResult, StatusSpec
+        from backend.application.deal_repository import (
+            PaginatedResult,
+            StatusSpec,
+            TenantSpec,
+        )
 
         service._deal_repo.find_all = AsyncMock(
             return_value=PaginatedResult(items=[], total=0, limit=50, offset=0)
         )
 
-        result = await service.list_deals(DealFilters(status="initiated"))
+        tenant_id = uuid.uuid4()
+        result = await service.list_deals(DealFilters(status="initiated"), str(tenant_id))
         assert len(result.items) == 0
         call_args = service._deal_repo.find_all.call_args
         specs = call_args[0][1]
         status_specs = [s for s in specs if isinstance(s, StatusSpec)]
         assert len(status_specs) == 1
         assert status_specs[0]._status == "initiated"
+        tenant_specs = [s for s in specs if isinstance(s, TenantSpec)]
+        assert len(tenant_specs) == 1
+        assert tenant_specs[0]._tenant_id == tenant_id
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -178,7 +178,13 @@ async def test_soft_delete_and_retrieval(
     privileged_session_factory: async_sessionmaker[AsyncSession],
     seeded_tenants_and_users: dict,
 ):
-    """Verify soft deletion sets is_deleted and filters by default.
+    """Verify soft deletion writes the canonical ``deleted_at`` column.
+
+    ``app.organizations`` has no ``is_deleted`` column: the contract is
+    ``deleted_at TIMESTAMPTZ NULL``. The AOR mapper exposes ``is_deleted``
+    only as a Python-side derivation, so the assertion reads the column
+    itself, not the derived attribute. Default reads filter the row out;
+    ``include_deleted=True`` still returns it.
 
     Runs in a privileged session: under a NOBYPASSRLS role the frozen policy
     refuses the UPDATE before this behaviour is reached, as proven by
@@ -202,7 +208,14 @@ async def test_soft_delete_and_retrieval(
         assert await repo.get_by_id(org_id) is None
         with_del = await repo.get_by_id(org_id, include_deleted=True)
         assert with_del is not None
-        assert with_del.is_deleted is True
+        row = (
+            await session.execute(
+                text("SELECT deleted_at FROM app.organizations WHERE organization_id = :id"),
+                {"id": org_id},
+            )
+        ).mappings().first()
+        assert row is not None
+        assert row["deleted_at"] is not None, "soft delete must write canonical deleted_at"
 
 
 @pytest.mark.asyncio

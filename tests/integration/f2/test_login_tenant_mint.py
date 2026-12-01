@@ -1,0 +1,198 @@
+"""CO-1 / CO-2 — the login path mints ``tid`` from resolved membership, and the
+server cross-checks any signed ``tid`` against that membership's tenant.
+
+Deployed path only: ``backend.main:app`` -> ``backend.api.router`` ->
+``backend/api/routes/auth.py`` login, then ``backend/api/clients.py``.
+
+CO-1 contract: a JWT issued by login carries ``tid`` = tenant of the active
+organization membership (``app.organizations.tenant_id``), never a value taken
+from the request body.
+
+CO-2 contract: a request whose ``tid`` claim does not name the tenant of the
+caller's selected membership answers 403 ``TENANT_MEMBERSHIP_MISMATCH`` and
+reads no client rows.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+
+import asyncpg
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+
+from backend.main import app
+
+_LOGIN_PASSWORD = "co1-login-passw0rd"
+_LOGIN_EMAIL_TEMPLATE = "co1_login_{suffix}@example.com"
+
+
+def _make_jwt(tenant_id: uuid.UUID, user_id: uuid.UUID) -> str:
+    """Issue a JWT the deployed path accepts (same shape as the f2 fixture)."""
+    import time
+
+    import jwt
+
+    from backend.config import settings
+
+    payload = {
+        "tid": str(tenant_id),
+        "sub": str(user_id),
+        "actor_type": "USER",
+        "scopes": ["*"],
+        "iat": int(time.time()),
+        "exp": int(time.time()) + 3600,
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+async def _login_role_is_privileged() -> bool:
+    """True when the login connection's role can see ``app.organizations``.
+
+    ``app.organizations`` has FORCE ROW LEVEL SECURITY and its policy reads
+    ``app.require_tenant_id()``. Login has no tenant GUC yet — that is exactly
+    what it is resolving — so a NOBYPASSRLS role sees no organization row and
+    mints no ``tid``. Measured per run instead of assumed.
+    """
+    from backend.api.routes import auth as auth_module
+
+    conn = await asyncpg.connect(auth_module.DSN)
+    try:
+        row = await conn.fetchrow(
+            "SELECT rolsuper OR rolbypassrls AS privileged FROM pg_roles WHERE rolname = current_user"
+        )
+    finally:
+        await conn.close()
+    return bool(row and row["privileged"])
+
+
+async def _seed_login_identity(session, *, role_code: str = "admin") -> dict:
+    """Create tenant + user + credentials + organization + membership."""
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    oid = uuid.uuid4()
+    email = _LOGIN_EMAIL_TEMPLATE.format(suffix=tid.hex[:10])
+
+    async with session.begin():
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'USER', NULL)"),
+            {"t": str(tid), "u": str(uid)},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO public.tenants (tenant_id, name, tenant_type, status) "
+                "VALUES (:t, 'CO-1 Login Tenant', 'AGENCY', 'ACTIVE')"
+            ),
+            {"t": str(tid)},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO public.users (user_id, email, first_name, last_name, is_active, is_verified) "
+                "VALUES (:u, :e, 'Login', 'User', true, true)"
+            ),
+            {"u": str(uid), "e": email},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO public.user_credentials (user_id, password_hash, password_salt) "
+                "VALUES (:u, :h, 'salt')"
+            ),
+            {"u": str(uid), "h": hashlib.sha256(_LOGIN_PASSWORD.encode()).hexdigest()},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO app.organizations (organization_id, tenant_id, name, legal_name, "
+                "inn, legal_form, legal_address) "
+                "VALUES (:o, :t, 'CO-1 Org', 'CO-1 Org LLC', :inn, 'LLC', '{}'::jsonb)"
+            ),
+            {"o": str(oid), "t": str(tid), "inn": f"79{tid.int % 10**10:010d}"},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO public.organization_members (id, organization_id, user_id, role_code, status) "
+                "VALUES (:mid, :o, :u, :r, 'active')"
+            ),
+            {"mid": str(uuid.uuid4()), "o": str(oid), "u": str(uid), "r": role_code},
+        )
+    return {"tenant_id": tid, "organization_id": oid, "user_id": uid, "email": email}
+
+
+@pytest.mark.asyncio
+async def test_login_mints_tid_from_active_membership(f2_session):
+    """Login answers a token whose ``tid`` is the membership's organization tenant."""
+    identity = await _seed_login_identity(f2_session)
+    privileged = await _login_role_is_privileged()
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/auth/login",
+            json={"email": identity["email"], "password": _LOGIN_PASSWORD},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        token = body["token"]
+
+        import jwt as pyjwt
+
+        from backend.config import settings
+
+        claims = pyjwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        assert claims["sub"] == str(identity["user_id"])
+        assert claims["role"] == "admin"
+
+        if privileged:
+            assert claims.get("tid") == str(identity["tenant_id"]), (
+                "login must mint tid from app.organizations.tenant_id of the membership"
+            )
+            clients = await client.get(
+                "/api/v1/clients", headers={"Authorization": f"Bearer {token}"}
+            )
+            assert clients.status_code == 200, clients.text
+            properties = await client.get(
+                "/api/v1/properties", headers={"Authorization": f"Bearer {token}"}
+            )
+            assert properties.status_code == 200, properties.text
+        else:
+            # NOBYPASSRLS login role cannot read app.organizations before a
+            # tenant GUC exists; the token carries no tid and tenant-scoped
+            # endpoints fail closed instead of guessing one.
+            assert "tid" not in claims
+            clients = await client.get(
+                "/api/v1/clients", headers={"Authorization": f"Bearer {token}"}
+            )
+            assert clients.status_code == 403, clients.text
+
+
+@pytest.mark.asyncio
+async def test_tid_claim_must_match_selected_membership_tenant(f2_session, f2_tenant):
+    """A signed tid naming another tenant is refused even on a privileged role."""
+    other = await _seed_login_identity(f2_session, role_code="agent")
+
+    # Caller = user of tenant A, but the claim names tenant B.
+    forged = _make_jwt(other["tenant_id"], f2_tenant["user_id"])
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get(
+            "/api/v1/clients", headers={"Authorization": f"Bearer {forged}"}
+        )
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"] == "TENANT_MEMBERSHIP_MISMATCH"
+
+        forged_properties = await client.get(
+            "/api/v1/properties", headers={"Authorization": f"Bearer {forged}"}
+        )
+        assert forged_properties.status_code == 403, forged_properties.text
+        assert forged_properties.json()["detail"] == "TENANT_MEMBERSHIP_MISMATCH"
+
+        honest = _make_jwt(f2_tenant["tenant_id"], f2_tenant["user_id"])
+        ok = await client.get(
+            "/api/v1/clients", headers={"Authorization": f"Bearer {honest}"}
+        )
+        assert ok.status_code == 200, ok.text
+        honest_properties = await client.get(
+            "/api/v1/properties", headers={"Authorization": f"Bearer {honest}"}
+        )
+        assert honest_properties.status_code == 200, honest_properties.text

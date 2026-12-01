@@ -90,6 +90,21 @@ class OrganizationIdSpec(DealSpecification):
         return stmt.where(Deal.tenant_id == self._organization_id)
 
 
+class TenantSpec(DealSpecification):
+    """Mandatory server-side tenant predicate (canonical ``app.deals.tenant_id``).
+
+    ``OrganizationIdSpec`` echoes a client filter; this spec is always applied
+    from the trusted request context, so a privileged connection cannot list
+    another tenant's deals.
+    """
+
+    def __init__(self, tenant_id: UUID) -> None:
+        self._tenant_id = tenant_id
+
+    def apply(self, stmt: Select) -> Select:
+        return stmt.where(Deal.tenant_id == self._tenant_id)
+
+
 class PropertyIdSpec(DealSpecification):
     """Filter by property_id."""
 
@@ -240,6 +255,13 @@ class DealRepository(ABC):
         ...
 
     @abstractmethod
+    async def find_entity_by_id(
+        self, session: AsyncSession, deal_id: UUID, tenant_id: UUID
+    ) -> Any | None:
+        """Load the ORM entity scoped to one tenant; None when absent or foreign."""
+        ...
+
+    @abstractmethod
     async def find_all(
         self,
         session: AsyncSession,
@@ -293,6 +315,24 @@ class SQLAlchemyDealRepository(DealRepository):
         if deal is None:
             return None
         return _deal_to_dict(deal)
+
+    async def find_entity_by_id(
+        self, session: AsyncSession, deal_id: UUID, tenant_id: UUID
+    ) -> Any | None:
+        """Load the ORM entity inside one tenant.
+
+        Same explicit tenant predicate as ``find_by_id``: a row of another
+        tenant is indistinguishable from a missing one even on a privileged
+        connection.
+        """
+        stmt = (
+            select(Deal)
+            .where(Deal.id == deal_id)
+            .where(Deal.tenant_id == tenant_id)
+            .where(Deal.deleted_at.is_(None))
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none()
 
     async def find_all(
         self,

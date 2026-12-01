@@ -18,7 +18,7 @@ import asyncpg
 from backend.config import settings
 from backend.api.dependencies import (
     get_current_user_or_403,
-    get_active_tenant_context,
+    get_verified_tenant_context,
     require_tenant_id,
     TenantContext,
 )
@@ -114,7 +114,7 @@ def _prop(r) -> PropertyResponse:
 async def list_properties(
     page: int = 1,
     page_size: int = 50,
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """List properties for the authenticated tenant (RLS enforced server-side)."""
@@ -139,7 +139,7 @@ async def list_properties(
 @router.get("/search", response_model=list[PropertyResponse])
 async def search_properties(
     q: str = Query(..., min_length=1),
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """Search properties for the authenticated tenant."""
@@ -163,7 +163,7 @@ async def search_properties(
 @router.get("/{property_id}", response_model=PropertyResponse)
 async def get_property(
     property_id: UUID,
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """Get a single property by ID (tenant-scoped via RLS)."""
@@ -192,7 +192,7 @@ async def get_property(
 @router.post("", response_model=PropertyResponse, status_code=status.HTTP_201_CREATED)
 async def create_property(
     body: PropertyCreateRequest,
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """Create a property for the authenticated tenant.
@@ -276,7 +276,7 @@ async def create_property(
 async def update_property(
     property_id: UUID,
     body: PropertyUpdateRequest,
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """Update a property (tenant-scoped via RLS, actor attributed)."""
@@ -367,7 +367,7 @@ async def update_property(
 @router.delete("/{property_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_property(
     property_id: UUID,
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """Soft-delete a property (tenant-scoped via RLS, actor attributed)."""

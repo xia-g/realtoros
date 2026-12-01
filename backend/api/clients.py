@@ -18,7 +18,7 @@ import asyncpg
 from backend.config import settings
 from backend.api.dependencies import (
     get_current_user_or_403,
-    get_active_tenant_context,
+    get_verified_tenant_context,
     require_tenant_id,
     TenantContext,
 )
@@ -116,7 +116,7 @@ def _client_row_to_response(r) -> ClientResponse:
 async def list_clients(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """List clients for the authenticated tenant (RLS enforced server-side)."""
@@ -143,7 +143,7 @@ async def list_clients(
 @router.get("/{client_id}", response_model=ClientResponse)
 async def get_client(
     client_id: UUID,
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """Get a single client by ID (tenant-scoped via RLS)."""
@@ -171,7 +171,7 @@ async def get_client(
 @router.get("/{client_id}/deals")
 async def list_client_deals(
     client_id: UUID,
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """Deals where the client is a party (app.deal_parties join)."""
@@ -214,7 +214,7 @@ async def list_client_deals(
 @router.post("", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)
 async def create_client(
     body: ClientCreateRequest,
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """Create a client for the authenticated tenant.
@@ -294,7 +294,7 @@ async def create_client(
 async def update_client(
     client_id: UUID,
     body: ClientUpdateRequest,
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """Update a client (tenant-scoped via RLS, actor attributed)."""
@@ -392,7 +392,7 @@ async def update_client(
 @router.delete("/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_client(
     client_id: UUID,
-    tenant: TenantContext = Depends(get_active_tenant_context),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
     user_id: str = Depends(get_current_user_or_403),
 ):
     """Soft-delete a client (tenant-scoped via RLS, actor attributed)."""

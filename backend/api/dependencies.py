@@ -12,6 +12,7 @@ from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.routes.auth_mcp import get_current_mcp_user, get_current_tenant_claim, MCPUser
@@ -217,6 +218,50 @@ async def get_active_tenant_context(
 ) -> TenantContext:
     """Resolve active tenant context for the authenticated user (HTTP dependency)."""
     return await _resolve_active_tenant_context(user_id_raw, repo, x_organization_id, tenant_id)
+
+
+async def assert_tenant_matches_membership(
+    session: AsyncSession, tenant: TenantContext
+) -> None:
+    """Prove the signed ``tid`` claim names the tenant of the selected membership.
+
+    ``organization_id`` and ``tenant_id`` are different identifiers: the claim
+    is compared with ``app.organizations.tenant_id`` for the organization of
+    the chosen membership, under the claim's own tenant scope (RLS GUC bound
+    first). A mismatch — including an organization that is soft-deleted or
+    belongs to another tenant — answers 403 ``TENANT_MEMBERSHIP_MISMATCH``.
+    An absent ``tid`` is not elevated here: tenant-scoped handlers still fail
+    closed through ``require_tenant_id``.
+    """
+    if tenant.tenant_id is None:
+        return
+    await session.execute(
+        text("SELECT app.bind_session(:t, :u, 'USER', NULL)"),
+        {"t": str(tenant.tenant_id), "u": str(tenant.user_id)},
+    )
+    row = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM app.organizations "
+                "WHERE organization_id = :oid AND tenant_id = :tid AND deleted_at IS NULL"
+            ),
+            {"oid": str(tenant.organization_id), "tid": str(tenant.tenant_id)},
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="TENANT_MEMBERSHIP_MISMATCH",
+        )
+
+
+async def get_verified_tenant_context(
+    tenant: TenantContext = Depends(get_active_tenant_context),
+    session: AsyncSession = Depends(get_session),
+) -> TenantContext:
+    """Tenant context whose ``tid`` claim is cross-checked against membership."""
+    await assert_tenant_matches_membership(session, tenant)
+    return tenant
 
 
 async def resolve_mcp_tenant_context(

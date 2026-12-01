@@ -47,7 +47,12 @@ async def login(body: LoginRequest):
 
     Verifies email + password_hash (users JOIN user_credentials), checks
     is_active / deleted_at, and issues a JWT whose `sub` is the user_id.
-    Role is taken from the user's active organization membership.
+
+    Role and ``tid`` are taken from the same active organization membership,
+    resolved deterministically (earliest join, then id). ``tid`` is the tenant
+    of that membership's organization, never a client-supplied value; a
+    membership whose organization row is missing or soft-deleted mints no
+    ``tid`` and tenant-scoped endpoints then fail closed.
     """
     pw_hash = hashlib.sha256(body.password.encode()).hexdigest()
     conn = await asyncpg.connect(DSN)
@@ -56,12 +61,16 @@ async def login(body: LoginRequest):
             """
             SELECT u.user_id AS id, u.email, u.phone, u.first_name, u.last_name,
                    uc.password_hash,
-                   om.role_code AS role
+                   om.role_code AS role,
+                   om.tenant_id AS tid
             FROM public.users u
             JOIN public.user_credentials uc ON uc.user_id = u.user_id
             LEFT JOIN LATERAL (
-                SELECT role_code
+                SELECT om.role_code, o.tenant_id
                 FROM public.organization_members om
+                LEFT JOIN app.organizations o
+                    ON o.organization_id = om.organization_id
+                   AND o.deleted_at IS NULL
                 WHERE om.user_id = u.user_id
                   AND om.status = 'active'
                 ORDER BY om.joined_at ASC, om.id ASC
@@ -86,6 +95,8 @@ async def login(body: LoginRequest):
             "role": row["role"] or "",
             "exp": exp,
         }
+        if row["tid"] is not None:
+            payload["tid"] = str(row["tid"])
         token = jwt.encode(
             payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM
         )
