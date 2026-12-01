@@ -229,7 +229,6 @@ class DealApplicationService:
         deal_id: str,
         target: str,
         tenant_id: str,
-        actor: str = "api",
         reason: str = "",
         actor_user_id: str | None = None,
     ) -> StatusTransitionResponse:
@@ -244,12 +243,20 @@ class DealApplicationService:
         ``tenant_id`` is the trusted request tenant: the lookup is
         tenant-scoped, so a foreign or soft-deleted deal answers 404 exactly
         like a missing one, even on a privileged connection.
+
+        The caller owns the transaction: this method flushes the new row state
+        (and keeps the session's tenant binding alive) instead of committing, so
+        the deal update and the outbox event staged from the same session become
+        visible together or not at all.
         """
         from backend.domains.deal.models import (
             DEAL_STAGES,
             assert_stage_transition_approved,
         )
         from backend.models.deal import DEAL_STAGE_TO_STATUS
+        from backend.platform.database.tenant_binding import (
+            stage_outbox_event_sqlalchemy,
+        )
 
         deal = await self._deal_repo.find_entity_by_id(
             self._session, uuid.UUID(deal_id), uuid.UUID(str(tenant_id))
@@ -274,9 +281,33 @@ class DealApplicationService:
 
         deal.status = DEAL_STAGE_TO_STATUS[target_stage]
         deal.updated_at = datetime.now(timezone.utc)
+        if target_stage == "COMPLETED":
+            # Outcome marker: once the row is archived its stage no longer says
+            # whether the deal closed or was cancelled, so the closing date
+            # carries the result (dashboard outcome, P45-IR-05).
+            deal.actual_closing_date = datetime.now(timezone.utc).date()
         if actor_user_id:
             deal.updated_by = uuid.UUID(str(actor_user_id))
-        await self._session.commit()
+        await self._session.flush()
+
+        # Same transaction as the row change (P45-IR-01): the caller commits
+        # both together, so a rejected event insert rolls the stage change back.
+        await stage_outbox_event_sqlalchemy(
+            self._session,
+            aggregate_type="Deal",
+            aggregate_id=deal.id,
+            event_type="DEAL_STAGE_ADVANCED",
+            payload={
+                "deal_id": str(deal.id),
+                "tenant_id": str(deal.tenant_id),
+                "target_status": DEAL_STAGE_TO_STATUS[target_stage],
+                "reason": reason,
+            },
+            tenant_id=deal.tenant_id,
+            event_id=uuid.uuid4(),
+            occurred_at=datetime.now(timezone.utc),
+            causation_id=uuid.UUID(str(actor_user_id)) if actor_user_id else None,
+        )
 
         from backend.domains.deal.models import APPROVED_STAGE_TRANSITIONS
 

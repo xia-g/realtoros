@@ -765,6 +765,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("database_pool_dispose_failed", error=str(e))
 
+    # Close the request-path asyncpg pool (P45-IR-08) so no borrowed or idle
+    # connection outlives the process.
+    try:
+        from backend.platform.database.asyncpg_pool import close_asyncpg_pool
+
+        await close_asyncpg_pool()
+        logger.info("asyncpg_request_pool_closed")
+    except Exception as e:
+        logger.warning("asyncpg_request_pool_close_failed", error=str(e))
+
 
 def create_app() -> FastAPI:
     """Factory function to create and configure the FastAPI application."""

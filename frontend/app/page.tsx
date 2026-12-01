@@ -165,9 +165,9 @@ export default function DashboardPage() {
                 href="/documents"
               />
               <Kpi
-                label="Завершённые сделки"
+                label="Выигранные сделки"
                 value={String(data.deals.won.count)}
-                hint={formatCurrency(data.deals.won.amount)}
+                hint={`${formatCurrency(data.deals.won.amount)} · проиграно: ${data.deals.lost.count}`}
                 href="/deals"
               />
             </div>

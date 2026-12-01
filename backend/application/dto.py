@@ -143,7 +143,6 @@ class StatusTransitionRequest:
     """Request to advance a deal's status."""
 
     target: str
-    actor: str = "api"
     reason: str = ""
 
 

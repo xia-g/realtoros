@@ -49,6 +49,7 @@ from backend.api.dependencies import (
     TenantContext,
     get_active_tenant_context,
     get_session,
+    membership_tenant_matches,
     require_tenant_id,
 )
 from backend.domains.deal.application.deal_service import DealApplicationService
@@ -135,25 +136,18 @@ async def _bind_trusted_tenant(session: AsyncSession, tenant_id: UUID, user_id: 
 async def _resolve_tenant_id(
     session: AsyncSession, organization_id: UUID, claimed_tenant_id: UUID
 ) -> UUID:
-    """Map the active organization to its tenant inside the claimed tenant scope.
+    """Map the active organization to its tenant using the one membership rule.
 
-    The pair is not always equal, so both predicates are applied: RLS already
-    filters by tenant, and the explicit predicate keeps the rule readable
-    (and keeps it true on a BYPASSRLS session). An organization outside the
-    caller's tenant answers 404, never 403.
+    Delegates to ``membership_tenant_matches`` (P45-IR-04) instead of keeping a
+    second copy of the ``tid`` ↔ membership SQL. The rule is the same, so the
+    pair is refused on a BYPASSRLS session exactly as on an RLS one; an
+    organization outside the caller's tenant answers 404, never 403.
     """
-    row = (
-        await session.execute(
-            text(
-                "SELECT tenant_id FROM app.organizations "
-                "WHERE organization_id = :oid AND tenant_id = :tid AND deleted_at IS NULL"
-            ),
-            {"oid": str(organization_id), "tid": str(claimed_tenant_id)},
-        )
-    ).one_or_none()
-    if row is None:
+    if not await membership_tenant_matches(
+        session, organization_id=organization_id, tenant_id=claimed_tenant_id
+    ):
         raise _not_found("ORGANIZATION_NOT_FOUND", "Active organization not found.")
-    return row.tenant_id
+    return claimed_tenant_id
 
 
 async def _assert_property_owned(session: AsyncSession, tenant_id: UUID, property_id: UUID) -> None:

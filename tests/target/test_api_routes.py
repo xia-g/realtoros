@@ -168,23 +168,17 @@ async def test_crm_and_deal_api_lifecycle(client_transport, session_factory):
         assert deal_data["deal_stage"] == "INITIATION"
         deal_id = deal_data["id"]
 
+        # P45-IR-02: this router is not the production runtime and offers no
+        # stage-change path — the legacy entry answers 405 pointing at PATCH
+        # /deals/{id}/status, whose graph is covered in
+        # tests/integration/app/test_stage_single_entry.py.
         advance_res = await client.post(
             f"/api/v1/deals/{deal_id}/advance-stage",
             headers=headers,
             json={"target_stage": "VERIFICATION"},
         )
-        # P-5: INITIATION -> VERIFICATION is on the Owner-approved graph.
-        assert advance_res.status_code == 200, advance_res.text
-        assert advance_res.json()["deal_stage"] == "VERIFICATION"
-
-        # A skip (VERIFICATION -> CLOSING) is not on the graph and must be refused.
-        skip_res = await client.post(
-            f"/api/v1/deals/{deal_id}/advance-stage",
-            headers=headers,
-            json={"target_stage": "CLOSING"},
-        )
-        assert skip_res.status_code == 422, skip_res.text
-        assert "is not approved" in skip_res.text
+        assert advance_res.status_code == 405, advance_res.text
+        assert "STAGE_CHANGE_ENTRY_RETIRED" in advance_res.text
 
 
 @pytest.mark.asyncio

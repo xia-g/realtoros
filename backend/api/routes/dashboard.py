@@ -17,7 +17,10 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-import asyncpg
+from backend.platform.database.asyncpg_pool import (
+    acquire_connection as _acquire_connection,
+    release_connection as _release_connection,
+)
 
 from backend.config import settings
 from backend.api.dependencies import (
@@ -63,16 +66,27 @@ async def dashboard_overview(
     actor = _build_actor_context(tenant, user_id)
     tenant_id = str(actor.tenant_id)
 
-    conn = await asyncpg.connect(DSN)
+    conn = await _acquire_connection()
     try:
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
 
+            # Outcome is not the same as stage: ARCHIVED hides whether the deal
+            # closed or was cancelled. The closing date set on COMPLETED carries
+            # the result, so an archived row is won only when it has one
+            # (P45-IR-05).
             stage_rows = await conn.fetch(
-                "SELECT deal_stage, COUNT(*) AS cnt, "
+                "SELECT deal_stage, "
+                "CASE "
+                "  WHEN deal_stage = 'COMPLETED' THEN 'WON' "
+                "  WHEN deal_stage = 'CANCELLED' THEN 'LOST' "
+                "  WHEN deal_stage = 'ARCHIVED' AND actual_closing_date IS NOT NULL THEN 'WON' "
+                "  WHEN deal_stage = 'ARCHIVED' THEN 'LOST' "
+                "END AS outcome, "
+                "COUNT(*) AS cnt, "
                 "COALESCE(SUM(transaction_price), 0) AS amount "
                 "FROM app.deals WHERE tenant_id = $1 AND deleted_at IS NULL "
-                "GROUP BY deal_stage ORDER BY deal_stage",
+                "GROUP BY deal_stage, outcome ORDER BY deal_stage",
                 tenant_id,
             )
             client_row = await conn.fetchrow(
@@ -107,7 +121,7 @@ async def dashboard_overview(
             )
     finally:
         await clear_asyncpg_connection(conn)
-        await conn.close()
+        await _release_connection(conn)
 
     by_stage = [
         {
@@ -118,8 +132,16 @@ async def dashboard_overview(
         for r in stage_rows
     ]
     open_deals = [s for s in by_stage if s["stage"] in OPEN_STAGES]
-    won_deals = [s for s in by_stage if s["stage"] == "COMPLETED"]
-    lost_deals = [s for s in by_stage if s["stage"] in CANCELLED_STAGES]
+    won_deals = [
+        {"stage": r["deal_stage"], "count": r["cnt"], "amount": float(r["amount"] or 0)}
+        for r in stage_rows
+        if r["outcome"] == "WON"
+    ]
+    lost_deals = [
+        {"stage": r["deal_stage"], "count": r["cnt"], "amount": float(r["amount"] or 0)}
+        for r in stage_rows
+        if r["outcome"] == "LOST"
+    ]
 
     deal_value = sum(s["amount"] for s in by_stage)
 

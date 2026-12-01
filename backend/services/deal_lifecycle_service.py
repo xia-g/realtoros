@@ -1,6 +1,8 @@
-"""Deal Lifecycle Service — centralized state machine for deals.status.
+"""Deal Lifecycle Service — state machine for deals.status.
 
-ADR-020 Phase 1 foundation. Single source of truth for allowed transitions.
+The transitions are derived from the Owner-approved stage graph in
+``backend.domains.deal.models.APPROVED_STAGE_TRANSITIONS``; this module adds the
+checkpoint/compliance gate but no rules of its own.
 All consumers and API endpoints MUST use this service — never raw attribute writes.
 
 See: docs/adr/ADR-020-deal-lifecycle.md
@@ -19,6 +21,8 @@ from backend.core.domain_events import DomainEvent, EVENT_DEAL_STATUS_CHANGED
 from backend.core.exceptions import InvalidTransitionError
 from backend.core.integration_event import EventAdapter
 from backend.core.logging import get_logger
+from backend.domains.deal.models import APPROVED_STAGE_TRANSITIONS
+from backend.models.deal import DEAL_STATUS_TO_STAGE, DEAL_STAGE_TO_STATUS
 
 logger = get_logger(__name__)
 
@@ -38,6 +42,7 @@ class DealStatus(StrEnum):
     CLOSING = "closing"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
+    ARCHIVED = "archived"
 
 
 class DealLifecycleStage(StrEnum):
@@ -53,17 +58,22 @@ class DealLifecycleStage(StrEnum):
 # Canonical Transition Tables
 # ═══════════════════════════════════════════════════════════════════
 
-# deals.status — legal/transactional dimension (ADR-020 §2.1.1)
+# deals.status — legal/transactional dimension (ADR-020 §2.1.1).
+# Derived from the one Owner-approved stage graph (P-5,
+# ``APPROVED_STAGE_TRANSITIONS``); this module no longer keeps an independent
+# edge list, so no caller can drift from the canonical policy (P45-IR-02).
 VALID_STATUS_TRANSITIONS: dict[str, list[str]] = {
-    DealStatus.INITIATED: [DealStatus.VERIFICATION, DealStatus.CANCELLED],
-    DealStatus.VERIFICATION: [DealStatus.MORTGAGE, DealStatus.REGISTRATION, DealStatus.CANCELLED],
-    DealStatus.MORTGAGE: [DealStatus.REGISTRATION, DealStatus.CANCELLED],
-    DealStatus.REGISTRATION: [DealStatus.CLOSING, DealStatus.CANCELLED],
-    DealStatus.CLOSING: [DealStatus.COMPLETED, DealStatus.CANCELLED],
+    status: [
+        DEAL_STAGE_TO_STATUS[stage]
+        for stage in APPROVED_STAGE_TRANSITIONS.get(stage, ())
+    ]
+    for status, stage in DEAL_STATUS_TO_STAGE.items()
 }
 
-# Terminal states — no further transitions allowed
-STATUS_TERMINAL: set[str] = {DealStatus.COMPLETED, DealStatus.CANCELLED}
+# Terminal states — statuses with no outgoing edge in the approved graph.
+STATUS_TERMINAL: set[str] = {
+    status for status, next_statuses in VALID_STATUS_TRANSITIONS.items() if not next_statuses
+}
 
 # deals.lifecycle_stage — product/business dimension (ADR-020 §2.1.2)
 VALID_LIFECYCLE_TRANSITIONS: dict[str, list[str]] = {

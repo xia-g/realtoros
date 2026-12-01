@@ -13,7 +13,10 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Depends, status
 from pydantic import BaseModel, ConfigDict
-import asyncpg
+from backend.platform.database.asyncpg_pool import (
+    acquire_connection as _acquire_connection,
+    release_connection as _release_connection,
+)
 
 from backend.config import settings
 from backend.api.dependencies import (
@@ -121,7 +124,7 @@ async def list_clients(
 ):
     """List clients for the authenticated tenant (RLS enforced server-side)."""
     actor = _build_actor_context(tenant, user_id)
-    conn = await asyncpg.connect(DSN)
+    conn = await _acquire_connection()
     try:
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
@@ -137,7 +140,7 @@ async def list_clients(
         return [_client_row_to_response(r) for r in rows]
     finally:
         await clear_asyncpg_connection(conn)
-        await conn.close()
+        await _release_connection(conn)
 
 
 @router.get("/{client_id}", response_model=ClientResponse)
@@ -148,7 +151,7 @@ async def get_client(
 ):
     """Get a single client by ID (tenant-scoped via RLS)."""
     actor = _build_actor_context(tenant, user_id)
-    conn = await asyncpg.connect(DSN)
+    conn = await _acquire_connection()
     try:
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
@@ -165,7 +168,7 @@ async def get_client(
         return _client_row_to_response(r)
     finally:
         await clear_asyncpg_connection(conn)
-        await conn.close()
+        await _release_connection(conn)
 
 
 @router.get("/{client_id}/deals")
@@ -176,7 +179,7 @@ async def list_client_deals(
 ):
     """Deals where the client is a party (app.deal_parties join)."""
     actor = _build_actor_context(tenant, user_id)
-    conn = await asyncpg.connect(DSN)
+    conn = await _acquire_connection()
     try:
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
@@ -203,7 +206,7 @@ async def list_client_deals(
         ]
     finally:
         await clear_asyncpg_connection(conn)
-        await conn.close()
+        await _release_connection(conn)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -227,7 +230,7 @@ async def create_client(
     client_id = uuid4()
     now = datetime.now(timezone.utc)
 
-    conn = await asyncpg.connect(DSN)
+    conn = await _acquire_connection()
     try:
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
@@ -287,7 +290,7 @@ async def create_client(
         raise HTTPException(status_code=400, detail=f"Failed to create client: {exc}")
     finally:
         await clear_asyncpg_connection(conn)
-        await conn.close()
+        await _release_connection(conn)
 
 
 @router.patch("/{client_id}", response_model=ClientResponse)
@@ -301,7 +304,7 @@ async def update_client(
     actor = _build_actor_context(tenant, user_id)
     now = datetime.now(timezone.utc)
 
-    conn = await asyncpg.connect(DSN)
+    conn = await _acquire_connection()
     try:
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
@@ -386,7 +389,7 @@ async def update_client(
         raise HTTPException(status_code=400, detail=f"Failed to update client: {exc}")
     finally:
         await clear_asyncpg_connection(conn)
-        await conn.close()
+        await _release_connection(conn)
 
 
 @router.delete("/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -399,7 +402,7 @@ async def delete_client(
     actor = _build_actor_context(tenant, user_id)
     now = datetime.now(timezone.utc)
 
-    conn = await asyncpg.connect(DSN)
+    conn = await _acquire_connection()
     try:
         async with conn.transaction():
             await bind_asyncpg_connection(conn, actor)
@@ -438,4 +441,4 @@ async def delete_client(
         raise HTTPException(status_code=400, detail=f"Failed to delete client: {exc}")
     finally:
         await clear_asyncpg_connection(conn)
-        await conn.close()
+        await _release_connection(conn)

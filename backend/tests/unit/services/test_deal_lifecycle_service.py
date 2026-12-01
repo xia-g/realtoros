@@ -68,17 +68,20 @@ class TestDealLifecycleStageEnum:
 
 
 class TestValidStatusTransitions:
-    """The transition table is a hardware constant — verify every edge."""
+    """The table is derived from the Owner-approved ``APPROVED_STAGE_TRANSITIONS``.
+
+    P-5 graph (2026-12-01): one forward chain through the five working stages,
+    ``COMPLETED`` then ``ARCHIVED``, plus ``CANCELLED`` as the exit from every
+    working stage. ``CANCELLED -> ARCHIVED`` is approved; ``COMPLETED ->
+    CANCELLED`` is not (P45-IR-02).
+    """
 
     def test_initiated_to_verification(self):
-        assert "verification" in VALID_STATUS_TRANSITIONS["initiated"]
+        assert VALID_STATUS_TRANSITIONS["initiated"] == ["verification", "cancelled"]
 
-    def test_verification_allows_mortgage_and_registration(self):
-        allowed = VALID_STATUS_TRANSITIONS["verification"]
-        assert "mortgage" in allowed
-        assert "registration" in allowed
-        assert "cancelled" in allowed
-        assert len(allowed) == 3
+    def test_verification_allows_mortgage_only(self):
+        """No skip: verification no longer reaches registration directly."""
+        assert VALID_STATUS_TRANSITIONS["verification"] == ["mortgage", "cancelled"]
 
     def test_mortgage_to_registration(self):
         assert VALID_STATUS_TRANSITIONS["mortgage"] == ["registration", "cancelled"]
@@ -89,28 +92,44 @@ class TestValidStatusTransitions:
     def test_closing_to_completed(self):
         assert VALID_STATUS_TRANSITIONS["closing"] == ["completed", "cancelled"]
 
-    def test_no_completed_transitions(self):
-        """Completed is NOT in VALID_TRANSITIONS — it's a terminal state."""
-        assert "completed" not in VALID_STATUS_TRANSITIONS
+    def test_completed_to_archived_only(self):
+        """A completed deal is archived, never cancelled."""
+        assert VALID_STATUS_TRANSITIONS["completed"] == ["archived"]
+        assert "cancelled" not in VALID_STATUS_TRANSITIONS["completed"]
 
-    def test_no_cancelled_transitions(self):
-        """Cancelled is NOT in VALID_TRANSITIONS — it's a terminal state."""
-        assert "cancelled" not in VALID_STATUS_TRANSITIONS
+    def test_cancelled_to_archived_only(self):
+        assert VALID_STATUS_TRANSITIONS["cancelled"] == ["archived"]
+
+    def test_archived_is_final(self):
+        assert VALID_STATUS_TRANSITIONS["archived"] == []
+
+    def test_derived_from_approved_graph(self):
+        """The table has no edges of its own — it is a projection of the graph."""
+        from backend.domains.deal.models import APPROVED_STAGE_TRANSITIONS
+        from backend.models.deal import DEAL_STATUS_TO_STAGE, DEAL_STAGE_TO_STATUS
+
+        for status, stage in DEAL_STATUS_TO_STAGE.items():
+            assert VALID_STATUS_TRANSITIONS[status] == [
+                DEAL_STAGE_TO_STATUS[s] for s in APPROVED_STAGE_TRANSITIONS[stage]
+            ]
 
     def test_no_backward_transitions(self):
         """Transitions are strictly forward."""
+        order = [
+            "initiated",
+            "verification",
+            "mortgage",
+            "registration",
+            "closing",
+            "completed",
+            "archived",
+        ]
         for from_status, targets in VALID_STATUS_TRANSITIONS.items():
             for target in targets:
-                # target must not allow going back to from_status
-                if target in VALID_STATUS_TRANSITIONS:
-                    assert from_status not in VALID_STATUS_TRANSITIONS[target], (
-                        f"Backward transition found: {target} → {from_status}"
+                if target in order and from_status in order:
+                    assert order.index(target) > order.index(from_status), (
+                        f"Backward transition found: {from_status} → {target}"
                     )
-
-    def test_linear_forward_chain(self):
-        """initiated → verification → (mortgage|registration) → ... → completed."""
-        # This is a smoke test — the forward chain is correct.
-        assert len(VALID_STATUS_TRANSITIONS) == 5  # 5 non-terminal states
 
     def test_all_values_use_enum(self):
         """Every key and value should match DealStatus enum values."""
@@ -121,10 +140,7 @@ class TestValidStatusTransitions:
                 assert target in all_status_values, f"Unknown status: {target}"
 
     def test_terminal_states_set(self):
-        """STATUS_TERMINAL contains completed and cancelled."""
-        assert "completed" in STATUS_TERMINAL
-        assert "cancelled" in STATUS_TERMINAL
-        assert len(STATUS_TERMINAL) == 2
+        assert STATUS_TERMINAL == {"archived"}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -247,10 +263,11 @@ class TestTransition:
         assert result.status == "mortgage"
 
     @pytest.mark.asyncio
-    async def test_verification_to_registration_skip_mortgage(self, service):
+    async def test_verification_to_registration_skip_mortgage_refused(self, service):
+        """No skip: verification → registration is not an approved edge."""
         deal = make_deal("verification")
-        result = await service.transition(deal, "registration", actor="user-1")
-        assert result.status == "registration"
+        with pytest.raises(InvalidTransitionError):
+            await service.transition(deal, "registration", actor="user-1")
 
     @pytest.mark.asyncio
     async def test_mortgage_to_registration(self, service):
@@ -290,14 +307,12 @@ class TestTransition:
         assert deal.status == "completed"
 
     @pytest.mark.asyncio
-    async def test_full_pipeline_skip_mortgage(self, service):
-        """Walk initiated → completed skipping mortgage (verification → registration)."""
+    async def test_full_pipeline_skip_mortgage_refused(self, service):
+        """The approved chain has no shortcut: verification → registration fails."""
         deal = make_deal("initiated")
         deal = await service.transition(deal, "verification", actor="user-1")
-        deal = await service.transition(deal, "registration", actor="user-1")
-        deal = await service.transition(deal, "closing", actor="user-1")
-        deal = await service.transition(deal, "completed", actor="user-1")
-        assert deal.status == "completed"
+        with pytest.raises(InvalidTransitionError):
+            await service.transition(deal, "registration", actor="user-1")
 
     # ── Idempotency ───────────────────────────────────────
 
@@ -343,14 +358,20 @@ class TestTransition:
         deal = make_deal("completed")
         with pytest.raises(InvalidTransitionError) as exc:
             await service.transition(deal, "initiated", actor="user-1")
-        assert "terminal status" in exc.value.message.lower()
+        assert exc.value.details["current"] == "completed"
 
     @pytest.mark.asyncio
-    async def test_raises_from_cancelled(self, service):
+    async def test_completed_cannot_be_cancelled(self, service):
+        """COMPLETED → CANCELLED is explicitly not approved."""
+        deal = make_deal("completed")
+        with pytest.raises(InvalidTransitionError):
+            await service.transition(deal, "cancelled", actor="user-1")
+
+    @pytest.mark.asyncio
+    async def test_cancelled_can_be_archived(self, service):
         deal = make_deal("cancelled")
-        with pytest.raises(InvalidTransitionError) as exc:
-            await service.transition(deal, "initiated", actor="user-1")
-        assert "terminal status" in exc.value.message.lower()
+        result = await service.transition(deal, "archived", actor="user-1")
+        assert result.status == "archived"
 
     # ── Actor / reason tracking ───────────────────────────
 
@@ -453,20 +474,24 @@ class TestTransitionLifecycle:
 class TestAllowedTransitions:
     """allowed_transitions() and can_transition() query helpers."""
 
-    def test_initiated_allows_verification_only(self, service):
+    def test_initiated_allows_verification_and_cancel(self, service):
         deal = make_deal("initiated")
         assert service.allowed_transitions(deal) == ["verification", "cancelled"]
 
-    def test_verification_allows_mortgage_and_registration(self, service):
+    def test_verification_allows_mortgage_and_cancel(self, service):
         deal = make_deal("verification")
-        assert sorted(service.allowed_transitions(deal)) == sorted(["mortgage", "registration", "cancelled"])
+        assert sorted(service.allowed_transitions(deal)) == sorted(["mortgage", "cancelled"])
 
-    def test_completed_returns_empty(self, service):
+    def test_completed_allows_archived(self, service):
         deal = make_deal("completed")
-        assert service.allowed_transitions(deal) == []
+        assert service.allowed_transitions(deal) == ["archived"]
 
-    def test_cancelled_returns_empty(self, service):
+    def test_cancelled_allows_archived(self, service):
         deal = make_deal("cancelled")
+        assert service.allowed_transitions(deal) == ["archived"]
+
+    def test_archived_returns_empty(self, service):
+        deal = make_deal("archived")
         assert service.allowed_transitions(deal) == []
 
     def test_can_transition_allowed(self, service):
@@ -478,7 +503,7 @@ class TestAllowedTransitions:
         assert service.can_transition(deal, "registration") is False
 
     def test_can_transition_terminal(self, service):
-        deal = make_deal("completed")
+        deal = make_deal("archived")
         assert service.can_transition(deal, "anything") is False
 
 

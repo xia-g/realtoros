@@ -10,12 +10,25 @@ handled by the global AppError handler — no local HTTPException wrapping.
 
 from __future__ import annotations
 
+from typing import AsyncGenerator
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.dependencies import get_session
+from backend.api.dependencies import (
+    get_session,
+    get_current_user_or_403,
+    get_verified_tenant_context,
+    require_tenant_id,
+    TenantContext,
+)
+from backend.platform.database.tenant_binding import (
+    ActorContext,
+    bind_sqlalchemy_session,
+    clear_sqlalchemy_session,
+)
 from backend.application.workflow_application_service import (
     WorkflowApplicationService,
     WorkflowCheckpoint,
@@ -101,7 +114,6 @@ class AdvanceWorkflowRequestModel(BaseModel):
     """POST /deals/{id}/workflow/advance — request body."""
 
     target: str = Field(..., description="Target deal status", examples=["verification", "mortgage"])
-    actor: str = Field("api", description="Who initiated the advancement")
     reason: str = Field("", description="Reason for the advancement")
 
 
@@ -122,8 +134,31 @@ class AdvanceWorkflowResponseModel(BaseModel):
 # ═══════════════════════════════════════════════════════════════════
 
 
-async def get_workflow_service(
+async def get_bound_workflow_session(
     session: AsyncSession = Depends(get_session),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
+    user_id: str = Depends(get_current_user_or_403),
+) -> AsyncGenerator[AsyncSession, None]:
+    """Yield a session bound to the trusted tenant + calling user.
+
+    The audit trigger on ``app.deals`` refuses writes without the bound
+    context, and RLS needs it on a NOBYPASSRLS connection, so every workflow
+    route that reads or advances a deal runs on this session (P45-IR-03).
+    """
+    actor = ActorContext(
+        tenant_id=require_tenant_id(tenant),
+        user_id=UUID(user_id),
+        actor_type="USER",
+    )
+    await bind_sqlalchemy_session(session, actor)
+    try:
+        yield session
+    finally:
+        await clear_sqlalchemy_session(session)
+
+
+async def get_workflow_service(
+    session: AsyncSession = Depends(get_bound_workflow_session),
 ) -> WorkflowApplicationService:
     """FastAPI dependency — provides WorkflowApplicationService."""
     return WorkflowApplicationService(session)
@@ -195,13 +230,16 @@ def _to_response(r: WorkflowResponse) -> WorkflowResponseModel:
 async def get_workflow(
     deal_id: str,
     service: WorkflowApplicationService = Depends(get_workflow_service),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
 ) -> WorkflowResponseModel:
     """Get the complete workflow snapshot for a deal.
 
     Returns: current stage, checkpoints, SLA, next steps, allowed next statuses.
-    Raises NotFoundError if deal doesn't exist — handled globally.
+    Raises NotFoundError if the deal is missing or belongs to another tenant.
     """
-    workflow = await service.get_workflow(deal_id)
+    workflow = await service.get_workflow(
+        deal_id, tenant_id=str(require_tenant_id(tenant))
+    )
     return _to_response(workflow)
 
 
@@ -210,17 +248,22 @@ async def advance_workflow(
     deal_id: str,
     body: AdvanceWorkflowRequestModel,
     service: WorkflowApplicationService = Depends(get_workflow_service),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
+    user_id: str = Depends(get_current_user_or_403),
 ) -> AdvanceWorkflowResponseModel:
     """Advance a deal's workflow to the target status.
 
-    Uses DealLifecycleService.transition() — canonical source of truth
-    for allowed transitions per ADR-042. Compliance gate is applied.
+    Delegates to the one canonical stage-change service
+    (``DealApplicationService.advance_status``): same approved graph, same
+    tenant-scoped lookup, row change and outbox event in one transaction.
     Raises InvalidTransitionError, TransitionBlocked, NotFoundError — handled globally.
     """
     result = await service.advance_workflow(
         deal_id=deal_id,
         target=body.target,
-        actor=body.actor,
+        tenant_id=str(require_tenant_id(tenant)),
+        reason=body.reason,
+        actor_user_id=user_id,
     )
     return AdvanceWorkflowResponseModel(
         deal_id=result.deal_id,
@@ -231,10 +274,15 @@ async def advance_workflow(
 
 
 @router.get("/checkpoint", tags=["Deal Workflow"])
-async def get_checkpoint_status(deal_id: str, session: AsyncSession = Depends(get_session)):
+async def get_checkpoint_status(
+    deal_id: str,
+    session: AsyncSession = Depends(get_bound_workflow_session),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
+):
     """
     Get checkpoint status for a deal.
     Returns list of incomplete checkpoints with due dates from SLA.
+    Tenant-scoped: a foreign deal answers 404.
     """
     from backend.services.checkpoint_repository import CheckpointRepository
     from backend.services.checkpoint_service import CheckpointService
@@ -243,8 +291,14 @@ async def get_checkpoint_status(deal_id: str, session: AsyncSession = Depends(ge
     from backend.models.deal import Deal
     from uuid import UUID
 
-    # Load the deal
-    result = await session.execute(select(Deal).where(Deal.id == UUID(deal_id)))
+    # Load the deal inside the trusted tenant
+    result = await session.execute(
+        select(Deal).where(
+            Deal.id == UUID(deal_id),
+            Deal.tenant_id == UUID(str(require_tenant_id(tenant))),
+            Deal.deleted_at.is_(None),
+        )
+    )
     deal = result.scalar_one_or_none()
     if not deal:
         raise NotFoundError(f"Deal {deal_id} not found")
@@ -268,7 +322,11 @@ async def get_checkpoint_status(deal_id: str, session: AsyncSession = Depends(ge
 
 
 @router.post("/check_overdue", tags=["Deal Workflow"])
-async def trigger_checkpoint_deadline_check(deal_id: str, actor: str = "system", session: AsyncSession = Depends(get_session)):
+async def trigger_checkpoint_deadline_check(
+    deal_id: str,
+    session: AsyncSession = Depends(get_bound_workflow_session),
+    tenant: TenantContext = Depends(get_verified_tenant_context),
+):
     """
     Trigger SLA scan for a deal.
     Emits sla.breached event if deadlines are breached.
@@ -278,8 +336,13 @@ async def trigger_checkpoint_deadline_check(deal_id: str, actor: str = "system",
     from backend.models.deal import Deal
     from uuid import UUID
 
-    # Load the deal
-    result = await session.execute(select(Deal).where(Deal.id == UUID(deal_id)))
+    # Load the deal inside the trusted tenant, never across tenants (P45-IR-03).
+    result = await session.execute(
+        select(Deal).where(
+            Deal.id == UUID(deal_id),
+            Deal.tenant_id == require_tenant_id(tenant),
+        )
+    )
     deal = result.scalar_one_or_none()
     if not deal:
         raise NotFoundError(f"Deal {deal_id} not found")

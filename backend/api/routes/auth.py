@@ -17,7 +17,10 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
-import asyncpg
+from backend.platform.database.asyncpg_pool import (
+    acquire_connection as _acquire_connection,
+    release_connection as _release_connection,
+)
 import jwt
 from jwt.exceptions import PyJWTError
 
@@ -55,7 +58,7 @@ async def login(body: LoginRequest):
     ``tid`` and tenant-scoped endpoints then fail closed.
     """
     pw_hash = hashlib.sha256(body.password.encode()).hexdigest()
-    conn = await asyncpg.connect(DSN)
+    conn = await _acquire_connection()
     try:
         row = await conn.fetchrow(
             """
@@ -113,7 +116,7 @@ async def login(body: LoginRequest):
             "expires_at": exp.isoformat(),
         }
     finally:
-        await conn.close()
+        await _release_connection(conn)
 
 
 @router.get("/session")

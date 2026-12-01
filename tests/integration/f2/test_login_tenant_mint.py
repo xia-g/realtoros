@@ -16,6 +16,7 @@ reads no client rows.
 from __future__ import annotations
 
 import hashlib
+import os
 import uuid
 
 import asyncpg
@@ -196,3 +197,53 @@ async def test_tid_claim_must_match_selected_membership_tenant(f2_session, f2_te
             "/api/v1/properties", headers={"Authorization": f"Bearer {honest}"}
         )
         assert honest_properties.status_code == 200, honest_properties.text
+
+
+@pytest.mark.asyncio
+async def test_login_on_nobypassrls_connection_fails_closed(f2_session, monkeypatch):
+    """P45-IR-09 — the real login path on a NOBYPASSRLS connection.
+
+    Login runs before any tenant is known, so ``app.organizations`` is invisible
+    to that role. The token must carry no ``tid`` and tenant-scoped endpoints
+    must answer 403; the login must never fall back to a guessed tenant.
+    """
+    from backend.api.routes import auth as auth_module
+    from backend.config import settings
+
+    rls_dsn = os.environ.get("REALTOROS_RLS_DSN")
+    if not rls_dsn:
+        pytest.skip("REALTOROS_RLS_DSN is not set; RLS login role not available")
+
+    identity = await _seed_login_identity(f2_session)
+
+    async def _rls_connection():
+        return await asyncpg.connect(rls_dsn)
+
+    monkeypatch.setattr(auth_module, "_acquire_connection", _rls_connection)
+    monkeypatch.setattr(auth_module, "_release_connection", _release)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/auth/login",
+            json={"email": identity["email"], "password": _LOGIN_PASSWORD},
+        )
+        assert resp.status_code == 200, resp.text
+        token = resp.json()["token"]
+
+        import jwt as pyjwt
+
+        claims = pyjwt.decode(
+            token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
+        )
+        assert claims["sub"] == str(identity["user_id"])
+        assert "tid" not in claims
+
+        clients = await client.get(
+            "/api/v1/clients", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert clients.status_code == 403, clients.text
+
+
+async def _release(conn) -> None:
+    await conn.close()

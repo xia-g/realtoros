@@ -29,6 +29,16 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
+# Monthly partitions the canonical bootstrap creates; a test run must not
+# remove them, whatever its before/after snapshot says.
+_BOOTSTRAP_PARTITIONS = {
+    "outbox_events_y2026m11",
+    "outbox_events_y2026m12",
+    "outbox_events_y2027m01",
+    "outbox_events_y2027m02",
+}
+
+
 async def _outbox_partition_names(session: AsyncSession) -> set[str]:
     rows = await session.execute(
         text(
@@ -73,6 +83,11 @@ async def test_ensure_partitions_creates_and_is_idempotent(
     privileged_session_factory,
 ):
     async with privileged_session_factory() as session:
+        # Creating a monthly partition fails while the default partition holds
+        # rows of that month, so the measurement starts from an empty outbox.
+        await session.execute(text("DELETE FROM outbox.outbox_events"))
+        await session.commit()
+
         before = await _outbox_partition_names(session)
         try:
             first = (
@@ -88,7 +103,12 @@ async def test_ensure_partitions_creates_and_is_idempotent(
             names = await _outbox_partition_names(session)
         finally:
             await session.rollback()
-            for name in sorted((await _outbox_partition_names(session)) - before):
+            created = (await _outbox_partition_names(session)) - before
+            for name in sorted(created):
+                # Never drop the bootstrap-window partitions the canonical DDL
+                # creates; only what this run added.
+                if name in _BOOTSTRAP_PARTITIONS:
+                    continue
                 await session.execute(text(f"DROP TABLE IF EXISTS outbox.{name}"))
             await session.commit()
 

@@ -19,8 +19,7 @@ from __future__ import annotations
 
 from datetime import date
 from typing import AsyncGenerator, Optional
-from uuid import UUID, uuid4
-from datetime import datetime, timezone
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,7 +37,6 @@ from backend.platform.database.tenant_binding import (
     ActorContext,
     bind_sqlalchemy_session,
     clear_sqlalchemy_session,
-    stage_outbox_event_sqlalchemy,
 )
 from backend.application.deal_application_service import DealApplicationService
 from backend.application.dto import (
@@ -122,7 +120,6 @@ class StatusTransitionRequestModel(BaseModel):
         description="Target DealStatus value (canonical: DealLifecycleService)",
         examples=["verification", "mortgage", "registration", "closing", "completed"],
     )
-    actor: str = Field("api", description="Who initiated the transition", examples=["api", "user-uuid"])
     reason: str = Field("", description="Reason for the transition", examples=["checkpoints_completed:DOCUMENT_COLLECTION→BANK_APPROVAL"])
 
 
@@ -297,23 +294,17 @@ async def advance_deal_status(
 ) -> StatusTransitionResponseModel:
     """Advance a deal to the next status via the lifecycle state machine.
 
-    Uses DealLifecycleService.transition() — the canonical source of truth
-    for allowed transitions per ADR-042. Compliance gate is applied.
-    Stages a DEAL_STAGE_ADVANCED outbox event atomically with the status
-    change.
+    The whole transition (row change + DEAL_STAGE_ADVANCED outbox event) is
+    applied by ``DealApplicationService.advance_status`` on this session and
+    committed once by ``get_session``; a rejected event insert rolls the stage
+    change back (P45-IR-01, P45-IR-02).
     """
-    actor = ActorContext(
-        tenant_id=require_tenant_id(tenant),
-        user_id=UUID(user_id),
-        actor_type="USER",
-    )
     service = DealApplicationService(session)
     try:
         dto = await service.advance_status(
             deal_id=deal_id,
             target=body.status,
             tenant_id=str(require_tenant_id(tenant)),
-            actor=body.actor,
             reason=body.reason,
             actor_user_id=user_id,
         )
@@ -321,29 +312,6 @@ async def advance_deal_status(
         raise HTTPException(status_code=404, detail=str(exc))
     except AppError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-
-    # Stage the outbox event atomically within the same transaction that
-    # get_bound_deal_session will commit. advance_status() commits its own
-    # transaction, and app.bind_session() sets transaction-local GUCs, so the
-    # binding is re-applied here — otherwise tenant_isolation_hard rejects the
-    # insert on a NOBYPASSRLS connection.
-    await bind_sqlalchemy_session(session, actor)
-    await stage_outbox_event_sqlalchemy(
-        session,
-        aggregate_type="Deal",
-        aggregate_id=UUID(dto.id),
-        event_type="DEAL_STAGE_ADVANCED",
-        payload={
-            "deal_id": dto.id,
-            "tenant_id": str(actor.tenant_id),
-            "target_status": body.status,
-            "reason": body.reason,
-        },
-        tenant_id=actor.tenant_id,
-        event_id=uuid4(),
-        occurred_at=datetime.now(timezone.utc),
-        causation_id=actor.user_id,
-    )
 
     return StatusTransitionResponseModel(
         id=dto.id,

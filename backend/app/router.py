@@ -5,7 +5,7 @@ from ``get_unit_of_work`` which binds the authenticated tenant/actor context via
 ``app.bind_session`` and releases the session afterwards. There is no in-memory
 persistence path.
 """
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from uuid import UUID
 
 from backend.app.schemas import (
@@ -147,10 +147,18 @@ async def advance_deal_stage(
     ctx: TenantContext = Depends(get_tenant_context),
     uow: PostgresUnitOfWork = Depends(get_unit_of_work),
 ):
-    deal_repo = create_repository(uow.session, Deal, actor_id=ctx.user_id)
-    deal_service = DealApplicationService(deal_repo, uow)
-    deal = await deal_service.advance_stage(ctx, deal_id, req.target_stage, req.cancellation_reason)
-    return _deal_response(deal)
+    """Legacy stage-change entry — refused.
+
+    The only stage-change path is ``PATCH /deals/{id}/status`` through
+    ``backend.api.deals`` and ``DealApplicationService``. This router is not
+    mounted in the production runtime (``backend.main:app`` mounts
+    ``backend.api.router``), so the handler fails closed instead of becoming a
+    second transition graph if this factory is ever mounted again (P45-IR-02).
+    """
+    raise HTTPException(
+        status_code=status.HTTP_405_METHOD_NOT_ALLOWED,
+        detail="STAGE_CHANGE_ENTRY_RETIRED: use PATCH /deals/{deal_id}/status",
+    )
 
 
 # Accounting Routes

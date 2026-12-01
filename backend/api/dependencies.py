@@ -220,6 +220,30 @@ async def get_active_tenant_context(
     return await _resolve_active_tenant_context(user_id_raw, repo, x_organization_id, tenant_id)
 
 
+async def membership_tenant_matches(
+    session: AsyncSession, *, organization_id: UUID, tenant_id: UUID
+) -> bool:
+    """The one ``tid`` ↔ membership rule (P45-IR-04).
+
+    ``tid`` names a tenant; ``organization_id`` names an organization inside it.
+    They are different identifiers, so the pair is proven against
+    ``app.organizations`` with both predicates plus the soft-delete guard. RLS
+    already filters by tenant, and the explicit predicate keeps the rule true on
+    a BYPASSRLS session as well. Every caller must use this function instead of
+    writing the lookup again.
+    """
+    row = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM app.organizations "
+                "WHERE organization_id = :oid AND tenant_id = :tid AND deleted_at IS NULL"
+            ),
+            {"oid": str(organization_id), "tid": str(tenant_id)},
+        )
+    ).first()
+    return row is not None
+
+
 async def assert_tenant_matches_membership(
     session: AsyncSession, tenant: TenantContext
 ) -> None:
@@ -227,9 +251,10 @@ async def assert_tenant_matches_membership(
 
     ``organization_id`` and ``tenant_id`` are different identifiers: the claim
     is compared with ``app.organizations.tenant_id`` for the organization of
-    the chosen membership, under the claim's own tenant scope (RLS GUC bound
-    first). A mismatch — including an organization that is soft-deleted or
-    belongs to another tenant — answers 403 ``TENANT_MEMBERSHIP_MISMATCH``.
+    the chosen membership (``membership_tenant_matches`` — the single rule),
+    under the claim's own tenant scope (RLS GUC bound first). A mismatch —
+    including an organization that is soft-deleted or belongs to another
+    tenant — answers 403 ``TENANT_MEMBERSHIP_MISMATCH``.
     An absent ``tid`` is not elevated here: tenant-scoped handlers still fail
     closed through ``require_tenant_id``.
     """
@@ -239,16 +264,11 @@ async def assert_tenant_matches_membership(
         text("SELECT app.bind_session(:t, :u, 'USER', NULL)"),
         {"t": str(tenant.tenant_id), "u": str(tenant.user_id)},
     )
-    row = (
-        await session.execute(
-            text(
-                "SELECT 1 FROM app.organizations "
-                "WHERE organization_id = :oid AND tenant_id = :tid AND deleted_at IS NULL"
-            ),
-            {"oid": str(tenant.organization_id), "tid": str(tenant.tenant_id)},
-        )
-    ).first()
-    if row is None:
+    if not await membership_tenant_matches(
+        session,
+        organization_id=tenant.organization_id,
+        tenant_id=tenant.tenant_id,
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="TENANT_MEMBERSHIP_MISMATCH",
