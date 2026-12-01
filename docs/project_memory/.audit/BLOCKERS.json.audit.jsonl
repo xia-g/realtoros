@@ -16,3 +16,4 @@
 {"timestamp": "2026-12-01T11:56:00Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "ddb48300b786bf44e339e194da3497980da26f40a1cdf96db263a4fd6c26b783"}
 {"timestamp": "2026-12-01T11:59:34Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "bcaa735ec1cf1c652033b2aab971c118d43436b19792bb095bbc2c28d5ea2696"}
 {"timestamp": "2026-12-01T11:59:34Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "892d86db06700258250fdd780b7a1d0d40014d65713a58d3760cf9f86d1739f5"}
+{"timestamp": "2026-12-01T12:55:02Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "ae3e4ce58e93cd92d0e797ec74cc11682df4cc362e63d02c09a4cf740a1c43d4"}

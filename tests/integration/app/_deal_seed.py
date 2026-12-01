@@ -39,7 +39,7 @@ async def seed_deal(
         await conn.execute(
             "INSERT INTO public.users (user_id, email, first_name, last_name, is_active, is_verified) "
             "VALUES ($1, $2, 'Seed', 'User', true, true) ON CONFLICT (user_id) DO NOTHING",
-            str(user_id), f"p45_{user_id.hex[:8]}@example.com",
+            str(user_id), f"p45_{user_id.hex}@example.com",
         )
         await conn.execute(
             "INSERT INTO app.properties (property_id, tenant_id, cadastral_number, property_type, "

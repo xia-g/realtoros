@@ -173,14 +173,26 @@
       {
         "requirement_id": "pr-pmt-1",
         "category": "testing",
-        "description": "d",
+        "description": "PLACEHOLDER, not a real readiness requirement: written by an MCP write smoke test with literal values 'd'/'t'. Kept for traceability after the 2026-12-01 validation repair; it asserts nothing about production readiness.",
         "status": "completed",
-        "evidence": "t",
+        "evidence": "Original literal value 't' retained historically; repair audit: AGENT_ACTIVITY act-pm-readiness-repair-20261201, work item pmt-test-1 (cancelled).",
         "dependencies": [],
-        "responsible_task": "pmt-test-1"
+        "responsible_task": "pmt-test-1",
+        "blocker": "",
+        "_repair_audit": "2026-12-01 by hermes via native MCP: fields kept (status completed, responsible_task pmt-test-1) so no historical verdict is rewritten; only description/evidence clarified and the dangling reference resolved by creating pmt-test-1."
+      },
+      {
+        "requirement_id": "pr-p1-0-production-readiness",
+        "category": "production",
+        "description": "Production readiness of the P1.0 dashboard/workflow surface",
+        "status": "blocked",
+        "evidence": "Independent verdict for 69c45b4 absent (blk-p45-independent-verdict); outbox maintenance contract broken (blk-outbox-retire-overreach); no load, security or rollback drill executed.",
+        "dependencies": [],
+        "blocker": "blk-p45-independent-verdict; blk-outbox-retire-overreach",
+        "responsible_task": "p1-0-p4-p5-correction"
       }
     ],
-    "last_updated": "2026-11-21T00:00:00Z",
+    "last_updated": "2026-12-01T12:53:33Z",
     "updated_by": "hermes"
   }
 }

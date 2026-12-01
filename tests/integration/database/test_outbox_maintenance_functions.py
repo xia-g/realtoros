@@ -228,12 +228,17 @@ async def test_retire_old_partitions_sweeps_expired_only(privileged_session_fact
         # this call created.
         before = await _archive_names(session)
         created: set[str] = set()
+        restored: set[str] = set()
 
         try:
             retired = (
                 await session.execute(text("SELECT outbox.fn_retire_old_partitions(6)"))
             ).scalar_one()
-            await session.commit()
+            # Stay inside the transaction: DETACH and the archive CREATE TABLE
+            # are transactional, so a rollback in finally puts every partition
+            # the sweep moved back where it was (the sweep retires whole
+            # calendar years, so committing here would damage the shared DB).
+            await session.flush()
 
             after = await _archive_names(session)
             created = after - before
@@ -249,6 +254,7 @@ async def test_retire_old_partitions_sweeps_expired_only(privileged_session_fact
             rows = await _maintenance_log_rows(session, "outbox_events_y2000m02")
         finally:
             await session.rollback()
+            restored = await _outbox_partition_names(session)
             leftover = (await _archive_names(session)) - before
             for name in sorted(leftover):
                 await session.execute(
@@ -263,10 +269,15 @@ async def test_retire_old_partitions_sweeps_expired_only(privileged_session_fact
             await session.execute(
                 text(
                     "DELETE FROM outbox.partition_maintenance_log "
-                    "WHERE partition_name LIKE 'outbox_events_y%'"
+                    "WHERE partition_name = 'outbox_events_y2000m02'"
                 )
             )
             await session.commit()
+
+    assert _BOOTSTRAP_PARTITIONS <= restored, (
+        "the sweep must not damage bootstrap partitions: "
+        f"missing {sorted(_BOOTSTRAP_PARTITIONS - restored)}"
+    )
 
     assert retired >= 1
     assert "outbox_events_y2000m02" not in names

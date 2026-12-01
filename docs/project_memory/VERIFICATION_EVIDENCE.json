@@ -998,9 +998,20 @@
         "verification_date": "2026-12-01T11:59:34Z",
         "verification_result": "failed",
         "verified_by": "hermes (operator; sql proof on disposable DB, DDL unchanged)"
+      },
+      {
+        "evidence_id": "ev-p45-test-isolation-fix-20261201",
+        "task_id": "p1-0-p4-p5-correction",
+        "evidence_type": "test_run",
+        "description": "Исправлена тестовая изоляция. _deal_seed.py:42 — email из полного user_id.hex (раньше hex[:8] давал одинаковый p45_0f0f0f0f@ для USER_ID и OTHER_USER_ID). test_outbox_maintenance_functions: свипер больше не коммитит — DETACH и CREATE в архив транзакционны, rollback в finally возвращает партиции, добавлена проверка, что bootstrap-партиции на месте. Прогоны на чистых БД из canonical bootstrap + 090/091/092: Mode 1 (co6_fix1) — 177 passed; Mode 2 (co6_fix2) — 170 passed, 7 skipped; maintenance + canonical_schema вместе — 10 passed; после прогона все 4 bootstrap-партиции на месте. Assertions не удалялись, skips/xfail не добавлялись.",
+        "source_path_or_reference": "commit после 69c45b4; tests/integration/app/_deal_seed.py:42; tests/integration/database/test_outbox_maintenance_functions.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-01T12:55:02Z",
+        "verification_result": "passed",
+        "verified_by": "hermes (operator; DDL/RLS не менялись)"
       }
     ],
-    "last_updated": "2026-12-01T11:59:34Z",
+    "last_updated": "2026-12-01T12:55:02Z",
     "updated_by": "hermes"
   }
 }

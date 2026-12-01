@@ -188,10 +188,10 @@
           "p1-0-p4-p5-correction"
         ],
         "owner": "hermes",
-        "status": "open",
-        "resolution": "Уникальный email на user_id в _deal_seed; изолировать maintenance-тесты отдельной БД или восстанавливать партиции в finally.",
+        "status": "resolved",
+        "resolution": "Исправлено 2026-12-01: уникальный email по полному user_id.hex; maintenance-тесты не коммитят свипер (rollback возвращает партиции) и проверяют сохранность bootstrap-партиций. Mode 1 — 177 passed, Mode 2 — 170 passed / 7 skipped на чистых БД.",
         "created_at": "2026-12-01T00:00:00Z",
-        "updated_at": "2026-12-01T00:00:00Z"
+        "updated_at": "2026-12-01T12:55:02Z"
       },
       {
         "blocker_id": "blk-p45-independent-verdict",
@@ -237,7 +237,7 @@
         "updated_at": "2026-12-01T00:00:00Z"
       }
     ],
-    "last_updated": "2026-12-01T11:59:34Z",
+    "last_updated": "2026-12-01T12:55:02Z",
     "updated_by": "hermes"
   }
 }

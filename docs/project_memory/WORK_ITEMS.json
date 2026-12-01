@@ -3477,9 +3477,57 @@
           "maintenance-тесты мутируют общую БД (ретаят bootstrap-партиции)"
         ],
         "next_action": "Изолировать maintenance-тесты"
+      },
+      {
+        "task_id": "pmt-test-1",
+        "title": "Placeholder task referenced by readiness entry pr-pmt-1 (MCP smoke test)",
+        "description": "Несуществующая тестовая задача, на которую ссылалась запись pr-pmt-1 в PRODUCTION_READINESS.json (поля 'd'/'t'). Оставлена в истории для прослеживаемости после исправления валидации 2026-12-01; работой не является.",
+        "phase": "P0.5",
+        "architecture_package": "",
+        "status": "cancelled",
+        "priority": "P3",
+        "dependencies": [],
+        "assigned_agent": "hermes",
+        "created_at": "2026-12-01T12:53:33Z",
+        "updated_at": "2026-12-01T12:53:33Z",
+        "acceptance_criteria": [],
+        "implementation_summary": "none — artefact of an MCP write smoke test",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "none"
+      },
+      {
+        "task_id": "p2-accounting-work-order",
+        "title": "P-2 Accounting — work order и ADR (подготовка)",
+        "description": "Инвентаризация accounting, ADR-058 по изоляции схемы и company mapping, денежные контракты, HTTP-флаг. DDL не меняется, роутеры не монтируются.",
+        "phase": "P1.0",
+        "architecture_package": "",
+        "status": "in_progress",
+        "priority": "P0",
+        "dependencies": [],
+        "assigned_agent": "hermes",
+        "created_at": "2026-12-01T12:55:02Z",
+        "updated_at": "2026-12-01T12:55:02Z",
+        "acceptance_criteria": [
+          "инвентарь сведён",
+          "ADR-058 представлен Owner",
+          "work order P-2.1..P-2.7 согласован"
+        ],
+        "implementation_summary": "docs/adr/ADR-058-accounting-schema-isolation-and-company-mapping.md; docs/agents/board/WORK_ORDER_P2.0.md",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [
+          "B1/B2/B3 по D9",
+          "precision/scale и округление",
+          "cardinality company↔organization"
+        ],
+        "next_action": "Owner approval по ADR-058 §3"
       }
     ],
-    "last_updated": "2026-12-01T11:59:34Z",
+    "last_updated": "2026-12-01T12:55:02Z",
     "updated_by": "hermes"
   }
 }
