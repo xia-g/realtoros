@@ -84,6 +84,9 @@ export const endpoints = {
   dealTimeline: (id: string) => `/api/v1/deals/${id}/timeline`,
   dealRequirements: (id: string) => `/api/v1/deals/${id}/requirements`,
 
+  // Dashboard
+  dashboardOverview: '/api/v1/dashboard/overview',
+
   // Documents
   documents: '/api/v1/documents',
   document: (id: string) => `/api/v1/documents/${id}`,
