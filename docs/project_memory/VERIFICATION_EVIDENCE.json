@@ -965,9 +965,31 @@
         "verification_date": "2026-11-30T12:15:00Z",
         "verification_result": "passed_with_open_review",
         "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p1-0-p45-clean-db-acceptance-20261201",
+        "task_id": "p1-0-p4-p5-correction",
+        "evidence_type": "test_run",
+        "description": "Повторная приёмка коррекции P45-IR-01..10 на commit 69c45b4 (дерево чистое) в одноразовой БД co6_accept2, созданной из backend/migrations/ddl/canonical_schema_bootstrap.sql + 090 + 091 + 092 (DDL/RLS не менялись). Mode 1 (DATABASE_URL=realtoros, REALTOROS_RLS_DSN=realtoros_rls, tests/integration + tests/target): 176 passed, 1 failed. Mode 2 (оба DSN на realtoros_rls): 167 passed, 3 failed, 7 skipped. backend/tests/unit: 3102 passed, 11 skipped. tests/integration/database/test_outbox_maintenance_functions.py: 5 passed. Причины отказов: (1) tests/integration/app/_deal_seed.py:17,42 — USER_ID и OTHER_USER_ID дают одинаковый email p45_0f0f0f0f@example.com, на чистой БД это UniqueViolation по uq_users_email; (2) test_canonical_schema.py::test_outbox_partitions_exist — maintenance-тесты в том же прогоне ретят bootstrap-партиции outbox_events, остаётся 2 из требуемых 4; (3) в Mode 2 role realtoros_rls не имеет USAGE на схему analytics, поэтому test_canonical_schemas_exist не видит её в information_schema.schemata. Независимый verdict Antigravity по 69c45b4 в репозитории отсутствует, поэтому P-4/P-5 остаются ITEM-DONE.",
+        "source_path_or_reference": "commit 69c45b4; tests/integration/app/_deal_seed.py; tests/integration/database/test_canonical_schema.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-01T11:55:10Z",
+        "verification_result": "fail",
+        "verified_by": "hermes (operator self-verification; no DDL/RLS change)"
+      },
+      {
+        "evidence_id": "ev-def-p06f-outbox-maint-001-092-acceptance-20261201",
+        "task_id": "def-p06f-outbox-maint-001",
+        "evidence_type": "test_run",
+        "description": "migration 092_partition_maintenance_log_v2.sql применена к co6_accept2 поверх canonical bootstrap + 090 + 091 с exit 0; колонка action расширена до VARCHAR(32). Targeted-набор tests/integration/database/test_outbox_maintenance_functions.py: 5 passed (fn_ensure_partitions идемпотентна, fn_retire_partition пишет DETACH_AND_RELOCATE и row_count, fn_retire_old_partitions чистит только истёкшие, ownership только claim_batch и mark_failed). Остаточный риск, не закрытый этой приёмкой: maintenance-тесты мутируют общую БД (ретаят bootstrap-партиции), из-за чего test_canonical_schema падает при прогоне в том же наборе.",
+        "source_path_or_reference": "backend/migrations/ddl/092_partition_maintenance_log_v2.sql; tests/integration/database/test_outbox_maintenance_functions.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-01T11:55:10Z",
+        "verification_result": "pass",
+        "verified_by": "hermes (operator; dev cluster only, production untouched)"
       }
     ],
-    "last_updated": "2026-11-30T09:23:18Z",
+    "last_updated": "2026-12-01T11:55:10Z",
     "updated_by": "hermes"
   }
 }

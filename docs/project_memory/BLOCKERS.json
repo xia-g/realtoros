@@ -12,10 +12,10 @@
           "p0-5-project-memory"
         ],
         "owner": "hermes",
-        "status": "open",
-        "resolution": "Use repository-backed fallback (update docs/project_memory/ files directly)",
+        "status": "resolved",
+        "resolution": "Опровергнуто 2026-12-01: запись через нативный MCP работает — pm_create_task, pm_register_verification_evidence, pm_register_blocker, pm_record_agent_activity, pm_update_project_state выполнены успешно (набор RealEstateOS, run_mcp.py stdio).",
         "created_at": "2026-11-21T00:00:00Z",
-        "updated_at": "2026-11-21T00:00:00Z"
+        "updated_at": "2026-12-01T11:56:00Z"
       },
       {
         "blocker_id": "block-002",
@@ -177,9 +177,54 @@
         "resolution": "",
         "created_at": "2026-11-29T14:14:06Z",
         "updated_at": "2026-11-29T14:14:06Z"
+      },
+      {
+        "blocker_id": "blk-p45-test-isolation",
+        "description": "P45 acceptance suite не воспроизводима на чистой БД: tests/integration/app/_deal_seed.py:17,42 генерирует одинаковый email p45_0f0f0f0f@example.com для USER_ID и OTHER_USER_ID (UniqueViolation по uq_users_email); maintenance-тесты outbox в том же прогоне ретаят bootstrap-партиции, из-за чего test_canonical_schema::test_outbox_partitions_exist падает.",
+        "severity": "high",
+        "affected_tasks": [
+          "p1-0-p-4",
+          "p1-0-p-5",
+          "p1-0-p4-p5-correction"
+        ],
+        "owner": "hermes",
+        "status": "open",
+        "resolution": "Уникальный email на user_id в _deal_seed; изолировать maintenance-тесты отдельной БД или восстанавливать партиции в finally.",
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T00:00:00Z"
+      },
+      {
+        "blocker_id": "blk-p45-independent-verdict",
+        "description": "P-4/P-5 не могут быть переведены в VERIFIED: независимый verdict Antigravity по commit 69c45b4 не зарегистрирован ни в VERIFICATION_EVIDENCE.json, ни в docs/agents/board. Последний verdict Antigravity (PASS) относился к 06da2f8 / CO-4 ветка B и P-4/P-5 не покрывает.",
+        "severity": "high",
+        "affected_tasks": [
+          "p1-0-p-4",
+          "p1-0-p-5",
+          "p1-0-p4-p5-correction"
+        ],
+        "owner": "antigravity",
+        "status": "open",
+        "resolution": "Получить verdict Antigravity по 69c45b4, зарегистрировать через pm_register_verification_evidence, затем перевести P-4/P-5 в VERIFIED.",
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T00:00:00Z"
+      },
+      {
+        "blocker_id": "blk-mode2-analytics-grant",
+        "description": "Mode 2 (NOBYPASSRLS realtoros_rls) не видит схему analytics: нет USAGE, поэтому test_canonical_schema::test_canonical_schemas_exist падает. Это гранты среды, а не дефект кода.",
+        "severity": "low",
+        "affected_tasks": [
+          "p1-0-p-4",
+          "p1-0-p-5",
+          "p1-0-p4-p5-correction"
+        ],
+        "owner": "hermes",
+        "status": "open",
+        "resolution": "GRANT USAGE ON SCHEMA analytics TO realtoros_rls в одноразовой БД прогона.",
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T00:00:00Z"
       }
     ],
-    "last_updated": "2026-11-29T14:14:06Z",
+    "last_updated": "2026-12-01T11:56:00Z",
     "updated_by": "hermes"
   }
 }
