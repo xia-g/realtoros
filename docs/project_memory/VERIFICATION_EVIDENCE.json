@@ -1009,9 +1009,31 @@
         "verification_date": "2026-12-01T12:55:02Z",
         "verification_result": "passed",
         "verified_by": "hermes (operator; DDL/RLS не менялись)"
+      },
+      {
+        "evidence_id": "ev-p1-0-p45-independent-verdict-a956fce-20261201",
+        "task_id": "p1-0-p4-p5-correction",
+        "evidence_type": "independent_review",
+        "description": "Независимый ревьюер проверил a956fce (HEAD opus/p0-6-green-suites) по 9 пунктам приёмки P-4/P-5 и 4 файлам из раздела Worth checking. Вердикт: VERIFIED. Пункты 1-7 и 9 пройдены, пункт 8 (реальное покрытие) — усиление, а не ослабление: _deal_seed.py email из полного user_id.hex; test_outbox_maintenance_functions flush+rollback и проверка _BOOTSTRAP_PARTITIONS. Пункт 9: миграции 092 в коммите нет, fn_retire_old_partitions не запускается, DDL freeze сохраняется. Между 69c45b4 и a956fce изменены только 2 тестовых файла, документация (ADR-058, WORK_ORDER_P2.0, QUEUE.yaml) и Project Memory; бизнес-логика не трогается. Четыре файла с docstring (automation/adapters.py, knowledge/security/xml_detector.py, deal_context_resolution/property_resolver.py, automation/sla_scan.py) в коммит не входят и не менялись.",
+        "source_path_or_reference": "commit a956fce; docs/agents/board/VERIFY_P-4.md; docs/agents/board/VERIFY_P-5.md; git diff 69c45b4..a956fce",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-01T13:24:11Z",
+        "verification_result": "verified",
+        "verified_by": "independent reviewer (Antigravity), verdict VERIFIED on a956fce"
+      },
+      {
+        "evidence_id": "ev-p1-0-p45-acceptance-a956fce-20261201",
+        "task_id": "p1-0-p4-p5-correction",
+        "evidence_type": "integration_acceptance_run",
+        "description": "Повторная приёмка на HEAD a956fce в двух чистых БД, созданных из canonical_schema_bootstrap.sql + 090 + 091 + 092 (DDL/RLS не менялись). Набор: dashboard_overview, dashboard_outcome_semantics, deal_status_atomic, stage_single_entry, workflow_tenant_scope, login_tenant_mint, tenant_membership_single_mechanism, outbox_maintenance_functions, canonical_schema. Mode 1 (DATABASE_URL=realtoros privileged, REALTOROS_RLS_DSN=realtoros_rls) на p45ver_a — 24 passed. Mode 2 (оба DSN=realtoros_rls) на p45ver_b — 19 passed, 5 skipped; все 5 skip — privileged-only ветки 42501 в test_outbox_maintenance_functions с явной причиной, покрыты в Mode 1. Первый прогон на новой БД падал на permission denied for schema app/analytics — отсутствие грантов роли realtoros_rls в свежесозданной БД (окружение); после выдачи USAGE/CRUD-грантов повтор зелёный, код не менялся.",
+        "source_path_or_reference": "a956fce; DB p45ver_a / p45ver_b; tests/integration/{app,f2,database}",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-01T13:24:27Z",
+        "verification_result": "passed",
+        "verified_by": "hermes (operator)"
       }
     ],
-    "last_updated": "2026-12-01T12:55:02Z",
+    "last_updated": "2026-12-01T13:24:27Z",
     "updated_by": "hermes"
   }
 }

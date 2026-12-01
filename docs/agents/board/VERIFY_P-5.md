@@ -47,4 +47,23 @@ INITIATION -> VERIFICATION -> MORTGAGE -> REGISTRATION -> CLOSING -> COMPLETED -
   и `POST /deals/{id}/advance-stage` (доменный агрегат). Оба подчиняются графу,
   но событие outbox, расчёт версии и ответы у них разные; свести к одному входу —
   отдельный пункт `p1-0-single-stage-entry`.
-- Antigravity review по P-4/P-5 не проводился.
+## Независимый verdict (a956fce, 2026-12-01)
+
+Antigravity review проведён на HEAD `a956fce`: вердикт **VERIFIED**. Пункты 1, 2,
+4, 6, 7 подтверждены тестами `test_deal_status_atomic.py`,
+`test_stage_single_entry.py`, `test_tenant_membership_single_mechanism.py`,
+`test_login_tenant_mint.py::test_login_on_nobypassrls_connection_fails_closed`;
+canonical-only БД без `deal_workflows` — через `_legacy_store_available()`.
+Пункт 9: миграции 092 в коммите нет, `fn_retire_old_partitions` не запускается,
+DDL freeze сохраняется. Четыре файла с docstring в коммит не входят.
+
+Повторная приёмка на `a956fce`: Mode 1 — 24 passed, Mode 2 — 19 passed / 5 skipped
+(подробности в `VERIFY_P-4.md`). Свидетельства:
+`ev-p1-0-p45-independent-verdict-a956fce-20261201`,
+`ev-p1-0-p45-acceptance-a956fce-20261201`.
+
+Пункт из первого ревью про два входа смены стадии закрыт коррекцией P45-IR-02:
+оба рабочих маршрута (`PATCH /deals/{id}/status`, `POST /deals/{id}/workflow/advance`)
+идут через `DealApplicationService.advance_status`, а legacy-handler
+`/advance-stage` не смонтирован в production-роутере и отвечает 405
+(`backend/app/router.py:143`).

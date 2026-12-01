@@ -59,20 +59,20 @@ items:
   - id: P-4
     title: Верификация изоляции дашборда (CO-6 Mode 1/2) и негативный сценарий второго тенанта
     role: R4
-    status: ITEM-DONE
+    status: VERIFIED
     depends_on: [P-1]
-    evidence: docs/agents/board/VERIFY_P-4.md; tests/integration/app/test_dashboard_overview.py::test_dashboard_overview_never_leaks_the_other_tenant (A 2 сделки/1.5M, B 5 сделок/9M — точные числа в обе стороны); tests/integration/app/test_dashboard_outcome_semantics.py (P45-IR-05 — ARCHIVED делится по actual_closing_date); Mode 1 — 177 passed, Mode 2 — 170 passed / 7 skipped, unit — 3102 passed / 11 skipped (2026-12-01)
-    gate: ITEM-DONE
-    note: ранее CLOSED, повторно открыт по вердикту Owner FAIL; correction P45-IR-03/04/05 применён — ждёт повторного ревью Antigravity; 2026-12-01 тестовая изоляция исправлена (_deal_seed.py уникальный email, maintenance-тесты не коммитят свипер и не теряют bootstrap-партиции), Mode 1/2 зелёные на чистых БД; independent review OPEN
+    evidence: docs/agents/board/VERIFY_P-4.md; tests/integration/app/test_dashboard_overview.py::test_dashboard_overview_never_leaks_the_other_tenant (A 2 сделки/1.5M, B 5 сделок/9M — точные числа в обе стороны); tests/integration/app/test_dashboard_outcome_semantics.py (P45-IR-05 — ARCHIVED делится по actual_closing_date); Mode 1 — 177 passed, Mode 2 — 170 passed / 7 skipped, unit — 3102 passed / 11 skipped (2026-12-01); повтор на a956fce в чистых БД p45ver_a/p45ver_b — Mode 1 24 passed, Mode 2 19 passed / 5 skipped; независимый verdict Antigravity по a956fce — VERIFIED
+    gate: VERIFIED
+    note: ранее CLOSED, повторно открыт по вердикту Owner FAIL; correction P45-IR-03/04/05 применён; 2026-12-01 тестовая изоляция исправлена (_deal_seed.py уникальный email, maintenance-тесты не коммитят свипер и не теряют bootstrap-партиции); a956fce принят независимым ревьюером по 9 пунктам приёмки, свидетельства ev-p1-0-p45-independent-verdict-a956fce-20261201 и ev-p1-0-p45-acceptance-a956fce-20261201
 
   - id: P-5
     title: Минимальный граф стадий сделки (одобрен Owner)
     role: R1+R6
-    status: ITEM-DONE
+    status: VERIFIED
     depends_on: [P-3]
     evidence: docs/agents/board/VERIFY_P-5.md; backend/domains/deal/models.py APPROVED_STAGE_TRANSITIONS (цепочка + CANCELLED/ARCHIVED, CANCELLED→ARCHIVED разрешён, COMPLETED→CANCELLED запрещён); tests/integration/app/test_deal_status_atomic.py (P45-IR-01 — сделка и outbox в одной транзакции, откат при отказе); tests/integration/app/test_stage_single_entry.py (P45-IR-02 — оба входа в один сервис, /advance-stage 405); tests/integration/app/test_workflow_tenant_scope.py (P45-IR-03); tests/integration/f2/test_tenant_membership_single_mechanism.py (P45-IR-04); tests/integration/f2/test_login_tenant_mint.py::test_login_on_nobypassrls_connection_fails_closed (P45-IR-09)
-    gate: ITEM-DONE
-    note: ранее CLOSED, повторно открыт по вердикту Owner FAIL; correction P45-IR-01/02/03/04/07/08/09/10 применён — ждёт повторного ревью Antigravity; IR-06 остаётся отдельным дефектом bootstrap; 2026-12-01 тестовая изоляция исправлена, Mode 1/2 зелёные на чистых БД; independent review OPEN
+    gate: VERIFIED
+    note: ранее CLOSED, повторно открыт по вердикту Owner FAIL; correction P45-IR-01/02/03/04/07/08/09/10 применён; IR-06 остаётся отдельным дефектом bootstrap; 2026-12-01 тестовая изоляция исправлена; a956fce принят независимым ревьюером по 9 пунктам приёмки (четыре файла с docstring в коммит не входят), свидетельства ev-p1-0-p45-independent-verdict-a956fce-20261201 и ev-p1-0-p45-acceptance-a956fce-20261201
     finding: под RLS одобренный переход раньше падал на INSERT outbox (policy tenant_isolation_hard) — исправлено; allowed_next и version/updated_at/updated_by приведены к контракту; Antigravity review — отдельным решением Owner
 
   - id: C-3

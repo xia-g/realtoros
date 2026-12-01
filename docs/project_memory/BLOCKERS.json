@@ -203,10 +203,10 @@
           "p1-0-p4-p5-correction"
         ],
         "owner": "antigravity",
-        "status": "open",
-        "resolution": "Получить verdict Antigravity по 69c45b4, зарегистрировать через pm_register_verification_evidence, затем перевести P-4/P-5 в VERIFIED.",
+        "status": "resolved",
+        "resolution": "Независимый verdict Antigravity по a956fce (HEAD opus/p0-6-green-suites) — VERIFIED: 9 пунктов приёмки P-4/P-5 пройдены, 4 файла с docstring в коммит не входят. Свидетельства: ev-p1-0-p45-independent-verdict-a956fce-20261201, ev-p1-0-p45-acceptance-a956fce-20261201 (Mode 1 24 passed; Mode 2 19 passed / 5 skipped на чистых БД). P-4/P-5 переведены в VERIFIED в QUEUE.yaml; отчёты VERIFY_P-4.md / VERIFY_P-5.md дополнены разделом независимого вердикта. Открытым остаётся только blk-outbox-retire-overreach (DEF-P06F-OUTBOX-MAINT-001).",
         "created_at": "2026-12-01T00:00:00Z",
-        "updated_at": "2026-12-01T00:00:00Z"
+        "updated_at": "2026-12-01T13:25:19Z"
       },
       {
         "blocker_id": "blk-mode2-analytics-grant",
@@ -237,7 +237,7 @@
         "updated_at": "2026-12-01T00:00:00Z"
       }
     ],
-    "last_updated": "2026-12-01T12:55:02Z",
+    "last_updated": "2026-12-01T13:25:19Z",
     "updated_by": "hermes"
   }
 }

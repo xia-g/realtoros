@@ -32,3 +32,28 @@
 `test_ensure_partitions_*`: retire-тест удаляет текущие месячные партиции.
 Это состояние среды, а не дефект пункта; поэтому каждый режим прогонялся на
 БД, собранной заново.
+
+## Независимый verdict (a956fce, 2026-12-01)
+
+Вердикт ревьюера: **VERIFIED**. Проверены 9 пунктов приёмки P-4/P-5 и четыре
+файла из раздела «Worth checking». Между `69c45b4` и `a956fce` изменены только
+два тестовых файла (`_deal_seed.py`, `test_outbox_maintenance_functions.py`),
+документация (ADR-058, WORK_ORDER_P2.0, QUEUE.yaml) и Project Memory; бизнес-логика
+не трогается. Четыре файла с docstring (`automation/adapters.py`,
+`knowledge/security/xml_detector.py`, `deal_context_resolution/property_resolver.py`,
+`automation/sla_scan.py`) в коммит не входят и не менялись.
+
+По P-4: пункт 3 (tenant isolation на workflow эндпоинтах) и пункт 5 (won/lost при
+архивации) подтверждены тестами `test_workflow_tenant_scope.py` и
+`test_dashboard_outcome_semantics.py`; изменений в них коммит не вносит.
+
+Повторная приёмка на HEAD `a956fce` в чистых БД из canonical bootstrap + 090/091/092:
+Mode 1 (`p45ver_a`) — 24 passed; Mode 2 (`p45ver_b`) — 19 passed, 5 skipped
+(пять privileged-only веток 42501 в `test_outbox_maintenance_functions.py`, покрыты
+в Mode 1). Замечание среды: в свежесозданной БД роли `realtoros_rls` нужны
+`USAGE`/CRUD-гранты на схемы `app`, `audit`, `outbox`, `analytics`; без них первый
+прогон падает на `permission denied for schema`, после грантов — зелено. Код
+не менялся.
+
+Свидетельства: `ev-p1-0-p45-independent-verdict-a956fce-20261201`,
+`ev-p1-0-p45-acceptance-a956fce-20261201`.
