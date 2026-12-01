@@ -1042,9 +1042,20 @@
         "verification_date": "2026-12-01T13:42:18Z",
         "verification_result": "passed",
         "verified_by": "hermes (operator)"
+      },
+      {
+        "evidence_id": "ev-owner-decisions-20261201-blockers",
+        "task_id": "p2-accounting-work-order",
+        "evidence_type": "owner_decision",
+        "description": "Owner decisions 2026-12-01 unlocking P-2 blockers: B3 (ledger stays in app, accounting overlay); ADR-058 APPROVED; blk-outbox-retire-overreach RESOLVED (delete old partitions permanently, dedicated cutoff-fix migration, point DDL unfreeze); block-002 RESOLVED (staging in DSN guard); block-004 RESOLVED (seed 068 generated randomly, realistic); block-005 RESOLVED (automation flags OFF, verification script instead); block-006 CLOSED obsolete; block-007 OPEN pending legal with detailed L-001..L-007 delivered. Open: ADR-056 (Option 1/2/3 + Q1-Q5) - blk-p1-financial-ddl-freeze stays OPEN.",
+        "source_path_or_reference": "docs/agents/board/OWNER_DECISIONS_20261201_BLOCKERS.md; docs/adr/ADR-058-accounting-schema-isolation-and-company-mapping.md",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-01T21:31:02Z",
+        "verification_result": "pass",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-01T13:42:27Z",
+    "last_updated": "2026-12-01T21:31:02Z",
     "updated_by": "hermes"
   }
 }

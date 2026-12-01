@@ -592,9 +592,35 @@
           "docs/project_memory/AGENT_ACTIVITY.json"
         ],
         "result": ""
+      },
+      {
+        "activity_id": "act-owner-decisions-20261201-blockers",
+        "task_id": "",
+        "activity_type": "decision_record",
+        "summary": "Recorded owner decisions 2026-12-01: OWNER_DECISIONS_20261201_BLOCKERS.md created; ADR-058 status -> APPROVED; blockers resolved via MCP (block-002/004/005/006, blk-outbox-retire-overreach); block-007 reopened OPEN with detailed L-001..L-007; ADR-056 remains Proposed.",
+        "timestamp": "2026-12-01T21:30:39Z",
+        "affected_artifacts": [
+          "docs/agents/board/OWNER_DECISIONS_20261201_BLOCKERS.md",
+          "docs/adr/ADR-058-accounting-schema-isolation-and-company-mapping.md",
+          "docs/project_memory/BLOCKERS.json"
+        ],
+        "result": ""
+      },
+      {
+        "activity_id": "act-owner-decisions-20261201-blockers-b",
+        "task_id": "",
+        "activity_type": "decision_record",
+        "summary": "Recorded owner decisions 2026-12-01: OWNER_DECISIONS_20261201_BLOCKERS.md created; ADR-058 status -> APPROVED; blockers resolved via MCP (block-002/004/005/006, blk-outbox-retire-overreach); block-007 reopened OPEN with detailed L-001..L-007; ADR-056 remains Proposed.",
+        "timestamp": "2026-12-01T21:31:09Z",
+        "affected_artifacts": [
+          "docs/agents/board/OWNER_DECISIONS_20261201_BLOCKERS.md",
+          "docs/adr/ADR-058-accounting-schema-isolation-and-company-mapping.md",
+          "docs/project_memory/BLOCKERS.json"
+        ],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-01T13:42:27Z",
+    "last_updated": "2026-12-01T21:31:09Z",
     "updated_by": "hermes"
   },
   "activities": [

@@ -1,6 +1,6 @@
 ---
 title: "Accounting — изоляция схемы, HTTP-гейт по флагу и canonical identity организации"
-status: Proposed
+status: APPROVED (Owner, 2026-12-01)
 date: 2026-12-01
 author: RealtorOS Architecture
 context: Owner decisions A, B, C, E от 2026-12-01 (P-2 Accounting). Решение D (денежные контракты) ратифицировано как инварианты, конкретика — P1.2-A.
@@ -20,9 +20,10 @@ blocks: p2-4-domain-ddl-alignment, p2-6-accounting-http-flag
 
 # ADR-058: Accounting — изоляция схемы, HTTP-гейт и canonical identity
 
-> **Статус: Proposed. DDL не меняется.** Действует DDL/RLS freeze и `ADR-P1-002`.
-> Решения A–E принадлежат Owner; этот документ фиксирует, как они ложатся на код,
-> и выносит на отдельное согласование один конфликт (п. 3), который нельзя решить молча.
+> **Статус: APPROVED (Owner, 2026-12-01).** DDL не меняется; действует DDL/RLS freeze
+> и `ADR-P1-002`. Решения A–E принадлежат Owner. Конфликт п. 3 (маппинг компаний)
+> снят решением ADR-059 — одна организация = одно юрлицо; группировка бизнесов —
+> post-MVP поверх тех же API. Учётная запись решений: `docs/agents/board/OWNER_DECISIONS_20261201_BLOCKERS.md`.
 
 ## 1. Решение A — размещение accounting
 
