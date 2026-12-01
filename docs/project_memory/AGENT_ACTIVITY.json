@@ -576,9 +576,25 @@
         "timestamp": "2026-12-01T13:00:00Z",
         "affected_artifacts": [],
         "result": "applied"
+      },
+      {
+        "activity_id": "act-pm-p45-sync-20261201",
+        "task_id": "p1-0-p4-p5-correction",
+        "activity_type": "state_sync",
+        "summary": "Сведены доска (STATE.md, QUEUE.yaml, REVIEW_BRIEF_P1.0_P4_P5.md) и Project Memory к состоянию P-4/P-5 VERIFIED; приёмка повторена на чистых БД: Mode 1 — 177 passed, Mode 2 — 170 passed / 7 skipped, unit — 3102 passed / 11 skipped.",
+        "timestamp": "2026-12-01T13:42:18Z",
+        "affected_artifacts": [
+          "docs/agents/board/STATE.md",
+          "docs/agents/board/QUEUE.yaml",
+          "docs/agents/board/REVIEW_BRIEF_P1.0_P4_P5.md",
+          "docs/project_memory/PROJECT_STATE.json",
+          "docs/project_memory/VERIFICATION_EVIDENCE.json",
+          "docs/project_memory/AGENT_ACTIVITY.json"
+        ],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-01T12:55:03Z",
+    "last_updated": "2026-12-01T13:42:27Z",
     "updated_by": "hermes"
   },
   "activities": [

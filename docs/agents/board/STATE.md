@@ -8,18 +8,24 @@
 | Поле | Значение |
 |---|---|
 | Цикл | P1.0 — консолидация после OCR, подготовка к ручному тестированию |
-| Шаг | A — инвентаризация (в работе) |
-| Гейт | — |
-| Следующий | B-PLAN от R1 |
-| Блокеры | ожидают решения Owner по 5 вопросам (см. `INVENTORY_A_20261130.md`) |
+| Шаг | P-4/P-5 — `VERIFIED` (независимый verdict по `a956fce`); далее P-2 |
+| Гейт | P-1 `ITEM-DONE`; P-3/P-4/P-5 `VERIFIED` |
+| Следующий | решение Owner по P-2.2 (ADR-058, маппинг компаний B1/B2/B3), затем P-2.3 |
+| Блокеры | `blk-outbox-retire-overreach` — свипер не запускать; DEF-P06F-OUTBOX-MAINT-001; production readiness — NOT VERIFIED |
 
 ## Очередь
 
 | ID | Пункт | Роль | Гейт | Доказательство |
 |---|---|---|---|---|
 | A-1 | Инвентаризация: что уже сделано | R0 | `A-DONE` | `INVENTORY_A_20261130.md` |
-| B-1 | План доделки до ручного тестирования | R1 | `B-PLAN` | `PLAN_P1.0.md` (будет создан) |
-| C-* | Пункты плана | по плану | — | — |
+| B-1 | План доделки до ручного тестирования | R1 | `B-PLAN` | `PLAN_P1.0.md` |
+| P-1 | Агрегат `GET /api/v1/dashboard/overview` | R3+R6 | `ITEM-DONE` | `backend/api/routes/dashboard.py` |
+| P-3 | Экран дашборда на реальных данных | R6 | `VERIFIED` | `frontend/app/page.tsx`, браузер 390/1440 |
+| P-4 | Изоляция дашборда, негатив второго тенанта | R4 | `VERIFIED` | `VERIFY_P-4.md` |
+| P-5 | Минимальный граф стадий сделки | R1+R6 | `VERIFIED` | `VERIFY_P-5.md` |
+| C-3 | DEF-P06F-OUTBOX-MAINT-001 (retire outbox) | R8 | `BLOCKED` | `092_partition_maintenance_log_v2.sql`, 5 passed |
+| P-2.1 | Инвентарь accounting-модулей | R3 | `ITEM-DONE` | `WORK_ORDER_P2.0.md` §2 |
+| P-2.2 | ADR-058: изоляция accounting и company mapping | R1 | `APPROVED-PENDING-OWNER` | `docs/adr/ADR-058-*.md` |
 
 ## Хронология
 
@@ -106,3 +112,21 @@
 - **2026-12-01** — открыто: два входа смены стадии (`PATCH /status`
   и `POST /advance-stage`) — свести к одному пунктом `p1-0-single-stage-entry`;
   Antigravity review по P-4/P-5 не проводился, решение за Owner.
+- **2026-12-01** — P45-IR-01…10 применены (`69c45b4`): один вход смены стадии с
+  атомарной записью Deal+Outbox, tenant-предикат во всех workflow-маршрутах,
+  единое правило `tid` ↔ membership, dashboard won/lost по `actual_closing_date`,
+  bounded `asyncpg`-пул с закрытием в shutdown, login под NOBYPASSRLS, покрытие
+  `xml_nested_block`. IR-06 остался отдельным дефектом bootstrap.
+- **2026-12-01** — исправлена тестовая изоляция (`a956fce`): `_deal_seed.py`
+  строит email из полного `user_id.hex`; maintenance-тесты больше не коммитят
+  изменения свипера и возвращают bootstrap-партиции. Приёмка на чистых БД
+  `p45ver_a`/`p45ver_b` — Mode 1: 24 passed, Mode 2: 19 passed / 5 skipped.
+- **2026-12-01** — независимый verdict по `a956fce`: **VERIFIED** (9 пунктов
+  приёмки, 4 docstring-файла вне коммита). P-4/P-5 закрыты как `VERIFIED`
+  (`14a7bc2`), свидетельства `ev-p1-0-p45-independent-verdict-a956fce-20261201`
+  и `ev-p1-0-p45-acceptance-a956fce-20261201`; `blk-p45-independent-verdict` закрыт.
+- **2026-12-01** — повторная проверка после закрытия: БД `p45rev_a`/`p45rev_b`
+  собраны заново из canonical bootstrap + 090/091/092; Mode 1 — 177 passed,
+  Mode 2 — 170 passed / 7 skipped (те же механизм-тесты 42501), unit —
+  3102 passed / 11 skipped. Четыре файла с docstring проверены: описания
+  соответствуют поведению, их unit-тесты зелёные.

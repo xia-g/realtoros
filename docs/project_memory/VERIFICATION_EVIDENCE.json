@@ -1031,9 +1031,20 @@
         "verification_date": "2026-12-01T13:24:27Z",
         "verification_result": "passed",
         "verified_by": "hermes (operator)"
+      },
+      {
+        "evidence_id": "ev-p1-0-p45-reverification-20261201",
+        "task_id": "p1-0-p4-p5-correction",
+        "evidence_type": "integration_acceptance_run",
+        "description": "Повторная проверка после закрытия P-4/P-5, на HEAD 14a7bc2 (после a956fce менялись только документация и Project Memory). БД p45rev_a/p45rev_b собраны заново из canonical_schema_bootstrap.sql + 090 + 091 + 092, DDL/RLS не менялись. Mode 1: tests/target + tests/integration — 177 passed. Mode 2 (оба DSN realtoros_rls): 170 passed, 7 skipped — те же privileged-only механизм-тесты 42501. Unit: backend/tests/unit — 3102 passed, 11 skipped (с unset DATABASE_URL; при подмешанном DSN без +asyncpg падает test_config.py::test_database_settings — состояние среды, config не нормализует схему). Четыре файла с docstring (adapters, xml_detector, property_resolver, sla_scan) сверены с поведением, их тесты зелёные.",
+        "source_path_or_reference": "14a7bc2; DB p45rev_a / p45rev_b; tests/target + tests/integration + backend/tests/unit",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-01T13:42:18Z",
+        "verification_result": "passed",
+        "verified_by": "hermes (operator)"
       }
     ],
-    "last_updated": "2026-12-01T13:24:27Z",
+    "last_updated": "2026-12-01T13:42:27Z",
     "updated_by": "hermes"
   }
 }
