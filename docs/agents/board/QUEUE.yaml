@@ -1,0 +1,81 @@
+# Очередь работ цикла P1.0. Статусы: TODO / IN_PROGRESS / ITEM-DONE / VERIFIED / APPROVED / BLOCKED
+cycle: P1.0
+updated: 2026-11-30
+
+items:
+  - id: A-1
+    title: Инвентаризация «что уже сделано» после OCR
+    role: R0
+    status: VERIFIED
+    evidence: docs/agents/board/INVENTORY_A_20261130.md
+    gate: A-DONE
+
+  - id: B-1
+    title: План доделки до готовности к ручному тестированию
+    role: R1
+    status: VERIFIED
+    depends_on: [A-1]
+    gate: B-PLAN
+    evidence: docs/agents/board/PLAN_P1.0.md
+
+  - id: C-0
+    title: Жизненный цикл сделки — минимальный утверждённый граф стадий
+    role: R1+R6
+    status: TODO
+    depends_on: [B-1]
+    note: граф ОДОБРЕН Owner 2026-11-30 (4–5 стадий, движение вперёд); порядок — после C-2
+
+  - id: C-1
+    title: Сквозной путь документ → сделка → проводка → отчёт на чистой canonical БД
+    role: R7+R5
+    status: TODO
+    depends_on: [B-1]
+    note: живой promote идёт через DocumentService/app.documents; дубль DealApplicationService.promote_to_deal + routes/promote_to_deal.py даёт relation does not exist — решить, удалять ли дубль (R1)
+
+  - id: C-2
+    title: Консолидированный взгляд организации (сделки/клиенты/деньги одним экраном)
+    role: R6+R5
+    status: TODO
+    depends_on: [B-1]
+    order: 1
+    note: Owner 2026-11-30 — первым для ручного тестирования
+
+  - id: P-1
+    title: Агрегат GET /api/v1/dashboard/overview на canonical схеме
+    role: R3+R6
+    status: ITEM-DONE
+    evidence: backend/api/routes/dashboard.py; backend/api/router.py:85; tests/integration/app/test_dashboard_overview.py — 6 passed (с outbox), изоляция двух тенантов
+    gate: ITEM-DONE
+    note: money.available=false — временная заглушка до сведения accounting.*
+
+  - id: P-3
+    title: Экран дашборда на реальных данных вместо сетки ссылок
+    role: R6
+    status: VERIFIED
+    depends_on: [P-1]
+    evidence: frontend/app/page.tsx; frontend/lib/api-client.ts (endpoints.dashboardOverview); tsc --noEmit; браузер 390/1440 с живым backend на co6_maint_v2 (seed_dev.py) — 0 clipped, 0 overflow
+    gate: ITEM-DONE
+
+  - id: P-4
+    title: Верификация изоляции дашборда (CO-6 Mode 1/2) и негативный сценарий второго тенанта
+    role: R4
+    status: CLOSED
+    depends_on: [P-1]
+    evidence: docs/agents/board/VERIFY_P-4.md; tests/integration/app/test_dashboard_overview.py::test_dashboard_overview_never_leaks_the_other_tenant (A 2 сделки/1.5M, B 5 сделок/9M — точные числа в обе стороны); Mode 1 — 167 passed, Mode 2 — 160 passed, 7 skipped (42501-механизмы, проходят в Mode 1)
+    gate: ITEM-DONE
+
+  - id: P-5
+    title: Минимальный граф стадий сделки (одобрен Owner)
+    role: R1+R6
+    status: CLOSED
+    depends_on: [P-3]
+    evidence: docs/agents/board/VERIFY_P-5.md; backend/domains/deal/models.py APPROVED_STAGE_TRANSITIONS (цепочка + CANCELLED/ARCHIVED); API 200 + 422 на пропуск; tests/integration/f2/test_deployed_api_persistence.py (PATCH /status); фикс backend/api/deals.py — повторный bind после commit advance_status
+    gate: ITEM-DONE
+    finding: под RLS одобренный переход раньше падал на INSERT outbox (policy tenant_isolation_hard) — исправлено; allowed_next и version/updated_at/updated_by приведены к контракту; Antigravity review — отдельным решением Owner
+
+  - id: C-3
+    title: DEF-P06F-OUTBOX-MAINT-001 — retire-путь outbox (вариант B + VARCHAR(16))
+    role: R8
+    status: VERIFIED
+    evidence: backend/migrations/ddl/092_partition_maintenance_log_v2.sql; 5 passed на co6_maint_v2 (bootstrap + 091 + 092 дважды)
+    gate: ITEM-DONE
