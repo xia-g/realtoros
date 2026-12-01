@@ -4,6 +4,14 @@ Plan P-1 (`docs/agents/board/PLAN_P1.0.md`): one tenant-scoped aggregate over th
 canonical ``app.*`` schema so the operator's first screen shows the real state of
 the organization instead of the link grid on ``frontend/app/page.tsx``.
 
+Visibility follows the caller's organization role: ``admin``, ``manager`` and
+``viewer`` see organization-wide figures, an ``agent`` sees only the rows they
+own (deals with ``lead_agent_id``, clients with ``assigned_agent_id``, tasks with
+``assignee_user_id``, SLAs of their deals, documents they created or attached to
+their deals). Any other code falls back to the narrow scope. The answer reports
+which scope was applied so the screen never presents an agent's own numbers as
+the organization's.
+
 The money block is intentionally reported as unavailable: postings live in the
 separate ``accounting.*`` schema, which the canonical bootstrap does not create
 and the repository cannot reproduce (see INVENTORY_A: 33 of 41 tables missing
@@ -45,6 +53,10 @@ CLOSED_STAGES = ("COMPLETED", "CANCELLED", "ARCHIVED")
 CANCELLED_STAGES = ("CANCELLED", "ARCHIVED")
 AWAITING_REVIEW_STATES = ("UPLOADED", "VALIDATED", "ACCEPTED", "PROCESSING")
 
+#: Roles that see organization-wide figures. An agent sees only owned rows; a
+#: code outside this set falls back to the narrow scope (fail-closed).
+ORG_WIDE_VISIBILITY_ROLES: frozenset[str] = frozenset({"admin", "manager", "viewer"})
+
 
 def _build_actor_context(tenant: TenantContext, user_id: str | None = None) -> ActorContext:
     from uuid import UUID
@@ -65,6 +77,9 @@ async def dashboard_overview(
     """Consolidated tenant overview: deals, clients, tasks, SLA, documents."""
     actor = _build_actor_context(tenant, user_id)
     tenant_id = str(actor.tenant_id)
+    owner_id: str | None = (
+        None if tenant.role_code in ORG_WIDE_VISIBILITY_ROLES else str(actor.user_id)
+    )
 
     conn = await _acquire_connection()
     try:
@@ -86,23 +101,26 @@ async def dashboard_overview(
                 "COUNT(*) AS cnt, "
                 "COALESCE(SUM(transaction_price), 0) AS amount "
                 "FROM app.deals WHERE tenant_id = $1 AND deleted_at IS NULL "
+                "AND ($2::uuid IS NULL OR lead_agent_id = $2) "
                 "GROUP BY deal_stage, outcome ORDER BY deal_stage",
-                tenant_id,
+                tenant_id, owner_id,
             )
             client_row = await conn.fetchrow(
                 "SELECT COUNT(*) AS total, "
                 "COUNT(*) FILTER (WHERE created_at >= now() - make_interval(days => $2)) "
                 "AS new_in_period "
-                "FROM app.clients WHERE tenant_id = $1 AND deleted_at IS NULL",
-                tenant_id, days,
+                "FROM app.clients WHERE tenant_id = $1 AND deleted_at IS NULL "
+                "AND ($3::uuid IS NULL OR assigned_agent_id = $3)",
+                tenant_id, days, owner_id,
             )
             task_row = await conn.fetchrow(
                 "SELECT "
                 "COUNT(*) FILTER (WHERE status IN ('OPEN', 'IN_PROGRESS')) AS open, "
                 "COUNT(*) FILTER (WHERE status IN ('OPEN', 'IN_PROGRESS') "
                 "                 AND due_date < now()) AS overdue "
-                "FROM app.tasks WHERE tenant_id = $1 AND deleted_at IS NULL",
-                tenant_id,
+                "FROM app.tasks WHERE tenant_id = $1 AND deleted_at IS NULL "
+                "AND ($2::uuid IS NULL OR assignee_user_id = $2)",
+                tenant_id, owner_id,
             )
             sla_row = await conn.fetchrow(
                 "SELECT "
@@ -110,14 +128,21 @@ async def dashboard_overview(
                 "                 (breached_at IS NOT NULL AND completed_at IS NULL)) AS breached, "
                 "COUNT(*) FILTER (WHERE completed_at IS NULL AND due_date < CURRENT_DATE) "
                 "AS overdue "
-                "FROM app.deal_slas WHERE tenant_id = $1",
-                tenant_id,
+                "FROM app.deal_slas s "
+                "JOIN app.deals d ON d.deal_id = s.deal_id "
+                "  AND d.tenant_id = s.tenant_id AND d.deleted_at IS NULL "
+                "WHERE s.tenant_id = $1 "
+                "AND ($2::uuid IS NULL OR d.lead_agent_id = $2)",
+                tenant_id, owner_id,
             )
             doc_row = await conn.fetchrow(
                 "SELECT COUNT(*) AS total, "
                 "COUNT(*) FILTER (WHERE lifecycle_state = ANY($2::text[])) AS awaiting_review "
-                "FROM app.documents WHERE tenant_id = $1 AND deleted_at IS NULL",
-                tenant_id, list(AWAITING_REVIEW_STATES),
+                "FROM app.documents WHERE tenant_id = $1 AND deleted_at IS NULL "
+                "AND ($3::uuid IS NULL OR created_by = $3 OR deal_id IN ("
+                "  SELECT deal_id FROM app.deals "
+                "  WHERE tenant_id = $1 AND deleted_at IS NULL AND lead_agent_id = $3))",
+                tenant_id, list(AWAITING_REVIEW_STATES), owner_id,
             )
     finally:
         await clear_asyncpg_connection(conn)
@@ -148,6 +173,10 @@ async def dashboard_overview(
     return {
         "tenant_id": tenant_id,
         "window_days": days,
+        "scope": {
+            "visibility": "organization" if owner_id is None else "own",
+            "role": tenant.role_code,
+        },
         "deals": {
             "by_stage": by_stage,
             "open": {

@@ -28,11 +28,11 @@ from backend.api.dependencies import (
 DSN = settings.DATABASE_SYNC_URL
 
 
-def _ctx(tenant_id: UUID, user_id: UUID) -> TenantContext:
+def _ctx(tenant_id: UUID, user_id: UUID, role_code: str = "admin") -> TenantContext:
     return TenantContext(
         user_id=user_id,
         organization_id=uuid4(),
-        role_code="admin",
+        role_code=role_code,
         membership_id=uuid4(),
         tenant_id=tenant_id,
     )

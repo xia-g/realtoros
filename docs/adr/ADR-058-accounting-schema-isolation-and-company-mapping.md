@@ -113,6 +113,10 @@ Canonical D9 уже живёт в `app`: `app.financial_intents`, `app.ledger_en
 ## 8. Открытые вопросы
 
 1. B1 / B2 / B3 из п. 3 — решение Owner.
-2. Cardinality `company` ↔ organization и правило выбора (п. 4).
+2. ~~Cardinality `company` ↔ organization и правило выбора (п. 4).~~ — решено
+   2026-12-01 владельцем: **одна организация = одно юридическое лицо**, правило
+   `uq_organizations_tenant` сохраняется. Группировка бизнесов (ADR-P2.2-B4)
+   откладывается до постMVP и делается надстройкой над этими же API
+   (`docs/adr/ADR-059-org-is-legal-entity-and-role-scoped-visibility.md`).
 3. Precision/scale по валютам и операции (п. 5, P1.2-A).
 4. Нужен ли accounting-событийный consumer при выключенном HTTP API (ADR-055 §6).

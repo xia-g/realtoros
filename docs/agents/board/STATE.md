@@ -10,7 +10,7 @@
 | Цикл | P1.0 — консолидация после OCR, подготовка к ручному тестированию |
 | Шаг | P-4/P-5 — `VERIFIED` (независимый verdict по `a956fce`); далее P-2 |
 | Гейт | P-1 `ITEM-DONE`; P-3/P-4/P-5 `VERIFIED` |
-| Следующий | решение Owner по P-2.2 (ADR-058, маппинг компаний B1/B2/B3), затем P-2.3 |
+| Следующий | P-2.2: утвердить ADR-058 в объёме, суженном ADR-059 (одна организация = одно юрлицо; группировка — после MVP) |
 | Блокеры | `blk-outbox-retire-overreach` — свипер не запускать; DEF-P06F-OUTBOX-MAINT-001; production readiness — NOT VERIFIED |
 
 ## Очередь
@@ -26,9 +26,17 @@
 | C-3 | DEF-P06F-OUTBOX-MAINT-001 (retire outbox) | R8 | `BLOCKED` | `092_partition_maintenance_log_v2.sql`, 5 passed |
 | P-2.1 | Инвентарь accounting-модулей | R3 | `ITEM-DONE` | `WORK_ORDER_P2.0.md` §2 |
 | P-2.2 | ADR-058: изоляция accounting и company mapping | R1 | `APPROVED-PENDING-OWNER` | `docs/adr/ADR-058-*.md` |
+| P-6 | Видимость дашборда по ролям; организация = юрлицо | R3+R6 | `ITEM-DONE` | `ADR-059`, `test_dashboard_role_scope.py` |
 
 ## Хронология
 
+- **2026-12-01** — P-6: решение Owner «одна организация = одно юрлицо»
+  (`ADR-059`). Ограничение `uq_organizations_tenant` сохраняется, DDL не менялся.
+  Дашборд ограничен ролью: `admin`/`manager`/`viewer` — организация,
+  `agent` — только свои строки, неизвестный код — узкий доступ. Ответ отдаёт
+  `scope`, экран показывает подпись для агента. Тест
+  `tests/integration/app/test_dashboard_role_scope.py` (два агента в одном
+  тенанте): Mode 1 и Mode 2 — 3 passed каждая на `co6_role1`.
 - **2026-12-01** — P-1 реализован: `GET /api/v1/dashboard/overview`
   (`backend/api/routes/dashboard.py`, смонтирован `backend/api/router.py:85`).
   Агрегат по `app.deals/clients/tasks/deal_slas/documents`, tenant-предикат в SQL,

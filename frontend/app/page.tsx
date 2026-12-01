@@ -10,6 +10,7 @@ type StageRow = { stage: string; count: number; amount: number }
 type Overview = {
   tenant_id: string
   window_days: number
+  scope: { visibility: 'organization' | 'own'; role: string }
   deals: {
     by_stage: StageRow[]
     open: { count: number; amount: number }
@@ -82,7 +83,14 @@ export default function DashboardPage() {
       </div>
       <main className="flex-1 p-4 md:p-6 overflow-auto min-w-0">
         <div className="flex items-center justify-between mb-6 gap-4">
-          <h1 className="text-2xl font-bold">Дашборд</h1>
+          <div>
+            <h1 className="text-2xl font-bold">Дашборд</h1>
+            {data?.scope?.visibility === 'own' && (
+              <p className="text-sm text-muted-foreground mt-1" data-testid="scope-own">
+                Показаны только ваши сделки, клиенты и задачи
+              </p>
+            )}
+          </div>
           <button
             onClick={() => refetch()}
             className="px-4 py-2 border rounded-lg text-sm hover:bg-gray-50"
