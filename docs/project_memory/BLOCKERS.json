@@ -218,13 +218,26 @@
           "p1-0-p4-p5-correction"
         ],
         "owner": "hermes",
+        "status": "resolved",
+        "resolution": "Закрыто 2026-12-01: GRANT USAGE/SELECT на схему analytics для realtoros_rls; повторный Mode 2 на чистой БД co6_accept3 — 168 passed, 2 failed, 7 skipped (аналитика больше не падает).",
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T11:59:34Z"
+      },
+      {
+        "blocker_id": "blk-outbox-retire-overreach",
+        "description": "fn_retire_old_partitions (canonical_schema_bootstrap.sql:2260) сравнивает результаты substring() с группами, т.е. только год: '2026' < '2026m06' = true. Любой вызов свипера переносит в outbox_archive все партиции года отсечки, включая текущий и предыдущий месяц (проверено на чистой БД: fn_retire_old_partitions(6) пытается снять outbox_events_y2026m11). Нужно решение Owner: DDL заморожен.",
+        "severity": "critical",
+        "affected_tasks": [
+          "def-p06f-outbox-maint-001"
+        ],
+        "owner": "owner",
         "status": "open",
-        "resolution": "GRANT USAGE ON SCHEMA analytics TO realtoros_rls в одноразовой БД прогона.",
+        "resolution": "Исправить условие отсечки (сравнивать полный 'YYYYmMM', например to_char(...,'YYYY\"m\"MM') для партиции) отдельной миграцией с разрешения Owner; до этого fn_retire_old_partitions не вызывать.",
         "created_at": "2026-12-01T00:00:00Z",
         "updated_at": "2026-12-01T00:00:00Z"
       }
     ],
-    "last_updated": "2026-12-01T11:56:00Z",
+    "last_updated": "2026-12-01T11:59:34Z",
     "updated_by": "hermes"
   }
 }

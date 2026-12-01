@@ -987,9 +987,20 @@
         "verification_date": "2026-12-01T11:55:10Z",
         "verification_result": "pass",
         "verified_by": "hermes (operator; dev cluster only, production untouched)"
+      },
+      {
+        "evidence_id": "ev-def-p06f-outbox-maint-001-sweep-defect-20261201",
+        "task_id": "def-p06f-outbox-maint-001",
+        "evidence_type": "test_run",
+        "description": "DEF-P06F-OUTBOX-MAINT-001 не закрыт: fn_retire_old_partitions считает истёкшими ВСЕ партиции года отсечки. Причина: в теле функции (canonical_schema_bootstrap.sql:2260) сравнение substring(relname from 'y([0-9]{4})m([0-9]{2})') < to_char(v_cutoff,'YYYY\"m\"MM'); substring() с группами возвращает только первую группу, т.е. '2026', а строка '2026' лексикографически меньше '2026m06', поэтому условие истинно для любой партиции года отсечки. Проверка на чистой БД co6_probe (bootstrap + 090 + 091 + 092, 2026-12-01): select outbox.fn_retire_old_partitions(6) пытается перенести в outbox_archive партицию outbox_events_y2026m11 (текущий и предыдущий месяц), а не только y20xx < cutoff. Побочный эффект в приёмочном прогоне: test_outbox_maintenance_functions переносит живые bootstrap-партиции, clean-up их удаляет, после чего test_canonical_schema::test_outbox_partitions_exist падает (2 партиции из 4). SQL-доказательство: select substring('outbox_events_y2026m11' from 'y([0-9]{4})m([0-9]{2})') = '2026'; '2026' < '2026m06' = true. Migration 092 этот путь не затрагивает: она исправляет таблицу лога, а не условие отсечки.",
+        "source_path_or_reference": "backend/migrations/ddl/canonical_schema_bootstrap.sql:2238-2267 (fn_retire_old_partitions, line 2260)",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-01T11:59:34Z",
+        "verification_result": "failed",
+        "verified_by": "hermes (operator; sql proof on disposable DB, DDL unchanged)"
       }
     ],
-    "last_updated": "2026-12-01T11:55:10Z",
+    "last_updated": "2026-12-01T11:59:34Z",
     "updated_by": "hermes"
   }
 }

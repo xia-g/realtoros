@@ -549,9 +549,18 @@
         "timestamp": "2026-12-01T11:55:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-def-p06f-outbox-sweep-20261201",
+        "task_id": "def-p06f-outbox-maint-001",
+        "activity_type": "",
+        "summary": "Приёмка 092 подтверждена (5 passed, action VARCHAR(32)), но найден критический дефект свипера: fn_retire_old_partitions считает истёкшими все партиции года отсечки; задача переведена в blocked.",
+        "timestamp": "2026-12-01T12:05:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-01T11:55:10Z",
+    "last_updated": "2026-12-01T11:59:34Z",
     "updated_by": "hermes"
   },
   "activities": [
