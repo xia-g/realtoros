@@ -876,12 +876,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     db = DocumentIntakeChecker(dsn)
     metrics = OrphanMetrics()
+
+    # Retention windows come from the settings table (registry defaults when the
+    # database or a row is unavailable), never from the frozen constants below.
+    from backend.core.settings import load_effective_settings_sync
+
+    effective = load_effective_settings_sync(dsn)
     reconciler = OrphanReconciler(
         storage,
         db,
         metrics,
         dry_run=args.dry_run,
         page_size=args.page_size,
+        grace_period=timedelta(hours=int(effective["retention.orphan_grace_hours"])),
+        eligible_period=timedelta(days=int(effective["retention.orphan_storage_days"])),
     )
     result = asyncio.run(reconciler.run(org_ids=args.org or None))
     print(

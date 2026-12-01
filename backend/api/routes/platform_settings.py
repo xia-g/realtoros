@@ -1,125 +1,165 @@
-"""Platform Settings API — multi-tenant domain configuration."""
+"""Platform settings API — every tunable parameter of the installation.
+
+Backed by the canonical tables: ``public.system_settings`` (global values) and
+``public.tenant_configurations.settings`` (per-tenant overrides). The typed
+registry in :mod:`backend.core.settings.registry` decides which keys exist and
+what values are valid — the API never accepts an arbitrary key.
+
+Endpoints:
+  GET   /platform/settings           — effective values with metadata and source
+  GET   /platform/settings/registry  — the registry itself (types, defaults, ranges)
+  PUT   /platform/settings           — admin: update global or tenant-scoped values
+  GET   /platform/domains            — domain prefixes derived from the settings
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.database import get_session
-from backend.models.platform_setting import PlatformSetting, DEFAULT_SETTINGS
-from backend.services.domain_config_service import DomainConfig
+from backend.api.dependencies import (
+    TenantContext,
+    get_session,
+    get_verified_tenant_context,
+)
+from backend.core.settings import (
+    REGISTRY,
+    SettingValueError,
+    UnknownSettingError,
+    describe_settings,
+    set_settings,
+)
+from backend.core.settings.registry import CATEGORIES
 
-router = APIRouter(tags=["platform"])
+router = APIRouter(prefix="/settings", tags=["Platform Settings"])
 
-
-class SettingResponse(BaseModel):
-    key: str
-    value: str | None
-    category: str
-    description: str | None
+#: Roles allowed to read settings (writes are admin-only).
+SETTINGS_READ_ROLES = frozenset({"admin", "manager"})
+SETTINGS_WRITE_ROLES = frozenset({"admin"})
 
 
 class SettingsUpdate(BaseModel):
-    settings: dict[str, str]
+    """Body of ``PUT /platform/settings``."""
+
+    scope: str = Field(default="global", pattern="^(global|tenant)$")
+    settings: dict[str, Any] = Field(
+        ...,
+        description="Map of registry key → new value; unknown keys are rejected",
+        min_length=1,
+    )
 
 
-@router.get("/settings")
-async def get_settings(session: AsyncSession = Depends(get_session)):
-    """Get all platform settings."""
-    from sqlalchemy import select
-
-    result = await session.execute(select(PlatformSetting))
-    rows = result.scalars().all()
-
-    settings = {}
-    for row in rows:
-        settings[row.key] = row.value
-
-    # Merge defaults for missing keys
-    for key, default in DEFAULT_SETTINGS.items():
-        if key not in settings:
-            settings[key] = default["value"]
-
-    return {"settings": settings, "count": len(settings)}
-
-
-@router.put("/settings")
-async def update_settings(
-    body: SettingsUpdate,
-    session: AsyncSession = Depends(get_session),
-):
-    """Update platform settings."""
-    from sqlalchemy import select
-
-    updated = []
-    for key, value in body.settings.items():
-        result = await session.execute(
-            select(PlatformSetting).where(PlatformSetting.key == key)
+def _require_role(tenant: TenantContext, allowed: frozenset[str], action: str) -> None:
+    role = (tenant.role_code or "").strip().lower()
+    if role not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"SETTINGS_{action}_FORBIDDEN",
         )
-        setting = result.scalar_one_or_none()
-        if setting:
-            setting.value = value
-            setting.version += 1
-        else:
-            setting = PlatformSetting(
-                key=key, value=value, category="custom"
-            )
-            session.add(setting)
-        updated.append(key)
 
-    await session.commit()
-    return {"updated": updated, "count": len(updated)}
+
+def _serialize(item: dict[str, Any]) -> dict[str, Any]:
+    if item.get("secret"):
+        item = {**item, "value": None, "default": None}
+    return item
+
+
+@router.get("")
+async def list_settings(
+    tenant: TenantContext = Depends(get_verified_tenant_context),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Effective value of every setting, its default, and where the value came from."""
+    _require_role(tenant, SETTINGS_READ_ROLES, "READ")
+    items = [_serialize(item) for item in await describe_settings(session, tenant_id=tenant.tenant_id)]
+    return {
+        "settings": {item["key"]: item["value"] for item in items if not item["secret"]},
+        "items": items,
+        "categories": {name: list(keys) for name, keys in CATEGORIES.items()},
+        "count": len(items),
+        "scope": {"tenant_id": str(tenant.tenant_id), "role": tenant.role_code},
+    }
+
+
+@router.get("/registry")
+async def settings_registry(
+    tenant: TenantContext = Depends(get_verified_tenant_context),
+) -> dict[str, Any]:
+    """The declarative contract: every key, its type, default, range and category."""
+    _require_role(tenant, SETTINGS_READ_ROLES, "READ")
+    return {
+        "items": [
+            {
+                "key": spec.key,
+                "type": spec.value_type,
+                "default": spec.default,
+                "category": spec.category,
+                "description": spec.description,
+                "minimum": spec.minimum,
+                "maximum": spec.maximum,
+                "tenant_overridable": spec.tenant_overridable,
+                "secret": spec.secret,
+            }
+            for spec in REGISTRY.values()
+        ],
+        "categories": {name: list(keys) for name, keys in CATEGORIES.items()},
+        "count": len(REGISTRY),
+    }
+
+
+@router.put("")
+async def update_settings(
+    payload: SettingsUpdate,
+    tenant: TenantContext = Depends(get_verified_tenant_context),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Persist validated values globally or for the caller's tenant (admin only)."""
+    _require_role(tenant, SETTINGS_WRITE_ROLES, "WRITE")
+    try:
+        updated = await set_settings(
+            session,
+            payload.settings,
+            scope=payload.scope,
+            tenant_id=tenant.tenant_id,
+            updated_by=tenant.user_id,
+        )
+    except UnknownSettingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "UNKNOWN_SETTING", "key": str(exc.args[0])},
+        ) from exc
+    except SettingValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "INVALID_SETTING_VALUE", "message": str(exc)},
+        ) from exc
+    return {"updated": updated, "scope": payload.scope, "count": len(updated)}
 
 
 @router.get("/domains")
-async def get_domains(session: AsyncSession = Depends(get_session)):
-    """Get domain configuration."""
-    from sqlalchemy import select
-
-    result = await session.execute(select(PlatformSetting))
-    rows = result.scalars().all()
-    settings = {row.key: row.value for row in rows if row.value}
-
-    config = DomainConfig.from_settings(settings)
-    return {
-        "primary_domain": config.primary_domain,
-        "ssl_enabled": config.ssl_enabled,
-        "urls": {
-            "api": config.api_url,
-            "crm": config.crm_url,
-            "admin": config.admin_url,
-            "executive": config.executive_url,
-            "analytics": config.analytics_url,
-        },
-        "subdomains": {
-            "api": config.api_subdomain,
-            "crm": config.crm_subdomain,
-            "admin": config.admin_subdomain,
-            "executive": config.executive_subdomain,
-            "analytics": config.analytics_subdomain,
-        },
+async def domain_configuration(
+    tenant: TenantContext = Depends(get_verified_tenant_context),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Domain prefixes and SSL flag, resolved from the settings table."""
+    _require_role(tenant, SETTINGS_READ_ROLES, "READ")
+    values = {
+        item["key"]: item["value"]
+        for item in await describe_settings(session, tenant_id=tenant.tenant_id)
     }
-
-
-@router.get("/health")
-async def platform_health():
-    """Health check endpoint."""
+    primary = values["domain.primary"]
+    scheme = "https" if values["domain.ssl_enabled"] else "http"
     return {
-        "status": "healthy",
-        "version": "1.0.0",
-        "sprints": "1-8.8",
-        "readiness": "production",
-    }
-
-
-@router.get("/version")
-async def platform_version():
-    """Version info."""
-    return {
-        "version": "1.0.0",
-        "build": "rc-2",
-        "sprints": "1-8.8",
-        "migrations": 25,
-        "tables": 52,
+        "primary_domain": primary,
+        "ssl_enabled": values["domain.ssl_enabled"],
+        "domains": {
+            "api": f"{scheme}://{values['domain.api_subdomain']}.{primary}",
+            "crm": f"{scheme}://{values['domain.crm_subdomain']}.{primary}",
+            "admin": f"{scheme}://{values['domain.admin_subdomain']}.{primary}",
+            "executive": f"{scheme}://{values['domain.executive_subdomain']}.{primary}",
+            "analytics": f"{scheme}://{values['domain.analytics_subdomain']}.{primary}",
+        },
     }

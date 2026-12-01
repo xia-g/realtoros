@@ -235,9 +235,23 @@
         "resolution": "OWNER DECISION 2026-12-01: старые партиции outbox удалять насовсем, архив не нужен (dev). Разрешена отдельная миграция с исправлением отсечки fn_retire_old_partitions на полный 'YYYYmMM' (точечный DDL freeze lift). До применения миграции fn_retire_old_partitions не вызывать.",
         "created_at": "2026-12-01T00:00:00Z",
         "updated_at": "2026-12-01T21:29:32Z"
+      },
+      {
+        "blocker_id": "blk-settings-grants",
+        "description": "На чистой БД из canonical bootstrap роли realtoros_rls (NOBYPASSRLS, Mode 2) не выдан SELECT на public.system_settings и public.tenant_configurations: has_table_privilege = f. Приложение под RLS-ролью получит 500 permission denied на GET /api/v1/platform/settings. Варианты: (1) идемпотентные GRANT в 093 (grant, не DDL); (2) env-настройка grants по .mlai/CONVENTIONS.md + шаг в скрипте инициализации; (3) fallback на дефолты при PermissionError. Подробно: docs/agents/board/BLOCKERS_DETAILED_20261201.md B-5.",
+        "severity": "high",
+        "affected_tasks": [
+          "p2-3-settings-registry",
+          "p2-4-retention-code-wiring"
+        ],
+        "owner": "owner",
+        "status": "open",
+        "resolution": "OPEN — нужен выбор варианта 1/2/3",
+        "created_at": "2026-12-01T21:53:44Z",
+        "updated_at": "2026-12-01T21:53:44Z"
       }
     ],
-    "last_updated": "2026-12-01T21:29:32Z",
+    "last_updated": "2026-12-01T21:53:44Z",
     "updated_by": "hermes"
   }
 }

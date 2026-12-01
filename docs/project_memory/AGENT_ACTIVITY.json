@@ -618,9 +618,34 @@
           "docs/project_memory/BLOCKERS.json"
         ],
         "result": ""
+      },
+      {
+        "activity_id": "act-p2-plan-20261201",
+        "task_id": "p2-3-settings-registry",
+        "activity_type": "plan_and_implementation",
+        "summary": "Составлен план P-2 (PLAN_P2_IMPLEMENTATION_20261201.md), записано решение 12 (settings) в OWNER_DECISIONS, оформлен подробный реестр блокеров (BLOCKERS_DETAILED_20261201.md), зарегистрированы 8 задач P-2 и блокер blk-settings-grants.",
+        "timestamp": "2026-12-01T21:53:44Z",
+        "affected_artifacts": [
+          "docs/agents/board/PLAN_P2_IMPLEMENTATION_20261201.md",
+          "docs/agents/board/BLOCKERS_DETAILED_20261201.md",
+          "docs/agents/board/OWNER_DECISIONS_20261201_BLOCKERS.md"
+        ],
+        "result": "completed"
+      },
+      {
+        "activity_id": "act-p2-5-20261201",
+        "task_id": "p2-5-automation-verification-script",
+        "activity_type": "implementation",
+        "summary": "Реализован скрипт ручной проверки автоматизации: settings, schema, fn_ensure_partitions, dedup, retire (blocked — DEF-P06F), reconciler; --apply защищён от production-DSN. Флаги автоматизации не включались.",
+        "timestamp": "2026-12-01T21:56:00Z",
+        "affected_artifacts": [
+          "backend/scripts/run_automation_check.py",
+          "backend/tests/unit/test_run_automation_check.py"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-01T21:31:09Z",
+    "last_updated": "2026-12-01T21:56:00Z",
     "updated_by": "hermes"
   },
   "activities": [

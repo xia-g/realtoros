@@ -8,10 +8,10 @@
 | Поле | Значение |
 |---|---|
 | Цикл | P1.0 — консолидация после OCR, подготовка к ручному тестированию |
-| Шаг | P-4/P-5 — `VERIFIED` (независимый verdict по `a956fce`); далее P-2 |
-| Гейт | P-1 `ITEM-DONE`; P-3/P-4/P-5 `VERIFIED` |
-| Следующий | P-2.2: утвердить ADR-058 в объёме, суженном ADR-059 (одна организация = одно юрлицо; группировка — после MVP) |
-| Блокеры | `blk-outbox-retire-overreach` — свипер не запускать; DEF-P06F-OUTBOX-MAINT-001; production readiness — NOT VERIFIED |
+| Шаг | P-2.3 (settings) и P-2.5 (скрипт автоматизации) — `ITEM-DONE`; P-4/P-5 `VERIFIED` |
+| Гейт | P-1 `ITEM-DONE`; P-3/P-4/P-5 `VERIFIED`; P-2.3/P-2.5 `ITEM-DONE` |
+| Следующий | P-2.4 — досведение retention (audit/documents/session) в код; затем P-2.6 флаг accounting |
+| Блокеры | `blk-p1-financial-ddl-freeze` (ADR-056 + Q1–Q5); `blk-settings-grants` (вариант 1/2/3); B-1…B-5 в `BLOCKERS_DETAILED_20261201.md` |
 
 ## Очередь
 
@@ -27,6 +27,8 @@
 | P-2.1 | Инвентарь accounting-модулей | R3 | `ITEM-DONE` | `WORK_ORDER_P2.0.md` §2 |
 | P-2.2 | ADR-058: изоляция accounting и company mapping | R1 | `APPROVED-PENDING-OWNER` | `docs/adr/ADR-058-*.md` |
 | P-6 | Видимость дашборда по ролям; организация = юрлицо | R3+R6 | `ITEM-DONE` | `ADR-059`, `test_dashboard_role_scope.py` |
+| P-2.3 | Настройки и сроки хранения в `public.system_settings` | R3 | `ITEM-DONE` | `093_settings_registry.sql`, `backend/core/settings/`, 17 passed |
+| P-2.5 | Скрипт проверки автоматизации (решение 11) | R3 | `ITEM-DONE` | `backend/scripts/run_automation_check.py`, dry-run/apply на `co6_settings` |
 
 ## Хронология
 
@@ -138,3 +140,21 @@
   Mode 2 — 170 passed / 7 skipped (те же механизм-тесты 42501), unit —
   3102 passed / 11 skipped. Четыре файла с docstring проверены: описания
   соответствуют поведению, их unit-тесты зелёные.
+
+- **2026-12-01** — P-2.3: настройки и сроки хранения вынесены в канонические
+  таблицы. Реестр `backend/core/settings/registry.py` (25 ключей), миграция
+  `093_settings_registry.sql` (только INSERT), API `GET/PUT
+  /api/v1/platform/settings` + `/registry` + `/domains` (чтение admin/manager,
+  запись admin), dedup-свипер и CLI реконсилера читают сроки из БД.
+  Приёмка на `co6_settings` (bootstrap + 093): 17 passed; targeted unit —
+  125 passed. Открыт `blk-settings-grants`: у `realtoros_rls` нет SELECT на
+  settings-таблицы, нужен выбор варианта 1/2/3.
+- **2026-12-01** — P-2.5: `backend/scripts/run_automation_check.py` — ручной
+  прогон того, что запускала бы автоматизация (settings, schema, partitions,
+  dedup, retire, reconciler). Флаги автоматизации OFF; `--apply` на
+  production-подобном DSN отклоняется. Проверено: dry-run и `--apply` на
+  `co6_settings` (RESULT: OK), БД без canonical схемы — exit 1, unit — 7 passed.
+- **2026-12-01** — план P-2 и подробные блокеры: `PLAN_P2_IMPLEMENTATION_20261201.md`,
+  `BLOCKERS_DETAILED_20261201.md` (B-1…B-5 с комментариями и критериями закрытия);
+  в Project Memory заведены задачи `p2-3`…`p2-10`, блокер `blk-settings-grants`,
+  свидетельство `ev-p2-3-settings-20261201`.

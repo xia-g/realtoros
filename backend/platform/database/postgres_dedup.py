@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from backend.core.settings import get_setting
 from backend.database import async_session_factory
 from backend.platform.outbox.consumer import AbstractConsumerDedupStore
 
@@ -104,9 +105,15 @@ class PostgresConsumerDedupStore(AbstractConsumerDedupStore):
 
             return res is not None
 
-    async def prune_older_than(self, days: int = 90) -> int:
-        """Prune records older than specified days (default 90 days)."""
+    async def prune_older_than(self, days: int | None = None) -> int:
+        """Prune records older than ``days``.
+
+        ``None`` reads ``retention.outbox_dedup_days`` from the settings table,
+        so the retention window is operator-tunable without a deploy.
+        """
         async with self._session_factory() as session:
+            if days is None:
+                days = await get_setting(session, "retention.outbox_dedup_days")
             del_query = text("""
                 DELETE FROM app.consumer_dedup_log
                 WHERE processed_at < clock_timestamp() - (INTERVAL '1 day' * :days);

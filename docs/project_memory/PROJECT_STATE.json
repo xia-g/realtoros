@@ -8,9 +8,9 @@
     "repository": "/home/xiag/real-estate-os",
     "branch": "master",
     "current_head": "14a7bc2",
-    "current_phase": "P1.0 — P-4/P-5 VERIFIED на a956fce (независимый verdict); далее P-2",
+    "current_phase": "P1.1/P-2 — P-2.3 и P-2.5 ITEM-DONE; далее P-2.4 retention wiring",
     "overall_status": "active",
-    "last_updated": "2026-12-01T13:42:27Z",
+    "last_updated": "2026-12-01T21:56:07Z",
     "current_architecture_baseline": "faabf30fe6fead08088f83ba971ba4d154b3e109",
     "current_next_action": "Ждём решение Owner по P-2.2 (ADR-058, маппинг компаний B1/B2/B3), затем P-2.3. Открыто: blk-outbox-retire-overreach (свипер не запускать), DEF-P06F-OUTBOX-MAINT-001, production readiness — NOT VERIFIED, accounting.* runtime за feature flag.",
     "production_readiness_status": "not_ready",
@@ -231,10 +231,12 @@
       "package_status": "CONDITIONALLY ACCEPTED"
     },
     "pending_actions": [
-      "Owner: решение по P-2.2 (company mapping B1/B2/B3) до DDL/финансовых контрактов",
-      "P-2.3..P-2.7 — после решения P-2.2",
-      "DEF-P06F-OUTBOX-MAINT-001 — отдельный дефект bootstrap (fn_retire_*), свипер не запускать",
-      "production readiness — NOT VERIFIED до ручного тестирования"
+      "P-2.5 → P-2.4 → P-2.6 → P-2.8/P-2.9 → P-2.7 → P-2.10 (план PLAN_P2_IMPLEMENTATION_20261201.md)",
+      "Owner: blk-settings-grants — вариант 1/2/3 (grant в 093 / env grants / fallback)",
+      "Owner: блокер 4 — A/B для fn_retire_partition (DEF-P06F-OUTBOX-MAINT-001)",
+      "Owner: ADR-056 вариант + Q1–Q5 (blk-p1-financial-ddl-freeze)",
+      "block-003 — решение по replay миграций 027/029",
+      "block-007 — ответы юриста L-001…L-007"
     ],
     "p0_6_e_full_implementation": {
       "status": "COMPLETED",
@@ -246,7 +248,7 @@
       "report": "docs/implementation/P0.6/E_DATABASE/P0_6_E_DATABASE_IMPLEMENTATION_REPORT.md",
       "manifest": "docs/implementation/P0.6/E_DATABASE/EVIDENCE_MANIFEST.md"
     },
-    "last_completed_task": "p1-0-p4-p5-correction — независимый verdict VERIFIED по a956fce, P-4/P-5 закрыты; доска и Project Memory сведены, приёмка повторена на чистых БД p45rev_a/p45rev_b",
+    "last_completed_task": "p2-5-automation-verification-script — скрипт проверки автоматизации, dry-run/apply OK",
     "last_verification_evidence": "ev-p1-0-p45-reverification-20261201",
     "git_head": "14a7bc2",
     "p0_6_f_forensic": {
@@ -274,6 +276,7 @@
         "F4 no DB tenant-membership validation",
         "F6 fixture leakage residue"
       ]
-    }
+    },
+    "next_recommended_task": "p2-4-retention-code-wiring"
   }
 }

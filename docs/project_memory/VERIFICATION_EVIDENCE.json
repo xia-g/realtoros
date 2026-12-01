@@ -1053,9 +1053,31 @@
         "verification_date": "2026-12-01T21:31:02Z",
         "verification_result": "pass",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-p2-3-settings-20261201",
+        "task_id": "p2-3-settings-registry",
+        "evidence_type": "test_run",
+        "description": "Чистая БД co6_settings (canonical bootstrap + 093): tests/integration/app/test_platform_settings_api.py + backend/tests/unit/core/test_settings_registry.py — 17 passed. Targeted unit (dedup/reconciler/settings/orphan): 125 passed с env -u DATABASE_URL. OpenAPI содержит /api/v1/platform/settings{,/registry,/domains}. Синхронный снимок проверен на живой БД (7/24/realtoros.local) и на недоступной (откат на дефолты).",
+        "source_path_or_reference": "tests/integration/app/test_platform_settings_api.py; backend/tests/unit/core/test_settings_registry.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-01T21:53:44Z",
+        "verification_result": "passed",
+        "verified_by": "R3 (self-verification; независимый verdict R4 ещё не выдан)"
+      },
+      {
+        "evidence_id": "ev-p2-5-automation-check-20261201",
+        "task_id": "p2-5-automation-verification-script",
+        "evidence_type": "test_run",
+        "description": "backend/scripts/run_automation_check.py: dry-run и --apply на БД co6_settings (canonical bootstrap + 093) — RESULT: OK (settings/schema/partitions/dedup/retire-blocked/reconciler-skipped); на БД без canonical схемы — exit 1 (FAILED ['schema']); unit backend/tests/unit/test_run_automation_check.py — 7 passed (production-DSN guard, REFUSED для --apply, override).",
+        "source_path_or_reference": "backend/scripts/run_automation_check.py; backend/tests/unit/test_run_automation_check.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-01T21:56:00Z",
+        "verification_result": "passed",
+        "verified_by": "R3 (self-verification; независимый verdict R4 ещё не выдан)"
       }
     ],
-    "last_updated": "2026-12-01T21:31:02Z",
+    "last_updated": "2026-12-01T21:56:00Z",
     "updated_by": "hermes"
   }
 }
