@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any
 
 from sqlalchemy import text
@@ -41,6 +41,7 @@ from backend.application.deal_repository import (
     DealFilterParams,
     DealRepository,
     SQLAlchemyDealRepository,
+    TenantSpec,
 )
 from backend.config import settings
 from backend.core.domain_events import DomainEvent, EVENT_DOCUMENT_READY
@@ -177,10 +178,15 @@ class DealApplicationService:
             raise NotFoundError(message=f"Deal {deal_id} not found")
         return _row_to_deal_response(row)
 
-    async def list_deals(self, filters: DealFilters) -> PaginatedDealResponse:
+    async def list_deals(
+        self, filters: DealFilters, tenant_id: str
+    ) -> PaginatedDealResponse:
         """List deals with optional filters (B4 Phase 3).
 
         Uses DealRepository with Specification pattern — no raw SQL.
+        ``tenant_id`` is the trusted request tenant: it is always applied as a
+        server-side spec, independent of and in addition to any client-sent
+        ``organization_id`` filter.
         Returns PaginatedDealResponse with items, total, limit, offset.
         """
         params = DealFilterParams(
@@ -197,6 +203,7 @@ class DealApplicationService:
         )
 
         specs = params.to_specs()
+        specs.append(TenantSpec(uuid.UUID(str(tenant_id))))
         offset = max(0, (filters.page - 1) * filters.page_size)
 
         result = await self._deal_repo.find_all(
@@ -221,15 +228,22 @@ class DealApplicationService:
         self,
         deal_id: str,
         target: str,
+        tenant_id: str,
         actor: str = "api",
         reason: str = "",
+        actor_user_id: str | None = None,
     ) -> StatusTransitionResponse:
-        """Advance a deal's stage through the canonical stage policy.
+        """Advance a deal's stage through the Owner-approved stage policy.
 
-        ``app.deals`` fixes eight ``deal_stage`` values but defines no edges
-        between them. Until the Owner approves a lifecycle graph the policy
-        refuses every transition, so this endpoint rejects the request and
-        persists nothing.
+        The edges come from ``APPROVED_STAGE_TRANSITIONS`` (P-5): a single
+        forward chain ``INITIATION -> VERIFICATION -> MORTGAGE -> REGISTRATION
+        -> CLOSING -> COMPLETED -> ARCHIVED`` plus ``CANCELLED`` as an exit from
+        any working stage. A skip, a backward move or any edge out of
+        ``ARCHIVED`` is refused and persists nothing.
+
+        ``tenant_id`` is the trusted request tenant: the lookup is
+        tenant-scoped, so a foreign or soft-deleted deal answers 404 exactly
+        like a missing one, even on a privileged connection.
         """
         from backend.domains.deal.models import (
             DEAL_STAGES,
@@ -237,7 +251,9 @@ class DealApplicationService:
         )
         from backend.models.deal import DEAL_STAGE_TO_STATUS
 
-        deal = await self._session.get(Deal, uuid.UUID(deal_id))
+        deal = await self._deal_repo.find_entity_by_id(
+            self._session, uuid.UUID(deal_id), uuid.UUID(str(tenant_id))
+        )
         if deal is None:
             raise NotFoundError(message=f"Deal {deal_id} not found")
 
@@ -257,13 +273,21 @@ class DealApplicationService:
             )
 
         deal.status = DEAL_STAGE_TO_STATUS[target_stage]
+        deal.updated_at = datetime.now(timezone.utc)
+        if actor_user_id:
+            deal.updated_by = uuid.UUID(str(actor_user_id))
         await self._session.commit()
+
+        from backend.domains.deal.models import APPROVED_STAGE_TRANSITIONS
 
         return StatusTransitionResponse(
             id=str(deal.id),
             status=deal.status,
             lifecycle_stage=deal.lifecycle_stage or "",
-            allowed_next=[],
+            allowed_next=[
+                DEAL_STAGE_TO_STATUS[stage]
+                for stage in APPROVED_STAGE_TRANSITIONS.get(target_stage, ())
+            ],
         )
 
     # ── Timeline ──────────────────────────────────────────────────

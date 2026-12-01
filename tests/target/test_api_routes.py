@@ -173,9 +173,18 @@ async def test_crm_and_deal_api_lifecycle(client_transport, session_factory):
             headers=headers,
             json={"target_stage": "VERIFICATION"},
         )
-        # The transition graph is not approved yet (canonical DDL defines the eight
-        # values but no edges), so the API must refuse the move rather than guess.
-        assert advance_res.status_code == 422, advance_res.text
+        # P-5: INITIATION -> VERIFICATION is on the Owner-approved graph.
+        assert advance_res.status_code == 200, advance_res.text
+        assert advance_res.json()["deal_stage"] == "VERIFICATION"
+
+        # A skip (VERIFICATION -> CLOSING) is not on the graph and must be refused.
+        skip_res = await client.post(
+            f"/api/v1/deals/{deal_id}/advance-stage",
+            headers=headers,
+            json={"target_stage": "CLOSING"},
+        )
+        assert skip_res.status_code == 422, skip_res.text
+        assert "is not approved" in skip_res.text
 
 
 @pytest.mark.asyncio

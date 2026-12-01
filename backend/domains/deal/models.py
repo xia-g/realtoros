@@ -28,18 +28,27 @@ DEAL_STAGES: Tuple[str, ...] = (
 )
 
 # The canonical DDL fixes the eight deal_stage values but defines NO edges
-# between them. The transition graph is therefore not normative: it is pending
-# the Deal lifecycle decision (work item p0-6-g-deal-lifecycle-transitions).
-# Add an edge here only when that decision approves it; until then
-# advance_stage() refuses every transition.
-APPROVED_STAGE_TRANSITIONS: Dict[str, Tuple[str, ...]] = {}
+# between them. The minimal graph below is the Owner-approved lifecycle
+# (P-5, 2026-12-01): a single forward chain through the five working stages,
+# a terminal close, and the two exits. No skipping, no going back; ARCHIVED is
+# final. Every other edge stays refused.
+APPROVED_STAGE_TRANSITIONS: Dict[str, Tuple[str, ...]] = {
+    "INITIATION": ("VERIFICATION", "CANCELLED"),
+    "VERIFICATION": ("MORTGAGE", "CANCELLED"),
+    "MORTGAGE": ("REGISTRATION", "CANCELLED"),
+    "REGISTRATION": ("CLOSING", "CANCELLED"),
+    "CLOSING": ("COMPLETED", "CANCELLED"),
+    "COMPLETED": ("ARCHIVED",),
+    "CANCELLED": ("ARCHIVED",),
+    "ARCHIVED": (),
+}
 
 
 def assert_stage_transition_approved(current_stage: str, target_stage: str) -> None:
     """Refuse a stage edge that the Owner has not approved.
 
     Shared by the aggregate and the ORM-backed status endpoint so both enforce
-    the same policy while ``APPROVED_STAGE_TRANSITIONS`` is empty.
+    the same policy.
     """
     if target_stage not in DEAL_STAGES:
         raise DomainInvariantError(
@@ -48,8 +57,8 @@ def assert_stage_transition_approved(current_stage: str, target_stage: str) -> N
     if target_stage not in APPROVED_STAGE_TRANSITIONS.get(current_stage, ()):
         raise DomainInvariantError(
             f"Deal stage transition '{current_stage}' -> '{target_stage}' is not approved: "
-            "the canonical DDL defines the eight deal_stage values but no transitions between "
-            "them. Approve the Deal lifecycle decision before enabling this edge."
+            f"allowed from '{current_stage}': "
+            f"{', '.join(APPROVED_STAGE_TRANSITIONS.get(current_stage, ())) or 'none (final stage)'}."
         )
 
 
@@ -138,9 +147,10 @@ class Deal(AggregateRoot):
     def advance_stage(self, target_stage: str, cancellation_reason: Optional[str] = None) -> None:
         """Move the deal to an approved stage.
 
-        Only edges present in ``APPROVED_STAGE_TRANSITIONS`` are allowed. That
-        mapping is empty until the Deal lifecycle decision approves a graph, so
-        today every transition is refused rather than guessed.
+        Only edges present in ``APPROVED_STAGE_TRANSITIONS`` are allowed — the
+        Owner-approved minimal graph (P-5): one forward chain through the five
+        working stages, ``COMPLETED``, and ``ARCHIVED`` as the final state.
+        Every other edge is refused rather than guessed.
         """
         if target_stage not in DEAL_STAGES:
             raise DomainInvariantError(

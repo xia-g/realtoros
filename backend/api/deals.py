@@ -46,7 +46,7 @@ from backend.application.dto import (
     PaginatedDealResponse,
     StatusTransitionRequest,
 )
-from backend.core.exceptions import AppError
+from backend.core.exceptions import AppError, NotFoundError
 from backend.database import get_session as legacy_get_session  # noqa: F811
 
 router = APIRouter(tags=["Deals"])
@@ -241,8 +241,14 @@ async def list_deals(
     date_to: date | None = Query(None, description="Filter: created at or before (ISO date)", examples=["2026-12-31"]),
     search: str | None = Query(None, description="Full-text search (title, description, source)", examples=["ДКП №123"]),
     service: DealApplicationService = Depends(get_deal_service),
+    tenant: TenantContext = Depends(get_active_tenant_context),
 ) -> PaginatedDealResponseModel:
-    """List deals with filtering, search, and pagination (B4 Phase 3)."""
+    """List deals with filtering, search, and pagination (B4 Phase 3).
+
+    Tenant-scoped: the trusted request tenant is always applied as a
+    server-side predicate, so ``organization_id`` narrows within it and can
+    never widen the result to another tenant.
+    """
     filters = DealFilters(
         page=page,
         page_size=page_size,
@@ -256,7 +262,7 @@ async def list_deals(
         search=search,
     )
 
-    result = await service.list_deals(filters)
+    result = await service.list_deals(filters, str(require_tenant_id(tenant)))
     return _to_paginated_response(result)
 
 
@@ -306,14 +312,22 @@ async def advance_deal_status(
         dto = await service.advance_status(
             deal_id=deal_id,
             target=body.status,
+            tenant_id=str(require_tenant_id(tenant)),
             actor=body.actor,
             reason=body.reason,
+            actor_user_id=user_id,
         )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     except AppError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
     # Stage the outbox event atomically within the same transaction that
-    # get_bound_deal_session will commit.
+    # get_bound_deal_session will commit. advance_status() commits its own
+    # transaction, and app.bind_session() sets transaction-local GUCs, so the
+    # binding is re-applied here — otherwise tenant_isolation_hard rejects the
+    # insert on a NOBYPASSRLS connection.
+    await bind_sqlalchemy_session(session, actor)
     await stage_outbox_event_sqlalchemy(
         session,
         aggregate_type="Deal",

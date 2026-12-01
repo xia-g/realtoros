@@ -262,17 +262,17 @@ async def test_property_cross_tenant_isolation(
 
 
 @pytest.mark.asyncio
-async def test_deal_status_advance_rejected_until_lifecycle_approved(
+async def test_deal_status_advance_follows_approved_graph(
     f2_client: AsyncClient,
     f2_headers: dict,
     f2_tenant: dict,
     f2_session: AsyncSession,
 ) -> None:
-    """PATCH /api/v1/deals/{id}/status rejects an unapproved stage edge.
+    """PATCH /api/v1/deals/{id}/status advances an approved edge and refuses a skip.
 
-    ``APPROVED_STAGE_TRANSITIONS`` is empty by Owner decision: the canonical
-    DDL fixes eight stages but no edges. The endpoint must answer 4xx, leave
-    ``deal_stage`` untouched and stage no outbox event.
+    P-5 (Owner-approved): ``INITIATION -> VERIFICATION`` is on the graph, so it
+    must persist and stage an outbox event. ``VERIFICATION -> CLOSING`` is not,
+    so it must answer 4xx, leave ``deal_stage`` untouched and stage nothing.
     """
     # Seed a deal owned by the tenant so there is something to advance.
     deal_id = uuid4()
@@ -298,25 +298,47 @@ async def test_deal_status_advance_rejected_until_lifecycle_approved(
         headers=f2_headers,
         json={"status": "verification", "actor": str(f2_tenant["user_id"]), "reason": "documents_collected"},
     )
-    assert resp.status_code in (400, 409, 422), resp.text
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "verification"
+    # P-5: the response must advertise the graph's next stages, not [].
+    assert sorted(body["allowed_next"]) == ["cancelled", "mortgage"]
 
     await f2_bind(f2_session, f2_tenant["tenant_id"])
 
-    # Stage must be unchanged.
+    res = await f2_session.execute(
+        text("SELECT deal_stage, version, updated_by FROM app.deals WHERE deal_id = :id"),
+        {"id": str(deal_id)},
+    )
+    stage, version, updated_by = res.first()
+    assert stage == "VERIFICATION"
+    assert version == 2, "a stage change bumps app.deals.version"
+    assert str(updated_by) == str(f2_tenant["user_id"]), "updated_by is the trusted caller, not body.actor"
+
+    # A skip is off the graph: refused, stage kept, nothing staged for it.
+    skip = await f2_client.patch(
+        f"/api/v1/deals/{deal_id}/status",
+        headers=f2_headers,
+        json={"status": "closing", "actor": str(f2_tenant["user_id"]), "reason": "skip"},
+    )
+    assert skip.status_code in (400, 409, 422), skip.text
+
+    await f2_bind(f2_session, f2_tenant["tenant_id"])
+
     res = await f2_session.execute(
         text("SELECT deal_stage FROM app.deals WHERE deal_id = :id"),
         {"id": str(deal_id)},
     )
     row = res.first()
     assert row is not None
-    assert row[0] == "INITIATION", f"stage={row[0]}"
+    assert row[0] == "VERIFICATION", f"stage={row[0]}"
 
-    # No outbox event may be staged for a rejected transition.
+    # Exactly one event for the approved move; the refused skip adds nothing.
     res = await f2_session.execute(
         text("SELECT count(*) FROM outbox.outbox_events WHERE aggregate_id = :id"),
         {"id": str(deal_id)},
     )
-    assert res.scalar() == 0, "outbox event staged for a rejected transition"
+    assert res.scalar() == 1
 
 
 # ══════════════════════════════════════════════════════════════════════════════

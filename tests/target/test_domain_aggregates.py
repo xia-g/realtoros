@@ -110,21 +110,52 @@ def test_deal_rejects_values_outside_canonical_ddl(invalid):
         _deal(**invalid)
 
 
-def test_deal_stage_transitions_are_refused_until_the_lifecycle_decision():
-    """The DDL fixes eight values but no edges: unapproved transitions must be refused.
+def _walk(*stages):
+    """A deal that has walked the given approved edges from INITIATION."""
+    deal = _deal()
+    for stage in stages:
+        deal.advance_stage(stage)
+    return deal
 
-    The transition graph is not normative until the Deal lifecycle decision
-    approves it, so every edge — plausible or not — is rejected and the deal
-    keeps its stage and version.
+
+def test_deal_stage_transitions_follow_the_approved_graph():
+    """P-5: the Owner-approved graph is one forward chain plus two exits.
+
+    ``INITIATION -> VERIFICATION -> MORTGAGE -> REGISTRATION -> CLOSING ->
+    COMPLETED -> ARCHIVED`` walks cleanly, and ``CANCELLED`` exits from any
+    working stage. Everything else — a skip, a backward move, anything out of
+    a final stage — is refused and leaves the deal untouched.
     """
     deal = _deal()
 
-    for stage in ("VERIFICATION", "MORTGAGE", "REGISTRATION", "CLOSING", "COMPLETED", "ARCHIVED", "CANCELLED"):
+    for stage in ("VERIFICATION", "MORTGAGE", "REGISTRATION", "CLOSING", "COMPLETED", "ARCHIVED"):
+        deal.advance_stage(stage)
+        assert deal.deal_stage == stage
+    assert deal.version == 7
+
+    cancelled = _deal()
+    cancelled.advance_stage("CANCELLED", cancellation_reason="client withdrew")
+    assert cancelled.deal_stage == "CANCELLED"
+    assert cancelled.cancellation_reason == "client withdrew"
+    cancelled.advance_stage("ARCHIVED")
+    assert cancelled.deal_stage == "ARCHIVED"
+
+    refused = (
+        (_walk(), "CLOSING"),                        # skip
+        (_walk(), "COMPLETED"),                      # skip
+        (_walk("VERIFICATION"), "INITIATION"),       # backward
+        (_walk("CANCELLED"), "COMPLETED"),           # out of an exit
+        (_walk("VERIFICATION", "MORTGAGE", "REGISTRATION", "CLOSING", "COMPLETED", "ARCHIVED"),
+         "INITIATION"),                              # out of the final stage
+    )
+    for current_deal, target in refused:
+        stage_before = current_deal.deal_stage
+        version_before = current_deal.version
         with pytest.raises(DomainInvariantError) as exc_info:
-            deal.advance_stage(stage)
+            current_deal.advance_stage(target)
         assert "is not approved" in str(exc_info.value)
-        assert deal.deal_stage == "INITIATION"
-        assert deal.version == 1
+        assert current_deal.deal_stage == stage_before
+        assert current_deal.version == version_before
 
     with pytest.raises(DomainInvariantError) as exc_info:
         deal.advance_stage("ESCROW")

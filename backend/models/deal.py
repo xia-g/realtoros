@@ -172,6 +172,10 @@ class Deal(UUIDMixin, TimestampMixin, Base):
         object.__setattr__(self, "_stage_write_authorized", True)
         try:
             self.deal_stage = stage
+            # A stage change is a new version of the row (the domain aggregate
+            # and app.deals.version agree on this); bump it through the same
+            # sanctioned window so optimistic locking stays meaningful.
+            self.version = (self.version or 1) + 1
         finally:
             object.__setattr__(self, "_stage_write_authorized", False)
 
