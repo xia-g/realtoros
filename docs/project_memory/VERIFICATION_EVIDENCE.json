@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-11-29T12:14:00Z",
-  "updated_by": "opus-5.5r",
+  "last_updated": "2026-12-02T13:35:48Z",
+  "updated_by": "opus",
   "data": {
     "evidence": [
       {
@@ -1075,9 +1075,85 @@
         "verification_date": "2026-12-01T21:56:00Z",
         "verification_result": "passed",
         "verified_by": "R3 (self-verification; независимый verdict R4 ещё не выдан)"
+      },
+      {
+        "evidence_id": "ev-wi4-bootstrap-docs-20261202",
+        "task_id": "wi-p2-bootstrap-docs",
+        "evidence_type": "verification",
+        "description": "WI-4: canonical bootstrap documented; legacy alembic replay marked unsupported. Verified on scratch DB legacy_replay_check: stock env.py fails at revision 009 (alembic_version.version_num VARCHAR(32), StringDataRightTruncation); with the ensure_version_table shim the chain reaches head but creates 0 tables in schema app, no analytics/outbox, 41 accounting, 60 public; 027 FK to public.companies (created in 062) silently skipped by DO/EXCEPTION handlers.",
+        "source_path_or_reference": "backend/migrations/README; QUICKSTART.md; docs/domain/migrations.md",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-02",
+        "verification_result": "verified",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-tdb-live-runtime-identity-20261202",
+        "task_id": "wi-p2-runtime-grants-init",
+        "evidence_type": "runtime_identity_check",
+        "description": "Live connection uses role realtoros with rolsuper=true, no SET ROLE and default DSN in config.py:24; with app.current_tenant_id bound to tenant ff4d5602 the same session returns 97 rows from app.clients as realtoros and 0 rows after SET LOCAL ROLE realtoros_rls.",
+        "source_path_or_reference": "docs/architecture/target-database/CURRENT_STATE.md#84-live-identity-check--2026-12-02",
+        "sha256_if_available": "6288f7ac0d2b5e12401f5c28a5a1d60a315536d4275c434ccb99e7c82a779419",
+        "verification_date": "2026-12-02",
+        "verification_result": "verified",
+        "verified_by": "opus-agent"
+      },
+      {
+        "evidence_id": "ev-tdb-architecture-decisions-20261202",
+        "task_id": "wi-p2-adr056-option3",
+        "evidence_type": "architecture_decision_pack",
+        "description": "Owner decisions D-1..D-7 applied to TARGET_SCHEMA, SCHEMA_GAPS, DECISION_REQUIRED, CURRENT_STATE plus the final object mapping; 123 live logical objects covered.",
+        "source_path_or_reference": "docs/architecture/target-database/",
+        "sha256_if_available": "5e13b677ecab4d9d01c111c0e2195776c3295cfad1546599de2cd09b210abaff",
+        "verification_date": "2026-12-02",
+        "verification_result": "verified",
+        "verified_by": "opus-agent"
+      },
+      {
+        "evidence_id": "ev-p0-runtime-identity-20261202",
+        "task_id": "wi-p2-p0-runtime-identity",
+        "evidence_type": "runtime_identity_check",
+        "description": "P0 Runtime Identity: application connects as NOBYPASSRLS role (not superuser); cross-tenant access blocked. Isolation verifier 17/17, HTTP 8/8. Files kept untracked; hashes recorded here because untracked files are lost on a tree cleanup.",
+        "source_path_or_reference": "docs/architecture/target-database/P0_RUNTIME_IDENTITY.sql; docs/architecture/target-database/P0_RUNTIME_IDENTITY_EVIDENCE.md",
+        "sha256_if_available": "f6a0a09a4c7ffdd10f9a995a778b9799bc46d03ddb81dbf4de03d7bae1c960d7",
+        "verification_date": "2026-12-02T13:40:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus",
+        "artifacts": [
+          {
+            "path": "docs/architecture/target-database/P0_RUNTIME_IDENTITY.sql",
+            "sha256": "f6a0a09a4c7ffdd10f9a995a778b9799bc46d03ddb81dbf4de03d7bae1c960d7"
+          },
+          {
+            "path": "docs/architecture/target-database/P0_RUNTIME_IDENTITY_EVIDENCE.md",
+            "sha256": "f2fbb78ee9d91afe3c4b6d19f596b51dd5439cd34e8c59ae41a0568b3c923770"
+          }
+        ]
+      },
+      {
+        "evidence_id": "ev-stage-closed-single-source-20261202",
+        "task_id": "p0-security-perimeter",
+        "evidence_type": "test_run",
+        "description": "CLOSED_DEAL_STAGES moved to backend/domains/deal/models.py:23 as the single source; sla_scan and dashboard import it (dashboard derives OPEN_STAGES from DEAL_STAGES). Unit: accounting config + sla scan 26 passed. Integration SLA reader on canonical DB: 5 passed, including parametrized exclusion for COMPLETED/CANCELLED/ARCHIVED.",
+        "source_path_or_reference": "backend/domains/deal/models.py; backend/infrastructure/automation/sla_scan.py; backend/api/routes/dashboard.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-02T13:40:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-accounting-flag-off-20261202",
+        "task_id": "p2-accounting-work-order",
+        "evidence_type": "test_run",
+        "description": "Owner decision: accounting stays inactive. New test test_accounting_runtime_surface_off_by_default asserts ACCOUNTING_WORKERS_ENABLED and ACCOUNTING_EVENT_INTEGRATION_ENABLED default False. Routers remain mounted but no runtime grants exist.",
+        "source_path_or_reference": "backend/tests/unit/accounting/test_accounting_config.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-02T13:40:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
       }
     ],
-    "last_updated": "2026-12-01T21:56:00Z",
-    "updated_by": "hermes"
+    "last_updated": "2026-12-02T12:08:38Z",
+    "updated_by": "opus"
   }
 }

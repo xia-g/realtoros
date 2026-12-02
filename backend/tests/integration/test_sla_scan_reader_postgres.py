@@ -21,6 +21,7 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from backend.domains.deal.models import CLOSED_DEAL_STAGES
 from backend.infrastructure.automation.sla_scan import SQLAlchemySLAOverdueCandidateReader
 from backend.tests.integration.test_deal_knowledge_sync_postgres import (
     _async_dsn,
@@ -131,9 +132,10 @@ def seeded(pg_dsn):
             rows["completed_sla"] = _sla(
                 tenant_a, _deal(tenant_a, "MORTGAGE"), "S3", yesterday, "completed"
             )
-            rows["closed_deal"] = _sla(
-                tenant_a, _deal(tenant_a, "COMPLETED"), "S4", yesterday
-            )
+            for i, stage in enumerate(CLOSED_DEAL_STAGES):
+                rows[f"closed_{stage}"] = _sla(
+                    tenant_a, _deal(tenant_a, stage), f"S4-{i}", yesterday
+                )
             rows["second_overdue"] = _sla(
                 tenant_a, _deal(tenant_a, "CLOSING"), "S5", yesterday - timedelta(days=1)
             )
@@ -229,3 +231,10 @@ async def test_reader_paginates_without_repeats(seeded, maker):
     )
     assert len(second.candidates) == 1
     assert second.candidates[0].sla_id != first.candidates[0].sla_id
+
+
+@pytest.mark.parametrize("stage", CLOSED_DEAL_STAGES)
+async def test_closed_stage_deal_is_excluded_from_scan(seeded, maker, stage):
+    page = await _candidates(seeded, maker, seeded["tenant_a"])
+    ids = {c.sla_id for c in page.candidates}
+    assert seeded[f"closed_{stage}"] not in ids

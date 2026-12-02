@@ -37,6 +37,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.domains.deal.models import CLOSED_DEAL_STAGES
 from backend.services.automation.execution_service import AutomationExecutionService
 from backend.services.automation.observability import AutomationMetrics
 from backend.services.automation.ports import Clock
@@ -54,8 +55,9 @@ from backend.services.automation.system_schedules import (
     bootstrap_sla_scan_schedule,
 )
 
-#: Closed-deal statuses excluded from the scan (legacy checker parity).
-_CLOSED_DEAL_STAGES = ("COMPLETED", "CANCELLED", "ARCHIVED")
+#: Closed-deal stages excluded from the scan — owned by the deal domain so the
+#: dashboard cannot drift from it.
+_CLOSED_DEAL_STAGES = CLOSED_DEAL_STAGES
 #: Open SLA statuses eligible for breach detection.
 _OPEN_SLA_STATUSES = ("pending", "active", "warning")
 

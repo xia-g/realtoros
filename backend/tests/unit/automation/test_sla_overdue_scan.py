@@ -293,7 +293,7 @@ class TestScanBasics:
         assert status == ExecutionOutcomeStatus.SUCCEEDED
         assert emitter.emitted == []
 
-    async def test_completed_sla_ignored(self) -> None:
+    async def test_sla_status_completed_ignored(self) -> None:
         cand = _sla(DEAL_A, status="completed")
         emitter = FakeEmitter()
         handler = make_handler(

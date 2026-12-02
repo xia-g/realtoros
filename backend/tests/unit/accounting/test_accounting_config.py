@@ -27,6 +27,18 @@ def test_accounting_worker_config_defaults():
     cfg.validate_accounting_worker_config()
 
 
+def test_accounting_runtime_surface_off_by_default():
+    """Owner decision D-1..D-7 (2026-12-02): accounting stays inactive.
+
+    The HTTP routers are mounted, but nothing may run them: no worker, no
+    event bridge, and no runtime grants. Turning either flag on is a separate
+    Owner-approved change together with the grants.
+    """
+    cfg = Settings()
+    assert cfg.ACCOUNTING_WORKERS_ENABLED is False
+    assert cfg.ACCOUNTING_EVENT_INTEGRATION_ENABLED is False
+
+
 def test_accounting_worker_config_retry_bounds():
     """Verify validation boundaries for ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC (1.0s to 300.0s)."""
     with pytest.raises(ValueError, match="ACCOUNTING_WORKERS_RETRY_INTERVAL_SEC must be between 1.0s and 300.0s"):

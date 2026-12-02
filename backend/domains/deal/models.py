@@ -27,6 +27,11 @@ DEAL_STAGES: Tuple[str, ...] = (
     "ARCHIVED",
 )
 
+# Stages in which the deal is finished. The canonical DDL has no column that
+# states this, so the set lives with the stage list — the SLA overdue scan and
+# the dashboard both import it instead of keeping their own copies.
+CLOSED_DEAL_STAGES: Tuple[str, ...] = ("COMPLETED", "CANCELLED", "ARCHIVED")
+
 # The canonical DDL fixes the eight deal_stage values but defines NO edges
 # between them. The minimal graph below is the Owner-approved lifecycle
 # (P-5, 2026-12-01): a single forward chain through the five working stages,

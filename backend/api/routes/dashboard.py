@@ -30,6 +30,7 @@ from backend.platform.database.asyncpg_pool import (
     release_connection as _release_connection,
 )
 
+from backend.domains.deal.models import CLOSED_DEAL_STAGES, DEAL_STAGES
 from backend.config import settings
 from backend.api.dependencies import (
     get_current_user_or_403,
@@ -48,8 +49,8 @@ router = APIRouter(tags=["dashboard"])
 #: Single source of truth for the database DSN.
 DSN = settings.DATABASE_SYNC_URL
 
-OPEN_STAGES = ("INITIATION", "VERIFICATION", "MORTGAGE", "REGISTRATION", "CLOSING")
-CLOSED_STAGES = ("COMPLETED", "CANCELLED", "ARCHIVED")
+OPEN_STAGES = tuple(s for s in DEAL_STAGES if s not in CLOSED_DEAL_STAGES)
+CLOSED_STAGES = CLOSED_DEAL_STAGES
 CANCELLED_STAGES = ("CANCELLED", "ARCHIVED")
 AWAITING_REVIEW_STATES = ("UPLOADED", "VALIDATED", "ACCEPTED", "PROCESSING")
 
