@@ -154,7 +154,42 @@ async def f2_client() -> AsyncGenerator[AsyncClient, None]:
 
 
 @pytest_asyncio.fixture
-async def f2_tenant(f2_session):
+async def f2_admin_session(f2_engine):
+    """Seeding session on the privileged DSN.
+
+    P0B: tenant lifecycle (``public.tenants`` INSERT) is revoked from the
+    runtime role, so fixtures that create a tenant must go through
+    ``DATABASE_ADMIN_URL`` and fail loudly when it is missing — a silent skip
+    would report isolation that was never exercised.
+    """
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import AsyncAdaptedQueuePool
+
+    from backend.config import settings
+
+    admin_dsn = _env.get("DATABASE_ADMIN_URL") or settings.DATABASE_ADMIN_URL
+    if not admin_dsn:
+        pytest.fail("DATABASE_ADMIN_URL is required to seed tenants (P0B)")
+    dsn = admin_dsn if admin_dsn.startswith("[hidden: stored credential]ql+asyncpg://") else admin_dsn.replace(
+        "[hidden: stored credential]ql://", "[hidden: stored credential]ql+asyncpg://"
+    )
+    engine = create_async_engine(
+        dsn,
+        poolclass=AsyncAdaptedQueuePool,
+        pool_size=2,
+        max_overflow=1,
+        pool_pre_ping=True,
+    )
+    try:
+        factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with factory() as session:
+            yield session
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def f2_tenant(f2_admin_session):
     """Seed one tenant + one organization + one user + one property.
 
     ``organization_id`` and ``tenant_id`` are different identifiers:
@@ -162,6 +197,7 @@ async def f2_tenant(f2_session):
     ``app.organizations.organization_id``, so the membership must point at a
     real organization row, never at the tenant UUID.
     """
+    f2_session = f2_admin_session
     tid = uuid.uuid4()
     oid = uuid.uuid4()
     uid = uuid.uuid4()
@@ -233,8 +269,9 @@ async def f2_headers(f2_tenant) -> dict:
 
 
 @pytest_asyncio.fixture
-async def f2_second_tenant(f2_session):
+async def f2_second_tenant(f2_admin_session):
     """A second tenant (Tenant B) with its own organization, for isolation tests."""
+    f2_session = f2_admin_session
     tid = uuid.uuid4()
     oid = uuid.uuid4()
     uid = uuid.uuid4()

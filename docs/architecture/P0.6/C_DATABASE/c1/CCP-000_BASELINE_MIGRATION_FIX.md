@@ -1,5 +1,7 @@
 # CCP-000 — Alembic Baseline Migration Fix (bootstrap reproducibility)
 
+> **Historical record.** Any `alembic upgrade head` step below is historical or verification context, not a supported install step — see `backend/migrations/README`.
+
 **Proposer:** Opus 5.5 (orchestrator), follow-up to work item `p0-6-c-c1` verification
 **Target artifact:** `backend/migrations/versions/001_canonical_schema_baseline.py`
 **Baseline:** commit `1ca792b`, branch `p0-6-full-state-sync`

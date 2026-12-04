@@ -14,12 +14,19 @@ import threading
 import time
 import uuid
 from typing import Any, Dict
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.dependencies import get_membership_repository, resolve_mcp_tenant_context
+from backend.api.dependencies import (
+    assert_tenant_usable,
+    get_membership_repository,
+    get_session,
+    resolve_mcp_tenant_context,
+)
 from backend.api.mcp_policy import (
     HTTP_BLOCKED_TOOLS,
     MCPPolicy,
@@ -290,6 +297,7 @@ async def handle_mcp_request(
     user: MCPUser = Depends(get_current_mcp_user_or_403),
     repo: OrganizationMembershipRepository = Depends(get_membership_repository),
     policy: MCPPolicy = Depends(get_mcp_policy),
+    session: AsyncSession = Depends(get_session),
     x_organization_id: str | None = Header(None, alias="X-Organization-ID"),
     mcp_session_id: str | None = Header(None, alias=SESSION_HEADER),
     mcp_protocol_version: str | None = Header(None, alias="MCP-Protocol-Version"),
@@ -319,6 +327,11 @@ async def handle_mcp_request(
     }
     """
     
+    # P0-C1: the tenant must still be ACTIVE. Checked on every MCP request,
+    # not only when a tool happens to resolve a tenant, so a suspended tenant
+    # cannot keep using a JWT that was minted while it was active.
+    await assert_tenant_usable(session, UUID(user.tenant_id) if user.tenant_id else None)
+
     # Parse request body
     try:
         body = await request.json()

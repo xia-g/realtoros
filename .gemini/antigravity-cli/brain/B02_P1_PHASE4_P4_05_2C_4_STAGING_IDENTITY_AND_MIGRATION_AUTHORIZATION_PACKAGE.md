@@ -1,5 +1,7 @@
 # B02_P1_PHASE4_P4_05_2C_4_STAGING_IDENTITY_AND_MIGRATION_AUTHORIZATION_PACKAGE.md
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 ## Section 1 — Executive Summary
 
 P4-05.2C-4 — Staging Identity Verification & Migration Authorization Package: **PASS — READY FOR OWNER MIGRATION DECISION**

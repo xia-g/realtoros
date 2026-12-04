@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.database import async_session_factory
@@ -73,6 +74,24 @@ class PostgresOutboxPublisher:
             await session.commit()
             return [dict(r) for r in rows]
 
+    async def inactive_tenant_backlog(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """Events waiting behind a tenant that is not ACTIVE (P0-C2, W-2).
+
+        Observability only: an unapplied migration 094 must never stop the
+        publisher, so a missing function yields an empty backlog.
+        """
+        async with self._session_factory() as session:
+            try:
+                result = await session.execute(
+                    text("SELECT * FROM outbox.inactive_tenant_backlog(:limit)"),
+                    {"limit": limit},
+                )
+                rows = result.mappings().all()
+            except ProgrammingError:
+                await session.rollback()
+                return []
+        return [dict(r) for r in rows]
+
     async def mark_published(
         self,
         event_id: UUID,
@@ -81,12 +100,12 @@ class PostgresOutboxPublisher:
     ) -> None:
         """Acknowledge delivery using canonical outbox.mark_published(), gated on the owner.
 
-        ``outbox.mark_published()`` is a SECURITY DEFINER function without a tenant
-        parameter: handed any (event_id, occurred_at) pair it rewrites the row whichever
-        tenant owns it. The publisher therefore proves ownership first with a
-        tenant-scoped lookup and refuses the acknowledgement when the tenant is missing
-        or does not own the row. The predicate lives in SQL instead of being left to
-        RLS, so it holds even when the worker connects with a role that bypasses RLS.
+        Since 091 ``outbox.mark_published()`` takes the owner's tenant
+        (``p_tenant_id``) and raises when the event is not visible in that tenant, so
+        the ownership predicate lives in SQL. The publisher still refuses to call it
+        without a tenant: a missing owner is a programming error, not a reason to let
+        the SECURITY DEFINER function decide, and the guard keeps holding for a worker
+        role that bypasses RLS.
         """
         if tenant_id is None:
             raise OutboxEventNotVisibleError(

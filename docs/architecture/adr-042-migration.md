@@ -1,5 +1,7 @@
 # ADR-042 Phase 3: Data Migration — Audit, Mapping, Rollback
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 **Date:** 2026-07-29  
 **Status:** Completed  
 **Branch:** `epic3-stream-a-lifecycle-hardening`  

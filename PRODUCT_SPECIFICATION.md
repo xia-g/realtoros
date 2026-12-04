@@ -87,7 +87,7 @@
 
 | Sub-capability | Description | Status | Evidence |
 |----------------|-------------|--------|----------|
-| JWT authentication | HS256, 24h expiry | PARTIAL | `backend/api/routes/auth.py` |
+| JWT authentication | HS256, 60 min expiry | PARTIAL | `backend/api/routes/auth.py` |
 | OAuth / MCP auth | MCP-specific auth | PARTIAL | `backend/api/routes/auth_mcp.py` |
 | Role-based access | accountant, auditor, admin, etc. | PARTIAL | ADR-054, `backend/models/organization_member.py` |
 

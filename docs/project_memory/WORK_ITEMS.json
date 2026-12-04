@@ -3735,9 +3735,236 @@
         "modified_files": [],
         "unresolved_issues": [],
         "next_action": ""
+      },
+      {
+        "task_id": "wi-p2-adr056-option3",
+        "title": "WI-1 — ADR-056 rewritten as Option 3 (accounting overlay) with Q1–Q5 and B4 reconciliation",
+        "description": "Owner decision ADR-056 (approved 2026-12-02). Update docs/adr/ADR-056-financial-architecture-options.md to Option 3: accounting is a bounded context overlay, D9 core stays in canonical app, same database, same transaction, no async event consistency. Record Q1–Q5. Reconcile with ADR-058 (decision A + B3) and P-2.2 B4 (Business Group is not a taxpayer, not an Accounting Entity; each operation belongs to exactly one entity; entity-scoped accountant access). Document unresolved technical details: canonical role codes and Owner semantics, Accounting Entity relationship without a second ledger identity, tax-regime table ownership, cross-schema reference strategy, audit and period-closing invariants. DOCUMENTATION ONLY — no DDL, no migration, no DDL-freeze lift.",
+        "phase": "P-2.2",
+        "architecture_package": "pkg-governance-001",
+        "status": "in_progress",
+        "priority": "high",
+        "dependencies": [
+          "p1-2-b-financial-architecture-adr"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-12-02T00:00:00Z",
+        "updated_at": "2026-12-02T00:00:00Z",
+        "acceptance_criteria": [
+          "ADR-056 status is Approved with Owner reference 2026-12-02 and cites Option 3 / B3.",
+          "Q1–Q5 are written as baseline rules, each traceable to the Owner decision.",
+          "ADR-058 §3 records B3 as ratified and no longer states 'requires B decision'.",
+          "B4 reconciliation states: group is not a taxpayer, not an Accounting Entity; tenant_id / organization_id / Accounting Entity stay distinct.",
+          "Unresolved details are listed as open questions, not invented objects (no owner role code, no accounting.periods DDL).",
+          "grep shows no ALTER/CREATE on app.* or accounting.* in the ADR diff."
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [
+          "Owner role code does not exist in public.organization_members.role_code; reopen authority needs a canonical role decision.",
+          "backend/accounting/ddl/accounting_full_schema.sql declares accounting.tax_regime while canonical app.tax_regimes exists — ownership undecided."
+        ],
+        "next_action": "Write ADR-056 v2 and ADR-058 §3 ratification note (documentation only)."
+      },
+      {
+        "task_id": "wi-p2-runtime-grants-init",
+        "title": "WI-2 — Runtime privilege initialization for realtoros_rls + automation verification",
+        "description": "Owner decision DEC-BLK-SETTINGS-GRANTS (Option 2, approved 2026-12-02). Build a separate idempotent runtime privilege initialization (no GRANT inside migration 093). Inventory actual runtime access to schemas/tables/functions; grant the minimum privileges required by realtoros_rls; add automated privilege verification to backend/scripts/run_automation_check.py that fails loudly with an explicit diagnostic; never hide permission errors by returning defaults. Preserve RLS and tenant isolation.",
+        "phase": "P-2.3",
+        "architecture_package": "pkg-governance-001",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          "p2-3-settings-registry"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-12-02T00:00:00Z",
+        "updated_at": "2026-12-02T00:00:00Z",
+        "acceptance_criteria": [
+          "A from-scratch database (canonical bootstrap + 090..093) passes the initialization step and Mode 2 requests to GET /api/v1/platform/settings succeed.",
+          "Initialization is idempotent: a second run changes no privileges and exits 0.",
+          "run_automation_check.py reports a named failure when any required privilege is missing (demonstrated by revoking one grant).",
+          "No blanket GRANT ALL; each granted privilege has a documented runtime justification in the script header.",
+          "RLS stays enforced: a cross-tenant select under realtoros_rls returns no foreign rows after the change.",
+          "HTTP path never falls back to registry defaults on PermissionError.",
+          "Tests pass against a real local PostgreSQL database (not mocks)."
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [
+          "Inputs unknown: exact privilege inventory is derived from code, not yet enumerated.",
+          "Placement of the initialization call (deploy step vs run_automation_check --apply) is not decided."
+        ],
+        "next_action": "Inventory runtime SQL surface, then write the idempotent grant script and the automation check."
+      },
+      {
+        "task_id": "wi-p2-bootstrap-docs",
+        "title": "WI-4 — Canonical bootstrap documentation: legacy replay marked unsupported",
+        "description": "Owner decision DEC-BLOCK-003 (Option A, approved 2026-12-02). Correct QUICKSTART.md (currently instructs `python -m alembic upgrade head`) and the migration documentation: canonical initialization is canonical_schema_bootstrap.sql plus the supported migration sequence 090–093; backend/migrations/legacy_archive/ is historical archive material and sequential replay from an empty database is explicitly unsupported. Do not modify legacy migrations 027/029. Documentation only.",
+        "phase": "P-2.0",
+        "architecture_package": "pkg-governance-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "p2-accounting-work-order"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-12-02T00:00:00Z",
+        "updated_at": "2026-12-02T09:46:09Z",
+        "acceptance_criteria": [
+          "QUICKSTART.md no longer instructs `alembic upgrade head` as the install path; it lists bootstrap + 090..093 and how to verify.",
+          "backend/migrations/README states the supported path and that legacy_archive replay is unsupported, with the reason (027 FK to public.companies created at 062).",
+          "A grep for 'alembic upgrade head' across docs returns only historical/verification-context mentions, each labelled as such.",
+          "git diff touches only Markdown; 027/029 unchanged (verified via git diff --stat)."
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Rewrite QUICKSTART.md install section and backend/migrations/README."
+      },
+      {
+        "task_id": "wi-p2-outbox-retire-contract",
+        "title": "WI-3 — Outbox retirement: Option A function contract (preparation only) + separate sweeper eligibility work",
+        "description": "Owner decision DEC-OUTBOX-RETIRE-A (Option A, approved 2026-12-02). Part 1: align outbox.fn_retire_partition with outbox.partition_maintenance_log — action 'DETACHED', row_count computed and recorded, no executed_* duplicates added (092 duplicate columns are a temporary dev bridge, not target). Part 2 (SEPARATE, does NOT close with part 1): sweeper eligibility — it must not detach active or not-yet-retirable partitions including y2026m11. Preparation of code/tests only: DDL/RLS freeze is ACTIVE and the sweeper must not be run. Execution requires separate explicit Owner authorization.",
+        "phase": "P-2.6",
+        "architecture_package": "pkg-governance-001",
+        "status": "blocked",
+        "priority": "high",
+        "dependencies": [
+          "p2-10-outbox-retire-migration"
+        ],
+        "assigned_agent": "hermes",
+        "created_at": "2026-12-02T00:00:00Z",
+        "updated_at": "2026-12-02T00:00:00Z",
+        "acceptance_criteria": [
+          "Target function body and the exact accepted audit-row shape are specified in the work order (action='DETACHED', row_count from count(*), performed_at/by used; no executed_* columns written).",
+          "A differential test proves the current 092 bridge and the target function write identical audit rows for the same detach.",
+          "Sweeper eligibility tests define the boundary: y2026m11 and any partition whose retention window has not elapsed are never selected (tests are red against the current selector).",
+          "No DDL, no migration and no sweeper execution in this item; freeze state unchanged.",
+          "blk-outbox-retire-overreach stays OPEN after part 1 is complete."
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [
+          "Owner authorization to write migration 094 (function body replacement) is not granted.",
+          "Eligibility boundary rule (age threshold vs explicit not-before list including y2026m11) needs a specification."
+        ],
+        "next_action": "Write the target function contract + eligibility test matrix; do not execute DDL while freeze is active."
+      },
+      {
+        "task_id": "wi-p2-target-db",
+        "title": "Target database architecture and phased implementation (tracking contour)",
+        "description": "Single traceability contour for the approved target database design (7 Owner decisions, 123 objects) and its implementation phases.",
+        "phase": "P-2",
+        "architecture_package": "ADR-056 / target database design",
+        "status": "in_progress",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "opus",
+        "created_at": "2026-12-02T12:08:38Z",
+        "updated_at": "2026-12-02T12:08:38Z",
+        "acceptance_criteria": [
+          "All target-database design and implementation work items reference this ID",
+          "Object mapping and evidence live under docs/architecture/target-database/"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Implement target schema after P0 runtime identity is accepted"
+      },
+      {
+        "task_id": "wi-p2-p0-runtime-identity",
+        "title": "P0 runtime identity and tenant isolation",
+        "description": "Remove superuser from the application runtime, enforce NOBYPASSRLS, prove cross-tenant isolation on the application connection, make audit append-only, add tenant isolation to compliance_audits/agent_tool_calls, and make execution_budget_reservation canonical.",
+        "phase": "P-2",
+        "architecture_package": "ADR-056 / target database design",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "wi-p2-target-db"
+        ],
+        "assigned_agent": "opus",
+        "created_at": "2026-12-02T12:08:38Z",
+        "updated_at": "2026-12-02T12:08:38Z",
+        "acceptance_criteria": [
+          "Runtime role is NOSUPERUSER NOBYPASSRLS on the application connection",
+          "Cross-tenant read/update/delete/insert blocked; missing context fails closed; pool reuse clean",
+          "Audit append-only for the runtime role",
+          "compliance_audits and agent_tool_calls tenant-isolated incl. partitions",
+          "execution_budget_reservation created by DDL with least privilege"
+        ],
+        "implementation_summary": "Runtime DSN split, startup identity guard, central token binding, audit grant revocation, tenant_id + FORCE RLS on audit tables, canonical budget table, login_membership definer function, P0 SQL + evidence docs.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-p0-runtime-identity-20261202"
+        ],
+        "modified_files": [
+          "backend/config.py",
+          "backend/database.py",
+          "backend/api/dependencies.py",
+          "backend/main.py",
+          "backend/api/routes/auth.py",
+          "backend/accounting/orchestrator/execution_budget.py",
+          "docs/architecture/target-database/P0_RUNTIME_IDENTITY.sql",
+          "docs/architecture/target-database/P0_RUNTIME_IDENTITY_EVIDENCE.md"
+        ],
+        "unresolved_issues": [
+          "public.tenants and public.tenant_configurations have no RLS (pre-auth read)",
+          "Accounting HTTP routes have no runtime grants and stay inactive"
+        ],
+        "next_action": "Owner acceptance, then approve target schema implementation under wi-p2-target-db"
+      },
+      {
+        "task_id": "wi-p2-p0b-preauth-tenant-access",
+        "title": "P0B — pre-auth tenant access: narrow definer function + RLS on public.tenants and public.tenant_configurations",
+        "description": "RLS/FORCE RLS on public.tenants and public.tenant_configurations; technical definer role (NOLOGIN, NOINHERIT, BYPASSRLS, CONNECTION LIMIT 0, SELECT on public.tenants only) owning app.login_tenant_status(uuid); tenant lifecycle DML revoked from the runtime role; settings INSERT/UPDATE kept for the caller own tenant. Applied to the dev database only.",
+        "phase": "P-2",
+        "architecture_package": "ADR-056 / target database design",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "wi-p2-p0-runtime-identity"
+        ],
+        "assigned_agent": "opus",
+        "created_at": "2026-12-02T14:26:44Z",
+        "updated_at": "2026-12-02T14:26:44Z",
+        "acceptance_criteria": [
+          "tenants_self_select uses app.try_tenant_id() so an unbound session reads zero rows instead of raising",
+          "app.login_tenant_status is SECURITY DEFINER, STABLE, pinned search_path, no EXECUTE for PUBLIC",
+          "Runtime cannot INSERT/UPDATE/DELETE/TRUNCATE public.tenants nor DELETE public.tenant_configurations; the settings store still writes the caller own tenant",
+          "All 8 previously xfailed pre-auth tests pass on dev, plus the tenant isolation RLS set",
+          "No cross-tenant read/write on the tenant root; the settings API works through real RLS"
+        ],
+        "implementation_summary": "P0B SQL applied in one transaction on dev (PostgreSQL 18.6, 127.0.0.1:5432). Test provisioning fixtures moved to the admin DSN; tenant binding added to the settings API fixture; two test-harness defects fixed (information_schema hides foreign-role grants; an aborted transaction masked the second and third 42501 assertions).",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-p0b-preauth-20261202"
+        ],
+        "modified_files": [
+          "docs/architecture/target-database/P0B_PREAUTH_TENANT_ACCESS.sql",
+          "tests/integration/database/conftest.py",
+          "tests/integration/database/test_preauth_tenant_access.py",
+          "tests/integration/app/test_platform_settings_api.py"
+        ],
+        "unresolved_issues": [
+          "P0-C per-request tenant status check not implemented (403 TENANT_INACTIVE, token TTL, outbox claim filter)",
+          "21 P0B % test tenant rows kept in the dev database pending a separate deletion approval",
+          "Integration fixtures do not remove seeded tenants because deals reference them"
+        ],
+        "next_action": "Owner acceptance of P0B evidence, then P0-C as a separate work item"
       }
     ],
-    "last_updated": "2026-12-01T21:56:07Z",
+    "last_updated": "2026-12-02T14:26:44Z",
     "updated_by": "hermes"
   }
 }

@@ -1,5 +1,7 @@
 # Merge/Deploy Checkpoint — Platform Baseline v2 Live
 
+> **Historical record (2026-09).** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 **Date:** 2026-08-05
 **Status:** Verified — production live, zero new blockers
 **Merge:** `11715fd` (master)

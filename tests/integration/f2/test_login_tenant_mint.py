@@ -69,7 +69,9 @@ async def _login_role_is_privileged() -> bool:
     return bool(row and row["privileged"])
 
 
-async def _seed_login_identity(session, *, role_code: str = "admin") -> dict:
+async def _seed_login_identity(
+    session, *, role_code: str = "admin", membership_status: str = "active"
+) -> dict:
     """Create tenant + user + credentials + organization + membership."""
     tid = uuid.uuid4()
     uid = uuid.uuid4()
@@ -113,17 +115,23 @@ async def _seed_login_identity(session, *, role_code: str = "admin") -> dict:
         await session.execute(
             text(
                 "INSERT INTO public.organization_members (id, organization_id, user_id, role_code, status) "
-                "VALUES (:mid, :o, :u, :r, 'active')"
+                "VALUES (:mid, :o, :u, :r, :s)"
             ),
-            {"mid": str(uuid.uuid4()), "o": str(oid), "u": str(uid), "r": role_code},
+            {
+                "mid": str(uuid.uuid4()),
+                "o": str(oid),
+                "u": str(uid),
+                "r": role_code,
+                "s": membership_status,
+            },
         )
     return {"tenant_id": tid, "organization_id": oid, "user_id": uid, "email": email}
 
 
 @pytest.mark.asyncio
-async def test_login_mints_tid_from_active_membership(f2_session):
+async def test_login_mints_tid_from_active_membership(f2_admin_session):
     """Login answers a token whose ``tid`` is the membership's organization tenant."""
-    identity = await _seed_login_identity(f2_session)
+    identity = await _seed_login_identity(f2_admin_session)
     privileged = await _login_role_is_privileged()
 
     transport = ASGITransport(app=app)
@@ -143,34 +151,42 @@ async def test_login_mints_tid_from_active_membership(f2_session):
         claims = pyjwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
         assert claims["sub"] == str(identity["user_id"])
         assert claims["role"] == "admin"
+        # P0-C3 / W-3: a stolen token is usable for 60 minutes, not 24 hours.
+        assert claims["exp"] - claims["iat"] == settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+        assert settings.ACCESS_TOKEN_EXPIRE_MINUTES == 60
 
-        if privileged:
-            assert claims.get("tid") == str(identity["tenant_id"]), (
-                "login must mint tid from app.organizations.tenant_id of the membership"
+        if not privileged:
+            # The login role itself cannot see app.organizations before a tenant
+            # GUC exists. The tid is resolved by the SECURITY DEFINER
+            # app.login_membership() instead, so it is still minted.
+            from backend.api.routes import auth as auth_module
+
+            probe = await asyncpg.connect(auth_module.DSN)
+            try:
+                visible = await probe.fetchval("SELECT count(*) FROM app.organizations")
+            finally:
+                await probe.close()
+            assert visible == 0, (
+                "premise broken: the login role now sees app.organizations directly"
             )
-            clients = await client.get(
-                "/api/v1/clients", headers={"Authorization": f"Bearer {token}"}
-            )
-            assert clients.status_code == 200, clients.text
-            properties = await client.get(
-                "/api/v1/properties", headers={"Authorization": f"Bearer {token}"}
-            )
-            assert properties.status_code == 200, properties.text
-        else:
-            # NOBYPASSRLS login role cannot read app.organizations before a
-            # tenant GUC exists; the token carries no tid and tenant-scoped
-            # endpoints fail closed instead of guessing one.
-            assert "tid" not in claims
-            clients = await client.get(
-                "/api/v1/clients", headers={"Authorization": f"Bearer {token}"}
-            )
-            assert clients.status_code == 403, clients.text
+
+        assert claims.get("tid") == str(identity["tenant_id"]), (
+            "login must mint tid from app.organizations.tenant_id of the membership"
+        )
+        clients = await client.get(
+            "/api/v1/clients", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert clients.status_code == 200, clients.text
+        properties = await client.get(
+            "/api/v1/properties", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert properties.status_code == 200, properties.text
 
 
 @pytest.mark.asyncio
-async def test_tid_claim_must_match_selected_membership_tenant(f2_session, f2_tenant):
+async def test_tid_claim_must_match_selected_membership_tenant(f2_admin_session, f2_tenant):
     """A signed tid naming another tenant is refused even on a privileged role."""
-    other = await _seed_login_identity(f2_session, role_code="agent")
+    other = await _seed_login_identity(f2_admin_session, role_code="agent")
 
     # Caller = user of tenant A, but the claim names tenant B.
     forged = _make_jwt(other["tenant_id"], f2_tenant["user_id"])
@@ -200,12 +216,17 @@ async def test_tid_claim_must_match_selected_membership_tenant(f2_session, f2_te
 
 
 @pytest.mark.asyncio
-async def test_login_on_nobypassrls_connection_fails_closed(f2_session, monkeypatch):
+async def test_login_on_nobypassrls_connection_mints_tid_from_membership(
+    f2_admin_session, monkeypatch
+):
     """P45-IR-09 — the real login path on a NOBYPASSRLS connection.
 
-    Login runs before any tenant is known, so ``app.organizations`` is invisible
-    to that role. The token must carry no ``tid`` and tenant-scoped endpoints
-    must answer 403; the login must never fall back to a guessed tenant.
+    Approved model (P0B): ``app.login_membership(uuid)`` is SECURITY DEFINER
+    with a pinned ``search_path`` and takes only a user id, so it resolves the
+    membership under its owner's rights regardless of the caller's RLS flags.
+    The security invariant is therefore that the runtime connection cannot read
+    other tenants' rows *and* that login mints ``tid`` only from a confirmed
+    active membership — not that login must fail for lacking BYPASSRLS.
     """
     from backend.api.routes import auth as auth_module
     from backend.config import settings
@@ -214,7 +235,18 @@ async def test_login_on_nobypassrls_connection_fails_closed(f2_session, monkeypa
     if not rls_dsn:
         pytest.skip("REALTOROS_RLS_DSN is not set; RLS login role not available")
 
-    identity = await _seed_login_identity(f2_session)
+    identity = await _seed_login_identity(f2_admin_session)
+
+    conn = await asyncpg.connect(rls_dsn)
+    try:
+        flags = await conn.fetchrow(
+            "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
+        )
+    finally:
+        await conn.close()
+    assert not flags["rolsuper"] and not flags["rolbypassrls"], (
+        "this test only proves something on a NOBYPASSRLS role"
+    )
 
     async def _rls_connection():
         return await asyncpg.connect(rls_dsn)
@@ -237,12 +269,99 @@ async def test_login_on_nobypassrls_connection_fails_closed(f2_session, monkeypa
             token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
         )
         assert claims["sub"] == str(identity["user_id"])
-        assert "tid" not in claims
-
-        clients = await client.get(
-            "/api/v1/clients", headers={"Authorization": f"Bearer {token}"}
+        assert claims.get("tid") == str(identity["tenant_id"]), (
+            "tid must come from the confirmed membership's organization"
         )
-        assert clients.status_code == 403, clients.text
+        assert claims["role"] == "admin"
+
+        # The invariant behind the definer function: holding this token does not
+        # let the runtime role read another tenant's rows directly.
+        other = await _seed_login_identity(f2_admin_session)
+        direct = await asyncpg.connect(rls_dsn)
+        try:
+            await direct.execute(
+                "SELECT set_config('app.tenant_id', $1, false)",
+                str(identity["tenant_id"]),
+            )
+            leaked = await direct.fetchval(
+                "SELECT count(*) FROM app.organizations WHERE tenant_id = $1",
+                other["tenant_id"],
+            )
+        finally:
+            await direct.close()
+        assert leaked == 0, "tenant-scoped connection must not see a foreign organization"
+
+
+@pytest.mark.asyncio
+async def test_login_membership_definer_contract(f2_admin_session):
+    """``app.login_membership`` is the only pre-auth membership read, and it is
+    a narrow definer: one uuid parameter, pinned ``search_path``, no EXECUTE for
+    PUBLIC, and it returns only rows of an active membership for that user.
+    """
+    flags = (
+        await f2_admin_session.execute(
+            text("SELECT prosecdef, provolatile, proconfig FROM pg_proc p "
+                 "JOIN pg_namespace n ON n.oid = p.pronamespace "
+                 "WHERE n.nspname = 'app' AND p.proname = 'login_membership'")
+        )
+    ).one()
+    prosecdef, provolatile, proconfig = flags
+    # asyncpg returns the "char" catalog column as bytes.
+    if isinstance(provolatile, bytes):
+        provolatile = provolatile.decode()
+    assert prosecdef is True, "pre-auth membership read must be SECURITY DEFINER"
+    assert provolatile == "s", "membership lookup must be STABLE"
+    assert proconfig and any(
+        cfg.lower().startswith("search_path=") for cfg in proconfig
+    ), "a definer function needs a pinned search_path"
+
+    args = (
+        await f2_admin_session.execute(
+            text(
+                "SELECT array_agg(format_type(t, NULL)) FROM pg_proc p "
+                "JOIN pg_namespace n ON n.oid = p.pronamespace, "
+                "unnest(p.proargtypes) AS t "
+                "WHERE n.nspname = 'app' AND p.proname = 'login_membership'"
+            )
+        )
+    ).scalar_one()
+    assert args == ["uuid"], f"no tenant parameter may be injectable: {args}"
+
+    public_exec = (
+        await f2_admin_session.execute(
+            text(
+                "SELECT count(*) FROM pg_proc p "
+                "JOIN pg_namespace n ON n.oid = p.pronamespace, "
+                "aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a "
+                "WHERE n.nspname = 'app' AND p.proname = 'login_membership' "
+                "AND a.grantee = 0 AND a.privilege_type = 'EXECUTE'"
+            )
+        )
+    ).scalar_one()
+    assert public_exec == 0, "EXECUTE must not be granted to PUBLIC"
+
+    # Behaviour: a user whose membership is not active gets no row, so login
+    # mints no tid for them.
+    # The read-only contract queries above autobegin a transaction; the seed
+    # opens its own, so the implicit one has to be released first.
+    await f2_admin_session.rollback()
+    identity = await _seed_login_identity(f2_admin_session, membership_status="suspended")
+    rows = (
+        await f2_admin_session.execute(
+            text("SELECT tenant_id FROM app.login_membership(:u)"),
+            {"u": identity["user_id"]},
+        )
+    ).all()
+    assert rows == [], "an inactive membership must not resolve to a tenant"
+
+    # A user id with no membership at all resolves to nothing either.
+    rows = (
+        await f2_admin_session.execute(
+            text("SELECT tenant_id FROM app.login_membership(:u)"),
+            {"u": uuid.uuid4()},
+        )
+    ).all()
+    assert rows == []
 
 
 async def _release(conn) -> None:

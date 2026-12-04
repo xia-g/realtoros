@@ -14,6 +14,8 @@ based_on:
 
 # B5 S7 — Notification Architecture: Audit, Ownership, Model Decision
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 > **Подзадача S7a (1/4).** Аудит + документация + решения. Код/миграции/модели — НЕ
 > пишутся здесь (S7b). Результат — этот документ: pre-flight findings, аудит
 > notification-кода, ownership boundary, canonical model decision, migration decision

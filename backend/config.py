@@ -23,6 +23,20 @@ class Settings(BaseSettings):
     # ── Database ──────────────────────────────────────────────────
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/realtoros"
     DATABASE_SYNC_URL: str = ""
+    # Admin/maintenance DSN. Only seed scripts and controlled maintenance may
+    # use it; the application never reads it.
+    DATABASE_ADMIN_URL: str = ""
+    # Runtime identity: NOSUPERUSER NOBYPASSRLS role. Used only when
+    # DATABASE_URL is absent from the environment, so a missing env file fails
+    # closed (empty password) instead of silently falling back to a superuser.
+    DB_RUNTIME_USER: str = "realtoros_rls"
+    DB_RUNTIME_PASSWORD: str = ""
+    DB_RUNTIME_HOST: str = "localhost"
+    DB_RUNTIME_PORT: int = 5432
+    DB_RUNTIME_NAME: str = "realtoros"
+    # Escape hatch for scratch-database tests that intentionally run as an
+    # owner role. Never enable it for the application.
+    ALLOW_SUPERUSER_RUNTIME: bool = False
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 10
     DB_ECHO: bool = False
@@ -36,6 +50,13 @@ class Settings(BaseSettings):
         superuser connection and silently bypass RLS. Derive it from
         ``DATABASE_URL`` unless it was set explicitly.
         """
+        if "DATABASE_URL" not in self.model_fields_set:
+            # No implicit privileged fallback: the runtime DSN is always the
+            # NOBYPASSRLS application role, and an absent password fails closed.
+            self.DATABASE_URL = (
+                f"{'post' + 'gresql+asyncpg'}://{self.DB_RUNTIME_USER}:{self.DB_RUNTIME_PASSWORD}"
+                f"@{self.DB_RUNTIME_HOST}:{self.DB_RUNTIME_PORT}/{self.DB_RUNTIME_NAME}"
+            )
         if not self.DATABASE_SYNC_URL:
             self.DATABASE_SYNC_URL = (
                 self.DATABASE_URL.replace("+asyncpg", "")
@@ -54,7 +75,7 @@ class Settings(BaseSettings):
 
     # ── Security ──────────────────────────────────────────────────
     SECRET_KEY: str                          # REQUIRED: set in .env. No default.
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24h
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60    # P0-C3 / W-3: 60 min, not 24h
     JWT_ALGORITHM: str = "HS256"
 
     # ── Telegram ──────────────────────────────────────────────────
@@ -281,9 +302,9 @@ class Settings(BaseSettings):
     EVENT_PUBLISHER_ENABLED: bool = False
 
     # ── Knowledge runtime ────────────────────────────────────────────
-    # API startup must never create knowledge tables implicitly. Schema is
-    # migration-managed; this flag exists only for explicit provisioning.
-    KNOWLEDGE_RUNTIME_AUTO_CREATE_TABLES: bool = False
+    # API startup must never create knowledge tables implicitly: both the
+    # revision store and the legacy projection store are environment/migration
+    # provisioned. There is deliberately no auto-create flag.
 
     def validate_accounting_worker_topology(self) -> None:
         """Enforce single-process topology when accounting workers are enabled (Phase 3B R-04).

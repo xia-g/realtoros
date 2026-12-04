@@ -70,12 +70,9 @@ class PostgreSQLProjectionStore:
         self,
         dsn: str = "",
         connection=None,
-        auto_create_table: bool = True,
     ) -> None:
         self._dsn = dsn
         self._connection = connection
-        if auto_create_table:
-            self._ensure_table()
 
     # ── Connection helpers ─────────────────────────────────────
 
@@ -89,15 +86,6 @@ class PostgreSQLProjectionStore:
         raise RuntimeError(
             "PostgreSQLProjectionStore: no DSN or connection provided"
         )
-
-    def _ensure_table(self) -> None:
-        conn = self._get_conn()
-        try:
-            with conn.cursor() as cur:
-                cur.execute(SCHEMA_SQL)
-        finally:
-            if self._connection is None:
-                conn.close()
 
     # ── Store API ──────────────────────────────────────────────
 

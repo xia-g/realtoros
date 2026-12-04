@@ -16,6 +16,7 @@ sys.path.insert(0, "/home/xiag/real-estate-os")
 import json
 from datetime import datetime
 
+import psycopg2
 import pytest
 
 from backend.config import settings
@@ -63,17 +64,46 @@ from application.knowledge_persistence.materialization import (
 
 DSN = settings.DATABASE_SYNC_URL
 
+# Fixed tenant for the test rows: cleanup is scoped to exactly the rows this
+# suite writes and never touches another tenant's data.
+TEST_TENANT_ID = "00000000-0000-0000-0000-0000000000af"
+
+
+def _admin_cleanup() -> None:
+    """Delete this suite's rows as the admin role.
+
+    The runtime role holds SELECT/INSERT/UPDATE only
+    (096_knowledge_revisions_runtime_grants.sql); a missing admin DSN is a
+    failure, not a silent skip.
+    """
+    admin_dsn = settings.DATABASE_ADMIN_URL
+    if not admin_dsn:
+        raise RuntimeError(
+            "DATABASE_ADMIN_URL is required: the runtime role has no DELETE "
+            "on knowledge_revisions"
+        )
+    conn = psycopg2.connect(admin_dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM knowledge_revisions WHERE tenant_id = %s",
+                (TEST_TENANT_ID,),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
 
 # ── Fixtures ──────────────────────────────────────────────────────
 
 
 @pytest.fixture
 def pg_repo():
-    """Clean PostgreSQL repository."""
-    r = PostgreSQLKnowledgeRevisionRepository(dsn=DSN)
-    r.delete_all()
+    """Clean, tenant-bound PostgreSQL repository."""
+    _admin_cleanup()
+    r = PostgreSQLKnowledgeRevisionRepository(dsn=DSN, tenant_id=TEST_TENANT_ID)
     yield r
-    r.delete_all()
+    _admin_cleanup()
 
 
 @pytest.fixture

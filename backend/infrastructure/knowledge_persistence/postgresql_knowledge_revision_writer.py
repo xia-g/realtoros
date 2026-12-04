@@ -6,8 +6,17 @@ read/write ответственности).
 
 - Reader (PostgreSQLKnowledgeRevisionRepository) — read-only (I15):
   только SELECT, никаких DML-операторов, никаких импортов write-side.
-- Writer (этот модуль) — владелец write-path: upsert (INSERT … ON
-  CONFLICT (revision_id) DO UPDATE) в provided AsyncSession.
+- Writer (этот модуль) — владелец write-path: строго append-only
+  (INSERT … ON CONFLICT (revision_id) DO NOTHING) в provided AsyncSession.
+  Записанная ревизия не меняется: runtime-роль не имеет UPDATE
+  (096_knowledge_revisions_runtime_grants.sql).
+
+Повторная запись того же revision_id: строка остаётся прежней, содержимое
+сравнивается; расхождение → KnowledgeRevisionConflictError.
+
+Tenant: запись идёт только под привязанным серверным контекстом
+(``domain.knowledge_tenant_context.bind_tenant``); без него writer падает
+до SQL (``resolve_write_tenant``).
 
 Session ownership: сессия инжектируется (тот же AsyncSession, что и у
 reader в caller'е); writer НЕ делает commit/rollback — транзакционные
@@ -17,32 +26,40 @@ reader в caller'е); writer НЕ делает commit/rollback — транза�
 from __future__ import annotations
 
 import enum
+import json
 from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from domain.knowledge_tenant_context import resolve_write_tenant
+
 
 class PostgreSQLKnowledgeRevisionWriter:
-    """Write-side адаптер knowledge_revisions (upsert persistence).
+    """Write-side адаптер knowledge_revisions (append-only persistence).
 
     Принимает persistence-envelope (record с domain-объектом ``revision``,
     как в services/accounting_binding/application/knowledge_persistence/
     knowledge_revision_record.KnowledgeRevisionRecord) и инжектированную
-    AsyncSession. Единственный метод — ``save`` (upsert).
+    AsyncSession. Единственный метод — ``save``.
     """
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def save(self, record) -> None:
-        """Persist a knowledge revision (upsert by revision_id).
+    async def save(self, record, *, tenant_id: str | None = None) -> None:
+        """Persist a knowledge revision once; never update an existing one.
 
         Извлекает доменные поля (revision_id, revision_number.number,
         snapshot-графы) и выполняет INSERT … ON CONFLICT (revision_id)
-        DO UPDATE. Без commit — границы транзакции у вызывающего.
+        DO NOTHING. Если строка уже есть, её содержимое не меняется:
+        идентичное содержимое → no-op, расхождение →
+        KnowledgeRevisionConflictError. Без commit — границы транзакции у
+        вызывающего.
         """
+        tenant = resolve_write_tenant(tenant_id)
+
         rev = record.revision
         rev_id = str(rev.revision_id)
         rev_number = rev.revision_number.number
@@ -83,49 +100,129 @@ class PostgreSQLKnowledgeRevisionWriter:
             else _domain_to_json(record.explanation)
         )
 
-        await self._session.execute(
+        params = {
+            "tenant_id": str(tenant),
+            "revision_id": rev_id,
+            "revision_number": rev_number,
+            "source_document_id": doc_id,
+            "processing_job_id": getattr(record, "processing_job_id", None),
+            "created_at": created_at,
+            "snapshot_graph": snapshot_graph,
+            "snapshot_provenance": snapshot_provenance,
+            "snapshot_explanation": snapshot_explanation,
+            "explanation": explanation_json,
+            # JSON-колонка: сериализуем в валидный JSON (не python-repr).
+            "metadata": _json_dumps(meta),
+        }
+
+        result = await self._session.execute(
             text(
                 """
                 INSERT INTO knowledge_revisions
-                (revision_id, revision_number, source_document_id, processing_job_id, created_at,
-                 snapshot_graph, snapshot_provenance, snapshot_explanation, explanation, metadata)
+                (tenant_id, revision_id, revision_number, source_document_id,
+                 processing_job_id, created_at,
+                 snapshot_graph, snapshot_provenance, snapshot_explanation,
+                 explanation, metadata)
                 VALUES
-                (:revision_id, :revision_number, :source_document_id, :processing_job_id, :created_at,
-                 :snapshot_graph, :snapshot_provenance, :snapshot_explanation, :explanation, :metadata)
-                ON CONFLICT (revision_id) DO UPDATE
-                SET revision_number = EXCLUDED.revision_number,
-                    source_document_id = EXCLUDED.source_document_id,
-                    processing_job_id = EXCLUDED.processing_job_id,
-                    created_at = EXCLUDED.created_at,
-                    snapshot_graph = EXCLUDED.snapshot_graph,
-                    snapshot_provenance = EXCLUDED.snapshot_provenance,
-                    snapshot_explanation = EXCLUDED.snapshot_explanation,
-                    explanation = EXCLUDED.explanation,
-                    metadata = EXCLUDED.metadata
-            """
+                (:tenant_id, :revision_id, :revision_number, :source_document_id,
+                 :processing_job_id, :created_at,
+                 :snapshot_graph, :snapshot_provenance, :snapshot_explanation,
+                 :explanation, :metadata)
+                ON CONFLICT (revision_id) DO NOTHING
+                """
             ),
-            {
-                "revision_id": rev_id,
-                "revision_number": rev_number,
-                "source_document_id": doc_id,
-                "processing_job_id": getattr(record, "processing_job_id", None),
-                "created_at": created_at,
-                "snapshot_graph": snapshot_graph,
-                "snapshot_provenance": snapshot_provenance,
-                "snapshot_explanation": snapshot_explanation,
-                "explanation": explanation_json,
-                # JSON-колонка: сериализуем в валидный JSON (не python-repr).
-                # (Pre-existing upsert писал str(meta) — не-JSON; reader-сторона
-                #  (_to_record) обязана json.loads — round-trip ломался.)
-                "metadata": _json_dumps(meta),
-            },
+            params,
         )
+
+        if result.rowcount:
+            return
+
+        # The row already existed: it keeps its stored content. Compare and
+        # refuse a rewrite of a stored revision.
+        stored = (
+            await self._session.execute(
+                text(
+                    """
+                    SELECT revision_number, source_document_id, processing_job_id,
+                           snapshot_graph, snapshot_provenance, snapshot_explanation,
+                           explanation, metadata
+                    FROM knowledge_revisions
+                    WHERE revision_id = :revision_id
+                    """
+                ),
+                {"revision_id": rev_id},
+            )
+        ).mappings().first()
+
+        if stored is None:
+            raise _conflict_error()(
+                f"Revision {rev_id} exists but is not visible in the bound tenant"
+            )
+        if not _same_content(stored, params):
+            raise _conflict_error()(
+                f"Revision {rev_id} already exists with different content"
+            )
+
+
+def _conflict_error():
+    """The application-layer conflict error (single class for every writer)."""
+    from application.knowledge_persistence.knowledge_revision_repository import (
+        KnowledgeRevisionConflictError,
+    )
+
+    return KnowledgeRevisionConflictError
+
+
+def _as_json(value) -> Any:
+    """JSON-колонка → структура; строка парсится, уже-структура — как есть."""
+    if value is None:
+        return {}
+    if isinstance(value, (str, bytes, bytearray)):
+        try:
+            return json.loads(value)
+        except (TypeError, ValueError):
+            return value
+    return value
+
+
+def _canonical_graph(value: Any) -> Any:
+    graph = _as_json(value)
+    if not isinstance(graph, dict):
+        return graph
+    def _sorted(items):
+        if not isinstance(items, list):
+            return items
+        return sorted(items, key=lambda item: json.dumps(item, sort_keys=True, default=str))
+    return {"nodes": _sorted(graph.get("nodes")), "edges": _sorted(graph.get("edges"))}
+
+
+def _without_created_at(value: Any) -> Any:
+    meta = _as_json(value)
+    if isinstance(meta, dict):
+        return {k: v for k, v in meta.items() if k != "created_at"}
+    return meta
+
+
+def _same_content(stored, params) -> bool:
+    """Revision content comparison that ignores write-time timestamps."""
+    return (
+        stored["revision_number"] == params["revision_number"]
+        and stored["source_document_id"] == params["source_document_id"]
+        and stored["processing_job_id"] == params["processing_job_id"]
+        and _canonical_graph(stored["snapshot_graph"])
+        == _canonical_graph(params["snapshot_graph"])
+        and _as_json(stored["snapshot_provenance"])
+        == _as_json(params["snapshot_provenance"])
+        and _as_json(stored["snapshot_explanation"])
+        == _as_json(params["snapshot_explanation"])
+        and _as_json(stored["explanation"]) == _as_json(params["explanation"])
+        and _without_created_at(stored["metadata"])
+        == _without_created_at(params["metadata"])
+    )
 
 
 def _json_dumps(value: dict) -> str:
     """dict → JSON-строка (datetime → ISO; не-сериализуемое → str-фолбэк)."""
-    import json
-
     def _default(obj):
         if isinstance(obj, datetime):
             return obj.isoformat()

@@ -1,5 +1,7 @@
 # S3-09 — Retention Runtime (post-enablement stage, FD-11)
 
+> **Historical record.** Любой `alembic upgrade head` ниже — исторический контекст, не поддерживаемый шаг установки; см. `backend/migrations/README`.
+
 > **Статус**: S3-09 **RETENTION RUNTIME** — **post-enablement stage**, **НЕ исполняется сейчас**.
 > **Решение пользователя (2026-08-15)**: G2/G3 из S3-07D приняты как **ACCEPTED DEFERRED GAP** —
 > не блокируют write-path S3-07; синхронного физического удаления нет, orphan cleanup отделён,

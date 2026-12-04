@@ -59,14 +59,20 @@ def test_one_rule_object_shared_by_both_call_sites():
 @pytest.mark.asyncio
 async def test_rule_requires_org_and_tenant_to_match():
     """The single rule compares organization and tenant, not either alone."""
-    if not settings.DATABASE_SYNC_URL:
-        pytest.skip("database DSN is not configured")
+    if not settings.DATABASE_ADMIN_URL:
+        pytest.fail("DATABASE_ADMIN_URL is required to seed a tenant (P0B: runtime cannot)")
     try:
-        conn = await asyncpg.connect(settings.DATABASE_SYNC_URL)
+        conn = await asyncpg.connect(
+            settings.DATABASE_ADMIN_URL.replace("+asyncpg", "")
+        )
     except Exception as exc:  # noqa: BLE001 - environment guard
         pytest.skip(f"database is not reachable: {exc}")
 
     tenant_id, org_id, other_tenant = uuid4(), uuid4(), uuid4()
+    # Inn is unique among live organizations (uq_organizations_inn), so a fixed
+    # value collides with any earlier run that did not clean up. Derive a stable
+    # per-run value from the organization id instead.
+    inn = f"{org_id.int % 10**12:012d}"
     try:
         async with conn.transaction():
             await conn.execute(
@@ -81,8 +87,8 @@ async def test_rule_requires_org_and_tenant_to_match():
             await conn.execute(
                 "INSERT INTO app.organizations (organization_id, tenant_id, name, legal_name, "
                 "inn, legal_form, legal_address) VALUES ($1, $2, 'Org', 'Org LLC', "
-                "'7700000001', 'LLC', '{\"city\": \"Moscow\"}'::jsonb)",
-                str(org_id), str(tenant_id),
+                "$3, 'LLC', '{\"city\": \"Moscow\"}'::jsonb)",
+                str(org_id), str(tenant_id), inn,
             )
 
         from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker

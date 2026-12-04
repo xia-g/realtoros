@@ -11,7 +11,10 @@ Implements the ``SLAOverdueCandidateReader`` / ``SLABreachEmitter`` ports
      statuses;
   2. canonical deal (``app.deals d``): ``d.deleted_at IS NULL`` and
      ``d.deal_stage NOT IN (COMPLETED, CANCELLED, ARCHIVED)`` — same closed-deal
-     semantic as the legacy ``sla-overdue-checker``.
+     semantic as the legacy ``sla-overdue-checker``;
+  3. tenant usability (``public.tenants t``): ``t.status = 'ACTIVE'`` — P0-C2
+     (Owner decision W-2): a SUSPENDED/ARCHIVED/ONBOARDING tenant emits no new
+     ``sla.breached`` events, so its outbox backlog stays untouched.
   Plus the DATE deadline strictly before the scan's UTC date (I19) and
   deterministic ``(due_date, sla_id)`` ordering with a portable keyset cursor.
   Malformed rows (unparseable ids) are ISOLATED: skipped + counted, never fail
@@ -99,7 +102,9 @@ class SQLAlchemySLAOverdueCandidateReader:
                        ds.due_date, ds.status, ds.progress
                 FROM app.deal_slas ds
                 JOIN app.deals d ON d.deal_id = ds.deal_id AND d.deleted_at IS NULL
+                JOIN public.tenants t ON t.tenant_id = ds.tenant_id
                 WHERE ds.status IN ({_OPEN_SLA_STATUS_PLACEHOLDERS})
+                  AND t.status = 'ACTIVE'
                   AND ds.due_date < CAST(:before AS date)
                   AND d.deal_stage NOT IN ({_CLOSED_DEAL_STATUS_PLACEHOLDERS})
                   AND (

@@ -1,5 +1,7 @@
 # REALTOROS — P0.6-E: Bootstrap & Migration Strategy
 
+> **Historical record.** Any `alembic upgrade head` step below is historical or verification context, not a supported install step — see `backend/migrations/README`.
+
 **Repository:** `/home/xiag/real-estate-os`  
 **Branch:** `master`  
 **Git Baseline HEAD:** `faabf30fe6fead08088f83ba971ba4d154b3e109`  

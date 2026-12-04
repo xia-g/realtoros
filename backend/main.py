@@ -51,6 +51,10 @@ async def lifespan(app: FastAPI):
     db_result = await db_check.check()
     if db_result["status"] == "connected":
         logger.info("database_connected")
+        # RLS is only meaningful when the runtime role cannot bypass it.
+        from backend.database import assert_runtime_identity
+
+        await assert_runtime_identity()
     else:
         logger.warning("database_unavailable", error=db_result.get("error"))
 
@@ -612,6 +616,7 @@ async def lifespan(app: FastAPI):
             from application.knowledge_persistence.integrator import (
                 KnowledgeRuntimeIntegrator,
             )
+            from domain import knowledge_tenant_context as _knowledge_tenant_context
         finally:
             # accounting_binding ships top-level `application` / `infrastructure`
             # packages; it may lead sys.path only while its modules are imported,
@@ -621,22 +626,17 @@ async def lifespan(app: FastAPI):
                 sys.path.remove(_ab_root)
 
         dsn = settings.DATABASE_SYNC_URL
-        # Both accounting_binding repositories take a psycopg2 DSN (sync
-        # protocol expected by KnowledgeRuntimeIntegrator.integrate()).
-        # Schema is migration-managed: the default flag is False so startup
-        # never creates tables. Tables must already exist.
-        revision_repository = PostgreSQLKnowledgeRevisionRepository(
-            dsn=dsn,
-            auto_create_table=settings.KNOWLEDGE_RUNTIME_AUTO_CREATE_TABLES,
-        )
-        projection_store = PostgreSQLProjectionStore(
-            dsn=dsn,
-            auto_create_table=settings.KNOWLEDGE_RUNTIME_AUTO_CREATE_TABLES,
-        )
+        # Both accounting_binding adapters take a psycopg2 DSN (sync protocol
+        # expected by KnowledgeRuntimeIntegrator.integrate()). Both schemas are
+        # migration-managed: neither adapter creates tables, and projection_store
+        # stays outside the MVP target.
+        revision_repository = PostgreSQLKnowledgeRevisionRepository(dsn=dsn)
+        projection_store = PostgreSQLProjectionStore(dsn=dsn)
         app.state.integrator = KnowledgeRuntimeIntegrator(
             revision_repository=revision_repository,
             projection_store=projection_store,
         )
+        app.state.knowledge_tenant_context = _knowledge_tenant_context
         logger.info(
             "knowledge_runtime_bootstrapped dsn=%s",
             dsn.replace(dsn[dsn.find(":")+1:dsn.rfind("@")], "***") if "@" in dsn else dsn,

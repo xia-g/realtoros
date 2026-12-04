@@ -1,5 +1,7 @@
 # Proposal: bootstrap `public.knowledge_revisions` (migration 064 + guarded 061)
 
+> **Historical proposal.** The `alembic upgrade head` statement below describes the old migration chain, not a supported install step — see `backend/migrations/README`.
+
 STATUS: **proposal only — nothing applied, no migration created.**
 Requires explicit owner approval before implementation (061 is already applied in
 production at revision 063).

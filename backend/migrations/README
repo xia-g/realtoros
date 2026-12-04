@@ -1,1 +1,81 @@
-Generic single-database configuration with an async dbapi.
+# Migrations — supported initialization path
+
+## Supported
+
+A fresh database is created from the frozen canonical DDL, then the numbered
+DDL patches, in this order:
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/canonical_schema_bootstrap.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/090_outbox_definer_role.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/091_outbox_definer_failure_path.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/092_partition_maintenance_log_v2.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/093_settings_registry.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/094_outbox_claim_batch_skip_inactive_tenants.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/095_outbox_archive_schema.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/096_knowledge_revisions.sql
+psql "$DATABASE_ADMIN_URL" -v ON_ERROR_STOP=1 -v runtime_role=<runtime>_rls \
+  -f backend/migrations/ddl/096_knowledge_revisions_runtime_grants.sql
+```
+
+Two identity/access scripts finish the target schema. They live under
+`docs/architecture/target-database/` because they need psql variables naming the
+deployment's roles, and they are part of the supported path, not optional:
+
+```bash
+psql "$DATABASE_ADMIN_URL" -v ON_ERROR_STOP=1 \
+     -v runtime_role=<runtime>_rls \
+     -v definer_role=<runtime>_tenant_status_definer \
+     -v admin_role=<admin> \
+     -f docs/architecture/target-database/P0B_PREAUTH_TENANT_ACCESS.sql
+
+psql "$DATABASE_ADMIN_URL" -v ON_ERROR_STOP=1 \
+     -v runtime_role=<runtime>_rls \
+     -f docs/architecture/target-database/P0_RUNTIME_IDENTITY.sql
+```
+
+Without them a fresh database has no pre-auth tenant lookup
+(`app.login_tenant_status`, `app.login_membership`), no RLS on
+`public.tenants`/`public.tenant_configurations`, no `tenant_id` hardening on
+`app.compliance_audits`/`app.agent_tool_calls`, and no
+`accounting.execution_budget_reservation` (layout of the target schema verified
+2026-12-04 against the dev database).
+
+Runtime table/schema grants (`GRANT USAGE …`, `SELECT/INSERT/UPDATE/DELETE …`)
+are environment setup applied by the operator, not a migration: see
+`.mlai/CONVENTIONS.md` → "Acceptance databases".
+
+`psql -f` sends statements one at a time. `alembic upgrade head` is not the
+install path: `versions/` holds a single revision
+(`001_canonical_schema_baseline`) that only re-executes
+`ddl/canonical_schema_bootstrap.sql`, so it does not add 090–093 and it hides
+which DDL actually ran.
+
+## Legacy Alembic history — UNSUPPORTED for replay
+
+`backend/migrations/legacy_archive/` holds 70 historical revisions. It is kept
+as history for audit only and must not be used to initialize an environment.
+Verified 2026-12-02 on a scratch database:
+
+- With a stock Alembic `env.py` the chain fails at revision
+  `009_add_deal_checkpoints_and_doc_reqs`: its revision id is 37 characters and
+  the default `alembic_version.version_num` is `VARCHAR(32)`
+  (`psycopg2.errors.StringDataRightTruncation`). It only runs at all with the
+  compatibility shim `ensure_version_table` that `backend/migrations/env.py`
+  installs.
+- With that shim the chain reaches head, but it produces the pre-canonical
+  schema: **no `app` schema at all** (0 tables), no `analytics`/`outbox`
+  schemas, 41 tables in `accounting`, 60 in `public`. The application requires
+  the `app` schema (`app.deals`, `app.clients`, …), so such a database cannot
+  run this codebase.
+- Failures are silent, so the FK ordering problem does not even surface as an
+  error: `legacy_archive/027_accounting_constraints.py` wraps every foreign key
+  in `DO $$ BEGIN … EXCEPTION WHEN OTHERS THEN NULL; END $$`. The FKs it
+  declares point at `public.companies`, which is only created later, in
+  `062_create_public_companies.py`, so they are skipped without a message. A
+  replayed database is therefore not provably equal to the canonical one.
+
+Any `alembic upgrade head` mention in older documentation (`QUICKSTART.md`
+before 2026-12-02, `docs/architecture/*`, `docs/adr/*`, `MASTER_ROADMAP.md`) is
+historical or verification context and does not describe a supported install
+step.

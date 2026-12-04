@@ -2,8 +2,7 @@
 status: Frozen
 date: 2026-08-05
 author: Architect (RealtorOS)
-version: 1.0.0
-context: B5.2 complete (audit + proposal + ADR-043 revision) → Baseline for B5.4 (implementation plan)
+version: 1.0.0context: B5.2 complete (audit + proposal + ADR-043 revision) → Baseline for B5.4 (implementation plan)
 predecessors:
   - docs/architecture/architecture-freeze-v4.md
   - docs/adr/ADR-043-automation-bounded-context.md
@@ -14,6 +13,8 @@ predecessors:
   - docs/epics/program-b/b5-business-automation/b5-3-conditions.md (B5.3 review)
 base_commit: 2bf4d13
 ---
+
+> **Historical record (2026-08-05).** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
 
 # B5 Architecture Freeze — Automation Bounded Context (v1)
 

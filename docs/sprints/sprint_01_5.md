@@ -1,5 +1,7 @@
 # Sprint 1.5 — AI Foundation
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 **Goal:** AI infrastructure layer supporting all downstream AI features (Knowledge Agent, Lead Scoring, Entity Resolution).
 
 **Prerequisites:** Sprint 1 complete (configuration, database, models, migrations, error handling, logging).

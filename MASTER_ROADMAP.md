@@ -1,5 +1,7 @@
 # MASTER_ROADMAP.md
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 ## Section 1 — Roadmap Overview
 
 This roadmap organizes work by modules and dependencies, not by historical phase numbering. It represents the shortest safe critical path to production readiness.

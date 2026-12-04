@@ -1,5 +1,7 @@
 # B5 Production Rollout Plan — Part 1 (C0–C2) + Part 2 (C3–C7)
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 > **Status:** Class C — операционное enablement-планирование (НЕ архитектура, НЕ код)
 > **Branch:** `feature/b5-business-automation` · **HEAD:** `27122c4` (part 1 commit) · **DB head:** `057`
 > **Scope (part 1):** C0 readiness audit · C1 dependency DAG · C2 rollout stages (STG-00..10).

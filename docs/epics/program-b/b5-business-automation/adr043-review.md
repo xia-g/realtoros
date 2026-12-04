@@ -1,5 +1,7 @@
 # ADR-043 Review — Parts 1–4/4: Intent + Bounded Context + Core Services + SLA/Scheduler/Execution/Notification/Isolation/UTC + Idempotency/Events/Consumers/Ops/Observability/Failure + Migration/Invariants/Blockers/Readiness/Acceptance (evidence)
 
+> **Historical review record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 ```yaml
 Epic:              Program B — B5 Business Automation
 ADR:               ADR-043 (Automation Bounded Context — Accepted 2026-08-08, G8 CLOSED)

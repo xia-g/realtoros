@@ -35,6 +35,9 @@ from .tools.project_memory_tools import (
     update_task_progress as _pm_update_task_progress,
     register_blocker as _pm_register_blocker,
     resolve_blocker as _pm_resolve_blocker,
+    register_decision as _pm_register_decision,
+    update_decision as _pm_update_decision,
+    update_blocker as _pm_update_blocker,
     register_verification_evidence as _pm_register_verification_evidence,
     record_agent_activity as _pm_record_agent_activity,
     update_production_readiness as _pm_update_production_readiness,
@@ -401,6 +404,30 @@ def pm_register_blocker(blocker_data: str):
 def pm_resolve_blocker(blocker_id: str, resolution: str):
     """Mark a blocker resolved with a resolution description in BLOCKERS.json."""
     return _pm_resolve_blocker(blocker_id, resolution, store=_pm_store)
+
+
+@mcp.tool
+def pm_register_decision(decision_data: str):
+    """Register an architecture decision in ARCHITECTURE_DECISIONS.json (JSON string)."""
+    import json
+    data = json.loads(decision_data) if isinstance(decision_data, str) else decision_data
+    return _pm_register_decision(data, store=_pm_store)
+
+
+@mcp.tool
+def pm_update_decision(decision_id: str, updates: str):
+    """Update fields of an existing architecture decision (updates as JSON string)."""
+    import json
+    data = json.loads(updates) if isinstance(updates, str) else updates
+    return _pm_update_decision(decision_id, data, store=_pm_store)
+
+
+@mcp.tool
+def pm_update_blocker(blocker_id: str, updates: str):
+    """Update fields of an existing blocker, e.g. reopen it (updates as JSON string)."""
+    import json
+    data = json.loads(updates) if isinstance(updates, str) else updates
+    return _pm_update_blocker(blocker_id, data, store=_pm_store)
 
 
 @mcp.tool

@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { login, session } from '@/lib/api'
 import { useAuthStore } from '@/store/auth'
 import { loginSchema } from '@/schemas/auth'
+import { safeReturnTo } from '@/lib/form-draft'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -15,9 +16,18 @@ export default function LoginPage() {
   // Submit stays disabled until React has hydrated: a click on a server-rendered
   // form before hydration falls back to a native GET and puts the password in the URL.
   const [isHydrated, setIsHydrated] = useState(false)
+  // Session expiry (P0-C3) lands here with the screen to return to; read it from
+  // the URL on mount so the page needs no Suspense boundary.
+  const [expired, setExpired] = useState(false)
+  const returnToRef = useRef<string | null>(null)
   const loginStore = useAuthStore((s) => s.login)
 
-  useEffect(() => setIsHydrated(true), [])
+  useEffect(() => {
+    setIsHydrated(true)
+    const params = new URLSearchParams(window.location.search)
+    setExpired(params.get('expired') === '1')
+    returnToRef.current = params.get('returnTo')
+  }, [])
 
   const form = useForm<z.infer<typeof loginSchema>>({
     resolver: zodResolver(loginSchema),
@@ -37,7 +47,7 @@ export default function LoginPage() {
       } catch {
         // Login succeeded; a missing org context will surface as a 403 on scoped screens.
       }
-      router.push('/clients')
+      router.push(safeReturnTo(returnToRef.current))
     } catch (err: unknown) {
       if (err instanceof Error && 'status' in err) {
         const status = (err as { status: number }).status
@@ -66,6 +76,11 @@ export default function LoginPage() {
         <p className="text-sm text-muted-foreground text-center">
           Вход в систему
         </p>
+        {expired && (
+          <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-2 text-center">
+            Сессия истекла. Введите пароль снова — введённые данные формы сохранены.
+          </p>
+        )}
         {error && (
           <p className="text-sm text-red-600 text-center">{error}</p>
         )}

@@ -79,14 +79,14 @@ class TestBootstrapImportsResolve:
         assert "projection_store" in params
 
 
-class TestAutoCreateDisabled:
-    def test_config_default_is_false(self):
+class TestNoRuntimeDdl:
+    def test_config_has_no_auto_create_knob(self):
+        """The application never provisions knowledge tables implicitly."""
         from backend.config import Settings
 
-        field = Settings.model_fields["KNOWLEDGE_RUNTIME_AUTO_CREATE_TABLES"]
-        assert field.default is False
+        assert "KNOWLEDGE_RUNTIME_AUTO_CREATE_TABLES" not in Settings.model_fields
 
-    def test_adapters_do_not_connect_when_disabled(self, monkeypatch):
+    def test_adapters_do_not_connect_in_constructor(self, monkeypatch):
         _ab_path_first()
         from infrastructure.knowledge_persistence import postgresql_knowledge_revision_repository as repo_mod
         from infrastructure.knowledge_persistence import postgresql_projection_store as store_mod
@@ -98,12 +98,8 @@ class TestAutoCreateDisabled:
         monkeypatch.setattr(store_mod.psycopg2, "connect", _unexpected_connect)
 
         dsn = "postgresql://invalid:invalid@127.0.0.1:1/none"
-        repo_mod.PostgreSQLKnowledgeRevisionRepository(
-            dsn=dsn, auto_create_table=False
-        )
-        store_mod.PostgreSQLProjectionStore(
-            dsn=dsn, auto_create_table=False
-        )
+        repo_mod.PostgreSQLKnowledgeRevisionRepository(dsn=dsn)
+        store_mod.PostgreSQLProjectionStore(dsn=dsn)
 
 
 class TestBootstrapSourceContract:
@@ -132,13 +128,11 @@ class TestBootstrapSourceContract:
         assert "from backend.infrastructure.knowledge_persistence.postgresql_projection_store" not in block
 
     def test_main_py_constructs_with_dsn(self):
-        """dsn= plus explicit auto_create flag on both adapters."""
+        """dsn= on both adapters; neither passes a runtime DDL flag."""
         block = self._bootstrap_source()
         assert "PostgreSQLKnowledgeRevisionRepository(" in block
         assert "PostgreSQLProjectionStore(" in block
-        assert block.count(
-            "auto_create_table=settings.KNOWLEDGE_RUNTIME_AUTO_CREATE_TABLES"
-        ) == 2
+        assert "auto_create_table" not in block
 
     def test_main_py_integrator_wired_to_app_state(self):
         block = self._bootstrap_source()

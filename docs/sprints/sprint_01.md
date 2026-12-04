@@ -1,5 +1,7 @@
 # Sprint 1 — Infrastructure Foundation
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 **Goal:** Production-ready backend infrastructure with no business logic.
 
 **Duration:** 5 days

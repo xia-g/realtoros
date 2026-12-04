@@ -1,5 +1,7 @@
 # B1 Phase 0 — Deal Lifecycle Audit & Discovery
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 ```
 Program:  B — Product Layer Expansion
 Stream:   B1 — Deal Domain

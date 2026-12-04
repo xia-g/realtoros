@@ -4,3 +4,4 @@
 {"timestamp": "2026-11-21T10:21:53Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "b2924383cf7f9779d12af91431f2e554974b6f9fb4a1d7f71b898c565547acf9"}
 {"timestamp": "2026-11-21T10:22:06Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "eed1dcdc6181e0f5b305525c683253fb31961c3d04a022dfe25d56f8aaa554b0"}
 {"timestamp": "2026-11-21T10:22:06Z", "actor": "hermes", "operation": "import_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "b2924383cf7f9779d12af91431f2e554974b6f9fb4a1d7f71b898c565547acf9"}
+{"timestamp": "2026-12-02T09:46:09Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "2860a6ed562a8c5aff0e7cbf64c7c612025f626efee082705450e091bbd1501f"}

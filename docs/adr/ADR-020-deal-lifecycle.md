@@ -11,6 +11,8 @@ supersedes: None (ADR-042 remains canonical for the two-tier lifecycle model)
 extends: ADR-042
 ---
 
+> **Historical record (2026-07-30).** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 # ADR-020: Deal Lifecycle Validation Contract — State Machine, Checkpoint Gating, Event Emission
 
 ---

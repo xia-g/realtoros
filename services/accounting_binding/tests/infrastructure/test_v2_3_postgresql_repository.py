@@ -16,6 +16,7 @@ sys.path.insert(0, "/home/xiag/real-estate-os")
 import uuid
 from datetime import datetime
 
+import psycopg2
 import pytest
 
 from backend.config import settings
@@ -59,16 +60,90 @@ from infrastructure.knowledge_persistence.postgresql_knowledge_revision_reposito
 
 DSN = settings.DATABASE_SYNC_URL
 
+# Fixed tenant for the test rows: cleanup is scoped to exactly the rows this
+# suite writes and never touches another tenant's data.
+TEST_TENANT_ID = "00000000-0000-0000-0000-0000000000ae"
+OTHER_TENANT_ID = "00000000-0000-0000-0000-0000000000bd"
+
+
+@pytest.fixture(autouse=True, scope="module")
+def seeded_tenants():
+    """Ensure the tenants this suite writes under exist in ``public.tenants``.
+
+    ``fk_knowledge_revisions_tenant`` (097) rejects rows whose tenant is not a
+    real tenant, so the fixtures seed the parent rows too. Seeding goes through
+    DATABASE_ADMIN_URL for the same reason as cleanup: ``public.tenants`` is
+    admin-only for writes.
+    """
+    admin_dsn = settings.DATABASE_ADMIN_URL
+    if not admin_dsn:
+        raise RuntimeError(
+            "DATABASE_ADMIN_URL is required: public.tenants is admin-only"
+        )
+    conn = psycopg2.connect(admin_dsn)
+    try:
+        with conn.cursor() as cur:
+            for tenant_id, name in (
+                (TEST_TENANT_ID, "accounting-binding test tenant"),
+                (OTHER_TENANT_ID, "accounting-binding other tenant"),
+            ):
+                cur.execute(
+                    "INSERT INTO public.tenants (tenant_id, name, tenant_type) "
+                    "VALUES (%s, %s, 'AGENCY') ON CONFLICT (tenant_id) DO NOTHING",
+                    (tenant_id, name),
+                )
+        conn.commit()
+    finally:
+        conn.close()
+    yield
+
+
+def _admin_cleanup() -> None:
+    """Delete this suite's rows as the admin role.
+
+    The runtime role holds SELECT/INSERT only
+    (096_knowledge_revisions_runtime_grants.sql), so cleanup must go through
+    DATABASE_ADMIN_URL; a missing admin DSN is a failure, not a silent skip.
+    """
+    admin_dsn = settings.DATABASE_ADMIN_URL
+    if not admin_dsn:
+        raise RuntimeError(
+            "DATABASE_ADMIN_URL is required: the runtime role has no DELETE "
+            "on knowledge_revisions"
+        )
+    conn = psycopg2.connect(admin_dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM knowledge_revisions WHERE tenant_id = %s",
+                (TEST_TENANT_ID,),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.fixture(autouse=True)
+def bound_tenant():
+    """Every write in this module runs under the verified test tenant.
+
+    Mirrors the runtime contract: the HTTP layer / worker binds the tenant it
+    resolved from server identity, and the repository never trusts an explicit
+    tenant on its own.
+    """
+    from domain.knowledge_tenant_context import bind_tenant
+
+    with bind_tenant(TEST_TENANT_ID):
+        yield
+
 
 @pytest.fixture
 def repo():
-    """Create a clean PostgreSQL repository for each test."""
-    r = PostgreSQLKnowledgeRevisionRepository(dsn=DSN)
-    r.delete_all()
+    """Create a clean, tenant-bound PostgreSQL repository for each test."""
+    _admin_cleanup()
+    r = PostgreSQLKnowledgeRevisionRepository(dsn=DSN, tenant_id=TEST_TENANT_ID)
     yield r
-    r.delete_all()
-    if r._connection is None:
-        pass  # connection-per-op already closed
+    _admin_cleanup()
 
 
 def _make_full_revision(doc_id: str = "test-doc") -> KnowledgeRevision:
@@ -313,13 +388,17 @@ class TestPostgreSQLRepository:
         repo.save(_make_record("doc-b"))
         assert len(repo) == 2
 
-    def test_delete_all(self, repo):
-        """delete_all removes all rows."""
+    def test_runtime_delete_is_denied(self, repo):
+        """The runtime role has no DELETE: the revision store is append-only."""
         repo.save(_make_record("doc-a"))
-        repo.save(_make_record("doc-b"))
-        assert len(repo) == 2
-        repo.delete_all()
-        assert len(repo) == 0
+        conn = psycopg2.connect(DSN)
+        try:
+            with conn.cursor() as cur:
+                with pytest.raises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute("DELETE FROM knowledge_revisions")
+        finally:
+            conn.rollback()
+            conn.close()
 
     def test_full_pipeline_roundtrip(self, repo):
         """Simulate a real pipeline: bridge → repository → full read-back."""
@@ -384,3 +463,126 @@ class TestPostgreSQLRepository:
         print(f"✅ Full pipeline roundtrip: {fsnap.graph.node_count}n, "
               f"{len(list(fsnap.provenance.chain.links))} prov, "
               f"{fsnap.explanation.step_count} exp")
+
+
+class TestTenantBoundLifecycle:
+    """save → read → update under the request-bound tenant, no explicit tenant."""
+
+    def test_lifecycle_is_scoped_to_bound_tenant(self):
+        from domain.knowledge_tenant_context import bind_tenant
+
+        other_tenant = "00000000-0000-0000-0000-0000000000bd"
+        repo = PostgreSQLKnowledgeRevisionRepository(dsn=DSN)
+        _admin_cleanup()
+        try:
+            record = _make_record("lifecycle-doc")
+            rid = record.revision.revision_id.value
+
+            with bind_tenant(TEST_TENANT_ID):
+                repo.save(record)
+                assert repo.get(record.revision.revision_id) is not None
+                assert repo.exists(rid)
+                assert len(repo.get_by_document_id("lifecycle-doc")) == 1
+                assert any(r["revision_id"] == rid for r in repo.list_recent())
+                with repo._cursor(dict_rows=True) as cur:
+                    cur.execute(
+                        "SELECT count(*) AS n FROM knowledge_revisions "
+                        "WHERE revision_id = %s",
+                        (rid,),
+                    )
+                    assert cur.fetchone()["n"] == 1
+
+            with bind_tenant(other_tenant):
+                assert repo.get(record.revision.revision_id) is None
+                assert not repo.exists(rid)
+                assert len(repo.get_by_document_id("lifecycle-doc")) == 0
+                with repo._cursor(dict_rows=True) as cur:
+                    cur.execute(
+                        "SELECT count(*) AS n FROM knowledge_revisions "
+                        "WHERE revision_id = %s",
+                        (rid,),
+                    )
+                    assert cur.fetchone()["n"] == 0
+
+            # An explicit tenant cannot override the request context.
+            with bind_tenant(TEST_TENANT_ID):
+                with pytest.raises(PermissionError):
+                    with repo._cursor(other_tenant):
+                        pass
+        finally:
+            _admin_cleanup()
+
+
+def _admin_count(tenant_id: str) -> int:
+    """Row count for one tenant, read as admin (runtime has no DELETE)."""
+    admin_dsn = settings.DATABASE_ADMIN_URL
+    if not admin_dsn:
+        raise RuntimeError("DATABASE_ADMIN_URL is required for these assertions")
+    conn = psycopg2.connect(admin_dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM knowledge_revisions WHERE tenant_id = %s",
+                (tenant_id,),
+            )
+            return cur.fetchone()[0]
+    finally:
+        conn.close()
+
+
+class TestWriteRequiresVerifiedTenantContext:
+    """An explicit tenant_id is not proof of authority (096 write contract)."""
+
+    def test_explicit_tenant_without_bound_context_is_denied(self):
+        """Explicit tenant, no bound context → PermissionError before any SQL."""
+        from domain.knowledge_tenant_context import bind_tenant
+
+        _admin_cleanup()
+        try:
+            record = _make_record("unbound-doc")
+            repo = PostgreSQLKnowledgeRevisionRepository(dsn=DSN, tenant_id=TEST_TENANT_ID)
+            with bind_tenant(None):  # no server context for this call
+                with pytest.raises(PermissionError):
+                    repo.save(record)
+            assert _admin_count(TEST_TENANT_ID) == 0, "a denied write created a row"
+        finally:
+            _admin_cleanup()
+
+    def test_bound_context_without_explicit_tenant_is_allowed(self):
+        """Bound server context alone is enough: the tenant is resolved from it."""
+        from domain.knowledge_tenant_context import bind_tenant
+
+        _admin_cleanup()
+        try:
+            record = _make_record("bound-doc")
+            repo = PostgreSQLKnowledgeRevisionRepository(dsn=DSN)
+            with bind_tenant(TEST_TENANT_ID):
+                repo.save(record)
+            assert _admin_count(TEST_TENANT_ID) == 1
+        finally:
+            _admin_cleanup()
+
+    def test_explicit_tenant_matching_bound_is_allowed(self):
+        """An explicit value that confirms the bound tenant is accepted."""
+        _admin_cleanup()
+        try:
+            record = _make_record("matching-doc")
+            repo = PostgreSQLKnowledgeRevisionRepository(dsn=DSN)
+            repo.save(record, tenant_id=TEST_TENANT_ID)  # bound by the fixture
+            assert _admin_count(TEST_TENANT_ID) == 1
+        finally:
+            _admin_cleanup()
+
+    def test_explicit_tenant_differing_from_bound_is_denied(self):
+        """A different explicit tenant cannot override the bound context."""
+        other_tenant = "00000000-0000-0000-0000-0000000000bd"
+        _admin_cleanup()
+        try:
+            record = _make_record("mismatch-doc")
+            repo = PostgreSQLKnowledgeRevisionRepository(dsn=DSN, tenant_id=other_tenant)
+            with pytest.raises(PermissionError):
+                repo.save(record)
+            assert _admin_count(other_tenant) == 0, "a mismatched tenant wrote a row"
+            assert _admin_count(TEST_TENANT_ID) == 0
+        finally:
+            _admin_cleanup()

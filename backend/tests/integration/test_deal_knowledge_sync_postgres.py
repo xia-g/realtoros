@@ -52,7 +52,10 @@ def _async_dsn() -> str | None:
     if not raw:
         from backend.config import settings
 
-        raw = settings.DATABASE_URL
+        # Seeding public.tenants is admin-only (P0B); falling back to the
+        # runtime DSN here turned a missing admin DSN into "permission denied
+        # for table tenants" instead of a clear skip.
+        raw = getattr(settings, "DATABASE_ADMIN_URL", "")
     if not raw.startswith("postgresql"):
         return None
     return raw
@@ -159,16 +162,24 @@ def seeded(pg_dsn):
                 "CREATE ROLE outbox_definer NOLOGIN NOINHERIT BYPASSRLS; "
                 "END IF; END $$"
             )
+            # Ownership is resolved through pg_proc so the fixture survives the
+            # 091 signature change (4-arg mark_published is dropped, mark_failed
+            # is added) and never depends on one hardcoded overload.
             cur.execute(
-                "ALTER FUNCTION outbox.claim_batch(int, int) OWNER TO outbox_definer"
-            )
-            cur.execute(
-                "ALTER FUNCTION outbox.mark_published(uuid, timestamptz, text, text) "
-                "OWNER TO outbox_definer"
+                "DO $$ DECLARE r record; BEGIN "
+                "FOR r IN SELECT p.oid::regprocedure AS sig FROM pg_proc p "
+                "JOIN pg_namespace n ON n.oid = p.pronamespace "
+                "WHERE n.nspname = 'outbox' "
+                "AND p.proname IN ('claim_batch', 'mark_published', 'mark_failed') "
+                "LOOP EXECUTE format('ALTER FUNCTION %s OWNER TO outbox_definer', r.sig); "
+                "END LOOP; END $$"
             )
             cur.execute("GRANT USAGE ON SCHEMA outbox TO outbox_definer")
             cur.execute(
                 "GRANT SELECT, UPDATE ON outbox.outbox_events TO outbox_definer"
+            )
+            cur.execute(
+                "GRANT INSERT ON outbox.outbox_dead_letter TO outbox_definer"
             )
             cur.execute(
                 "INSERT INTO public.tenants (tenant_id, name, tenant_type, status) "

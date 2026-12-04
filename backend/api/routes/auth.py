@@ -30,6 +30,15 @@ from backend.api.dependencies import (
     get_active_tenant_context,
     TenantContext,
 )
+from backend.core.tenant_status import (
+    TENANT_INACTIVE_CODE,
+    TENANT_INACTIVE_MESSAGE,
+    TENANT_STATUS_UNAVAILABLE_CODE,
+    TENANT_STATUS_UNAVAILABLE_MESSAGE,
+    TenantInactiveError,
+    TenantStatusUnavailableError,
+    ensure_tenant_active_asyncpg,
+)
 
 router = APIRouter(tags=["auth"])
 
@@ -69,15 +78,8 @@ async def login(body: LoginRequest):
             FROM public.users u
             JOIN public.user_credentials uc ON uc.user_id = u.user_id
             LEFT JOIN LATERAL (
-                SELECT om.role_code, o.tenant_id
-                FROM public.organization_members om
-                LEFT JOIN app.organizations o
-                    ON o.organization_id = om.organization_id
-                   AND o.deleted_at IS NULL
-                WHERE om.user_id = u.user_id
-                  AND om.status = 'active'
-                ORDER BY om.joined_at ASC, om.id ASC
-                LIMIT 1
+                SELECT lm.role_code, lm.tenant_id
+                FROM app.login_membership(u.user_id) lm
             ) om ON true
             WHERE u.email = $1
               AND u.deleted_at IS NULL
@@ -87,6 +89,27 @@ async def login(body: LoginRequest):
         )
         if not row or row["password_hash"] != pw_hash:
             raise HTTPException(status_code=401, detail="Invalid email or password")
+        # Tenant status is checked only after the password and an active
+        # membership have both been proven (Owner decision W-1): a failed
+        # credential never discloses the tenant's lifecycle state.
+        try:
+            await ensure_tenant_active_asyncpg(conn, row["tid"])
+        except TenantInactiveError:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": TENANT_INACTIVE_CODE,
+                    "message": TENANT_INACTIVE_MESSAGE,
+                },
+            )
+        except TenantStatusUnavailableError:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": TENANT_STATUS_UNAVAILABLE_CODE,
+                    "message": TENANT_STATUS_UNAVAILABLE_MESSAGE,
+                },
+            )
         full_name = " ".join(
             part for part in [row["first_name"], row["last_name"]] if part
         ).strip()
@@ -96,6 +119,7 @@ async def login(body: LoginRequest):
             "sub": str(row["id"]),
             "email": row["email"],
             "role": row["role"] or "",
+            "iat": now,
             "exp": exp,
         }
         if row["tid"] is not None:

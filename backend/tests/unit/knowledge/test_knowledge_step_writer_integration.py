@@ -218,7 +218,10 @@ async def test_read_existing_revisions_advances_revision_number(session_factory,
             explanation='{"why": "seed"}',
             source_document_id="doc-step-1",
         )
-        await w.save(record)
+        from domain.knowledge_tenant_context import bind_tenant
+
+        with bind_tenant("org-A"):
+            await w.save(record)
         await s.commit()
 
     ok, result = await knowledge_step.execute_knowledge_step(

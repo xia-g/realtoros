@@ -22,23 +22,32 @@ from backend.infrastructure.organization.repositories.membership_repository impo
     SQLAlchemyOrganizationMembershipRepository,
 )
 from backend.services.organization.repositories import OrganizationMembershipRepository
+from backend.core.tenant_status import (
+    TENANT_INACTIVE_CODE,
+    TENANT_INACTIVE_MESSAGE,
+    TENANT_STATUS_UNAVAILABLE_CODE,
+    TENANT_STATUS_UNAVAILABLE_MESSAGE,
+    TenantInactiveError,
+    TenantStatusUnavailableError,
+    ensure_tenant_active,
+)
 
 # JWT security scheme (auto_error=False for optional auth)
 security_scheme = HTTPBearer(auto_error=False)
 
 
-async def get_session() -> AsyncGenerator[AsyncSession, None]:
+async def get_session(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security_scheme),
+) -> AsyncGenerator[AsyncSession, None]:
     """Provide an async database session per request.
-    
-    Yields a session that is committed on success or rolled back on error.
+
+    Delegates to the central dependency so the token's tenant is bound before
+    any tenant-scoped query runs (see ``backend.database.get_session``).
     """
-    async with async_session_factory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+    from backend.database import get_session as _get_session
+
+    async for session in _get_session(credentials):
+        yield session
 
 
 async def get_current_user(
@@ -210,14 +219,50 @@ async def _resolve_active_tenant_context(
     )
 
 
+async def assert_tenant_usable(session: AsyncSession, tenant_id: UUID | None) -> None:
+    """P0-C1: the tenant must be ACTIVE on every authenticated request.
+
+    The status is read through ``app.login_tenant_status`` (SECURITY DEFINER,
+    owner has BYPASSRLS) so the narrow runtime role needs no grant on
+    ``public.tenants``. Fail closed: a read error is 503, never a pass.
+    """
+    try:
+        await ensure_tenant_active(session, tenant_id)
+    except TenantInactiveError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": TENANT_INACTIVE_CODE,
+                "message": TENANT_INACTIVE_MESSAGE,
+            },
+        )
+    except TenantStatusUnavailableError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": TENANT_STATUS_UNAVAILABLE_CODE,
+                "message": TENANT_STATUS_UNAVAILABLE_MESSAGE,
+            },
+        )
+
+
 async def get_active_tenant_context(
     user_id_raw: str = Depends(get_current_user_or_403),
     repo: OrganizationMembershipRepository = Depends(get_membership_repository),
     x_organization_id: str | None = Header(None, alias="X-Organization-ID"),
     tenant_id: UUID | None = Depends(get_current_tenant_claim),
+    session: AsyncSession = Depends(get_session),
 ) -> TenantContext:
-    """Resolve active tenant context for the authenticated user (HTTP dependency)."""
-    return await _resolve_active_tenant_context(user_id_raw, repo, x_organization_id, tenant_id)
+    """Resolve active tenant context for the authenticated user (HTTP dependency).
+
+    The tenant status is re-read on every request: a tenant suspended after
+    the JWT was minted loses access immediately, without waiting for expiry.
+    """
+    context = await _resolve_active_tenant_context(
+        user_id_raw, repo, x_organization_id, tenant_id
+    )
+    await assert_tenant_usable(session, context.tenant_id)
+    return context
 
 
 async def membership_tenant_matches(
@@ -330,6 +375,7 @@ __all__ = [
     "get_current_mcp_user_for_api",
     "get_membership_repository",
     "get_active_tenant_context",
+    "assert_tenant_usable",
     "require_tenant_id",
     "resolve_mcp_tenant_context",
     "TenantContext",

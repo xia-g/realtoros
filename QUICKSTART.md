@@ -8,8 +8,20 @@ cd /home/xiag/real-estate-os
 # Активировать окружение
 source venv/bin/activate
 
-# Проверить миграции (если не применялись)
-python -m alembic upgrade head
+# Если база ещё не создана — каноническая инициализация DDL (см. backend/migrations/README):
+#   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/canonical_schema_bootstrap.sql
+#   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/090_outbox_definer_role.sql
+#   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/091_outbox_definer_failure_path.sql
+#   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/092_partition_maintenance_log_v2.sql
+#   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/093_settings_registry.sql
+#   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/094_outbox_claim_batch_skip_inactive_tenants.sql
+#   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/095_outbox_archive_schema.sql
+#   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/096_knowledge_revisions.sql
+#   psql "$DATABASE_ADMIN_URL" -v ON_ERROR_STOP=1 -v runtime_role=<runtime>_rls -f backend/migrations/ddl/096_knowledge_revisions_runtime_grants.sql
+#   psql "$DATABASE_ADMIN_URL" -v runtime_role=<runtime>_rls -v definer_role=<runtime>_tenant_status_definer -v admin_role=<admin> -v ON_ERROR_STOP=1 -f docs/architecture/target-database/P0B_PREAUTH_TENANT_ACCESS.sql
+#   psql "$DATABASE_ADMIN_URL" -v runtime_role=<runtime>_rls -v ON_ERROR_STOP=1 -f docs/architecture/target-database/P0_RUNTIME_IDENTITY.sql
+# Проверка: SELECT count(*) FROM public.system_settings;  -- должно быть > 0
+# Подробности: backend/migrations/README
 
 # Запустить backend
 uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload &
@@ -175,8 +187,9 @@ kill $(cat /tmp/validate.pids 2>/dev/null) 2>/dev/null || true
 # Сброс всей accounting схемы (данные потеряются!)
 bash scripts/validate/reset.sh
 
-# Заново: миграции
-python -m alembic upgrade head
+# Заново: каноническая схема (bootstrap + 090..093), см. раздел 1
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/ddl/canonical_schema_bootstrap.sql
+for f in backend/migrations/ddl/09[0-6]*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"; done
 
 # Заново: seed
 bash scripts/validate/seed.sh

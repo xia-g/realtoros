@@ -7,12 +7,18 @@ No Platform changes.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from domain.business_relationship.knowledge_revision_id import KnowledgeRevisionId
 from application.capabilities.audit_service import KnowledgeAuditService
 
-router = APIRouter(prefix="/knowledge", tags=["Knowledge Audit"])
+from backend.api.knowledge_runtime import bind_knowledge_tenant
+
+router = APIRouter(
+    prefix="/knowledge",
+    tags=["Knowledge Audit"],
+    dependencies=[Depends(bind_knowledge_tenant)],
+)
 
 
 def _get_integrator(request: Request):

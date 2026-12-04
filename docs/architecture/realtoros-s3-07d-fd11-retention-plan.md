@@ -1,5 +1,7 @@
 # S3-07D — Remediation Plan (секция G — FD-11 retention контур)
 
+> **Historical record.** Любой `alembic upgrade head` ниже — исторический контекст, не поддерживаемый шаг установки; см. `backend/migrations/README`.
+
 > **Статус**: S3-07D **BLOCKED** — 2026-08-15 (по букве секции G; write-path S3-07 НЕ блокируется, см. §1)
 > **Направление gate**: G. Orphan policy (FD-11) — `docs/architecture/realtoros-s3-07-enablement-gate.md` §3.G
 > **Режим**: **DOCS-ONLY** — данный документ является «разбором конкретного remediation» и НЕ вносит изменений

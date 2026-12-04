@@ -1,5 +1,7 @@
 # Migration Remediation — Forked History 038/046, Single Head 048
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 **Date:** 2026-08-05
 **Status:** Verified & committed
 **Branch:** `epic3-stream-a-lifecycle-hardening`

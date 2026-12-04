@@ -297,6 +297,73 @@ def register_blocker(blocker_data: dict[str, Any],
     return _ok(res)
 
 
+def register_decision(decision_data: dict[str, Any],
+                      store: ProjectMemoryStore | None = None,
+                      actor: str | None = None) -> dict[str, Any]:
+    """Register an architecture decision in ARCHITECTURE_DECISIONS.json."""
+    s = store or DEFAULT_STORE
+    decision_id = decision_data.get("decision_id")
+    if not decision_id:
+        return _error("INVALID_PARAMS", "decision_id is required")
+    for field in ("title", "context", "decision", "rationale", "status"):
+        if not decision_data.get(field):
+            return _error("INVALID_PARAMS", f"{field} is required")
+    try:
+        existing = s.read_entity_list("ARCHITECTURE_DECISIONS.json")
+    except ProjectMemoryError as exc:
+        return _error(exc.code, exc.message)
+    if any(d.get("decision_id") == decision_id for d in existing):
+        return _error("CONFLICT", f"decision '{decision_id}' already exists")
+    decision = {
+        "decision_id": decision_id,
+        "title": decision_data["title"],
+        "context": decision_data["context"],
+        "decision": decision_data["decision"],
+        "rationale": decision_data["rationale"],
+        "status": decision_data["status"],
+        "owner_approval": decision_data.get("owner_approval", ""),
+        "affected_packages": decision_data.get("affected_packages", []),
+        "consequences": decision_data.get("consequences", []),
+        "open_questions": decision_data.get("open_questions", []),
+        "supersedes": decision_data.get("supersedes", ""),
+        "evidence": decision_data.get("evidence", []),
+        "created_at": decision_data.get("created_at") or _iso_now(),
+        "updated_at": decision_data.get("updated_at") or _iso_now(),
+    }
+    try:
+        res = s.update_entity_list(
+            "ARCHITECTURE_DECISIONS.json", lambda items: items + [decision],
+            actor=actor)
+    except ProjectMemoryError as exc:
+        return _error(exc.code, exc.message)
+    return _ok(res)
+
+
+def update_decision(decision_id: str, updates: dict[str, Any],
+                    store: ProjectMemoryStore | None = None,
+                    actor: str | None = None) -> dict[str, Any]:
+    """Atomically update fields of an existing architecture decision."""
+    s = store or DEFAULT_STORE
+    immutable = {"decision_id", "created_at"}
+
+    def mutate(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for item in items:
+            if item.get("decision_id") == decision_id:
+                item.update({k: v for k, v in updates.items() if k not in immutable})
+                item["updated_at"] = _iso_now()
+                return items
+        raise EntityNotFound("decision", decision_id)
+
+    try:
+        res = s.update_entity_list("ARCHITECTURE_DECISIONS.json", mutate,
+                                   actor=actor)
+    except EntityNotFound as exc:
+        return _error(exc.code, exc.message)
+    except ProjectMemoryError as exc:
+        return _error(exc.code, exc.message)
+    return _ok(res)
+
+
 def resolve_blocker(blocker_id: str, resolution: str,
                     store: ProjectMemoryStore | None = None,
                     actor: str | None = None) -> dict[str, Any]:
@@ -311,6 +378,30 @@ def resolve_blocker(blocker_id: str, resolution: str,
                     item["updated_at"] = _iso_now()
                     return items
             raise EntityNotFound("blocker", blocker_id)
+        res = s.update_entity_list("BLOCKERS.json", mutate, actor=actor)
+    except EntityNotFound as exc:
+        return _error(exc.code, exc.message)
+    except ProjectMemoryError as exc:
+        return _error(exc.code, exc.message)
+    return _ok(res)
+
+
+def update_blocker(blocker_id: str, updates: dict[str, Any],
+                   store: ProjectMemoryStore | None = None,
+                   actor: str | None = None) -> dict[str, Any]:
+    """Atomically update fields of an existing blocker (status, resolution, ...)."""
+    s = store or DEFAULT_STORE
+    immutable = {"blocker_id", "created_at"}
+
+    def mutate(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for item in items:
+            if item.get("blocker_id") == blocker_id:
+                item.update({k: v for k, v in updates.items() if k not in immutable})
+                item["updated_at"] = _iso_now()
+                return items
+        raise EntityNotFound("blocker", blocker_id)
+
+    try:
         res = s.update_entity_list("BLOCKERS.json", mutate, actor=actor)
     except EntityNotFound as exc:
         return _error(exc.code, exc.message)

@@ -58,22 +58,24 @@ class ExecutionBudget:
         self._initialized = False
     
     async def initialize(self) -> None:
-        """Create the reservation table if it doesn't exist."""
+        """Verify the canonical reservation table exists.
+
+        The table is created by controlled DDL and owned by the database, not
+        by the application runtime. Creating it here would put an object outside
+        DDL, grants and RLS review, so a missing table is a deployment error.
+        """
         if self._initialized:
             return
-        
+
         async with self._pool.acquire() as conn:
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS accounting.execution_budget_reservation (
-                    scope TEXT NOT NULL,
-                    event_id UUID NOT NULL,
-                    reserved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    PRIMARY KEY (scope, event_id)
-                );
-                
-                CREATE INDEX IF NOT EXISTS idx_execution_budget_scope 
-                    ON accounting.execution_budget_reservation (scope);
-            """)
+            exists = await conn.fetchval(
+                "SELECT to_regclass('accounting.execution_budget_reservation') IS NOT NULL"
+            )
+        if not exists:
+            raise RuntimeError(
+                "accounting.execution_budget_reservation is missing; apply the "
+                "canonical DDL before starting canary workers"
+            )
         self._initialized = True
     
     async def reserve(self, event_id: uuid.UUID) -> ReservationResult:

@@ -15,6 +15,8 @@ base_commit: e6917df (docs(b5): B5.3 architecture review + automation freeze)
 
 # B5.4 — Implementation Plan: Business Automation
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 > **Метод:** документация только. Код НЕ пишется, миграции НЕ создаются, schedule jobs НЕ фиксируются, `sla-overdue-checker` НЕ чинится, membership-таблицы НЕ проектируются под Automation, `compliance.organization_profiles` НЕ трогается, ADR-043 НЕ переводится в Accepted (запреты B5.4 соблюдены).
 > **Результат:** этот документ — утверждаемый план B5.5 (delivery). Gate B5.4: план утверждён; ADR-043 остаётся **Draft** до закрытия B1–B6 + верификации B5.5 (решение R10).
 

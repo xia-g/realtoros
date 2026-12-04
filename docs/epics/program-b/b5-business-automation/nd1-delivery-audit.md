@@ -15,6 +15,8 @@ based_on:
 
 # B5 ND1 — Notification Delivery Audit + Model/Runtime Contracts
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 > **Подзадача ND1 (1/5).** Pre-flight delivery-runtime audit + архитектурные решения +
 > документация. Код/миграции/модели НЕ пишутся здесь (ND2+). Результат — этот
 > документ: классификация существующей notification-инфраструктуры, ownership

@@ -54,7 +54,7 @@ The frontend integrates with `backend.main:app` only (served at `http://127.0.0.
 
 ### Auth contract (from `backend/api/routes/auth.py`)
 
-- JWT signed with `SECRET_KEY` env var, HS256, 24h expiry, claims `{sub, email, role, exp}`
+- JWT signed with `SECRET_KEY` env var, HS256, 60 min expiry, claims `{sub, email, role, exp}`
 - Login validates `users` table by email + sha256(password)
 - Response: `{token, user:{id,email,full_name,phone,role,avatar}, expires_at}`
 - `users` table has NO `password_hash` column per readiness findings → login against this router works as written (queries `users.password_hash`)

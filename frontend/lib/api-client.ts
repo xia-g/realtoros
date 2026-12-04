@@ -1,3 +1,5 @@
+import { handleSessionExpired } from './form-draft'
+
 // Relative by default so the Next.js rewrite (/api/v1/* -> backend) is used in
 // every environment; NEXT_PUBLIC_API_URL points at the backend directly.
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
@@ -29,6 +31,11 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
   const res = await fetch(`${API_URL}${path}`, { ...options, headers })
   if (!res.ok) {
+    // 401 on a request that carried a token means the session expired (P0-C3):
+    // snapshot the screen before anything navigates away, then surface it.
+    if (res.status === 401 && token && typeof window !== 'undefined') {
+      handleSessionExpired(window.location.pathname)
+    }
     const body = await res.text()
     let message = body || res.statusText
     try {
@@ -233,7 +240,11 @@ export async function authFetch(
   init: RequestInit = {},
   options: AuthOptions = {},
 ): Promise<Response> {
-  return fetch(`${API_URL}${path}`, { ...init, headers: authHeaders(options) })
+  const res = await fetch(`${API_URL}${path}`, { ...init, headers: authHeaders(options) })
+  if (res.status === 401 && typeof window !== 'undefined') {
+    handleSessionExpired(window.location.pathname)
+  }
+  return res
 }
 
 /** Authenticated multipart upload — always throws ApiError on non-2xx. */

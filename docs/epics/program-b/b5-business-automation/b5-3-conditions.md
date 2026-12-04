@@ -14,6 +14,8 @@ verdict: REVIEW COMPLETE — ADR-043 остаётся Draft + blocking condition
 
 # B5.3 — Architecture Review / Freeze (stage-gate conditions)
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 > **Метод:** read-only. Код НЕ писался, миграции НЕ создавались, schedule jobs НЕ фиксились, `compliance.organization_profiles` НЕ трогался, ADR-043 НЕ переводился в Accepted (запреты B5.3 соблюдены). Все факты — grep/psql/код-проверки на HEAD `2bf4d13`.
 
 ## 0. Re-anchoring (какой ADR управляет review)

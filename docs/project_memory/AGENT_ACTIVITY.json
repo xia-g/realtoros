@@ -643,9 +643,33 @@
           "backend/tests/unit/test_run_automation_check.py"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-wi4-docs-20261202",
+        "task_id": "wi-p2-bootstrap-docs",
+        "activity_type": "documentation_update",
+        "summary": "WI-4 docs updated: QUICKSTART.md and docs/domain/migrations.md now use canonical DDL + 090..093; backend/migrations/README states supported path and why legacy replay is unsupported; 24 remaining 'alembic upgrade head' mentions labelled historical.",
+        "timestamp": "2026-12-02T09:46:09Z",
+        "affected_artifacts": [
+          "QUICKSTART.md",
+          "backend/migrations/README",
+          "docs/domain/migrations.md",
+          "MASTER_ROADMAP.md",
+          "docs/adr/ADR-020-deal-lifecycle.md"
+        ],
+        "result": "completed"
+      },
+      {
+        "activity_id": "act-p0b-preauth-20261202",
+        "task_id": "wi-p2-p0b-preauth-tenant-access",
+        "activity_type": "implementation",
+        "summary": "",
+        "timestamp": "2026-12-02T14:30:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-01T21:56:00Z",
+    "last_updated": "2026-12-02T14:29:26Z",
     "updated_by": "hermes"
   },
   "activities": [

@@ -1,5 +1,7 @@
 # B5 Rollout Execution Log — STG-00 Preflight / Baseline Record
 
+> **Historical record.** Any `alembic upgrade head` step below is historical context, not a supported install step — see `backend/migrations/README`.
+
 > **Дата:** 2026-08-09
 > **Ветка:** `feature/b5-business-automation` · **HEAD (фича):** `924cd44` (docs STG-00 preflight) · **DB head (код):** `057_notification_delivery` (единственный)
 > **Статус:** STG-00 = **NO-GO** (главный blocker: B5 **смержен в master (`b27de0a`), но НЕ задеплоен** в production; deploy pending)

@@ -59,6 +59,7 @@ _knowledge_revisions = Table(
     "knowledge_revisions",
     MetaData(),
     Column("revision_id", Text, primary_key=True),
+    Column("tenant_id", Text),
     Column("revision_number", Integer),
     Column("source_document_id", Text),
     Column("processing_job_id", Text),
@@ -69,9 +70,10 @@ _knowledge_revisions = Table(
     Column("explanation", JSON),
     Column("metadata", JSON),
     UniqueConstraint(
+        "tenant_id",
         "source_document_id",
         "revision_number",
-        name="uq_knowledge_revisions_source_document_revision_number",
+        name="uq_knowledge_revisions_tenant_source_revision",
     ),
 )
 

@@ -1,7 +1,9 @@
 """C1 writer separation tests (Branch B, 2026-10-18).
 
-- PostgreSQLKnowledgeRevisionWriter: upsert persistence on the SQLite
-  harness (same table schema as the repository tests).
+- PostgreSQLKnowledgeRevisionWriter: append-only persistence on the SQLite
+  harness (same table schema as the repository tests). A stored revision is
+  never rewritten: INSERT … ON CONFLICT DO NOTHING, then a content check.
+- Writer requires a bound tenant context (verified server identity).
 - Reader invariants: PostgreSQLKnowledgeRevisionRepository has no save(),
   I15 AST-audit passes, writer file is the only DML holder.
 """
@@ -46,6 +48,15 @@ WRITER_FILE = (
 )
 
 ORG_A = uuid4()
+
+
+@pytest.fixture(autouse=True)
+def bound_tenant():
+    """Every write runs under a bound tenant, as in the request/worker path."""
+    from domain.knowledge_tenant_context import bind_tenant
+
+    with bind_tenant(str(ORG_A)):
+        yield
 
 
 @pytest_asyncio.fixture
@@ -139,10 +150,16 @@ async def test_writer_persists_revision(session: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_writer_upsert_overwrites_same_revision_id(session: AsyncSession):
+async def test_writer_never_rewrites_a_stored_revision(session: AsyncSession):
+    """Same revision_id with different content → conflict; the row is unchanged."""
+    from application.knowledge_persistence.knowledge_revision_repository import (
+        KnowledgeRevisionConflictError,
+    )
+
     writer = PostgreSQLKnowledgeRevisionWriter(session)
     await writer.save(_record("w-rev-1", 1, "doc-w"))
-    await writer.save(_record("w-rev-1", 2, "doc-w"))  # same PK → UPDATE
+    with pytest.raises(KnowledgeRevisionConflictError):
+        await writer.save(_record("w-rev-1", 2, "doc-w"))  # same PK, new content
 
     rows = (
         await session.execute(
@@ -152,7 +169,43 @@ async def test_writer_upsert_overwrites_same_revision_id(session: AsyncSession):
         )
     ).mappings().all()
     assert len(rows) == 1
-    assert rows[0]["revision_number"] == 2
+    assert rows[0]["revision_number"] == 1, "a stored revision was rewritten"
+
+
+@pytest.mark.asyncio
+async def test_writer_repeat_save_is_idempotent(session: AsyncSession):
+    """Identical content for an existing revision_id is a no-op, not an UPDATE."""
+    writer = PostgreSQLKnowledgeRevisionWriter(session)
+    await writer.save(_record("w-rev-same", 1, "doc-same"))
+    await writer.save(_record("w-rev-same", 1, "doc-same"))
+
+    rows = (
+        await session.execute(
+            select(_knowledge_revisions).where(
+                _knowledge_revisions.c.revision_id == "w-rev-same"
+            )
+        )
+    ).mappings().all()
+    assert len(rows) == 1
+    assert rows[0]["revision_number"] == 1
+
+
+@pytest.mark.asyncio
+async def test_writer_requires_bound_tenant(session: AsyncSession):
+    """Without a bound context the writer refuses before any SQL."""
+    from domain.knowledge_tenant_context import bind_tenant
+
+    writer = PostgreSQLKnowledgeRevisionWriter(session)
+    with bind_tenant(None):
+        with pytest.raises(PermissionError):
+            await writer.save(_record("w-rev-unbound", 1, "doc-x"))
+        with pytest.raises(PermissionError):
+            await writer.save(_record("w-rev-unbound", 1, "doc-x"), tenant_id=str(ORG_A))
+
+    rows = (
+        await session.execute(select(_knowledge_revisions))
+    ).mappings().all()
+    assert rows == [], "an unbounded write created a row"
 
 
 @pytest.mark.asyncio
@@ -216,10 +269,11 @@ def test_reader_source_has_no_dml():
 
 
 def test_writer_is_sole_dml_holder():
-    """Writer-файл содержит upsert; reader-файл — нет (разделение полнoе)."""
+    """Writer-файл содержит append-only INSERT; UPDATE-пути нет (096)."""
     wsrc = WRITER_FILE.read_text(encoding="utf-8")
     assert "INSERT INTO knowledge_revisions" in wsrc
-    assert "ON CONFLICT (revision_id) DO UPDATE" in wsrc
+    assert "ON CONFLICT (revision_id) DO NOTHING" in wsrc
+    assert "DO UPDATE" not in wsrc, "writer must never rewrite a stored revision"
     rsrc = READER_FILE.read_text(encoding="utf-8")
     assert "INSERT INTO" not in rsrc
 

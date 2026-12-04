@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 # Add services/accounting_binding to path for domain/application/infrastructure imports
 # NOTE: this root must lead sys.path for `domain.*` imports below. Prepending it
@@ -27,7 +27,13 @@ if str(_services_root) not in sys.path:
 
 from domain.business_relationship.knowledge_revision_id import KnowledgeRevisionId
 
-router = APIRouter(prefix="/knowledge", tags=["Knowledge Explorer"])
+from backend.api.knowledge_runtime import bind_knowledge_tenant
+
+router = APIRouter(
+    prefix="/knowledge",
+    tags=["Knowledge Explorer"],
+    dependencies=[Depends(bind_knowledge_tenant)],
+)
 
 
 # ── Helpers ──────────────────────────────────────────────────────
@@ -139,46 +145,18 @@ async def list_revisions(request: Request):
     integrator = _get_integrator(request)
     repo = integrator.revision_repository
 
-    # Используем projection_store для поиска всех ProjectionId,
-    # затем извлекаем соответствующие revision_id.
-    # Альтернатива: прямой SQL-запрос к knowledge_revisions таблице.
+    # Tenant isolation is enforced by the repository cursor: it binds the
+    # request tenant (set by bind_knowledge_tenant) and RLS hides the rest.
     revisions = []
-    try:
-        store = integrator.projection_store
-        all_ids = store.list_projection_ids()
-        # Извлекаем revision_id из ProjectionId.value (формат: "entity-XXXX")
-        # Более надёжный способ: читаем напрямую из БД
-        pass
-    except Exception:
-        pass
-
-    # Прямой SQL-запрос к knowledge_revisions (API layer, не Platform)
-    import psycopg2
-    import psycopg2.extras
-
-    from backend.config import settings
-
-    conn = psycopg2.connect(settings.DATABASE_SYNC_URL)
-    try:
-        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute(
-                "SELECT revision_id, revision_number, source_document_id, "
-                "       created_at, metadata "
-                "FROM knowledge_revisions "
-                "ORDER BY created_at DESC"
-            )
-            rows = cur.fetchall()
-            for row in rows:
-                meta = row.get("metadata") or {}
-                revisions.append({
-                    "revision_id": row["revision_id"],
-                    "revision_number": row["revision_number"],
-                    "source_document_id": row["source_document_id"],
-                    "created_at": str(row["created_at"]) if row.get("created_at") else None,
-                    "reason": meta.get("reason", "") if isinstance(meta, dict) else "",
-                })
-    finally:
-        conn.close()
+    for row in repo.list_recent():
+        meta = row.get("metadata") or {}
+        revisions.append({
+            "revision_id": row["revision_id"],
+            "revision_number": row["revision_number"],
+            "source_document_id": row["source_document_id"],
+            "created_at": str(row["created_at"]) if row.get("created_at") else None,
+            "reason": meta.get("reason", "") if isinstance(meta, dict) else "",
+        })
 
     return {"revisions": revisions, "total": len(revisions)}
 

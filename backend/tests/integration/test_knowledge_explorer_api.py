@@ -2,7 +2,7 @@
 Knowledge Explorer — API integration tests.
 
 Tests real HTTP endpoints against a running FastAPI app.
-Requires PostgreSQL with knowledge_revisions and projection_store tables.
+Requires PostgreSQL with the knowledge_revisions table (migration 096).
 
 Run: python3 -m pytest backend/tests/integration/test_knowledge_explorer_api.py -v
 
@@ -17,11 +17,14 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "services/accounting_binding"))
 
+import psycopg2
 import pytest
+from uuid import UUID
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
 from backend.config import settings
+from backend.api.dependencies import TenantContext, get_active_tenant_context
 
 from domain.business_relationship.knowledge_revision import KnowledgeRevision
 from domain.business_relationship.knowledge_revision_id import KnowledgeRevisionId
@@ -53,31 +56,84 @@ from application.knowledge_persistence.integrator import KnowledgeRuntimeIntegra
 from infrastructure.knowledge_persistence.postgresql_knowledge_revision_repository import (
     PostgreSQLKnowledgeRevisionRepository,
 )
-from infrastructure.knowledge_persistence.postgresql_projection_store import (
-    PostgreSQLProjectionStore,
-)
 
 
 # ── Fixtures ──────────────────────────────────────────────────────
 
 
+TEST_TENANT_ID = "00000000-0000-0000-0000-0000000000b1"
+OTHER_TENANT_ID = "00000000-0000-0000-0000-0000000000b2"
+
+
+def _admin_dsn() -> str:
+    admin_dsn = settings.DATABASE_ADMIN_URL
+    if not admin_dsn:
+        raise RuntimeError(
+            "DATABASE_ADMIN_URL is required: the runtime role has no DELETE "
+            "on knowledge_revisions"
+        )
+    return admin_dsn
+
+
+def _admin_cleanup(tenant_id: str = TEST_TENANT_ID) -> None:
+    """Delete this suite's rows for one tenant as the admin role."""
+    conn = psycopg2.connect(_admin_dsn())
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM knowledge_revisions WHERE tenant_id = %s",
+                (tenant_id,),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _seed_other_tenant_revision() -> None:
+    """Clone the seeded revision into another tenant (env seeding, admin role)."""
+    conn = psycopg2.connect(_admin_dsn())
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO knowledge_revisions "
+                "(tenant_id, revision_id, revision_number, source_document_id, "
+                " created_at, snapshot_graph, snapshot_provenance, "
+                " snapshot_explanation, explanation, metadata) "
+                "SELECT %s, 'other-tenant-revision', revision_number, "
+                "       'doc-other-tenant', created_at, snapshot_graph, "
+                "       snapshot_provenance, snapshot_explanation, explanation, metadata "
+                "FROM knowledge_revisions "
+                "WHERE revision_id = 'explorer-test-revision-001'",
+                (OTHER_TENANT_ID,),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 @pytest.fixture
 def app():
-    """Create FastAPI app and seed test data."""
+    """Create FastAPI app and seed test data under a fixed tenant."""
     application = create_app()
 
     # Ensure integrator is available in app.state
     dsn = settings.DATABASE_SYNC_URL
-    repo = PostgreSQLKnowledgeRevisionRepository(dsn=dsn)
-    store = PostgreSQLProjectionStore(dsn=dsn)
-    repo.delete_all()
-    store.clear()
-
+    _admin_cleanup()
+    repo = PostgreSQLKnowledgeRevisionRepository(dsn=dsn, tenant_id=TEST_TENANT_ID)
     integrator = KnowledgeRuntimeIntegrator(
         revision_repository=repo,
-        projection_store=store,
     )
     application.state.integrator = integrator
+    # The HTTP layer binds this module's ContextVar from the verified tenant.
+    from domain import knowledge_tenant_context
+    application.state.knowledge_tenant_context = knowledge_tenant_context
+    application.dependency_overrides[get_active_tenant_context] = lambda: TenantContext(
+        user_id=UUID(int=1),
+        organization_id=UUID(int=2),
+        role_code="admin",
+        membership_id=UUID(int=3),
+        tenant_id=UUID(TEST_TENANT_ID),
+    )
 
     # Seed test revision data
     node_entity = GraphNode(
@@ -164,9 +220,10 @@ def app():
     yield application
 
     # Cleanup
-    repo.delete_all()
-    store.clear()
+    _admin_cleanup()
+    _admin_cleanup(OTHER_TENANT_ID)
     application.state.integrator = None
+    application.dependency_overrides.clear()
 
 
 @pytest.fixture
@@ -194,6 +251,33 @@ class TestKnowledgeExplorerAPI:
         assert "revision_number" in rev
         assert "source_document_id" in rev
         assert rev["source_document_id"] == "doc-explorer-test"
+
+    def test_other_tenant_revision_is_invisible(self, client):
+        """RLS + request tenant binding: another tenant's revision is never returned."""
+        _seed_other_tenant_revision()
+        try:
+            listed = client.get("/api/v1/knowledge/revisions")
+            assert listed.status_code == 200
+            ids = {r["revision_id"] for r in listed.json()["revisions"]}
+            assert "other-tenant-revision" not in ids
+            assert "explorer-test-revision-001" in ids
+
+            detail = client.get("/api/v1/knowledge/revisions/other-tenant-revision")
+            assert detail.status_code == 404
+        finally:
+            _admin_cleanup(OTHER_TENANT_ID)
+
+    def test_request_without_tenant_context_is_rejected(self, app):
+        """No verified tenant in the server context → 403, never an unscoped read."""
+        app.dependency_overrides[get_active_tenant_context] = lambda: TenantContext(
+            user_id=UUID(int=1),
+            organization_id=None,
+            role_code="admin",
+            membership_id=UUID(int=3),
+            tenant_id=None,
+        )
+        resp = TestClient(app).get("/api/v1/knowledge/revisions")
+        assert resp.status_code == 403
 
     def test_get_revision_detail(self, client):
         """GET /knowledge/revisions/{id} returns revision details."""

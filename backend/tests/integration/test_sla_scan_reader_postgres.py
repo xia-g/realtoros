@@ -13,6 +13,7 @@ candidate. This test seeds ``app.deal_slas`` / ``app.deals`` rows and checks:
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import date, timedelta
 
@@ -27,17 +28,17 @@ from backend.tests.integration.test_deal_knowledge_sync_postgres import (
     _async_dsn,
     _sync,
     _to_async,
-    _with_password,
 )
-
-TEST_ROLE = "sla_reader_rls_test"
-
 
 @pytest.fixture(scope="function")
 def pg_dsn():
-    raw = _async_dsn()
-    if not raw:
-        pytest.skip("no PostgreSQL DSN (set REALTOROS_E2E_DSN or DATABASE_URL)")
+    # Seeding public.tenants is admin-only (P0B); the runtime DSN cannot do it.
+    # A missing admin DSN must fail, not skip: a silent skip would report
+    # isolation and tenant-status filtering that was never checked.
+    from backend.config import settings
+
+    raw = os.environ.get("REALTOROS_E2E_DSN") or getattr(settings, "DATABASE_ADMIN_URL", "")
+    assert raw, "DATABASE_ADMIN_URL is required to seed public.tenants"
     dsn = _sync(raw)
     try:
         import psycopg2
@@ -60,8 +61,8 @@ def seeded(pg_dsn):
     import psycopg2
 
     tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
+    tenant_inactive = uuid.uuid4()
     user_id = uuid.uuid4()
-    password = uuid.uuid4().hex
     yesterday = date.today() - timedelta(days=2)
     tomorrow = date.today() + timedelta(days=2)
     rows: dict = {}
@@ -71,14 +72,18 @@ def seeded(pg_dsn):
     try:
         with admin.cursor() as cur:
             cur.execute("SELECT set_config('app.current_actor_type', 'SERVICE', false)")
-            for tid in (tenant_a, tenant_b):
+            for tid, status in (
+                (tenant_a, "ACTIVE"),
+                (tenant_b, "ACTIVE"),
+                (tenant_inactive, "SUSPENDED"),
+            ):
                 cur.execute(
                     "SELECT set_config('app.current_tenant_id', %s, false)", (str(tid),)
                 )
                 cur.execute(
                     "INSERT INTO public.tenants (tenant_id, name, tenant_type, status) "
-                    "VALUES (%s, %s, 'AGENCY', 'ACTIVE')",
-                    (str(tid), f"SLA Reader Tenant {tid.hex[:8]}"),
+                    "VALUES (%s, %s, 'AGENCY', %s)",
+                    (str(tid), f"SLA Reader Tenant {tid.hex[:8]}", status),
                 )
             cur.execute(
                 "INSERT INTO public.users (user_id, email, first_name, last_name) "
@@ -142,34 +147,39 @@ def seeded(pg_dsn):
             rows["other_tenant"] = _sla(
                 tenant_b, _deal(tenant_b, "INITIATION"), "S1", yesterday
             )
+            # P0-C2 / W-2: a SUSPENDED tenant's overdue SLA must not be scanned —
+            # otherwise the scan would push new ``sla.breached`` events into the
+            # backlog the outbox claim predicate deliberately leaves untouched.
+            rows["inactive_overdue"] = _sla(
+                tenant_inactive, _deal(tenant_inactive, "INITIATION"), "S1", yesterday
+            )
 
-            cur.execute(
-                "DO $$ BEGIN "
-                f"IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{TEST_ROLE}') THEN "
-                f"EXECUTE 'DROP OWNED BY {TEST_ROLE}'; "
-                "END IF; END $$"
-            )
-            cur.execute(f"DROP ROLE IF EXISTS {TEST_ROLE}")
-            cur.execute(
-                f"CREATE ROLE {TEST_ROLE} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}'"
-            )
-            cur.execute(f"GRANT USAGE ON SCHEMA app, public TO {TEST_ROLE}")
-            cur.execute(f"GRANT SELECT ON app.deal_slas, app.deals TO {TEST_ROLE}")
+            # The reader runs as the runtime principal. ``tenants_self_select``
+            # is granted to that NOBYPASSRLS role only (P0B), so an ad-hoc login
+            # role would see zero tenants and silently exercise nothing.
     finally:
         admin.close()
+
+    from backend.config import settings
+
+    runtime_dsn = os.environ.get("DATABASE_URL") or getattr(settings, "DATABASE_URL", "")
+    assert runtime_dsn, "DATABASE_URL (runtime DSN) is required to exercise tenant RLS"
+    if "+asyncpg" not in runtime_dsn:
+        runtime_dsn = _to_async(runtime_dsn)
 
     yield {
         **rows,
         "tenant_a": tenant_a,
         "tenant_b": tenant_b,
-        "role_dsn": _to_async(_with_password(pg_dsn, TEST_ROLE, password)),
+        "tenant_inactive": tenant_inactive,
+        "role_dsn": runtime_dsn,
     }
 
     admin = psycopg2.connect(pg_dsn)
     admin.autocommit = True
     try:
         with admin.cursor() as cur:
-            for tid in (tenant_a, tenant_b):
+            for tid in (tenant_a, tenant_b, tenant_inactive):
                 cur.execute(
                     "SELECT set_config('app.current_tenant_id', %s, false)", (str(tid),)
                 )
@@ -183,8 +193,6 @@ def seeded(pg_dsn):
                 )
                 cur.execute("DELETE FROM public.tenants WHERE tenant_id = %s", (str(tid),))
             cur.execute("DELETE FROM public.users WHERE user_id = %s", (str(user_id),))
-            cur.execute(f"DROP OWNED BY {TEST_ROLE}")
-            cur.execute(f"DROP ROLE IF EXISTS {TEST_ROLE}")
     finally:
         admin.close()
 
@@ -220,6 +228,13 @@ async def test_reader_returns_only_overdue_open_stage_sla(seeded, maker):
     ids = {c.sla_id for c in page.candidates}
     assert ids == {seeded["overdue"], seeded["second_overdue"]}
     assert page.next_cursor is None
+
+
+async def test_inactive_tenant_sla_is_not_scanned(seeded, maker):
+    """P0-C2 / W-2: a SUSPENDED tenant's overdue SLA yields no breach candidate."""
+    page = await _candidates(seeded, maker, seeded["tenant_inactive"])
+    assert seeded["inactive_overdue"] not in {c.sla_id for c in page.candidates}
+    assert page.candidates == ()
 
 
 async def test_reader_paginates_without_repeats(seeded, maker):

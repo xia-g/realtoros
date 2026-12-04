@@ -1,5 +1,7 @@
 # Final Architecture Verification — Platform Baseline v2 (HEAD `09f0867`, Program D complete)
 
+> **Historical verification record.** Any `alembic upgrade head` step below is verification context, not a supported install step — see `backend/migrations/README`.
+
 > **Status:** APPROVED FOR MERGE
 > **Date:** 2026-08-05
 > **Verifier:** Hermes Agent (Architect Assistant)

@@ -882,9 +882,303 @@
         "evidence": [
           "ev-p0-6-g-admin-only-ratification-20261130"
         ]
+      },
+      {
+        "decision_id": "ADR-056",
+        "title": "ADR-056 — Financial architecture: Option 3 (accounting overlay), Q1–Q5 baseline rules",
+        "context": "ADR-056 (2026-11-29, Proposed) listed three options for accounting periods, balances and bank reconciliation. D9 financial tables (app.financial_intents, app.ledger_entries, app.posting_legs, app.chart_of_accounts) exist in the canonical app schema but have no period attribute and no stored balance. ADR-058 (approved 2026-12-01) fixed decision A (accounting is a separate bounded context) and decision B3 (D9 core stays in app, accounting is an overlay in the same database). Option 1 and Option 2 as written contradict ADR-058 because they create new tables in app and ALTER the frozen app.ledger_entries.",
+        "decision": "OPTION 3 APPROVED as the target architecture: `accounting` is a separate bounded context / overlay; D9 core remains in the canonical `app` schema; `app.ledger_entries` and `app.posting_legs` remain the canonical accounting core and the only source of truth for postings; same PostgreSQL database; operations spanning app and accounting run in the same database transaction; no asynchronous event-based consistency between them. Q1 periods: calendar-month periods; administrator closes a period; only the Owner reopens a closed period; every close/reopen is audited; posting into a closed period is rejected. Q2 balances: current balances are computed from posting_legs; balance snapshots are created when a period closes; no `balance_after` column is added to the canonical ledger. Q3 reconciliation: bank accounts, imported statements, bank transactions and reconciliation discrepancies belong to the accounting bounded context. Q4 bank-to-ledger linkage: a separate reconciliation matching structure; the canonical ledger stays the source of truth; no duplicate ledger postings. Q5 taxes: tax accruals are maintained per Accounting Entity and tax period; entity-specific tax treatment is preserved.",
+        "rationale": "Only Option 3 (in B3 form) avoids editing the frozen canonical `app` schema, matches the already approved ADR-058, and keeps a single source of truth for postings. Q1–Q5 keep reporting-grade controls (period close, computed balances, reconciliation, entity tax context) in the accounting context while the ledger core stays canonical.",
+        "status": "approved",
+        "owner_approval": "Owner, 2026-12-02 (OPTION 3 + Q1–Q5 accepted as baseline)",
+        "affected_packages": [
+          "pkg-accounting-p1",
+          "ADR-058",
+          "P-2.2-B4"
+        ],
+        "consequences": [
+          "No DDL and no migration is authorized by this approval.",
+          "Cross-schema references need an explicit integrity strategy (accounting -> app is read-only core access in the same transaction).",
+          "Accounting HTTP API feature flag stays OFF; P1 Accounting is not activated.",
+          "Canonical RBAC roles and Owner semantics, Accounting Entity mapping to the approved P-2.2 B4 model, tax-regime table ownership, cross-schema referencing and audit invariants must be documented before implementation."
+        ],
+        "open_questions": [
+          "Exact canonical role codes and the Owner authorization semantics for period reopen (no `owner` role code exists in public.organization_members.role_code).",
+          "Accounting Entity relationship to the approved B4 model (organization = legal entity, ADR-059) without creating a second ledger identity.",
+          "Canonical ownership of tax-regime tables (app.tax_regimes exists at canonical_schema_bootstrap.sql; backend/accounting/ddl/accounting_full_schema.sql declares accounting.tax_regime).",
+          "Cross-schema reference and integrity strategy between accounting.* and app.ledger_entries/posting_legs.",
+          "Audit requirements and period-closing invariants (which table records close/reopen, who may write it)."
+        ],
+        "supersedes": "ADR-056-OPTIONS-DRAFT (Proposed, 2026-11-29)",
+        "evidence": [],
+        "created_at": "2026-12-02T00:00:00Z",
+        "updated_at": "2026-12-02T00:00:00Z"
+      },
+      {
+        "decision_id": "DEC-BLK-SETTINGS-GRANTS",
+        "title": "blk-settings-grants — Option 2: separate idempotent runtime privilege initialization",
+        "context": "On a database created from canonical_schema_bootstrap.sql the NOBYPASSRLS runtime role realtoros_rls has no SELECT on public.system_settings / public.tenant_configurations, so GET /api/v1/platform/settings fails under Mode 2. The bootstrap never mentions realtoros_rls: the role and its grants are environment setup, as recorded in .mlai/CONVENTIONS.md. The same gap affects app, audit and outbox for that role.",
+        "decision": "OPTION 2 APPROVED: a separate idempotent runtime privilege initialization (no isolated GRANT patch inside migration 093). Inventory actual runtime access to schemas, tables and functions; grant only the minimum privileges realtoros_rls needs; add automated privilege verification to backend/scripts/run_automation_check.py; missing privileges must produce an explicit diagnostic failure; permission errors must never be hidden by returning defaults.",
+        "rationale": "Grants are environment setup, not data migration, and the whole runtime role is affected rather than settings alone. A separate idempotent step plus a loud automation check keeps RLS and tenant isolation intact and makes the failure visible instead of silently degrading to registry defaults.",
+        "status": "approved",
+        "owner_approval": "Owner, 2026-12-02 (OPTION 2)",
+        "affected_packages": [
+          "pkg-governance-001",
+          "pkg-settings-p2.3"
+        ],
+        "consequences": [
+          "Preparation and implementation of the grant initialization script and automation check are authorized.",
+          "No broad grants without demonstrated runtime necessity; every privilege needs a documented runtime justification.",
+          "RLS policies and tenant isolation are unchanged; no policy bypass.",
+          "The CLI fallback to registry defaults stays CLI-only; HTTP must not swallow permission errors."
+        ],
+        "open_questions": [
+          "Final inventory of tables/functions the runtime role touches (derived from actual query paths, not guesses).",
+          "Whether the initialization script is a SQL file, a Python script, or both, and where initialization calls it."
+        ],
+        "supersedes": "",
+        "evidence": [],
+        "created_at": "2026-12-02T00:00:00Z",
+        "updated_at": "2026-12-02T00:00:00Z"
+      },
+      {
+        "decision_id": "DEC-OUTBOX-RETIRE-A",
+        "title": "Outbox partition retirement — Option A target contract (DETACHED + real row_count)",
+        "context": "outbox.fn_retire_partition (canonical_schema_bootstrap.sql) writes target_schema, executed_at/by and action='DETACH_AND_RELOCATE', while outbox.partition_maintenance_log declares performed_at/performed_by, NOT NULL row_count and action VARCHAR(16). Every call failed (42703 / 23502 / 23514, later 22001). Migration 092 (dev) widened action to 32 and added executed_* duplicates and made row_count nullable — a temporary bridge.",
+        "decision": "OPTION A APPROVED as target: align outbox.fn_retire_partition with the existing audit-table contract; use action 'DETACHED'; calculate and record row_count; do not expand the audit table with duplicate executed_* fields. Migration 092 / Option B remains a temporary development bridge, not the target architecture. blk-outbox-retire-overreach stays OPEN and is a separate defect: the sweeper must not detach active or not-yet-retirable partitions, including y2026m11. Function/audit contract correction and sweeper eligibility correction are separate work items; fixing the first does not close the second.",
+        "rationale": "The defect belongs in the function, the audit table is the contract. Widening the contract for a buggy function would freeze duplicated audit columns permanently.",
+        "status": "approved",
+        "owner_approval": "Owner, 2026-12-02 (OPTION A as target)",
+        "affected_packages": [
+          "pkg-governance-001",
+          "pkg-outbox"
+        ],
+        "consequences": [
+          "No DDL or function replacement is authorized while the DDL/RLS freeze is active.",
+          "The sweeper must not be run.",
+          "Target implementation requires a later migration (function body replacement) after separate Owner authorization."
+        ],
+        "open_questions": [
+          "Whether the function body fix lands as migration 094 and when the 092 duplicate columns are dropped.",
+          "Retirement eligibility rule (age/settings-driven) and its enforcement point."
+        ],
+        "supersedes": "",
+        "evidence": [],
+        "created_at": "2026-12-02T00:00:00Z",
+        "updated_at": "2026-12-02T00:00:00Z"
+      },
+      {
+        "decision_id": "DEC-BLOCK-003",
+        "title": "block-003 — legacy migration replay unsupported; canonical bootstrap is the only init path",
+        "context": "Sequential replay of backend/migrations/legacy_archive/ from an empty database fails: 027_accounting_constraints.py declares a foreign key to public.companies, which is created only in 062_create_public_companies.py. The supported path is canonical_schema_bootstrap.sql plus the supported migration sequence 090–093.",
+        "decision": "OPTION A APPROVED: sequential replay of the legacy migration archive from an empty database is an unsupported policy. Canonical initialization is canonical_schema_bootstrap.sql plus the currently supported migration sequence (090–093, subject to verification against the actual migration registry). backend/migrations/legacy_archive/ is historical archive material, not the canonical bootstrap path. QUICKSTART.md and migration documentation must be corrected to remove misleading instructions and to state explicitly that legacy replay is unsupported. Legacy migrations 027/029 are not modified.",
+        "rationale": "The archive is history, not a supported install path; documenting it as one invites failed fresh installs. Fixing 027/029 would rewrite history with no operational benefit.",
+        "status": "approved",
+        "owner_approval": "Owner, 2026-12-02 (OPTION A)",
+        "affected_packages": [
+          "pkg-governance-001"
+        ],
+        "consequences": [
+          "Documentation-only correction authorized; no DDL and no legacy-code change.",
+          "QUICKSTART.md currently instructs `python -m alembic upgrade head`, which is misleading and must be replaced."
+        ],
+        "open_questions": [
+          "Exact authoritative list of supported migrations (090–093 vs the actual registry) to cite in docs."
+        ],
+        "supersedes": "",
+        "evidence": [],
+        "created_at": "2026-12-02T00:00:00Z",
+        "updated_at": "2026-12-02T00:00:00Z"
+      },
+      {
+        "decision_id": "DEC-TDB-001",
+        "title": "Rebuild the accounting overlay; reseed 24 chart rows and 4 tax-period rows",
+        "context": "Target database design pack 2026-12-02 (docs/architecture/target-database/). 37 accounting tables, 28 rows total; canonical bootstrap creates no accounting.* table.",
+        "decision": "Drop and recreate accounting.* from target DDL, then reseed exactly the 24 chart_of_accounts rows and 4 tax_period rows. app.ledger_entries, app.posting_legs and other D9 Core objects untouched.",
+        "rationale": "Alter in place still means writing the DDL from zero; the 28 rows are the only data at risk and are preserved by export with row-count and row-hash comparison.",
+        "status": "approved",
+        "owner_approval": "Owner approval 2026-12-02 (D-1)",
+        "affected_packages": [
+          "accounting"
+        ],
+        "consequences": [
+          "Reseed is a data migration with an acceptance check, not disposal"
+        ],
+        "open_questions": [
+          "Q-1: the 4 tax_period rows have no owner column; entity attribution unresolved"
+        ],
+        "supersedes": "",
+        "evidence": [
+          "ev-tdb-architecture-decisions-20261202"
+        ],
+        "created_at": "2026-12-02T10:53:27Z",
+        "updated_at": "2026-12-02T10:53:27Z"
+      },
+      {
+        "decision_id": "DEC-TDB-002",
+        "title": "No automatic Accounting Entity; 0..1 entity per organization",
+        "context": "Target database design pack 2026-12-02 (docs/architecture/target-database/). app.organizations 161, public.companies 90 (no organization_id), company_organization_mapping 1 row: 160 organizations lack a confirmed legal entity.",
+        "decision": "Never auto-create Accounting Entities. accounting_entity.organization_id nullable UNIQUE (0..1). Organizations without confirmed requisites stay without an entity.",
+        "rationale": "Placeholder entities would be false taxpayers; entity_id NOT NULL on accounting rows keeps entity RLS intact when no entity exists.",
+        "status": "approved",
+        "owner_approval": "Owner approval 2026-12-02 (D-2)",
+        "affected_packages": [
+          "accounting",
+          "public"
+        ],
+        "consequences": [
+          "An organization without entity has no accounting context until requisites are confirmed"
+        ],
+        "open_questions": [
+          "Operational path to create and confirm an entity before accounting go-live"
+        ],
+        "supersedes": "",
+        "evidence": [
+          "ev-tdb-architecture-decisions-20261202"
+        ],
+        "created_at": "2026-12-02T10:53:27Z",
+        "updated_at": "2026-12-02T10:53:27Z"
+      },
+      {
+        "decision_id": "DEC-TDB-003",
+        "title": "Single canonical chart of accounts in app; accounting.chart_of_accounts retired",
+        "context": "Target database design pack 2026-12-02 (docs/architecture/target-database/). app.chart_of_accounts 6 rows (tenant_id, no parent_code, ASSET/LIABILITY/REVENUE); accounting.chart_of_accounts 24 rows (no tenant column, parent_code incl. 90.0x, asset/liability/income/expense).",
+        "decision": "One table app.chart_of_accounts with nullable entity_id (NULL = template) and parent_code. The 24-row overlay is the template candidate; the 6 canonical rows are reconciled into it. accounting.chart_of_accounts retired.",
+        "rationale": "Two charts and two type vocabularies cannot both be authoritative; all six canonical codes already exist in the 24-row set.",
+        "status": "approved",
+        "owner_approval": "Owner approval 2026-12-02 (D-3)",
+        "affected_packages": [
+          "app",
+          "accounting"
+        ],
+        "consequences": [
+          "parent_code and account_type CHECK on app.chart_of_accounts is a frozen-DDL change needing separate authorization"
+        ],
+        "open_questions": [
+          "Q-2: completeness of the 24-row RU chart and sign-off on the 90.0x subtree"
+        ],
+        "supersedes": "",
+        "evidence": [
+          "ev-tdb-architecture-decisions-20261202"
+        ],
+        "created_at": "2026-12-02T10:53:27Z",
+        "updated_at": "2026-12-02T10:53:27Z"
+      },
+      {
+        "decision_id": "DEC-TDB-004",
+        "title": "Preserve tax regime codes; no USN mapping; one active regime per entity",
+        "context": "Target database design pack 2026-12-02 (docs/architecture/target-database/). Enum tax_regime_type = usn_income, usn_income_expense, osno, psn. Data: organizations 161x USN_INCOME; companies usn_income 88 / OSNO 1 / USN 1; accounting.tax_regime 0 rows.",
+        "decision": "Keep the four existing codes. Do not automatically map USN. Preserve valid_from/valid_to history. Enforce at most one active regime per entity with UNIQUE (entity_id) WHERE is_active.",
+        "rationale": "The value space already exists; guessing which of 6%/15% a USN row meant would fabricate tax facts.",
+        "status": "approved",
+        "owner_approval": "Owner approval 2026-12-02 (D-4)",
+        "affected_packages": [
+          "accounting",
+          "app"
+        ],
+        "consequences": [
+          "tax_regime migrates company_id to entity_id and gains a partial unique index"
+        ],
+        "open_questions": [
+          "Q-3: manual resolution of the single USN company row and the 6%/15% split for 161 organizations"
+        ],
+        "supersedes": "",
+        "evidence": [
+          "ev-tdb-architecture-decisions-20261202"
+        ],
+        "created_at": "2026-12-02T10:53:27Z",
+        "updated_at": "2026-12-02T10:53:27Z"
+      },
+      {
+        "decision_id": "DEC-TDB-005",
+        "title": "Entity attribution on financial intents, not on frozen deals/documents",
+        "context": "Target database design pack 2026-12-02 (docs/architecture/target-database/). app.deals and app.documents carry tenant_id only; app.financial_intents carries tenant_id and deal_id but no entity_id; app.organizations has UNIQUE(tenant_id).",
+        "decision": "No entity_id on app.deals or app.documents. entity_id UUID NOT NULL on app.financial_intents, resolved server-side through tenant -> organization -> entity while unambiguous; otherwise explicit selection; overrides require entity_access membership and an audit record.",
+        "rationale": "Both operational tables are frozen and attribution belongs to the object preceding every posting; one attribution point avoids two disagreeing paths.",
+        "status": "approved",
+        "owner_approval": "Owner approval 2026-12-02 (D-5)",
+        "affected_packages": [
+          "app",
+          "accounting"
+        ],
+        "consequences": [
+          "ledger_entries and posting_legs reach the entity through the intent and are not altered"
+        ],
+        "open_questions": [
+          "Q-4: cross-tenant validation of financial_intents.deal_id before entity resolution"
+        ],
+        "supersedes": "",
+        "evidence": [
+          "ev-tdb-architecture-decisions-20261202"
+        ],
+        "created_at": "2026-12-02T10:53:27Z",
+        "updated_at": "2026-12-02T10:53:27Z"
+      },
+      {
+        "decision_id": "DEC-TDB-006",
+        "title": "Retain app.compliance_audits with mandatory tenant isolation and RLS",
+        "context": "Target database design pack 2026-12-02 (docs/architecture/target-database/). compliance_audits: 13 columns, no tenant_id or entity_id, partitioned y2026m11/y2026m12/_default, 0 rows, no RLS.",
+        "decision": "Retain the table. Add tenant_id UUID NOT NULL on the parent and all partitions, FORCE RLS with the restrictive tenant predicate, tenant-leading index. No entity_id.",
+        "rationale": "Compliance evidence must not live outside tenant isolation; the table is empty so the NOT NULL column needs no backfill guess.",
+        "status": "approved",
+        "owner_approval": "Owner approval 2026-12-02 (D-6)",
+        "affected_packages": [
+          "app"
+        ],
+        "consequences": [
+          "Partitioned parent and every child change; app.agent_tool_calls needs the same treatment"
+        ],
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [
+          "ev-tdb-architecture-decisions-20261202"
+        ],
+        "created_at": "2026-12-02T10:53:27Z",
+        "updated_at": "2026-12-02T10:53:27Z"
+      },
+      {
+        "decision_id": "DEC-TDB-007",
+        "title": "Exclude public.projection_store from MVP target; do not drop it",
+        "context": "Target database design pack 2026-12-02 (docs/architecture/target-database/). projection_store has no DDL anywhere, 0 rows, no writer, one reader at backend/api/routes/knowledge_explorer.py:147.",
+        "decision": "Exclude from the MVP target architecture. Do not physically drop the object now.",
+        "rationale": "A table with no DDL and no writer is not target architecture; dropping it before the reader is settled would break a route silently.",
+        "status": "approved",
+        "owner_approval": "Owner approval 2026-12-02 (D-7)",
+        "affected_packages": [
+          "public",
+          "knowledge"
+        ],
+        "consequences": [
+          "No MVP route may depend on projection_store"
+        ],
+        "open_questions": [
+          "Q-5: whether knowledge explorer stays in MVP"
+        ],
+        "supersedes": "",
+        "evidence": [
+          "ev-tdb-architecture-decisions-20261202"
+        ],
+        "created_at": "2026-12-02T10:53:27Z",
+        "updated_at": "2026-12-02T10:53:27Z"
+      },
+      {
+        "decision_id": "DEC-P0B-PREAUTH-TENANT-ACCESS",
+        "title": "P0B — pre-auth tenant access: definer function + RLS on tenants and tenant_configurations",
+        "context": "target-database design",
+        "decision": "public.tenants and public.tenant_configurations get RLS + FORCE RLS. A technical role <runtime>_tenant_status_definer (NOLOGIN, NOINHERIT, BYPASSRLS, CONNECTION LIMIT 0, SELECT on public.tenants only) owns app.login_tenant_status(uuid). The runtime role loses INSERT/UPDATE/DELETE/TRUNCATE on public.tenants and DELETE/TRUNCATE on public.tenant_configurations, keeping SELECT on tenants and SELECT/INSERT/UPDATE on its own tenant settings row.",
+        "rationale": "The runtime role is NOBYPASSRLS, so the two tables read around login needed explicit policies and a narrow definer path. The Owner approved the package with one amendment: tenants_self_select must use app.try_tenant_id() so an unbound session reads zero rows instead of raising; tenant_configurations_isolation keeps app.require_tenant_id() because reading settings without a tenant context is a programming error.",
+        "status": "approved",
+        "owner_approval": "",
+        "affected_packages": [],
+        "consequences": "Tenant provisioning and lifecycle changes run only through the admin DSN; every test fixture that seeds a tenant must use DATABASE_ADMIN_URL and fail when it is unset. Test setup that relied on the runtime DSN now fails instead of silently skipping.",
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [],
+        "created_at": "2026-12-02T14:29:03Z",
+        "updated_at": "2026-12-02T14:29:03Z"
       }
     ],
-    "last_updated": "2026-11-30T09:13:19Z",
+    "last_updated": "2026-12-02T14:29:03Z",
     "updated_by": "hermes"
   }
 }

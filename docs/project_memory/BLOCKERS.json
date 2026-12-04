@@ -43,9 +43,9 @@
         ],
         "owner": "owner",
         "status": "open",
-        "resolution": "Use canonical state-first architecture (Option B) instead of full migration replay",
+        "resolution": "Owner decision DEC-BLOCK-003 (Option A, 2026-12-02): sequential replay of legacy_archive from an empty database is officially unsupported; canonical init is canonical_schema_bootstrap.sql + supported migrations 090–093; legacy_archive is historical material. Documentation correction (wi-p2-bootstrap-docs) resolves the operational risk; 027/029 are not modified. Closable once the documentation change is verified.",
         "created_at": "2026-11-20T00:00:00Z",
-        "updated_at": "2026-11-20T00:00:00Z",
+        "updated_at": "2026-12-02T09:33:11Z",
         "_unresolved_task_refs": [
           "canonical-schema-bootstrap",
           "staging-initialization"
@@ -228,13 +228,14 @@
         "description": "fn_retire_old_partitions (canonical_schema_bootstrap.sql:2260) сравнивает результаты substring() с группами, т.е. только год: '2026' < '2026m06' = true. Любой вызов свипера переносит в outbox_archive все партиции года отсечки, включая текущий и предыдущий месяц (проверено на чистой БД: fn_retire_old_partitions(6) пытается снять outbox_events_y2026m11). Нужно решение Owner: DDL заморожен.",
         "severity": "critical",
         "affected_tasks": [
-          "def-p06f-outbox-maint-001"
+          "p2-10-outbox-retire-migration",
+          "wi-p2-outbox-retire-contract"
         ],
         "owner": "owner",
-        "status": "resolved",
-        "resolution": "OWNER DECISION 2026-12-01: старые партиции outbox удалять насовсем, архив не нужен (dev). Разрешена отдельная миграция с исправлением отсечки fn_retire_old_partitions на полный 'YYYYmMM' (точечный DDL freeze lift). До применения миграции fn_retire_old_partitions не вызывать.",
+        "status": "open",
+        "resolution": "REOPENED by Owner on 2026-12-02 (decision DEC-OUTBOX-RETIRE-A). Target architecture is Option A (fn_retire_partition aligned to the audit-table contract: action='DETACHED', row_count computed, no executed_* duplicates). The sweeper must not detach active or not-yet-retirable partitions, including y2026m11. This is a separate defect from the function/audit contract; correcting the function does NOT close this blocker. Open until eligibility is corrected and proven by tests. Earlier resolution note is superseded, not deleted.",
         "created_at": "2026-12-01T00:00:00Z",
-        "updated_at": "2026-12-01T21:29:32Z"
+        "updated_at": "2026-12-02T09:33:11Z"
       },
       {
         "blocker_id": "blk-settings-grants",
@@ -242,16 +243,16 @@
         "severity": "high",
         "affected_tasks": [
           "p2-3-settings-registry",
-          "p2-4-retention-code-wiring"
+          "wi-p2-runtime-grants-init"
         ],
         "owner": "owner",
         "status": "open",
-        "resolution": "OPEN — нужен выбор варианта 1/2/3",
+        "resolution": "Owner decision DEC-BLK-SETTINGS-GRANTS (Option 2, 2026-12-02): separate idempotent runtime privilege initialization + automated verification in run_automation_check.py. Solution APPROVED, implementation NOT complete: stays OPEN until the grant script exists and a from-scratch database passes Mode 2 acceptance.",
         "created_at": "2026-12-01T21:53:44Z",
-        "updated_at": "2026-12-01T21:53:44Z"
+        "updated_at": "2026-12-02T09:33:11Z"
       }
     ],
-    "last_updated": "2026-12-01T21:53:44Z",
+    "last_updated": "2026-12-02T09:33:11Z",
     "updated_by": "hermes"
   }
 }

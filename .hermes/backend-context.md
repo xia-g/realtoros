@@ -22,7 +22,7 @@ Pydantic `BaseSettings` — reads `.env` from project root.
 **Key settings:**
 - `DATABASE_URL`, `DATABASE_SYNC_URL` — async/sync PostgreSQL DSNs
 - `DB_POOL_SIZE=5`, `DB_MAX_OVERFLOW=10`
-- `SECRET_KEY` (REQUIRED), `JWT_ALGORITHM=HS256`, `ACCESS_TOKEN_EXPIRE_MINUTES=1440`
+- `SECRET_KEY` (REQUIRED), `JWT_ALGORITHM=HS256`, `ACCESS_TOKEN_EXPIRE_MINUTES=60` (P0-C3)
 - `AI_DEEPSEEK_API_KEY`, `AI_QWEN_ENDPOINT=http://localhost:8001/v1`, `AI_CHATGPT_API_KEY` (REQUIRED)
 - `AI_EMBEDDING_MODEL=intfloat/multilingual-e5-small`
 - `TELEGRAM_BOT_TOKEN`, `AVITO_API_KEY`, `CIAN_API_KEY`
@@ -181,7 +181,7 @@ Tables: `accounting_event`, `accounting_decision`, `decision_explanation`, `acco
 ### Auth (direct asyncpg)
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | /auth/login | SHA256 pwd + JWT (HS256, 24h) |
+| POST | /auth/login | SHA256 pwd + JWT (HS256, 60 min) |
 
 ### Users (SQLAlchemy)
 | Method | Path | Description |
@@ -416,4 +416,4 @@ Migration engine: Async via `run_async_migrations()` in `migrations/env.py`
 
 9. **Static system user UUID**: `5055acf6-e7f2-4b9a-82f7-f19eba6caff6` (fallback created_by in document->deal pipeline)
 
-10. **Security**: SHA256 password hashing, JWT (HS256, 24h), configurable security layer (XML sanitize, CDATA sanitize), soft deletes everywhere
+10. **Security**: SHA256 password hashing, JWT (HS256, 60 min), configurable security layer (XML sanitize, CDATA sanitize), soft deletes everywhere

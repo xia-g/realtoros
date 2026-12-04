@@ -161,6 +161,18 @@ async def execute_knowledge_step(
         dialect_name = getattr(dialect, "name", "")
         rev_number = 1
 
+        # Bind the DB session to the same verified tenant before any statement:
+        # FORCE RLS on public.knowledge_revisions then narrows every read and
+        # write to it. PostgreSQL only; the SQLite harness has no such function.
+        if dialect_name == "[hidden: stored credential]ql":
+            await session.execute(
+                _sql_text(
+                    "SELECT app.bind_session(:tenant, NULL, 'WORKER', "
+                    "'pipeline:document-processing')"
+                ),
+                {"tenant": str(organization_id)},
+            )
+
         for attempt in range(2):
             try:
                 # Serialize revision-number allocation per source document inside
@@ -175,8 +187,11 @@ async def execute_knowledge_step(
 
                 existing = await revision_repo.get_by_id(rev_id)
                 if existing is not None:
-                    # Retry of the same pipeline: keep its assigned number.
+                    # Retry of the same pipeline: the revision already exists and
+                    # is immutable (append-only; the runtime role has no UPDATE).
+                    # Keep its number and write nothing.
                     rev_number = existing.revision_number
+                    break
                 else:
                     existing_records = await revision_repo.get_by_document_id(
                         pipeline.document_id
@@ -207,12 +222,18 @@ async def execute_knowledge_step(
                     source_document_id=pipeline.document_id,
                     processing_job_id=pipeline.pipeline_id,
                 )
-                await writer.save(record)
+                # Verified background context: the tenant comes from the
+                # document row resolved above (never from a request payload),
+                # bound before the write. The writer refuses to run unbound.
+                from domain.knowledge_tenant_context import bind_tenant
+                with bind_tenant(str(organization_id)):
+                    await writer.save(record)
                 await session.commit()
                 break
             except IntegrityError:
-                # Unique (source_document_id, revision_number) conflict: roll back
-                # and retry once with a freshly allocated number.
+                # Unique (tenant_id, source_document_id, revision_number)
+                # conflict: roll back and retry once with a freshly allocated
+                # number.
                 await session.rollback()
                 if attempt == 1:
                     raise

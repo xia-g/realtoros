@@ -92,10 +92,11 @@ async def privileged_session_factory(
 ) -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
     """Sessions that bypass RLS, for tables whose only defence is a trigger.
 
-    ``audit.audit_records`` refuses UPDATE through its trigger, but under a
-    NOBYPASSRLS role the same UPDATE matches zero rows before any trigger runs.
-    The trigger path can therefore only be observed from a privileged session.
-    Skips — never fails — when ``DATABASE_URL`` itself is unprivileged.
+    ``audit.audit_records`` refuses UPDATE in its trigger, but the runtime role
+    holds no UPDATE/DELETE privilege at all, so the attempt is rejected with 42501
+    long before any trigger runs. The trigger path can therefore only be observed
+    from a privileged session. Skips — never fails — when ``DATABASE_URL`` itself
+    is unprivileged.
     """
     dsn = os.environ.get(ADMIN_ENV_VAR)
     if not dsn:
@@ -119,13 +120,52 @@ async def privileged_session_factory(
 
 
 @pytest_asyncio.fixture
-async def seeded_tenants_and_users(session_factory: async_sessionmaker[AsyncSession]):
+async def provisioning_session_factory(
+    request: pytest.FixtureRequest,
+) -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
+    """Sessions that may create tenants, for test setup only.
+
+    ``public.tenants`` is RLS-protected and lifecycle changes are admin-only, so
+    seeding a tenant from the runtime DSN of an ``rls`` test is no longer a
+    supported path. Provisioning therefore always uses ``DATABASE_URL`` and
+    fails — never skips — when that role is not privileged, because a run that
+    silently lost its setup path would report isolation it never checked.
+    """
+    dsn = os.environ.get(ADMIN_ENV_VAR)
+    if not dsn:
+        pytest.fail(
+            f"{ADMIN_ENV_VAR} is not set; tenant provisioning needs a privileged session",
+            pytrace=False,
+        )
+    engine = create_async_engine(_as_asyncpg(dsn), poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+                )
+            ).one()
+        if not (row.rolsuper or row.rolbypassrls):
+            pytest.fail(
+                f"{ADMIN_ENV_VAR} points at an unprivileged role (rolsuper={row.rolsuper}, "
+                f"rolbypassrls={row.rolbypassrls}); tenant provisioning requires admin rights",
+                pytrace=False,
+            )
+        yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def seeded_tenants_and_users(
+    provisioning_session_factory: async_sessionmaker[AsyncSession],
+):
     tenant_a = uuid4()
     tenant_b = uuid4()
     user_a = uuid4()
     user_b = uuid4()
 
-    async with session_factory() as session:
+    async with provisioning_session_factory() as session:
         await session.execute(
             text(
                 """

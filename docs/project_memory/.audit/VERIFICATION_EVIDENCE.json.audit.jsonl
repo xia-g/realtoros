@@ -73,3 +73,8 @@
 {"timestamp": "2026-12-01T21:31:02Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "3b765e085632f3f8b5091277c00989e8ef82706361dfe7331048f5aba02e3bc7"}
 {"timestamp": "2026-12-01T21:53:44Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "7e0bc7795eada7499b0cad557b69396869238c410330c59aa19eb53a011ef338"}
 {"timestamp": "2026-12-01T21:56:00Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "633a2202aef88a588691f1ff36509439dc23d3d21a62319a784daafabf8833e0"}
+{"timestamp": "2026-12-02T09:46:09Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "ff7416e62d78a36e2918bf597b6f279b2d5ef45ebec5c215347e8f4b4814dcce"}
+{"timestamp": "2026-12-02T10:53:19Z", "actor": "opus-agent", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "137bac254d8dbf3dc44a4c49c190368561f170e5fdd4f0387a1482811c3007db"}
+{"timestamp": "2026-12-02T10:53:19Z", "actor": "opus-agent", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "13f2da8a1a7a92377b21e8d14837e8bbba8dc2bed033b8934e988c0118cd05c3"}
+{"timestamp": "2026-12-02T12:08:38Z", "actor": "opus", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "4907880734ff69d49b3b3da37a90ab50dd8e58f37279210aab094b6d4dfbae72"}
+{"timestamp": "2026-12-02T14:27:24Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "7d2159fc331f62db99d729ef710ba423ce260ffd239764acb4bc626022914456"}

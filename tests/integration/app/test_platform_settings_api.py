@@ -24,6 +24,7 @@ from backend.api.router import api_router
 from backend.config import settings
 from backend.core.settings import REGISTRY
 from backend.core.settings.store import invalidate_settings_cache
+from backend.platform.database.tenant_binding import ActorContext, bind_sqlalchemy_session
 
 
 def _context(tenant_id, user_id, role: str) -> TenantContext:
@@ -85,8 +86,16 @@ def app() -> FastAPI:
 async def env(app: FastAPI):
     if not settings.DATABASE_URL or not settings.DATABASE_SYNC_URL:
         pytest.skip("database DSN is not configured")
+    if not settings.DATABASE_ADMIN_URL:
+        pytest.fail(
+            "DATABASE_ADMIN_URL is not set; seeding a tenant needs a privileged "
+            "session because public.tenants is RLS-protected and admin-only",
+            pytrace=False,
+        )
+    # Setup and cleanup run as the admin role; the app engine below stays on the
+    # NOBYPASSRLS runtime DSN so the API exercises the real policies.
     try:
-        conn = await asyncpg.connect(settings.DATABASE_SYNC_URL)
+        conn = await asyncpg.connect(settings.DATABASE_ADMIN_URL.replace("+asyncpg", ""))
     except Exception as exc:  # noqa: BLE001 - environment guard
         pytest.skip(f"database is not reachable: {exc}")
     if await conn.fetchval("SELECT to_regclass('public.tenants')") is None:
@@ -96,16 +105,23 @@ async def env(app: FastAPI):
     engine = create_async_engine(settings.DATABASE_URL, future=True)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
-    async def _session():
-        async with session_factory() as session:
-            try:
-                yield session
-                await session.commit()
-            except Exception:
-                await session.rollback()
-                raise
-
     async def _client(tenant: TenantContext) -> AsyncClient:
+        async def _session():
+            # Mirror backend.database.get_session: the tenant is bound before the
+            # route runs, so tenant-scoped policies (tenant_configurations) apply
+            # to the same tenant the verified context names.
+            async with session_factory() as session:
+                try:
+                    await bind_sqlalchemy_session(
+                        session,
+                        ActorContext(tenant_id=tenant.tenant_id, user_id=tenant.user_id),
+                    )
+                    yield session
+                    await session.commit()
+                except Exception:
+                    await session.rollback()
+                    raise
+
         app.dependency_overrides[get_verified_tenant_context] = lambda: tenant
         app.dependency_overrides[get_session] = _session
         return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")

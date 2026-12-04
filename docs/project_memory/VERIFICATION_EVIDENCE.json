@@ -1132,7 +1132,7 @@
       },
       {
         "evidence_id": "ev-stage-closed-single-source-20261202",
-        "task_id": "p0-security-perimeter",
+        "task_id": "p2-5-automation-verification-script",
         "evidence_type": "test_run",
         "description": "CLOSED_DEAL_STAGES moved to backend/domains/deal/models.py:23 as the single source; sla_scan and dashboard import it (dashboard derives OPEN_STAGES from DEAL_STAGES). Unit: accounting config + sla scan 26 passed. Integration SLA reader on canonical DB: 5 passed, including parametrized exclusion for COMPLETED/CANCELLED/ARCHIVED.",
         "source_path_or_reference": "backend/domains/deal/models.py; backend/infrastructure/automation/sla_scan.py; backend/api/routes/dashboard.py",
@@ -1151,9 +1151,20 @@
         "verification_date": "2026-12-02T13:40:00Z",
         "verification_result": "passed",
         "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0b-preauth-20261202",
+        "task_id": "wi-p2-p0b-preauth-tenant-access",
+        "evidence_type": "database_ddl_and_test_run",
+        "description": "P0B applied in one transaction on dev (PostgreSQL 18.6, TCP 127.0.0.1:5432, postmaster start 2026-12-02T13:09:00Z). Post-apply: 9/9 SQL checks true; definer role NOLOGIN/NOINHERIT/BYPASSRLS/CONNECTION LIMIT 0 with SELECT on public.tenants only; app.login_tenant_status owned by the definer, SECURITY DEFINER, STABLE, search_path pinned, EXECUTE granted to the runtime role only. tenants_self_select uses app.try_tenant_id(); tenant_configurations_isolation keeps app.require_tenant_id(). Runtime grants: tenants SELECT only; tenant_configurations SELECT,INSERT,UPDATE. Tests: test_preauth_tenant_access.py + test_tenant_isolation_rls.py 14 passed 0 xfailed (8 former xfails now pass); app isolation verifier 17/17 PASS; test_platform_settings_api.py 7 passed; backend/tests/unit 3120 passed, 11 skipped.",
+        "source_path_or_reference": "docs/architecture/target-database/P0B_PREAUTH_TENANT_ACCESS.sql; tests/integration/database/test_preauth_tenant_access.py; tests/integration/app/test_platform_settings_api.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-02T14:28:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
       }
     ],
-    "last_updated": "2026-12-02T12:08:38Z",
-    "updated_by": "opus"
+    "last_updated": "2026-12-02T14:27:24Z",
+    "updated_by": "hermes"
   }
 }

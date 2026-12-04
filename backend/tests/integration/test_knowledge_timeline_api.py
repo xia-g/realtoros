@@ -27,22 +27,40 @@ from backend.main import create_app
 DSN = settings.DATABASE_SYNC_URL
 
 
+def _admin_dsn() -> str:
+    admin_dsn = settings.DATABASE_ADMIN_URL
+    if not admin_dsn:
+        raise RuntimeError(
+            "DATABASE_ADMIN_URL is required: fixtures seed and clean "
+            "knowledge_revisions as the admin role (runtime has no DELETE and "
+            "writes must carry a tenant)"
+        )
+    return admin_dsn
+
+
 def _seed_revision(engine, *, revision_id: str, doc_id: str, org_id,
                    created_at: datetime | None = None) -> None:
-    """Вставить тестовую ревизию (metadata.organization_id — org scope)."""
+    """Insert a test revision as the admin role (tenant = org scope)."""
     ts = created_at or datetime(2026, 8, 1, 10, 0, 0)
     with engine.begin() as conn:
         conn.execute(
             text(
                 """
                 INSERT INTO knowledge_revisions
-                    (revision_id, revision_number, source_document_id, created_at,
+                    (tenant_id, revision_id, revision_number,
+                     source_document_id, created_at,
                      snapshot_graph, metadata)
-                VALUES (:revision_id, 1, :doc_id, :created_at, '{}'::jsonb,
-                        CAST(:metadata AS jsonb))
+                SELECT :tenant_id, :revision_id,
+                       COALESCE(MAX(revision_number), 0) + 1,
+                       :doc_id, :created_at, '{}'::jsonb,
+                       CAST(:metadata AS jsonb)
+                  FROM knowledge_revisions
+                 WHERE tenant_id = :tenant_id
+                   AND source_document_id = :doc_id
                 """
             ),
             {
+                "tenant_id": str(org_id),
                 "revision_id": revision_id,
                 "doc_id": doc_id,
                 "created_at": ts,
@@ -61,7 +79,7 @@ def _cleanup_revision(engine, revision_id: str) -> None:
 
 @pytest.fixture(scope="module")
 def engine():
-    return create_engine(DSN)
+    return create_engine(_admin_dsn())
 
 
 @pytest.fixture(scope="module")
