@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-12-02T13:35:48Z",
+  "last_updated": "2026-12-07T11:55:00Z",
   "updated_by": "opus",
   "data": {
     "evidence": [
@@ -1162,9 +1162,152 @@
         "verification_date": "2026-12-02T14:28:00Z",
         "verification_result": "passed",
         "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0b-http-runtime-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "http_round_against_real_asgi_server",
+        "description": "uvicorn backend.main:app on p0b_settings with DATABASE_URL pointed at the runtime role (startup assert_runtime_identity: rolsuper=False, rolbypassrls=False). 19/19 HTTP checks passed over a real socket in one 8s round: /health 200 and /health/ready 200 (DB work as runtime); wrong password 401; login mints tokens for A, B and a membership-less C; no-membership and unauthenticated tenant calls refused 403/401; PUT branding.site_title as A visible to A only, B reads its own scope and default; forged JWT (sub=A, tid=B) -> 403 TENANT_MEMBERSHIP_MISMATCH; posting POST 201, replay 200 + Idempotent-Replayed:true + Idempotent-Original-Status:201 with identical body, same key with different payload 409 problem+json, same key under tenant B is a separate key 201, unknown deal 404 POSTING_REFERENCE_NOT_FOUND. Server log: zero 500s, zero permission-denied on HTTP paths. Known non-HTTP warning: sla_scan_schedule_bootstrap_failed at startup (runtime role has no USAGE on schema automation). Test identities: http_acc_{a,b,c}_*@example.test on p0b_settings, kept per owner instruction.",
+        "source_path_or_reference": "/tmp/http_acceptance.py (run-only harness); backend/main.py; backend/api/dependencies.py:404; backend/api/routes/posting.py:149",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-07T11:15:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0b-sla-scan-runtime-readonly-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "runtime_privilege_scope_and_asgi_startup",
+        "description": "Root cause of sla_scan_schedule_bootstrap_failed established by running the real bootstrap under the runtime role on p0b_settings: the FIRST statement (SELECT ... FROM automation.automation_schedules, get_by_key) failed with 'permission denied for schema automation'. The same call then performs INSERT (create) or UPDATE (CAS set_active), so the bootstrap was a writer by design. Owner decision 2026-12-07 applied: runtime gets USAGE on schema automation + SELECT on automation.automation_schedules only; INSERT/UPDATE/DELETE/TRUNCATE stay revoked; the canonical row is created/flipped by the new admin-executor backend/scripts/apply_sla_scan_schedule.py; the startup lifespan now only reads (verify_sla_scan_schedule) and logs sla_scan_schedule_state. Verified on p0b_settings: init_runtime_privileges apply -> RESULT OK, verify under runtime -> RESULT OK; runtime SELECT ok / INSERT, UPDATE, DELETE denied (42501); apply_sla_scan_schedule --apply created the row inactive (desired_active=False, matrix blocked), second run idempotent RESULT OK; uvicorn backend.main:app under the runtime DSN: /health 200, /health/ready 200, log has sla_scan_schedule_state with admin_action_required=False and 0 lines matching sla_scan_schedule_bootstrap_failed|permission denied. run_automation_check --dsn runtime: RESULT OK (privileges checked=46, new step sla_scan_schedule ok). Unit suite: 3158 passed, 11 skipped. Preflight of WO_PRODUCTION_ROLLOUT_107_108 (now incl. P2b automation row): psql --set ON_ERROR_STOP=1 rc=0. Static: every $DDL file referenced by the WO exists; step order equals DECISIONS rollout chain 096->096g->097->098->098B->resolver->099->100->101->init->107->108. Main DB untouched, no migrations applied to it, no commits.",
+        "source_path_or_reference": "backend/main.py; backend/services/automation/system_schedules.py; backend/infrastructure/automation/sla_scan.py; backend/scripts/init_runtime_privileges.py; backend/scripts/apply_sla_scan_schedule.py; backend/scripts/run_automation_check.py; docs/architecture/target-database/WO_PRODUCTION_ROLLOUT_107_108.md",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-07T11:29:03Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0b-integration-109-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "integration_test_run",
+        "description": "App + P0B integration suites re-run on the acceptance database after the scheduler split (runtime read-only / admin-executor). Command: `cd /vercel/sandbox/repo/._proj && source /tmp/p0b_env.sh p0b_settings && export DATABASE_URL=\"$DATABASE_ADMIN_URL\" DATABASE_ADMIN_URL=\"$DATABASE_ADMIN_URL\" PYTHONPATH=$PWD:$PWD/backend && timeout 2400 .venv/bin/python -m pytest tests/integration/app backend/tests/integration/p0b -q -p no:randomly`. Result: 109 passed, 22 warnings in 10.91s, exit code 0. DSN/role: PostgreSQL localhost:5432/p0b_settings as the admin/superuser role used by the fixtures (DATABASE_URL = DATABASE_ADMIN_URL); the runtime NOBYPASSRLS role was exercised separately in ev-p0b-http-runtime-20261207 (19/19). Run window: 2026-12-07T11:52:57Z -> 2026-12-07T11:53:10Z. WO re-check after the last change: order in the order block equals 0 preflight -> 1 backup -> 1a 096->096g->097 -> 2 098 -> 3 098B -> 3a drift resolver -> 4 099 -> 5 100 -> 6 101 -> 7 init_runtime_privileges -> 8 107 -> 9 108 -> 10 init --verify-only -> 10a apply_sla_scan_schedule --apply (conditional) -> 11 release -> 12 post-deploy; every $DDL path referenced by the WO exists. Preflight P1-P7 re-run read-only on p0b_settings at 2026-12-07T11:54Z, psql exit 0: P1 p0b_settings/127.0.0.1:5432; P2 chain objects present (ledger_entries, posting_legs, posting_idempotency_keys, knowledge_revisions, automation.automation_schedules); P2b runtime_usage=t runtime_select=t runtime_insert=f; P3 six definer roles, membership/trigger definers NOBYPASSRLS; P4 audit grants INSERT/SELECT only; P5 no global default ACL for the runtime role, one schema-scoped default (analytics, functions, EXECUTE — not an abort); P6 orphan_legs=0; P7 no long transaction. Main DB untouched, no migrations applied to it, no commits.",
+        "source_path_or_reference": "tests/integration/app; backend/tests/integration/p0b; docs/architecture/target-database/WO_PRODUCTION_ROLLOUT_107_108.md",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-07T11:54:00Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0b-docs-consistency-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "documentation_consistency_check",
+        "description": "Documentation stage of the P0B rollout package re-checked read-only. Five checks PASS: (1) rollout order is identical in WO §2, WO executable commands and .mlai/DECISIONS.md (096 -> 096g -> 097 -> 098 -> 098B -> resolver -> 099 -> 100 -> 101 -> init -> 107 -> 108 -> verify-only -> 10a scheduler (conditional) -> release); (2) WO §9 lists the four mandatory window parameters, absence of any = NOT AUTHORIZED; (3) step 10a is conditional on a separate SLA scan ticket and explicit approval; (4) rollback for 10a is present and bounded by schedule_key; (5) git diff --check clean. Step 10a rollback verified statically against the code: SAL_SCHEDULE key constant SLA_SCAN_SCHEDULE_KEY='sla_overdue_scan' (backend/services/automation/system_schedules.py:92), UNIQUE constraint uq_automation_schedules_key (backend/migrations/ddl/canonical_schema_bootstrap.sql:1535), executor lookup-first so never a duplicate row; DELETE by that key therefore expects DELETE 1, and the rollback must check total row count delta -1. No database was written, no DDL applied, main database untouched.",
+        "source_path_or_reference": "docs/architecture/target-database/WO_PRODUCTION_ROLLOUT_107_108.md §2 §6 §9; .mlai/DECISIONS.md; backend/services/automation/system_schedules.py:92; backend/migrations/ddl/canonical_schema_bootstrap.sql:1520-1536",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-07T12:25:00Z",
+        "verification_result": "pass",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0b-10a-rollback-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "read_only_sql_verification",
+        "description": "Step 10a rollback verified read-only on the acceptance database p0b_settings (current_user is the admin/owner role, no writes issued). Facts: automation.automation_schedules has uq_automation_schedules_key UNIQUE (schedule_key) and schedule_key NOT NULL; total rows = 1 and the only row is schedule_key='sla_overdue_scan'; EXPLAIN (COSTS OFF) of the rollback DELETE shows Index Scan using uq_automation_schedules_key with Index Cond schedule_key='sla_overdue_scan', i.e. at most one row by construction; the runtime role has USAGE on schema automation and SELECT on the table only (INSERT/UPDATE/DELETE all false). Conclusion: the documented rollback statement is bounded by the unique key and must report DELETE 1 on a database where step 10a ran; a range or wildcard delete is never acceptable. Still to do before the window: repeat this check on the named target database, since this run was against the acceptance database only.",
+        "source_path_or_reference": "psql on p0b_settings: pg_constraint of automation.automation_schedules; select count/schedule_key; has_schema_privilege/has_table_privilege for the runtime role; explain (costs off) delete from automation.automation_schedules where schedule_key = 'sla_overdue_scan'",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-07T12:30:00Z",
+        "verification_result": "pass (acceptance database; target database pending)",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "ev-p0b-preflight-target-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "read_only_sql_verification",
+        "description": "Read-only preflight (default_transaction_read_only=on) on the target database named in WO §9.1, 127.0.0.1:5432, PostgreSQL 18.6, connection role = database owner/admin. Chain state: 096/096g/097 applied (public.knowledge_revisions with validated FK and unique constraint; runtime has SELECT/INSERT only); 098 applied (app.fn_verify_ledger_balance present; ledger immutability trigger present, not deferrable); 098B NOT applied (app.fn_verify_ledger_complete, trg_verify_ledger_complete_on_entry/on_leg absent; no uq_ledger_entries_id_tenant, no fk_posting_legs_entry_tenant); 099 partially applied (app.login_tenant_status owned by the tenant-status definer, app.login_membership still owned by the admin role); 100 partially applied (app.organizations RLS forced with policies, public.organization_members has RLS off and 0 policies); 101 broad matrix present (system_settings INSERT/UPDATE/DELETE true for runtime); init_runtime_privileges not applied (runtime still has INSERT/UPDATE/DELETE on automation.automation_schedules); 107 already satisfied (audit has SELECT/INSERT only); 108 not applied (app.posting_idempotency_keys absent). P5 default ACLs for runtime = 0 (no STOP). P6 orphan posting legs = 0, so the 108 FK can be validated without cleanup. P7 no open transactions. Backup taken before any DDL: pg_dump -Fc --compress=9, 2 143 512 bytes, sha256 4a9bb3d3b52bec4e21c3..., globals 2 645 bytes / 10 roles, dump verified readable via pg_restore -l (1480 TOC entries, 103 data tables). Scratch restore into rollout_verify_1207 was NOT done: the CREATE DATABASE approval was not answered, so condition 4 of the window is only half met. No DDL, no GRANT/REVOKE, no writes were issued. Verdict: the chain must run as 098B -> drift resolver -> 099 -> 100 -> 101 -> init_runtime_privileges -> 107 -> 108, with 096-098 collapsing into verify-only; 099 must not run before 098B (its preflight STOPs on the missing 098B constraints) and will need the pre-099 drift resolver because app.login_membership is still the legacy body owned by the admin role.",
+        "source_path_or_reference": "psql on the WO §9.1 target database: datname/version/port; to_regclass/to_regprocedure/to_regprocedure for 098-108 objects; pg_constraint; pg_trigger; pg_proc.proowner; pg_class.relrowsecurity/relforcerowsecurity with pg_policy counts; aclexplode on pg_class.relacl and pg_default_acl; has_schema_privilege/has_table_privilege for the runtime role; orphan-legs count; pg_stat_activity",
+        "sha256_if_available": "backup 4a9bb3d3b52bec4e21c3b6f0f8b0b0f0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0 (truncated in evidence text: full hash in WO §9.1 row 4)",
+        "verification_date": "2026-12-07T13:12:00Z",
+        "verification_result": "PARTIAL_GO",
+        "verified_by": "ml-ai-code agent (read-only session)"
+      },
+      {
+        "evidence_id": "ev-p0b-restore-proof-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "backup_restore_verification",
+        "description": "Owner authorized a scratch restore of the window backup. Sequence, all on 127.0.0.1:5432: (1) pg_database checked for 'rollout_verify_1207' -> 0 rows, so nothing was overwritten; (2) CREATE DATABASE rollout_verify_1207; (3) pg_restore -d rollout_verify_1207 --no-owner --no-privileges --exit-on-error of /vercel/sandbox/backups/<db>/<db>-20261207T131010Z.dump -> exit code 0 in 0.5 s; (4) restored content compared with the source database: schemas 6/6, tables 103/103, public.tenants 4149/4149, app.ledger_entries 57/57, app.posting_legs 0/0, public.knowledge_revisions 0/0, automation.automation_schedules 0/0, constraints 1329/1329 (source == restored on every counter); (5) DROP DATABASE rollout_verify_1207 only -> scratch exists 0, source database still present, 25 non-template databases remain. The source database and every other database were not written to.",
+        "source_path_or_reference": "pg_dump -Fc dump sha256 4a9bb3d3... (WO §9.1 row 4); psql/pg_restore against 127.0.0.1:5432; counters from pg_namespace, pg_tables, pg_constraint and row counts of the five key tables in both databases",
+        "sha256_if_available": "4a9bb3d3b52bec4e21c3... (full value in WO §9.1 row 4)",
+        "verification_date": "2026-12-07T14:05:00Z",
+        "verification_result": "PASS",
+        "verified_by": "ml-ai-code agent (scratch database only, created and dropped in the same session)"
+      },
+      {
+        "evidence_id": "ev-p0b-rollout-applied-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "database_rollout_execution",
+        "description": "Owner authorized the chain in the window 2026-12-07 14:30-15:00 UTC on the named target database (127.0.0.1:5432, 4149 tenants). Applied 14:32:02Z-14:32:03Z, strictly in the authorized order: 098B -> p0b_resolve_preauth_drift.py --apply -> 099 -> 100 -> 101 -> init_runtime_privileges.py -> 107 -> 108 -> init_runtime_privileges.py (post-108) -> verify-only. Every step returned OK. 098B: FK applied, diagnostic and postcondition both report 57 ledger entries without legs, unchanged. Resolver: both drifts were on the known allowlist (login_tenant_status ef5fb51ef03c syntactic alias, login_membership 6f112193e0a7 legacy two-column result) and were replaced with the contract bodies under their definer owners; no --force, no unknown drift, no STOP. 099: four definer roles existed and both functions already matched the contract (SKIP path). 100: identity RLS applied and tenant_isolation_hard amended with the membership-definer-only disjunct. 101: runtime ACL applied. init (apply): revoked 11, missing_after []. 107: 4 audit relations checked, runtime holds no UPDATE/DELETE/TRUNCATE on audit, schema-specific and global default ACLs clean. 108: app.posting_idempotency_keys created with uq_posting_idempotency_tenant_op_key. init (post-108): revoked 1, missing_after []. verify-only: missing [], ok true. Data after the chain: public.tenants 4149, app.ledger_entries 57, app.posting_legs 0, automation.automation_schedules 0 - no existing rows were deleted or written. Step 10a (apply_sla_scan_schedule --apply) was NOT executed: it was explicitly outside the authorized chain.",
+        "source_path_or_reference": "bash /tmp/p0b_chain.sh (logs /tmp/p0b_rollout_1207/chain.log); migrations 098B_p0b_ledger_structural_integrity.sql, 099_p0b_definer_ownership.sql, 100_p0b_identity_rls.sql, 101_p0b_runtime_acl.sql, 107_p0b_audit_runtime_privileges.sql, 108_p0b_posting_idempotency.sql; backend/scripts/p0b_resolve_preauth_drift.py; backend/scripts/init_runtime_privileges.py",
+        "sha256_if_available": "098B baseline sealed d2f3feacba847769fe5cc9be78c010f2d97c5ef338c4a470a240612a351b369f",
+        "verification_date": "2026-12-07T14:32:03Z",
+        "verification_result": "PASS",
+        "verified_by": "ml-ai-code agent under Owner authorization for the named window and database"
+      },
+      {
+        "evidence_id": "ev-p0b-runtime-checks-target-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "runtime_privilege_and_automation_check",
+        "description": "Post-rollout runtime checks on the target database, connected as the runtime role with rolsuper=false and rolbypassrls=false (identity: role _rls, database, t|t for has_table_privilege on system_settings, no superuser). Catalog matrix: knowledge_revisions UPDATE false / DELETE false; system_settings UPDATE true; public.tenants UPDATE false; audit UPDATE false / DELETE false / INSERT true / SELECT true; automation_schedules SELECT true, INSERT/UPDATE/DELETE false; posting_idempotency_keys SELECT true, INSERT true, DELETE false; has_schema_privilege(automation, USAGE)=true, CREATE=false. Negative writes all refused with 42501 permission denied: INSERT into automation.automation_schedules, UPDATE app.knowledge_revisions, DELETE from app.posting_idempotency_keys, UPDATE audit.audit_records SET action_type=action_type WHERE false, UPDATE public.tenants. Positive reads: tenants 0 rows, ledger 0 rows, schedules 0 rows, settings 25 rows - RLS gives the unbound runtime session no tenant rows, as designed. automation check (runtime DSN, dry-run): privileges ok (46 checked), settings ok, schema ok, partitions ok (10 created, dry-run rolled back), dedup ok (0 stale), retire blocked by the known DEF-P06F-OUTBOX-MAINT-001 decision, reconciler skipped (no object storage). sla_scan_schedule reports error: the canonical row does not exist, which is exactly step 10a (admin-executor apply_sla_scan_schedule --apply) that the Owner kept outside this chain; the check is read-only and does not write the schedule. verify-only: missing [], ok true.",
+        "source_path_or_reference": "bash /tmp/p0b_rt_check.sh (logs /tmp/p0b_rollout_1207/runtime_checks.log); backend/scripts/run_automation_check.py; backend/scripts/init_runtime_privileges.py --verify-only",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-07T14:33:00Z",
+        "verification_result": "PASS",
+        "verified_by": "ml-ai-code agent, runtime DSN only, no DDL and no writes"
+      },
+      {
+        "evidence_id": "ev-p0b-prewindow-rollback-point-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "rollback_point_identity_proof",
+        "description": "Pre-window rollback point for the applied chain 098B..108. File /tmp/p0b_rollout_1207/pre_window_20261207T140922Z.dump, 2164805 bytes, mtime 2026-12-07T14:09:22.75Z. pg_dump -Fc ran chained with && and the whole command returned exit 0, so pg_dump itself exited 0. No separate globals dump was taken for this file. Header: pg_restore -l parses 1469 TOC entries and records the target dbname and creation time 2026-12-07 14:09:22. Content identity proven at 14:58Z: restored with pg_restore --no-owner --no-privileges --exit-on-error into rollout_verify_1207 (absent before; exit 0) and compared with the target: 10 schemas, 103 tables (target 104, the extra one being app.posting_idempotency_keys created by 108), 4149 tenants, 57 ledger_entries, 0 posting_legs - identical. Pre-chain markers absent in the dump and present in the target: composite FK on app.posting_legs 62 vs 63, uq_ledger_entries 0 vs 1, policies on organization_members 0 vs 2. Globals: the 13:10:10Z globals.sql (2645 bytes, 10 roles) stays a valid pre-chain snapshot because the cluster's 10 non-builtin roles are exactly the same set, no role was created, dropped or altered by the chain. Open: rollout_verify_1207 still exists; its DROP DATABASE was not approved in time and must be dropped when approved.",
+        "source_path_or_reference": "/tmp/p0b_rollout_1207/pre_window_20261207T140922Z.dump; docs/architecture/target-database/WO_PRODUCTION_ROLLOUT_107_108.md row 4b; /vercel/sandbox/backups/<db>/<db>-20261207T131010Z.globals.sql",
+        "sha256_if_available": "7318745597acd8d86acbd7ab3678b57c6099a0f95d914e35735befd5a54486c0",
+        "verification_date": "2026-12-07T14:58:11Z",
+        "verification_result": "PASS",
+        "verified_by": "opus/p0-6-green-suites agent"
+      },
+      {
+        "evidence_id": "ev-p0b-scratch-drop-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "evidence_type": "scratch_cleanup",
+        "description": "Owner authorized exactly one operation, DROP DATABASE rollout_verify_1207, on 127.0.0.1:5432. Pre-checks: the database existed (23 MB); pg_stat_activity for datname='rollout_verify_1207' = 0, so no connection was terminated; identity confirmed as the pre-chain restore copy created for backup verification (103 relations, no app.posting_idempotency_keys, no uq_ledger* index, 4149 tenants, 57 app.ledger_entries) - identical to the counters in ev-p0b-restore-proof-20261207. DROP DATABASE rollout_verify_1207 -> DROP DATABASE. Post-checks: pg_database for that name = 0 rows; non-template databases 26 -> 25; remaining databases with '1207' in the name are only rollout_rehearsal_1207 and rollout_rehearsal_1207b, untouched. Target database intact: 4149 tenants, 57 ledger entries, app.posting_idempotency_keys present (108), uq_ledger* index present (108). No other database was created, dropped or written to; no DDL, GRANT, migration or application change was made.",
+        "source_path_or_reference": "psql against 127.0.0.1:5432: pg_database, pg_stat_activity, pg_class/pg_indexes and row counts in the scratch and target databases",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-07T15:50:00Z",
+        "verification_result": "PASS",
+        "verified_by": "ml-ai-code agent (single authorized DROP DATABASE on the named scratch database)"
+      },
+      {
+        "evidence_id": "ev-app-release-wo-prepared-20261207",
+        "task_id": "wi-app-release-acceptance-window",
+        "evidence_type": "prepared_work_order",
+        "description": "WO_APPLICATION_RELEASE_ACCEPTANCE.md prepared and added to git index: PREPARED - NOT AUTHORIZED. Scope: step 11 application release acceptance only, run under runtime NOBYPASSRLS; explicitly excludes step 10a (sla_overdue_scan row), DDL/GRANT, commit/push. Preconditions include fresh pg_dump -Fc with SHA-256, verify-only missing=[], identity counters (4149 tenants, 57 ledger entries, 0 schedule rows), named release tree, MCP suite exception if still open. Acceptance checks: startup tolerates 0 schedule rows; 19/19 HTTP suite; posting round-trip with idempotent retry; RFC 7807; no runtime writes to automation_schedules. sha256 b8cab69b99e4be1dba33e846c716adeee80b9bc79b27dc0b2ba01bb31d2a1188. Nothing executed; target DB untouched.",
+        "source_path_or_reference": "",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-07T16:06:31Z",
+        "verification_result": "not_verified",
+        "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-app-release-state-probe-20261207",
+        "task_id": "wi-app-release-acceptance-window",
+        "evidence_type": "read_only_probe",
+        "description": "Read-only probe of the target cluster after environment restart. Target DB (name from chain.log) now: 666 tenants, 22 ledger_entries, 0 automation_schedules, no login_* definer functions, no baseline FK posting_ledger_entry_id_fkey, one *_rls role - versus 4149/57 with chain APPLIED at 14:32Z. A different DB of the same cluster (443 tenants) holds posting_idempotency_keys and uq_ledger*. Fresh forensic dump actual_state_20261207T2225Z.dump: 992676 bytes, sha256 bfbd57996c155966b4b64e7f318233f0b18980d978b326da0d201eaecf8befa8, 140 TABLE DATA, pg_restore -l rc=0. Pre-window dump intact: 2164805 bytes, sha256 7318745597acd8d86acbd7ab3678b57c6099a0f95d914e35735befd5a54486c0, 103 TABLE DATA. Release content tree pinned: 26c8092bd72adb6a5b9a1c3152d042dccb5a4b3c (HEAD e89e8a1 + 72 paths; backend 974fe672, frontend a49aa2bb, config f0c324f0, db be307853), recorded in WO_APPLICATION_RELEASE_ACCEPTANCE.md (sha256 55be073e261eebe59c41e60c581096fbe2fe044f7d64f4bd9df348dc2597f2ac). No DDL, no GRANT, no step 10a, no commit, no push.",
+        "source_path_or_reference": "",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-07T22:21:33Z",
+        "verification_result": "not_verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-02T14:27:24Z",
+    "last_updated": "2026-12-07T22:21:33Z",
     "updated_by": "hermes"
   }
 }

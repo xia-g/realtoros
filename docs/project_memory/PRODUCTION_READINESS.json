@@ -190,9 +190,39 @@
         "dependencies": [],
         "blocker": "blk-p45-independent-verdict; blk-outbox-retire-overreach",
         "responsible_task": "p1-0-p4-p5-correction"
+      },
+      {
+        "requirement_id": "pr-operations-002",
+        "category": "operations",
+        "description": "MCP suite passes its own tenant-isolation and critical-scenario acceptance before MCP enters the first production release",
+        "status": "pending",
+        "evidence": "docs/project_memory/BLOCKERS.json blk-mcp-suite-repair",
+        "dependencies": [],
+        "blocker": "blk-mcp-suite-repair",
+        "responsible_task": "wi-p2-mcp-suite-repair"
+      },
+      {
+        "requirement_id": "pr-database-003",
+        "category": "database",
+        "description": "P0B package 096–108 applied on the named production target database inside an Owner-approved window (target DB + host:port, start with TZ, duration and end, confirmed backup and rollback), followed by read-only schema/RLS/ACL checks and a separate explicit approval to apply migrations",
+        "status": "pending",
+        "evidence": "docs/architecture/target-database/WO_PRODUCTION_ROLLOUT_107_108.md §9; ev-p0b-integration-109-20261207; ev-p0b-http-runtime-20261207",
+        "dependencies": [],
+        "blocker": "Owner approval of the rollout window pending",
+        "responsible_task": "wi-p2-p0b-chain-096-108"
+      },
+      {
+        "requirement_id": "pr-database-004",
+        "category": "database",
+        "description": "Step 10a rollback statement verified read-only on the target database before the window: DELETE FROM automation.automation_schedules WHERE schedule_key = 'sla_overdue_scan' must report DELETE 1 with total row delta -1, never a range or wildcard; rollback is not automated in the executor",
+        "status": "pending",
+        "evidence": "ev-p0b-10a-rollback-20261207 (acceptance database p0b_settings, 2026-12-07); blocker blk-10a-rollback-not-automated",
+        "dependencies": [],
+        "blocker": "blk-10a-rollback-not-automated",
+        "responsible_task": "wi-p2-p0b-chain-096-108"
       }
     ],
-    "last_updated": "2026-12-01T12:53:33Z",
+    "last_updated": "2026-12-07T12:24:52Z",
     "updated_by": "hermes"
   }
 }

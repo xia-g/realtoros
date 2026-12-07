@@ -27,7 +27,9 @@ from backend.platform.ai_gateway.autonomy import AutonomyLevel
 from backend.platform.ai_gateway.gates import ApprovalGateType
 from backend.domains.crm.models import Client
 from backend.domains.deal.models import Deal
-from backend.domains.accounting.models import LedgerEntry
+from backend.infrastructure.accounting.ledger_repository import PostgresLedgerEntryRepository
+from backend.platform.errors.base import DomainInvariantError
+from sqlalchemy.exc import IntegrityError
 from backend.domains.crm.application.client_service import ClientApplicationService
 from backend.domains.deal.application.deal_service import DealApplicationService
 from backend.domains.accounting.application.accounting_service import AccountingApplicationService
@@ -168,10 +170,29 @@ async def record_posting(
     ctx: TenantContext = Depends(get_tenant_context),
     uow: PostgresUnitOfWork = Depends(get_unit_of_work),
 ):
-    ledger_repo = create_repository(uow.session, LedgerEntry, actor_id=ctx.user_id)
+    ledger_repo = PostgresLedgerEntryRepository(uow.session, actor_id=ctx.user_id)
     accounting_service = AccountingApplicationService(ledger_repo, uow)
     legs = [(item.account_number, item.debit_amount, item.credit_amount) for item in req.legs]
-    entry = await accounting_service.record_transaction(ctx, req.description, legs, req.deal_id)
+    try:
+        entry = await accounting_service.record_transaction(ctx, req.description, legs, req.deal_id)
+    except DomainInvariantError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"error": {"code": "POSTING_INCOMPLETE", "message": str(exc)}},
+        ) from exc
+    except IntegrityError as exc:
+        pgcode = getattr(exc.orig, "pgcode", None)
+        if pgcode == "23514":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"error": {"code": "POSTING_INCOMPLETE", "message": str(exc.orig)}},
+            ) from exc
+        if pgcode == "23503":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"error": {"code": "POSTING_REFERENCE_INVALID", "message": str(exc.orig)}},
+            ) from exc
+        raise
     tot_debit = sum(leg.debit_amount for leg in entry.legs)
     tot_credit = sum(leg.credit_amount for leg in entry.legs)
     return PostingResponse(

@@ -55,7 +55,10 @@ from backend.services.automation.system_schedules import (
     SlaOverdueScanDispatcher,
     SlaScanBootstrapResult,
     SlaScanRuntimeFlags,
+    SlaScanScheduleState,
+    VerifyCallable,
     bootstrap_sla_scan_schedule,
+    verify_sla_scan_schedule,
 )
 
 #: Closed-deal stages excluded from the scan — owned by the deal domain so the
@@ -240,14 +243,18 @@ class SlaScanScheduleStack:
     - ``dispatcher`` — the ``SCHEDULE_HANDLER_REGISTRY`` callback (allowlisted
       handler name ``sla_overdue_scan``): wire with ``wire_sla_scan_dispatch``
       or pass as the reconciler's ``handler_registry`` entry.
-    - ``bootstrap`` — async callable reconciling the ONE canonical
-      ``automation_schedules`` row (idempotent, flag + dependency-matrix gated):
-      run at startup, before the scheduler runtime acquires leadership.
+    - ``verify`` — read-only view of the ONE canonical ``automation_schedules``
+      row: run at startup so a missing or mismatched row is reported without the
+      runtime writing to a system table it does not own.
+    - ``bootstrap`` — async callable reconciling the row (create / CAS
+      activate): the admin-executor path
+      (``python -m backend.scripts.apply_sla_scan_schedule``), never the runtime.
     """
 
     handler: SLAOverdueScanHandler
     dispatcher: SlaOverdueScanDispatcher
     bootstrap: BootstrapCallable
+    verify: VerifyCallable
 
 
 def build_sla_scan_schedule_stack(
@@ -281,6 +288,12 @@ def build_sla_scan_schedule_stack(
     async def _bootstrap() -> SlaScanBootstrapResult:
         return await bootstrap_sla_scan_schedule(repository, flags=flags, clock=clock)
 
+    async def _verify() -> SlaScanScheduleState:
+        return await verify_sla_scan_schedule(repository, flags=flags)
+
     return SlaScanScheduleStack(
-        handler=handler, dispatcher=dispatcher, bootstrap=_bootstrap
+        handler=handler,
+        dispatcher=dispatcher,
+        bootstrap=_bootstrap,
+        verify=_verify,
     )

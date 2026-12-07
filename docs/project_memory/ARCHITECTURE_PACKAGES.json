@@ -516,6 +516,54 @@
         "implementation_status": "implemented",
         "implementation_evidence": "ev-028",
         "implementation_dir": "docs/implementation/P0.6/D_BACKEND/"
+      },
+      {
+        "package_id": "pkg-database-003",
+        "package_name": "P0B Database/RLS Restoration 096–108",
+        "description": "Reversible migration package that restores tenant isolation and least-privilege runtime access: pre-auth definer functions, RLS on the tenant root, runtime privilege matrix, audit privileges and posting idempotency. Implemented and rehearsed; production rollout not authorised.",
+        "status": "in_progress",
+        "state_detail": "PREPARED — NOT AUTHORIZED",
+        "phase": "P0B",
+        "dependencies": ["pkg-database-002"],
+        "decisions": [
+          "DEC-P0B-MEMBERSHIP-A",
+          "DEC-P0B-SCHEDULER-SPLIT",
+          "DEC-P0B-DOCSTRINGS-CLOSED"
+        ],
+        "deliverables": [
+          "backend/migrations/ddl/096_knowledge_revisions.sql",
+          "backend/migrations/ddl/096_knowledge_revisions_runtime_grants.sql",
+          "backend/migrations/ddl/097_knowledge_revisions_tenant_fk.sql",
+          "backend/migrations/ddl/098_p0b_ledger_integrity_and_preauth_ddl.sql",
+          "backend/migrations/ddl/098B_p0b_ledger_structural_integrity.sql",
+          "backend/migrations/ddl/098B_fn_verify_ledger_complete.body.sql",
+          "backend/migrations/ddl/099_p0b_definer_ownership.sql",
+          "backend/migrations/ddl/100_p0b_identity_rls.sql",
+          "backend/migrations/ddl/101_p0b_runtime_acl.sql",
+          "backend/migrations/ddl/107_p0b_audit_runtime_privileges.sql",
+          "backend/migrations/ddl/108_posting_idempotency.sql",
+          "backend/scripts/init_runtime_privileges.py",
+          "backend/scripts/p0b_resolve_preauth_drift.py",
+          "backend/scripts/apply_sla_scan_schedule.py",
+          "docs/architecture/target-database/WO_PRODUCTION_ROLLOUT_107_108.md"
+        ],
+        "acceptance_criteria": [
+          "Chain applies and re-applies cleanly on a fresh database built from canonical bootstrap",
+          "Runtime NOBYPASSRLS acceptance: HTTP round 19/19 PASS",
+          "ACLs match the approved matrix after init_runtime_privileges and 107",
+          "Owner approves the rollout window with four mandatory parameters"
+        ],
+        "verification_evidence": [
+          "ev-p0b-integration-109-20261207",
+          "ev-p0b-http-runtime-20261207",
+          "ev-p0b-docs-consistency-20261207"
+        ],
+        "open_issues": [
+          "blk-10a-rollback-not-automated",
+          "blk-mcp-suite-repair"
+        ],
+        "production_rollout": "NOT AUTHORIZED",
+        "owner_approval_status": "pending"
       }
     ],
     "last_updated": "2026-11-22T14:34:02Z",

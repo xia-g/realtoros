@@ -375,3 +375,55 @@ async def bootstrap_sla_scan_schedule(
 
 #: Re-exported for infra wiring helpers (``Callable[[], Awaitable[...]]``).
 BootstrapCallable = Callable[[], Awaitable[SlaScanBootstrapResult]]
+
+
+@dataclass(frozen=True, slots=True)
+class SlaScanScheduleState:
+    """Read-only view of the canonical SLA scan row (runtime role, no writes).
+
+    ``automation.automation_schedules`` is a system table maintained by the
+    admin-executor, not by the runtime role. The runtime path only reads the
+    row and reports whether an administrative pass is still owed.
+    """
+
+    schedule_key: str = SLA_SCAN_SCHEDULE_KEY
+    exists: bool = False
+    is_active: bool = False
+    desired_active: bool = False
+    blocked: bool = False
+    missing_dependencies: tuple[str, ...] = ()
+
+    @property
+    def admin_action_required(self) -> bool:
+        """True when the admin-executor must create or re-activate the row."""
+        return not self.exists or self.is_active != self.desired_active
+
+
+async def verify_sla_scan_schedule(
+    repository: AutomationScheduleRepository,
+    *,
+    flags: SlaScanRuntimeFlags,
+) -> SlaScanScheduleState:
+    """Read the canonical row and compare it with the desired state (no writes).
+
+    The startup lifespan runs this under the runtime role: USAGE on schema
+    ``automation`` and SELECT on ``automation.automation_schedules`` are the
+    whole grant. Creating or flipping the row is the admin-executor's job
+    (``python -m backend.scripts.apply_sla_scan_schedule``).
+    """
+    matrix = evaluate_sla_scan_dependencies(flags)
+    desired_active = flags.sla_scan_enabled and matrix.ok
+    blocked = flags.sla_scan_enabled and not matrix.ok
+
+    existing = await repository.get_by_key(SLA_SCAN_SCHEDULE_KEY)
+    return SlaScanScheduleState(
+        exists=existing is not None,
+        is_active=bool(existing is not None and existing.is_active),
+        desired_active=desired_active,
+        blocked=blocked,
+        missing_dependencies=matrix.missing,
+    )
+
+
+#: Read-only verification callable (runtime wiring).
+VerifyCallable = Callable[[], Awaitable[SlaScanScheduleState]]

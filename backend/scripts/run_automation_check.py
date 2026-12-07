@@ -4,6 +4,8 @@
 The scheduler and every automation flag stay OFF; this script runs the same
 steps by hand on dev/staging so the operator can see each one succeed:
 
+  0. privileges — the runtime role holds the grants the API needs (WI-2;
+                  missing entries are named, the check is read-only)
   1. settings   — the effective retention/limit values from ``public.system_settings``
   2. schema     — the canonical tables the steps rely on exist
   3. partitions — ``outbox.fn_ensure_partitions`` (dry-run rolls the transaction back)
@@ -63,6 +65,124 @@ def _check_settings(effective: dict[str, Any]) -> dict[str, Any]:
         "step": "settings",
         "status": "ok",
         "detail": {key: effective[key] for key in keys},
+    }
+
+
+def _check_sla_scan_schedule(conn) -> dict[str, Any]:
+    """Canonical SLA scan row vs the desired state (read-only, no writes).
+
+    ``automation.automation_schedules`` is a system table: the runtime only
+    reads it, so a missing or mismatched row is fixed by the admin-executor
+    (``python -m backend.scripts.apply_sla_scan_schedule --apply``), not here.
+    """
+    from backend.infrastructure.automation.runtime_composition import (
+        ProductionAutomationConfig,
+    )
+    from backend.services.automation.system_schedules import (
+        SLA_SCAN_SCHEDULE_KEY,
+        SlaScanRuntimeFlags,
+        evaluate_sla_scan_dependencies,
+    )
+
+    config = ProductionAutomationConfig.from_settings(settings)
+    flags = SlaScanRuntimeFlags(
+        scheduler_enabled=config.scheduler_enabled,
+        leader_election_enabled=config.leader_election_enabled,
+        reconciliation_enabled=config.reconciliation_enabled,
+        claiming_enabled=config.claiming_enabled,
+        execution_enabled=config.execution_enabled,
+        recovery_enabled=config.recovery_enabled,
+        sla_scan_enabled=config.sla_scan_enabled,
+        sla_breach_consumer_enabled=config.sla_breach_consumer_enabled,
+    )
+    matrix = evaluate_sla_scan_dependencies(flags)
+    desired_active = flags.sla_scan_enabled and matrix.ok
+    try:
+        row = conn.execute(
+            text(
+                "SELECT is_active FROM automation.automation_schedules "
+                "WHERE schedule_key = :key"
+            ),
+            {"key": SLA_SCAN_SCHEDULE_KEY},
+        ).first()
+    except Exception as exc:  # schema/table absent or not readable
+        return {
+            "step": "sla_scan_schedule",
+            "status": "error",
+            "detail": {"error": str(exc), "schedule_key": SLA_SCAN_SCHEDULE_KEY},
+        }
+    exists = row is not None
+    is_active = bool(exists and row[0])
+    ok = exists and is_active == desired_active
+    return {
+        "step": "sla_scan_schedule",
+        "status": "ok" if ok else "error",
+        "detail": {
+            "schedule_key": SLA_SCAN_SCHEDULE_KEY,
+            "exists": exists,
+            "is_active": is_active,
+            "desired_active": desired_active,
+            "blocked": flags.sla_scan_enabled and not matrix.ok,
+            "missing_dependencies": list(matrix.missing),
+            **(
+                {}
+                if ok
+                else {
+                    "hint": "python -m backend.scripts.apply_sla_scan_schedule "
+                    "--dsn <admin dsn> --apply"
+                }
+            ),
+        },
+    }
+
+
+def _check_privileges(conn) -> dict[str, Any]:
+    """The runtime role's grants, as a named failure list (read-only)."""
+    from backend.scripts.init_runtime_privileges import forbidden_checks, required_checks
+
+    role = conn.execute(text("SELECT current_user")).scalar()
+    missing: list[str] = []
+    for kind, object_name, privilege in required_checks():
+        statement = (
+            "SELECT has_schema_privilege(current_user, :object, :privilege)"
+            if kind == "schema"
+            else "SELECT has_table_privilege(current_user, CAST(:object AS regclass), :privilege)"
+        )
+        try:
+            held = conn.execute(
+                text(statement), {"object": object_name, "privilege": privilege}
+            ).scalar()
+        except Exception:  # unknown object — a missing object is also a missing privilege
+            missing.append(f"{object_name}:{privilege} (object not found)")
+            continue
+        if not held:
+            missing.append(f"{object_name}:{privilege}")
+    forbidden = forbidden_checks()
+    for _kind, object_name, privilege in forbidden:
+        try:
+            held = conn.execute(
+                text("SELECT has_table_privilege(current_user, CAST(:object AS regclass), :privilege)"),
+                {"object": object_name, "privilege": privilege},
+            ).scalar()
+        except Exception:  # the table is absent, so the privilege cannot be held
+            continue
+        if held:
+            missing.append(f"{object_name}:{privilege} (must be revoked)")
+    if missing:
+        return {
+            "step": "privileges",
+            "status": "error",
+            "detail": {
+                "role": role,
+                "missing": missing,
+                "hint": "python -m backend.scripts.init_runtime_privileges "
+                "--admin-dsn <admin dsn> --runtime-role " + str(role),
+            },
+        }
+    return {
+        "step": "privileges",
+        "status": "ok",
+        "detail": {"role": role, "checked": len(required_checks()) + len(forbidden)},
     }
 
 
@@ -175,11 +295,40 @@ def _check_reconciler(effective: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_report(dsn: str, *, apply: bool) -> dict[str, Any]:
-    effective = load_effective_settings_sync(dsn)
     report: dict[str, Any] = {
         "mode": "apply" if apply else "dry-run",
-        "steps": [_check_settings(effective)],
+        "steps": [],
     }
+
+    engine = create_engine(dsn, future=True)
+    try:
+        with engine.connect() as conn:
+            report["steps"].append(_check_privileges(conn))
+    finally:
+        engine.dispose()
+    if report["steps"][0]["status"] == "error":
+        report["failed"] = ["privileges"]
+        report["ok"] = False
+        return report
+
+    try:
+        effective = load_effective_settings_sync(dsn)
+    except PermissionError as exc:
+        report["steps"].append(
+            {
+                "step": "settings",
+                "status": "error",
+                "detail": {
+                    "error": str(exc),
+                    "hint": "python -m backend.scripts.init_runtime_privileges "
+                    "--admin-dsn <admin dsn>",
+                },
+            }
+        )
+        report["failed"] = [s["step"] for s in report["steps"] if s["status"] == "error"]
+        report["ok"] = False
+        return report
+    report["steps"].append(_check_settings(effective))
 
     engine = create_engine(dsn, future=True)
     try:
@@ -197,6 +346,7 @@ def build_report(dsn: str, *, apply: bool) -> dict[str, Any]:
                 report["steps"].append(_check_partitions(conn, effective, apply))
                 report["steps"].append(_check_dedup(conn, effective, apply))
                 report["steps"].append(_check_retire(conn, effective))
+                report["steps"].append(_check_sla_scan_schedule(conn))
                 if apply:
                     trans.commit()
                 else:

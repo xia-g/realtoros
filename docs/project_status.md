@@ -1,5 +1,19 @@
 # Project Status
 
+> **CURRENT STATE — canonical, 2026-12-07.** Project memory (`docs/project_memory/`) is the source of truth; read `PROJECT_STATE.json` first.
+>
+> - Phase: **P0B — database/RLS restoration package `096`–`108`**, status **APPLIED AND VERIFIED** on the target database in the authorised window `2026-12-07 14:30–15:00 UTC`.
+> - Applied 14:32:02–14:32:03Z, strictly in the authorised order `098B → resolver → 099 → 100 → 101 → init → 107 → 108 → init → verify-only`; every step OK, `verify-only` reports `missing=[]`.
+> - Next action: Owner decision on the application release and production acceptance. Step 10a (`apply_sla_scan_schedule --apply`) was **not** executed and stays a separate, explicitly authorised task.
+> - Verified: chain evidence `ev-p0b-rollout-applied-20261207`; runtime checks under `NOBYPASSRLS` `ev-p0b-runtime-checks-target-20261207` (all negative writes refused with `42501`, matrix matches the design); backup/rollback readiness proven by a scratch restore `ev-p0b-restore-proof-20261207`; earlier rehearsal PASS, HTTP runtime acceptance 19/19 PASS, app + P0B integration 109 passed.
+> - Data unchanged by the rollout: 4149 tenants, 57 ledger entries without legs, 0 posting legs, 0 schedule rows.
+> - Open: MCP suite (`blk-mcp-suite-repair`, work item `wi-p2-mcp-suite-repair`) before MCP enters the first release; step 10a rollback is manual (no `--rollback` in the executor).
+> - Repository: branch `opus/p0-6-green-suites`, HEAD `e89e8a1`, working tree not committed at sync time.
+>
+> Everything below this block is the historical log written before 2026-12-07 and is superseded where it conflicts with the block above.
+
+## Historical log (as of 2026-10-21)
+
 ## Active
 - Backend API running on :8090
 - Frontend (Next.js) running on :3000

@@ -446,23 +446,33 @@ async def lifespan(app: FastAPI):
         )
         app.state.automation_runtime = automation_runtime
 
-        # P6b: idempotent SLA scan canonical-row bootstrap (dependency-matrix
-        # gated — activates the row only when the full S5/S6 matrix is on).
+        # P6b: read-only view of the canonical SLA scan row. The runtime role
+        # holds SELECT on automation.automation_schedules only; creating or
+        # flipping the row belongs to the admin-executor
+        # (python -m backend.scripts.apply_sla_scan_schedule).
         # Non-fatal: a transient DB failure must not block the runtime wiring.
         if automation_runtime.sla_scan is not None:
             try:
-                bootstrap = await automation_runtime.sla_scan.bootstrap()
+                state = await automation_runtime.sla_scan.verify()
                 logger.info(
-                    "sla_scan_schedule_bootstrap",
-                    created=bootstrap.created,
-                    activated=bootstrap.activated,
-                    deactivated=bootstrap.deactivated,
-                    unchanged=bootstrap.unchanged,
-                    blocked=bootstrap.blocked,
-                    is_active=bootstrap.is_active,
+                    "sla_scan_schedule_state",
+                    exists=state.exists,
+                    is_active=state.is_active,
+                    desired_active=state.desired_active,
+                    blocked=state.blocked,
+                    admin_action_required=state.admin_action_required,
+                    missing=",".join(state.missing_dependencies) or "-",
                 )
+                if state.admin_action_required:
+                    logger.warning(
+                        "sla_scan_schedule_admin_action_required",
+                        exists=state.exists,
+                        is_active=state.is_active,
+                        desired_active=state.desired_active,
+                        hint="python -m backend.scripts.apply_sla_scan_schedule",
+                    )
             except Exception as e:
-                logger.warning("sla_scan_schedule_bootstrap_failed", error=str(e))
+                logger.warning("sla_scan_schedule_state_failed", error=str(e))
 
         # Scheduler runtime start — no-op when scheduler/election flags OFF.
         await automation_runtime.scheduler_runtime.acquire()

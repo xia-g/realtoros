@@ -1,0 +1,28 @@
+# 098B-fk-baseline v1
+artifact_version: 1
+captured_by_role: realtoros
+server_version: 18.6 (Ubuntu 18.6-0ubuntu0.26.04.1)
+system_identifier: 7713679479422419709
+database: realtoros
+database_oid: 16387
+schema: app
+schema_oid: 16388
+table: app.posting_legs
+table_oid: 18157
+parent_table: app.ledger_entries
+parent_table_oid: 18112
+constraint: posting_legs_ledger_entry_id_fkey
+constraint_oid_at_capture: 18175
+conkey_columns: ledger_entry_id
+confkey_columns: ledger_entry_id
+confrelid: app.ledger_entries
+confupdtype: a
+confdeltype: r
+confmatchtype: s
+condeferrable: false
+condeferred: false
+convalidated: true
+conislocal: true
+connoinherit: true
+constraintdef_normalized: FOREIGN KEY (ledger_entry_id) REFERENCES app.ledger_entries(ledger_entry_id) ON DELETE RESTRICT
+body_sha256: 602c40d6ee1c3c35a8e187f3041a16138f1e8bbaa52947f98def3bfc27c4a5f5

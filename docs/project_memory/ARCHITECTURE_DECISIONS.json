@@ -1176,9 +1176,73 @@
         "evidence": [],
         "created_at": "2026-12-02T14:29:03Z",
         "updated_at": "2026-12-02T14:29:03Z"
+      },
+      {
+        "decision_id": "DEC-P0B-MEMBERSHIP-A",
+        "title": "B10 membership selection: deterministic ORDER BY organization_id LIMIT 1, read before any ORM tenant context",
+        "context": "B10 (app.login_membership) returns active memberships without joined_at, so the earliest membership cannot be selected reliably; binding the RLS tenant context before membership resolution created a cyclic dependency.",
+        "decision": "Variant A: the application reads app.login_membership(user_id) BEFORE creating the ORM tenant context. No memberships -> 403 NO_ACTIVE_ORGANIZATION_MEMBERSHIP. Memberships exist but none for the token tid -> 403 TENANT_MEMBERSHIP_MISMATCH. On a match, choose the row with the smallest organization_id (unique per user via uq_org_members_org_user) and take LIMIT 1. user_id comes only from the verified authentication subject.",
+        "rationale": "Keeps the B10 contract unchanged, removes the cyclic dependency between membership check and RLS context, and is deterministic across repeated logins.",
+        "status": "approved",
+        "owner_approval": "APPROVED 2026-12-07",
+        "affected_packages": [
+          "pkg-database-003"
+        ],
+        "consequences": [
+          "B10 contract and migrations 099-101 unchanged",
+          "No runtime role widening, no RLS bypass",
+          "Tenant claim is never derived from request body data"
+        ],
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [],
+        "created_at": "2026-12-07T12:21:57Z",
+        "updated_at": "2026-12-07T12:21:57Z"
+      },
+      {
+        "decision_id": "DEC-P0B-SCHEDULER-SPLIT",
+        "title": "SLA scan schedule: runtime reads only, admin-executor writes",
+        "context": "Startup failed with sla_scan_schedule_bootstrap_failed; the first statement on automation.automation_schedules was a SELECT without USAGE on schema automation, and the bootstrap also writes (INSERT on create, UPDATE CAS on activate).",
+        "decision": "Runtime role gets USAGE on schema automation and SELECT on automation.automation_schedules only; creating or changing schedules is done by the separate admin-executor backend/scripts/apply_sla_scan_schedule.py. Startup lifespan calls sla_scan.verify() (read-only).",
+        "rationale": "Separates read paths from administrative writes, keeps the runtime matrix minimal, and does not break the startup schedule check.",
+        "status": "approved",
+        "owner_approval": "APPROVED 2026-12-07",
+        "affected_packages": [
+          "pkg-database-003"
+        ],
+        "consequences": [
+          "run_automation_check and WI-2 matrix carry the read grant and the forbidden INSERT/UPDATE/DELETE/TRUNCATE",
+          "No CREATE/INSERT/UPDATE/DELETE on other automation objects"
+        ],
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [],
+        "created_at": "2026-12-07T12:21:57Z",
+        "updated_at": "2026-12-07T12:21:57Z"
+      },
+      {
+        "decision_id": "DEC-P0B-DOCSTRINGS-CLOSED",
+        "title": "Four docstrings closed; tests must not force rewording",
+        "context": "Earlier docstring edits touched adapters.py, xml_detector.py, property_resolver.py and sla_scan.py while tests were red; the question was whether the tests or the documented behaviour was right.",
+        "decision": "The four documented behaviours are confirmed: adapters.py resolves the organization through app.organizations by tenant_id (tenant and organization UUIDs are not interchangeable); xml_detector.py does not guarantee that XML is well-formed; property_resolver.py returns None and the caller sets UNKNOWN; sla_scan.py closed stages are COMPLETED, CANCELLED, ARCHIVED.",
+        "rationale": "Owner confirmed each behaviour as the contract; stale tests must be corrected instead of rewording the docstrings.",
+        "status": "approved",
+        "owner_approval": "APPROVED 2026-12-07",
+        "affected_packages": [
+          "pkg-database-003"
+        ],
+        "consequences": [
+          "Docstrings stay as they are",
+          "A test that contradicts these statements is treated as outdated"
+        ],
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [],
+        "created_at": "2026-12-07T12:21:57Z",
+        "updated_at": "2026-12-07T12:21:57Z"
       }
     ],
-    "last_updated": "2026-12-02T14:29:03Z",
+    "last_updated": "2026-12-07T12:21:57Z",
     "updated_by": "hermes"
   }
 }

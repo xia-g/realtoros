@@ -6,21 +6,31 @@
     "project_id": "realtoros",
     "project_name": "Real Estate OS",
     "repository": "/home/xiag/real-estate-os",
-    "branch": "master",
-    "current_head": "14a7bc2",
-    "current_phase": "P1.1/P-2 — P-2.3 и P-2.5 ITEM-DONE; далее P-2.4 retention wiring",
-    "overall_status": "active",
-    "last_updated": "2026-12-01T21:56:07Z",
+    "branch": "opus/p0-6-green-suites",
+    "current_head": "e89e8a1",
+    "current_phase": "P0B — пакет 096–108: APPLIED AND VERIFIED на целевой БД в авторизованном окне 2026-12-07 14:30–15:00 UTC; шаг 10a (расписание SLA scan) НЕ выполнялся и остаётся отдельной задачей; релиз приложения и production acceptance — по отдельному разрешению",
+    "overall_status": "active — пакет 096–108 применён и проверен на целевой БД; следующие шаги (релиз приложения, production acceptance, шаг 10a) требуют отдельного явного разрешения Owner",
+    "last_updated": "2026-12-07T14:36:07Z",
     "current_architecture_baseline": "faabf30fe6fead08088f83ba971ba4d154b3e109",
-    "current_next_action": "Ждём решение Owner по P-2.2 (ADR-058, маппинг компаний B1/B2/B3), затем P-2.3. Открыто: blk-outbox-retire-overreach (свипер не запускать), DEF-P06F-OUTBOX-MAINT-001, production readiness — NOT VERIFIED, accounting.* runtime за feature flag.",
-    "production_readiness_status": "not_ready",
+    "current_next_action": "Решение Owner по релизу приложения и production acceptance (совместимая версия приложения, runtime-проверки, smoke tests). Шаг 10a apply_sla_scan_schedule --apply — только отдельным тикетом SLA scan и отдельным разрешением; ожидается ровно одна строка schedule_key='sla_overdue_scan', откат — одиночный DELETE с ожидаемым DELETE 1.",
+    "production_readiness_status": "NOT VERIFIED — production rollout NOT AUTHORIZED; MCP suite открыт как условие первого релиза",
     "principles_registry": "docs/principles/REGISTRY.md",
     "mcp_server": "real-estate-os/mcp/server/main.py",
-    "mcp_tools_count": 29,
+    "mcp_tools_count": 50,
     "mcp_write_tools": [
-      "create_task",
-      "update_task",
-      "update_project_status"
+      "pm_update_project_state",
+      "pm_create_task",
+      "pm_update_task_status",
+      "pm_update_task_progress",
+      "pm_register_blocker",
+      "pm_resolve_blocker",
+      "pm_update_blocker",
+      "pm_register_decision",
+      "pm_update_decision",
+      "pm_register_verification_evidence",
+      "pm_record_agent_activity",
+      "pm_update_production_readiness",
+      "pm_export_project_state"
     ],
     "project_memory_dir": "docs/project_memory/",
     "architecture_package": {
@@ -61,17 +71,31 @@
         "m5_task": "p0-6-m5-document-upload-promote",
         "m5_verdict": "CONDITIONAL PASS — browser E2E blocked by pre-existing AuthProvider.session() bug (M4 §5.3)",
         "m5_report": "docs/implementation/P0.6/M5/M5_FINAL_ACCEPTANCE_REPORT.md"
+      },
+      "pkg-database-003": {
+        "package_name": "P0B Database/RLS Restoration 096–108",
+        "status": "prepared_not_authorized",
+        "phase": "P0B",
+        "deliverables": "backend/migrations/ddl/096…108 + 3 scripts",
+        "work_order": "docs/architecture/target-database/WO_PRODUCTION_ROLLOUT_107_108.md",
+        "owner_approval_status": "pending",
+        "production_rollout": "NOT AUTHORIZED",
+        "evidence": [
+          "ev-p0b-integration-109-20261207",
+          "ev-p0b-http-runtime-20261207",
+          "ev-p0b-docs-consistency-20261207"
+        ]
       }
     },
-    "database": "PostgreSQL 17.10 (disposable, /tmp/hermes-p03-pg-GedB/sock:55450)",
+    "database": "Приёмочная/disposable: PostgreSQL p0b_settings (пересоздаётся цепочкой bootstrap → 090–097 → WI-2 → 098 → 098B → 099 → 100 → 101 → 107 → 108). Основная БД не изменялась. Целевая production БД будет названа Owner при approval окна.",
     "alembic_head": "068_backfill_company_tax_regimes",
     "phase_03_commit": "3fe18e8158c951706c7c90370057223223fb4103",
     "backend_port": 8090,
     "frontend_port": 3000,
-    "testing_suite": "Mode 1: 177 passed (p45rev_a); Mode 2: 170 passed / 7 skipped (p45rev_b); unit: 3102 passed / 11 skipped",
+    "testing_suite": "unit 3158 passed; app+P0B integration 109 passed (evidence ev-p0b-integration-109-20261207); HTTP runtime acceptance 19/19 PASS под runtime NOBYPASSRLS (evidence ev-p0b-http-runtime-20261207); MCP suite — отдельный блокер blk-mcp-suite-repair",
     "event_publisher_disabled": true,
     "updated_by": "hermes",
-    "previous_phase": "P0.6-C Database Architecture Design (APPROVED 2026-11-22)",
+    "previous_phase": "P1.1/P-2 (P-2.x settings, outbox, automation)",
     "p0_6_c_review": {
       "task_id": "p0-6-c-review",
       "verdict": "FAIL",
@@ -231,12 +255,9 @@
       "package_status": "CONDITIONALLY ACCEPTED"
     },
     "pending_actions": [
-      "P-2.5 → P-2.4 → P-2.6 → P-2.8/P-2.9 → P-2.7 → P-2.10 (план PLAN_P2_IMPLEMENTATION_20261201.md)",
-      "Owner: blk-settings-grants — вариант 1/2/3 (grant в 093 / env grants / fallback)",
-      "Owner: блокер 4 — A/B для fn_retire_partition (DEF-P06F-OUTBOX-MAINT-001)",
-      "Owner: ADR-056 вариант + Q1–Q5 (blk-p1-financial-ddl-freeze)",
-      "block-003 — решение по replay миграций 027/029",
-      "block-007 — ответы юриста L-001…L-007"
+      "Owner: четыре параметра окна rollout (БД+host:port, начало с TZ, длительность/конец, backup+rollback)",
+      "Owner approval на apply миграций — отдельно после preflight",
+      "wi-p2-mcp-suite-repair — отдельная задача, до включения MCP в первый релиз"
     ],
     "p0_6_e_full_implementation": {
       "status": "COMPLETED",
@@ -248,9 +269,9 @@
       "report": "docs/implementation/P0.6/E_DATABASE/P0_6_E_DATABASE_IMPLEMENTATION_REPORT.md",
       "manifest": "docs/implementation/P0.6/E_DATABASE/EVIDENCE_MANIFEST.md"
     },
-    "last_completed_task": "p2-5-automation-verification-script — скрипт проверки автоматизации, dry-run/apply OK",
+    "last_completed_task": "Согласованность rollout-документации: PREPARED — NOT AUTHORIZED; порядок в WO/DECISIONS/командах совпадает, 4 поля допуска и rollback 10a зафиксированы",
     "last_verification_evidence": "ev-p1-0-p45-reverification-20261201",
-    "git_head": "14a7bc2",
+    "git_head": "e89e8a1",
     "p0_6_f_forensic": {
       "verdict": "FAIL_PREMISE_INVALID",
       "evidence": "ev-035",
@@ -277,6 +298,64 @@
         "F6 fixture leakage residue"
       ]
     },
-    "next_recommended_task": "p2-4-retention-code-wiring"
+    "next_recommended_task": "Owner approval окна rollout (4 параметра) → read-only preflight на целевой БД",
+    "production_rollout": {
+      "status": "NOT AUTHORIZED",
+      "gate": "четыре обязательных параметра окна (БД+host:port, начало с TZ, длительность и конец, backup + rollback)",
+      "after_approval": "read-only preflight; применение миграций и release приложения согласуются отдельно",
+      "chain": "096 → 096g → 097 → 098 → 098B → resolver → 099 → 100 → 101 → init_runtime_privileges → 107 → 108 → verify-only → 10a scheduler (условно) → release",
+      "work_order": "docs/architecture/target-database/WO_PRODUCTION_ROLLOUT_107_108.md"
+    },
+    "current_package": {
+      "package_id": "pkg-database-003",
+      "name": "P0B Database/RLS Restoration 096–108",
+      "status": "PREPARED — NOT AUTHORIZED",
+      "migrations": [
+        "096_knowledge_revisions.sql",
+        "096_knowledge_revisions_runtime_grants.sql",
+        "097_knowledge_revisions_tenant_fk.sql",
+        "098_p0b_ledger_integrity_and_preauth_ddl.sql",
+        "098B_p0b_ledger_structural_integrity.sql",
+        "099_p0b_definer_ownership.sql",
+        "100_p0b_identity_rls.sql",
+        "101_p0b_runtime_acl.sql",
+        "107_p0b_audit_runtime_privileges.sql",
+        "108_posting_idempotency.sql"
+      ],
+      "scripts": [
+        "backend/scripts/p0b_resolve_preauth_drift.py",
+        "backend/scripts/init_runtime_privileges.py",
+        "backend/scripts/apply_sla_scan_schedule.py"
+      ],
+      "verified_on": "disposable p0b_settings + rehearsal clone rollout_rehearsal_1207b",
+      "evidence": [
+        "ev-p0b-integration-109-20261207",
+        "ev-p0b-http-runtime-20261207",
+        "ev-p0b-docs-consistency-20261207",
+        "ev-p0b-10a-rollback-20261207"
+      ]
+    },
+    "closed_decisions_20261207": {
+      "tenant_membership": "Вариант A: app.login_membership(user_id) читается ДО ORM tenant-контекста; нет членств → 403 NO_ACTIVE_ORGANIZATION_MEMBERSHIP; нет для tid → 403 TENANT_MEMBERSHIP_MISMATCH; при совпадении выбор по ORDER BY organization_id LIMIT 1",
+      "scheduler": "runtime только читает automation.automation_schedules (USAGE на схему + SELECT на таблицу); создание/изменение — отдельный admin-executor",
+      "docstrings": {
+        "backend/infrastructure/automation/adapters.py": "организация определяется через app.organizations по tenant_id; tenant и organization UUID не взаимозаменяемы",
+        "backend/services/knowledge/security/xml_detector.py": "детектор не гарантирует корректность XML",
+        "backend/services/deal_context_resolution/property_resolver.py": "нормализатор возвращает None, вызывающий код ставит UNKNOWN",
+        "backend/infrastructure/automation/sla_scan.py": "закрытые стадии: COMPLETED, CANCELLED, ARCHIVED"
+      }
+    },
+    "known_gaps": [
+      "Шаг 10a: у apply_sla_scan_schedule нет режима --rollback; откат описан как отдельный именованный DELETE на admin-пути и не автоматизирован",
+      "MCP suite (tests/mcp) — блокер blk-mcp-suite-repair, отдельная задача wi-p2-mcp-suite-repair; обязателен до включения MCP в первый production-релиз"
+    ],
+    "repository_state": {
+      "head": "e89e8a1",
+      "branch": "opus/p0-6-green-suites",
+      "dirty_paths_at_sync": 55,
+      "note": "На момент синхронизации рабочее дерево не закоммичено: файлы пакета 096–108, скрипты, тесты и docs/project_memory — локальные. Клон ветки увидит это состояние только после commit + push."
+    },
+    "current_state_note": "Chain 098B→resolver→099→100→101→init→107→108 applied 14:32:02–14:32:03Z, every step OK; verify-only missing=[]; runtime checks under NOBYPASSRLS passed, all negative writes 42501; data unchanged (4149 tenants, 57 ledger entries, 0 posting legs, 0 schedules). Evidence ev-p0b-rollout-applied-20261207, ev-p0b-runtime-checks-target-20261207.",
+    "next_action": "Owner decision on the application release and production acceptance; step 10a (admin-executor apply_sla_scan_schedule --apply) only on a separate explicit ticket and authorization."
   }
 }

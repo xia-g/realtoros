@@ -436,7 +436,7 @@ async def handle_mcp_request(
                 id=req_id,
             )
         kind, payload = await _authorize_and_run(
-            name, arguments, user, repo, policy, x_organization_id, profile
+            name, arguments, user, repo, policy, x_organization_id, profile, session
         )
         if kind == "error":
             return JSONRPCResponse(jsonrpc="2.0", error=payload, id=req_id)
@@ -457,7 +457,7 @@ async def handle_mcp_request(
 
     # ── Legacy direct tool dispatch (method == tool name) ────────────────
     kind, payload = await _authorize_and_run(
-        method, params_map, user, repo, policy, x_organization_id, profile
+        method, params_map, user, repo, policy, x_organization_id, profile, session
     )
     if kind == "error":
         return JSONRPCResponse(jsonrpc="2.0", error=payload, id=req_id)
@@ -478,6 +478,7 @@ async def _authorize_and_run(
     policy: MCPPolicy,
     organization_id: str | None,
     profile: str,
+    session: AsyncSession | None = None,
 ) -> tuple[str, Any]:
     """Authorize and invoke one registered tool (single policy path)."""
     if method in UNAVAILABLE_TOOL_NAMES:
@@ -492,14 +493,14 @@ async def _authorize_and_run(
         return "error", {"code": -32601, "message": f"Tool not available: {method}"}
 
     if scope == "mutating":
-        tenant = await resolve_mcp_tenant_context(user, repo, organization_id)
+        tenant = await resolve_mcp_tenant_context(user, repo, organization_id, session)
         if not role_allows_mutation(tenant.role_code):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"MCP tool requires '{MUTATION_ROLE}' organization role: {canonical}",
             )
     elif scope == "tenant":
-        tenant = await resolve_mcp_tenant_context(user, repo, organization_id)
+        tenant = await resolve_mcp_tenant_context(user, repo, organization_id, session)
         if canonical == "knowledge_revision":
             owned = await policy.revision_owned_by(tenant, str(params_map.get("revision_id", "")))
         else:
@@ -507,7 +508,7 @@ async def _authorize_and_run(
         if not owned:
             return "error", {"code": RESOURCE_NOT_FOUND_CODE, "message": "Resource not found"}
     elif organization_id is not None and str(organization_id).strip() != "":
-        await resolve_mcp_tenant_context(user, repo, organization_id)
+        await resolve_mcp_tenant_context(user, repo, organization_id, session)
 
     if method not in MCP_TOOL_REGISTRY:
         return "error", {

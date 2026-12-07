@@ -18,3 +18,6 @@
 {"timestamp": "2026-12-02T10:53:27Z", "actor": "opus-agent", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "6ea75c086e97ab27322aeaeb010ee1200a5dc87c08b2288a109909866aee19cc"}
 {"timestamp": "2026-12-02T10:53:27Z", "actor": "opus-agent", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "0279919f579a7b8fdbe366867872a9942e6f6fae39e2ce9d3edda15c13698ef5"}
 {"timestamp": "2026-12-02T14:29:03Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "74bd2cd070f43719bac591ffbc904ee95364a3d1ca719520e01cafc6842a0198"}
+{"timestamp": "2026-12-07T12:21:57Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "f4b4ae684ce5559bc3dc55fff4aaa62e7cc57fa75265f211e59442fa70098e34"}
+{"timestamp": "2026-12-07T12:21:57Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "eb54d3ded1818c04d8c652ecea967f83b7fbc95999d6081a0b239137f9ba2490"}
+{"timestamp": "2026-12-07T12:21:57Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "c92285b2866eebd8a68c7611cb71e6dcaa231a3ce01e2a0d430fc28d4c210ca5"}

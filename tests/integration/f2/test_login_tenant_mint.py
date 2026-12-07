@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import os
 import uuid
+from datetime import datetime, timezone
 
 import asyncpg
 import pytest
@@ -366,3 +367,249 @@ async def test_login_membership_definer_contract(f2_admin_session):
 
 async def _release(conn) -> None:
     await conn.close()
+
+
+async def _seed_two_memberships(session) -> dict:
+    """One user with two active memberships in two tenants, same ``joined_at``.
+
+    The membership with the *higher* ``organization_id`` is inserted first, so
+    physical insertion order contradicts the deterministic ordering: a caller
+    that takes whatever row ``fetchrow`` happens to return would be flaky.
+    """
+    uid = uuid.uuid4()
+    email = _LOGIN_EMAIL_TEMPLATE.format(suffix=f"multi{uid.hex[:8]}")
+    joined_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    oid_low, oid_high = sorted((uuid.uuid4(), uuid.uuid4()))
+    memberships = []
+    for index, oid in enumerate((oid_high, oid_low)):  # deliberately high first
+        tid = uuid.uuid4()
+        memberships.append({"tenant_id": tid, "organization_id": oid})
+        async with session.begin():
+            await session.execute(
+                text("SELECT app.bind_session(:t, :u, 'USER', NULL)"),
+                {"t": str(tid), "u": str(uid)},
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO public.tenants (tenant_id, name, tenant_type, status) "
+                    "VALUES (:t, 'CO-1 Multi Tenant', 'AGENCY', 'ACTIVE')"
+                ),
+                {"t": str(tid)},
+            )
+            if index == 0:
+                await session.execute(
+                    text(
+                        "INSERT INTO public.users (user_id, email, first_name, last_name, is_active, is_verified) "
+                        "VALUES (:u, :e, 'Multi', 'Member', true, true)"
+                    ),
+                    {"u": str(uid), "e": email},
+                )
+                await session.execute(
+                    text(
+                        "INSERT INTO public.user_credentials (user_id, password_hash, password_salt) "
+                        "VALUES (:u, :h, 'salt')"
+                    ),
+                    {
+                        "u": str(uid),
+                        "h": hashlib.sha256(_LOGIN_PASSWORD.encode()).hexdigest(),
+                    },
+                )
+            await session.execute(
+                text(
+                    "INSERT INTO app.organizations (organization_id, tenant_id, name, legal_name, "
+                    "inn, legal_form, legal_address) "
+                    "VALUES (:o, :t, 'CO-1 Multi Org', 'CO-1 Multi Org LLC', :inn, 'LLC', '{}'::jsonb)"
+                ),
+                {"o": str(oid), "t": str(tid), "inn": f"81{tid.int % 10**10:010d}"},
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO public.organization_members "
+                    "(id, organization_id, user_id, role_code, status, joined_at) "
+                    "VALUES (:mid, :o, :u, 'admin', 'active', :j)"
+                ),
+                {
+                    "mid": str(uuid.uuid4()),
+                    "o": str(oid),
+                    "u": str(uid),
+                    "j": joined_at,
+                },
+            )
+    return {"user_id": uid, "email": email, "memberships": memberships}
+
+
+@pytest.mark.asyncio
+async def test_login_membership_choice_is_deterministic(f2_admin_session):
+    """B10 returns *all* active memberships and defines no ordering, so the
+    application must pick one deterministically.
+
+    Two active memberships with an identical ``joined_at`` (the column B10 does
+    not expose) make ``fetchrow``'s row the only thing that could vary. The
+    caller breaks the tie on ``organization_id`` — unique per user through
+    ``uq_org_members_org_user`` — and repeated logins must mint the same ``tid``.
+    """
+    identity = await _seed_two_memberships(f2_admin_session)
+    expected = min(identity["memberships"], key=lambda m: m["organization_id"])
+
+    contract_rows = (
+        await f2_admin_session.execute(
+            text("SELECT organization_id FROM app.login_membership(:u)"),
+            {"u": str(identity["user_id"])},
+        )
+    ).all()
+    assert len(contract_rows) == 2, (
+        "premise broken: B10 must return every active membership of the user"
+    )
+    await f2_admin_session.rollback()
+
+    import jwt as pyjwt
+
+    from backend.config import settings
+
+    transport = ASGITransport(app=app)
+    tids = set()
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        for _ in range(10):
+            resp = await client.post(
+                "/api/v1/auth/login",
+                json={"email": identity["email"], "password": _LOGIN_PASSWORD},
+            )
+            assert resp.status_code == 200, resp.text
+            claims = pyjwt.decode(
+                resp.json()["token"],
+                settings.SECRET_KEY,
+                algorithms=[settings.JWT_ALGORITHM],
+            )
+            tids.add(claims.get("tid"))
+
+    assert tids == {str(expected["tenant_id"])}, (
+        f"login must always pick the same membership; saw {tids}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_request_path_selects_membership_of_the_claim_tenant(
+    f2_admin_session, f2_session
+):
+    """The claim selects the tenant scope, not the smallest org overall.
+
+    ``uq_organizations_tenant`` allows one organization per tenant, so a user
+    has at most one membership per tenant; the ``ORDER BY organization_id
+    LIMIT 1`` rule is the tie-break inside the matched set. The claim is set to
+    the membership with the *larger* organization_id, so a resolver that
+    ordered all memberships globally would answer with the wrong one.
+    """
+    identity = await _seed_two_memberships(f2_admin_session)
+    chosen = max(identity["memberships"], key=lambda m: m["organization_id"])
+    token = _make_jwt(chosen["tenant_id"], identity["user_id"])
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get(
+            "/api/v1/clients", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert resp.status_code == 200, resp.text
+
+    from backend.api.dependencies import _resolve_active_tenant_context
+    from backend.infrastructure.organization.repositories.membership_repository import (
+        SQLAlchemyOrganizationMembershipRepository,
+    )
+
+    await f2_session.execute(
+        text("SELECT set_config('app.current_tenant_id', :t, false)"),
+        {"t": str(chosen["tenant_id"])},
+    )
+    context = await _resolve_active_tenant_context(
+        str(identity["user_id"]),
+        SQLAlchemyOrganizationMembershipRepository(f2_session),
+        None,
+        chosen["tenant_id"],
+        f2_session,
+    )
+    assert context.tenant_id == chosen["tenant_id"]
+    assert context.organization_id == chosen["organization_id"]
+
+
+async def _seed_memberless_identity(session) -> dict:
+    """Tenant + active user, zero membership rows."""
+    tid, uid = uuid.uuid4(), uuid.uuid4()
+    oid = uuid.uuid4()
+    email = _LOGIN_EMAIL_TEMPLATE.format(suffix=f"none{tid.hex[:8]}")
+
+    async with session.begin():
+        await session.execute(
+            text("SELECT app.bind_session(:t, :u, 'USER', NULL)"),
+            {"t": str(tid), "u": str(uid)},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO public.tenants (tenant_id, name, tenant_type, status) "
+                "VALUES (:t, 'CO-2 No Membership', 'AGENCY', 'ACTIVE')"
+            ),
+            {"t": str(tid)},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO public.users (user_id, email, first_name, last_name, is_active, is_verified) "
+                "VALUES (:u, :e, 'No', 'Membership', true, true)"
+            ),
+            {"u": str(uid), "e": email},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO public.user_credentials (user_id, password_hash, password_salt) "
+                "VALUES (:u, :h, 'salt')"
+            ),
+            {"u": str(uid), "h": hashlib.sha256(_LOGIN_PASSWORD.encode()).hexdigest()},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO app.organizations (organization_id, tenant_id, name, legal_name, "
+                "inn, legal_form, legal_address) "
+                "VALUES (:o, :t, 'CO-2 Empty Org', 'CO-2 Empty Org LLC', :inn, 'LLC', '{}'::jsonb)"
+            ),
+            {"o": str(oid), "t": str(tid), "inn": f"83{tid.int % 10**10:010d}"},
+        )
+    return {"tenant_id": tid, "user_id": uid, "email": email, "organization_id": oid}
+
+
+@pytest.mark.asyncio
+async def test_user_without_any_membership_is_denied(f2_admin_session):
+    """Zero active memberships answers NO_ACTIVE_ORGANIZATION_MEMBERSHIP.
+
+    The definer read is RLS-independent, so the answer does not depend on the
+    claim's tenant happening to expose rows.
+    """
+    identity = await _seed_memberless_identity(f2_admin_session)
+    token = _make_jwt(identity["tenant_id"], identity["user_id"])
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get(
+            "/api/v1/clients", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == "NO_ACTIVE_ORGANIZATION_MEMBERSHIP"
+    assert set(resp.json()) == {"detail"}
+
+
+@pytest.mark.asyncio
+async def test_signed_sub_is_the_only_identity_source(f2_admin_session):
+    """A token for a stranger carrying a member's tenant gains nothing.
+
+    Identity comes from the verified ``sub`` only; the ``tid`` of someone who
+    does have a membership in that tenant must not be usable by another user,
+    and the refusal must not carry any tenant rows.
+    """
+    member = await _seed_login_identity(f2_admin_session)
+    stranger = await _seed_memberless_identity(f2_admin_session)
+    forged = _make_jwt(member["tenant_id"], stranger["user_id"])
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get(
+            "/api/v1/clients", headers={"Authorization": f"Bearer {forged}"}
+        )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == "NO_ACTIVE_ORGANIZATION_MEMBERSHIP"
+    assert set(resp.json()) == {"detail"}

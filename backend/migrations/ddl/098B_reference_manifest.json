@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "fingerprint_impl": "fn_body_fingerprint/v1",
+  "fn_body_file": "098B_fn_verify_ledger_complete.body.sql",
+  "fn_body_source": "P0B_RESTORATION_WORK_ORDER.md §10.4.3",
+  "fn_body_sha256": "7734414eef0f574df255ae569c128e0df14b00bbe8ceab676455ee954390e14a",
+  "fn_body_fingerprint_sha256": "823214676a768bc6ebaac872df001e21da34f660b5e7c405e35de635a693bc5c",
+  "fingerprint_tests": {
+    "literal_inner_space_change": "STOP",
+    "comment_only_change": "SKIP",
+    "nested_block_comment": "SKIP",
+    "dollar_body_inside_double_dollar": "SKIP",
+    "dollar_tag_rename": "SKIP",
+    "doubled_quote_change": "STOP",
+    "escape_string_change": "STOP",
+    "whitespace_outside_literals": "SKIP",
+    "quoted_identifier_case": "STOP",
+    "unquoted_identifier_case": "SKIP"
+  }
+}

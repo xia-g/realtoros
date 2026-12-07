@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import text
+from sqlalchemy import Row, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.routes.auth_mcp import get_current_mcp_user, get_current_tenant_claim, MCPUser
@@ -139,11 +139,52 @@ async def get_membership_repository(
     return SQLAlchemyOrganizationMembershipRepository(session)
 
 
+async def _claim_memberships(
+    session: AsyncSession, user_id: UUID, tenant_id: UUID
+) -> list[Row]:
+    """The caller's active memberships, read outside the claim's RLS scope.
+
+    ``public.organization_members`` is RLS-scoped to the tenant bound from the
+    token, so a membership in another tenant is invisible to the ORM read and a
+    forged ``tid`` would look like "no memberships at all". ``app.login_membership``
+    is SECURITY DEFINER (the same B10 mechanism the login path uses), so it
+    answers for the verified user regardless of the bound tenant.
+
+    - no active memberships at all -> 403 NO_ACTIVE_ORGANIZATION_MEMBERSHIP.
+    - memberships exist, none for this ``tid`` -> 403 TENANT_MEMBERSHIP_MISMATCH.
+    """
+    rows = (
+        await session.execute(
+            text(
+                "SELECT tenant_id, organization_id, role_code "
+                "FROM app.login_membership(:u)"
+            ),
+            {"u": str(user_id)},
+        )
+    ).all()
+
+    if not rows:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="NO_ACTIVE_ORGANIZATION_MEMBERSHIP",
+        )
+
+    matched = [r for r in rows if r.tenant_id == tenant_id]
+    if not matched:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="TENANT_MEMBERSHIP_MISMATCH",
+        )
+    # Deterministic selection rule: ORDER BY organization_id LIMIT 1.
+    return sorted(matched, key=lambda r: r.organization_id)
+
+
 async def _resolve_active_tenant_context(
     user_id_raw: str,
     repo: OrganizationMembershipRepository,
     x_organization_id: str | None,
     tenant_id: UUID | None = None,
+    session: AsyncSession | None = None,
 ) -> TenantContext:
     """
     Shared tenant-resolution core (Sprint B-01A contract, reused by Phase 4G S1).
@@ -158,6 +199,13 @@ async def _resolve_active_tenant_context(
     - If X-Organization-ID is provided:
         - Must be valid UUID format -> 400 INVALID_ORGANIZATION_ID_FORMAT.
         - Must match an ACTIVE membership of user -> 403 ORGANIZATION_MEMBERSHIP_FORBIDDEN.
+
+    With a signed ``tid`` claim (``tenant_id``) and a ``session``, the memberships
+    are first read through ``app.login_membership`` (SECURITY DEFINER) so the
+    claim is proven against the caller's real memberships, not against what the
+    claim's own RLS scope happens to expose: no membership for ``tid`` answers
+    403 TENANT_MEMBERSHIP_MISMATCH, and the selected membership is the one with
+    the smallest ``organization_id`` among those in the claim's tenant.
     """
     try:
         user_uuid = UUID(str(user_id_raw))
@@ -177,7 +225,28 @@ async def _resolve_active_tenant_context(
                 detail="INVALID_ORGANIZATION_ID_FORMAT",
             )
 
+    claim_memberships = (
+        await _claim_memberships(session, user_uuid, tenant_id)
+        if session is not None and tenant_id is not None
+        else None
+    )
+
     active_memberships = await repo.list_active_by_user(user_uuid)
+
+    if claim_memberships is not None:
+        allowed = {r.organization_id for r in claim_memberships}
+        active_memberships = sorted(
+            (m for m in active_memberships if m.organization_id in allowed),
+            key=lambda m: m.organization_id,
+        )
+        if not active_memberships:
+            # app.login_membership proved an active membership for this tenant,
+            # but the request's own scope does not expose it: fail closed rather
+            # than fall through to a different selection rule.
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="TENANT_MEMBERSHIP_MISMATCH",
+            )
 
     if not active_memberships:
         raise HTTPException(
@@ -201,6 +270,18 @@ async def _resolve_active_tenant_context(
         )
 
     # req_org_id is None
+    if claim_memberships is not None:
+        # tid present: the approved selection rule is ORDER BY organization_id
+        # LIMIT 1 among the memberships matching the claim's tenant.
+        auto = active_memberships[0]
+        return TenantContext(
+            user_id=user_uuid,
+            organization_id=auto.organization_id,
+            role_code=auto.role_code,
+            membership_id=auto.id,
+            tenant_id=tenant_id,
+        )
+
     if len(active_memberships) == 1:
         auto = active_memberships[0]
         return TenantContext(
@@ -259,7 +340,7 @@ async def get_active_tenant_context(
     the JWT was minted loses access immediately, without waiting for expiry.
     """
     context = await _resolve_active_tenant_context(
-        user_id_raw, repo, x_organization_id, tenant_id
+        user_id_raw, repo, x_organization_id, tenant_id, session
     )
     await assert_tenant_usable(session, context.tenant_id)
     return context
@@ -333,16 +414,23 @@ async def resolve_mcp_tenant_context(
     user: MCPUser,
     repo: OrganizationMembershipRepository,
     x_organization_id: str | None,
+    session: AsyncSession | None = None,
 ) -> TenantContext:
     """
     Resolve tenant context for an MCP HTTP dispatch (Phase 4G S1 / SEC-01A).
 
     Reuses the already-authenticated ``MCPUser`` from the MCP auth dependency,
     so the JWT is decoded exactly once per request. Error semantics are
-    identical to ``get_active_tenant_context``.
+    identical to ``get_active_tenant_context``, including the SECURITY DEFINER
+    membership read that proves a signed ``tid`` against the caller's real
+    memberships instead of the claim's own RLS scope.
     """
     return await _resolve_active_tenant_context(
-        user.user_id, repo, x_organization_id, UUID(user.tenant_id) if user.tenant_id else None
+        user.user_id,
+        repo,
+        x_organization_id,
+        UUID(user.tenant_id) if user.tenant_id else None,
+        session,
     )
 
 

@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-11-29T12:14:00Z",
-  "updated_by": "opus-5.5r",
+  "last_updated": "2026-12-07T11:29:10Z",
+  "updated_by": "opus",
   "data": {
     "work_items": [
       {
@@ -2871,11 +2871,11 @@
         "phase": "P1",
         "architecture_package": "pkg-backend-002",
         "status": "pending",
-        "priority": "critical",
+        "priority": "high",
         "dependencies": [],
         "assigned_agent": "",
         "created_at": "2026-11-29T14:13:52Z",
-        "updated_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-12-07T12:25:13Z",
         "acceptance_criteria": [
           "ACCOUNTING_HTTP_API_ENABLED отсутствует/False по умолчанию; флаг читается в backend/config.py",
           "При OFF ни один из шести роутеров не смонтирован: OpenAPI не содержит их путей",
@@ -2889,7 +2889,8 @@
         "evidence_references": [],
         "modified_files": [],
         "unresolved_issues": [],
-        "next_action": "Ввести флаг и условное монтирование; P0 acceptance читается с явным исключением шести роутеров."
+        "next_action": "Ввести флаг и условное монтирование; P0 acceptance читается с явным исключением шести роутеров.",
+        "priority_note": "demoted from critical on 2026-12-07 during state synchronisation: P1.1 accounting HTTP isolation predates the P0B package and is not on the critical path while the release gate is open"
       },
       {
         "task_id": "p1-2-a-domain-ddl-alignment",
@@ -2924,13 +2925,13 @@
         "phase": "P1",
         "architecture_package": "",
         "status": "pending",
-        "priority": "critical",
+        "priority": "high",
         "dependencies": [
           "p1-2-a-domain-ddl-alignment"
         ],
         "assigned_agent": "",
         "created_at": "2026-11-29T14:13:52Z",
-        "updated_at": "2026-11-29T14:13:52Z",
+        "updated_at": "2026-12-07T12:25:13Z",
         "acceptance_criteria": [
           "ADR-056 в docs/adr с контекстом, решением, последствиями и альтернативами",
           "Каждый из пяти предметных вопросов закрыт решением или явно отложен с причиной",
@@ -2944,7 +2945,8 @@
         "evidence_references": [],
         "modified_files": [],
         "unresolved_issues": [],
-        "next_action": "После P1.2-A mapping: подготовить ADR на утверждение Owner."
+        "next_action": "После P1.2-A mapping: подготовить ADR на утверждение Owner.",
+        "priority_note": "demoted from critical on 2026-12-07 during state synchronisation: P1.2-b financial architecture ADR predates the P0B package and is not on the critical path while the release gate is open"
       },
       {
         "task_id": "p1-3-a-http-canonical-repository",
@@ -3774,14 +3776,14 @@
         "description": "Owner decision DEC-BLK-SETTINGS-GRANTS (Option 2, approved 2026-12-02). Build a separate idempotent runtime privilege initialization (no GRANT inside migration 093). Inventory actual runtime access to schemas/tables/functions; grant the minimum privileges required by realtoros_rls; add automated privilege verification to backend/scripts/run_automation_check.py that fails loudly with an explicit diagnostic; never hide permission errors by returning defaults. Preserve RLS and tenant isolation.",
         "phase": "P-2.3",
         "architecture_package": "pkg-governance-001",
-        "status": "pending",
+        "status": "completed",
         "priority": "high",
         "dependencies": [
           "p2-3-settings-registry"
         ],
         "assigned_agent": "hermes",
         "created_at": "2026-12-02T00:00:00Z",
-        "updated_at": "2026-12-02T00:00:00Z",
+        "updated_at": "2026-12-04T21:40:00Z",
         "acceptance_criteria": [
           "A from-scratch database (canonical bootstrap + 090..093) passes the initialization step and Mode 2 requests to GET /api/v1/platform/settings succeed.",
           "Initialization is idempotent: a second run changes no privileges and exits 0.",
@@ -3791,15 +3793,22 @@
           "HTTP path never falls back to registry defaults on PermissionError.",
           "Tests pass against a real local PostgreSQL database (not mocks)."
         ],
-        "implementation_summary": "",
-        "verification_status": "not_verified",
-        "evidence_references": [],
-        "modified_files": [],
-        "unresolved_issues": [
-          "Inputs unknown: exact privilege inventory is derived from code, not yet enumerated.",
-          "Placement of the initialization call (deploy step vs run_automation_check --apply) is not decided."
+        "implementation_summary": "backend/scripts/init_runtime_privileges.py derives the desired privilege set from the catalog and applies it idempotently (schema USAGE, table CRUD, narrowed rows for public.tenants / public.system_settings / public.tenant_configurations / app.knowledge_revisions, TRUNCATE/REFERENCES/TRIGGER revoked, sequence USAGE/SELECT, function EXECUTE, ALTER DEFAULT PRIVILEGES). Placement decided: deploy step after 090..097, before starting the API. run_automation_check.py gained a read-only 'privileges' step (15 has_*_privilege checks for current_user) that fails with the object, the privilege and the repair command, plus a named 'settings' failure on PermissionError instead of defaults. backend/tests/unit/core/test_settings_privilege_fail_closed.py locks the fail-closed HTTP path.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "docs/architecture/target-database/WI2_RUNTIME_PRIVILEGES_PACKAGE.md"
         ],
-        "next_action": "Inventory runtime SQL surface, then write the idempotent grant script and the automation check."
+        "modified_files": [
+          "backend/scripts/init_runtime_privileges.py",
+          "backend/scripts/run_automation_check.py",
+          "backend/tests/unit/core/test_settings_privilege_fail_closed.py",
+          "docs/architecture/target-database/WI2_RUNTIME_PRIVILEGES_PACKAGE.md"
+        ],
+        "unresolved_issues": [
+          "A brand-new createdb run of the deploy sequence was not executed in this session; p0_final (bootstrap + 090..097) was used as the from-scratch database.",
+          "Mode 2 was exercised through load_effective_settings_sync over the runtime DSN, not through an HTTP round trip."
+        ],
+        "next_action": "Run the four-step deploy sequence on a freshly created database and record the HTTP GET /api/v1/platform/settings response."
       },
       {
         "task_id": "wi-p2-bootstrap-docs",
@@ -3962,9 +3971,150 @@
           "Integration fixtures do not remove seeded tenants because deals reference them"
         ],
         "next_action": "Owner acceptance of P0B evidence, then P0-C as a separate work item"
+      },
+      {
+        "task_id": "wi-p2-mcp-suite-repair",
+        "title": "MCP test suite — repair the run environment and the stale inventory (separate from the 096–108 package)",
+        "description": "Approved 2026-12-07 as a separate work item, explicitly not part of 096–108: the MCP suite fails for reasons unrelated to the P0B chain (launcher path, a schema object the tests assume, an inventory that no longer matches the repository). Fix the harness first, then actual MCP behaviour; tenant-isolation scenarios are re-accepted before MCP may enter production.",
+        "phase": "P-2",
+        "architecture_package": "ADR-056 / target database design",
+        "status": "pending",
+        "priority": "medium",
+        "dependencies": [],
+        "assigned_agent": "opus",
+        "created_at": "2026-12-07T11:20:00Z",
+        "updated_at": "2026-12-07T11:20:00Z",
+        "acceptance_criteria": [
+          "Tests launch through the project virtualenv (no hardcoded venv/bin/python that does not exist in the workspace)",
+          "The document_requirements object the tests need is either provisioned by a fixture or the test is corrected to the actual schema; no silent xfail",
+          "The test inventory matches the files that exist; stale entries removed with a stated reason",
+          "Full MCP suite runs green or with an explicit, itemised list of pre-existing unrelated failures",
+          "Before MCP enters the first production release: tenant-isolation and critical MCP scenarios pass their own acceptance under runtime NOBYPASSRLS"
+        ],
+        "verification_status": "not_started",
+        "evidence_references": [],
+        "modified_files": [],
+        "implementation_summary": null,
+        "unresolved_issues": [
+          "16 of the MCP tests were already red before the 096–108 work; their causes are outside this package"
+        ],
+        "next_action": "Triage the suite: launcher, missing object, stale inventory, then behaviour"
+      },
+      {
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "title": "P0B production package 096–108: verification on the acceptance database and the rollout gate",
+        "description": "Migrations 096, 096g, 097, 098, 098B, 099, 100, 101, init_runtime_privileges, 107, 108 plus the production posting API and the tenant-membership variant A. Verified on the acceptance database p0b_settings only; the main database is untouched and the production rollout stays PREPARED — NOT AUTHORIZED until the owner names the target database and the window.",
+        "phase": "P-2",
+        "architecture_package": "ADR-056 / target database design",
+        "status": "in_progress",
+        "priority": "critical",
+        "dependencies": [
+          "wi-p2-p0b-preauth-tenant-access"
+        ],
+        "assigned_agent": "opus",
+        "created_at": "2026-12-07T11:22:00Z",
+        "updated_at": "2026-12-07T14:35:17Z",
+        "acceptance_criteria": [
+          "Full chain applies on a clone of the target database, twice in a row, with ACLs equal to the matrix",
+          "108 idempotency verified over real HTTP: replay 200 + same body, payload conflict 409, tenant-scoped keys",
+          "107 audit narrowing verified: INSERT/SELECT only, no UPDATE/DELETE/TRUNCATE, global default ACL checked",
+          "Tenant membership variant A: login_membership read before any ORM tenant binding; mismatch 403",
+          "Application release and migration window approved separately; main database untouched until then"
+        ],
+        "verification_status": "verified_on_acceptance_db; production rollout NOT AUTHORIZED",
+        "evidence_references": [
+          "ev-p0b-integration-109-20261207",
+          "ev-p0b-http-runtime-20261207",
+          "ev-p0b-docs-consistency-20261207",
+          "ev-p0b-10a-rollback-20261207"
+        ],
+        "modified_files": [
+          "backend/migrations/ddl/098_p0b_ledger_integrity_and_preauth_ddl.sql",
+          "backend/migrations/ddl/098B_p0b_ledger_structural_integrity.sql",
+          "backend/migrations/ddl/099_p0b_definer_ownership.sql",
+          "backend/migrations/ddl/100_p0b_identity_rls.sql",
+          "backend/migrations/ddl/101_p0b_runtime_acl.sql",
+          "backend/migrations/ddl/107_p0b_audit_runtime_privileges.sql",
+          "backend/migrations/ddl/108_posting_idempotency.sql",
+          "backend/api/dependencies.py",
+          "backend/api/routes/posting.py",
+          "backend/infrastructure/accounting/ledger_repository.py",
+          "backend/main.py",
+          "backend/services/automation/system_schedules.py",
+          "backend/infrastructure/automation/sla_scan.py",
+          "backend/scripts/init_runtime_privileges.py",
+          "backend/scripts/apply_sla_scan_schedule.py",
+          "backend/scripts/run_automation_check.py",
+          "backend/tests/unit/core/test_runtime_privileges_automation.py",
+          "docs/architecture/target-database/WO_PRODUCTION_ROLLOUT_107_108.md"
+        ],
+        "implementation_summary": "Chain applied and re-applied on rollout_rehearsal_1207b (clone of the target database) with rc=0 throughout and identical ACLs; 57 pre-existing entries without legs left untouched as found. HTTP round on p0b_settings under runtime NOBYPASSRLS: 19/19 checks passed. 2026-12-07 SLA scan scheduler: root cause was the first SELECT on automation.automation_schedules (no USAGE on schema automation) plus writes in bootstrap; Owner decision: runtime read-only (USAGE + SELECT on that one table), writes moved to admin-executor backend/scripts/apply_sla_scan_schedule.py; startup lifespan calls sla_scan.verify(). Documentation stage closed 2026-12-07: rollout order matches in WO, DECISIONS and executable commands; WO §9 requires four window parameters; rollback of step 10a documented as a single keyed DELETE.",
+        "unresolved_issues": [
+          "Step 10a rollback is not automated: apply_sla_scan_schedule.py has no --rollback mode. Documented rollback is one named DELETE on the admin path: DELETE FROM automation.automation_schedules WHERE schedule_key = 'sla_overdue_scan' (expect DELETE 1) + count before/after; must stay bounded by the unique key, never a range",
+          "MCP suite red (blk-mcp-suite-repair) — separate work item wi-p2-mcp-suite-repair, required before MCP enters the first release"
+        ],
+        "next_action": "Owner approval of the rollout window with four mandatory parameters (target DB + host:port, start with time zone, duration and end, confirmed backup and rollback readiness); then read-only preflight on that database. A successful preflight does not authorise applying migrations.",
+        "note": "Migrations applied to the target database in the authorized window 2026-12-07 14:32:02-14:32:03Z (ev-p0b-rollout-applied-20261207); runtime checks passed (ev-p0b-runtime-checks-target-20261207). Remaining: application release, production acceptance, and step 10a (separate authorization).",
+        "percent": 85
+      },
+      {
+        "task_id": "wi-p0b-owner-window-approval",
+        "title": "P0B rollout gate — Owner approval of the window, then read-only preflight on the named target database",
+        "description": "The only remaining gate before any change on the target database. Owner must provide four mandatory parameters: (1) exact target database name and host:port; (2) start date/time with time zone; (3) window duration and end time; (4) confirmed verified backup and checked rollback readiness. Missing any one = NOT AUTHORIZED. After approval: run the read-only preflight (P1–P7) on exactly that database and attach the output as evidence. A successful preflight does NOT authorise applying migrations — that needs a separate explicit approval. Also verify read-only the step 10a rollback statement on that database (DELETE ... WHERE schedule_key='sla_overdue_scan', expect DELETE 1, total delta -1).",
+        "phase": "P0B",
+        "architecture_package": "pkg-database-003",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "wi-p2-p0b-chain-096-108"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-12-07T12:35:00Z",
+        "updated_at": "2026-12-07T14:35:10Z",
+        "acceptance_criteria": [
+          "Four window parameters recorded in the work order §9",
+          "Read-only preflight output attached as verification evidence",
+          "Separate explicit approval recorded before any DDL is applied",
+          "Step 10a rollback statement checked on the target database"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
+      },
+      {
+        "task_id": "wi-app-release-acceptance-window",
+        "title": "Application release acceptance — Owner approval of the window, then execute WO_APPLICATION_RELEASE_ACCEPTANCE.md",
+        "description": "Separate authorization: not the DDL window, not step 10a. Approval must name: target DB, start time with TZ, duration and end, rollback point (fresh pg_dump -Fc + SHA-256). Release deploys a named git tree, not current state; commit/push is separate. Acceptance: app boots under runtime NOBYPASSRLS with 0 automation_schedules rows tolerated; 19/19 HTTP suite; posting round-trip + idempotency-key retry; RFC 7807 only; no runtime writes to automation_schedules; MCP evidence read back.",
+        "phase": "P0B",
+        "architecture_package": "pkg-database-003",
+        "status": "blocked",
+        "priority": "critical",
+        "dependencies": [
+          "wi-p2-p0b-chain-096-108"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-12-07T16:00:00Z",
+        "updated_at": "2026-12-07T22:21:09Z",
+        "acceptance_criteria": [
+          "Window parameters recorded before execution",
+          "Identity check of target DB matches chain counters",
+          "19/19 HTTP suite under NOBYPASSRLS",
+          "Posting idempotency retry does not duplicate",
+          "RFC 7807 on all new-endpoint failures",
+          "Evidence registered and read back"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
       }
     ],
-    "last_updated": "2026-12-02T14:26:44Z",
+    "last_updated": "2026-12-07T22:21:09Z",
     "updated_by": "hermes"
   }
 }

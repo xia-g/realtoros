@@ -44,13 +44,39 @@ class LedgerEntry(AggregateRoot):
     legs: List[PostingLeg] = field(default_factory=list)
 
     def validate_double_entry_balance(self) -> None:
-        """Core accounting invariant: total debit must strictly equal total credit."""
+        """Core accounting invariant (F-9): a posting is complete and balanced.
+
+        Besides ``total debit == total credit`` a posting needs at least two
+        legs, one debit side and one credit side, every leg positive on exactly
+        one side, and a non-zero total. The database triggers from migration
+        098B remain the authority at COMMIT; this contract rejects earlier and
+        with a clearer message.
+        """
         total_debit = sum(leg.debit_amount for leg in self.legs)
         total_credit = sum(leg.credit_amount for leg in self.legs)
         if round(total_debit, 2) != round(total_credit, 2):
             raise DomainInvariantError(
                 f"Double-entry imbalance: total debit ({total_debit:.2f}) != total credit ({total_credit:.2f})."
             )
+        if len(self.legs) < 2:
+            raise DomainInvariantError("Incomplete posting: at least two legs are required.")
+        for leg in self.legs:
+            debit = leg.debit_amount or 0.0
+            credit = leg.credit_amount or 0.0
+            if debit > 0 and credit > 0:
+                raise DomainInvariantError(
+                    f"Posting leg for account {leg.account_number} carries both debit and credit."
+                )
+            if debit <= 0 and credit <= 0:
+                raise DomainInvariantError(
+                    f"Posting leg for account {leg.account_number} has no positive amount."
+                )
+        if not any((leg.debit_amount or 0.0) > 0 for leg in self.legs):
+            raise DomainInvariantError("Incomplete posting: no debit leg.")
+        if not any((leg.credit_amount or 0.0) > 0 for leg in self.legs):
+            raise DomainInvariantError("Incomplete posting: no credit leg.")
+        if round(total_debit, 2) <= 0:
+            raise DomainInvariantError("Incomplete posting: total amount must be positive.")
 
     def add_leg(self, account_number: str, debit: float, credit: float) -> PostingLeg:
         leg = PostingLeg(

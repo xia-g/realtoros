@@ -667,9 +667,61 @@
         "timestamp": "2026-12-02T14:30:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-p0b-state-sync-20261207",
+        "task_id": "wi-p2-p0b-chain-096-108",
+        "activity_type": "state_synchronisation",
+        "summary": "MCP server raised locally (streamable-http on 127.0.0.1:8000/mcp, 50 tools) and project memory synchronised to the P0B state: PROJECT_STATE now reports phase P0B, package 096-108 as PREPARED - NOT AUTHORIZED, the four-parameter rollout gate, closed decisions (variant A membership, scheduler split, four docstrings), known gaps (10a rollback not automated, MCP suite blocker) and the uncommitted working tree. WORK_ITEMS wi-p2-p0b-chain-096-108 updated with evidence references and the exact 10a rollback statement. Registered DEC-P0B-MEMBERSHIP-A, DEC-P0B-SCHEDULER-SPLIT, DEC-P0B-DOCSTRINGS-CLOSED, blocker blk-10a-rollback-not-automated and evidence ev-p0b-docs-consistency-20261207. No database write, no DDL, main database untouched.",
+        "timestamp": "2026-12-07T12:26:00Z",
+        "affected_artifacts": [
+          "docs/project_memory/PROJECT_STATE.json",
+          "docs/project_memory/WORK_ITEMS.json",
+          "docs/project_memory/ARCHITECTURE_DECISIONS.json",
+          "docs/project_memory/BLOCKERS.json",
+          "docs/project_memory/VERIFICATION_EVIDENCE.json",
+          "docs/project_memory/AGENT_ACTIVITY.json"
+        ],
+        "result": "done"
+      },
+      {
+        "activity_id": "act-p0b-window-preflight-20261207",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Target = the traffic-bearing database at 127.0.0.1:5432 (4149 tenants). Window 2026-12-07 13:30-14:00 UTC, pg_dump backup taken with checksum and TOC verification. Preflight found 098B, the remainder of 099/100, init_runtime_privileges and 108 not applied, 096-098 and 107 already satisfied. Scratch restore proof still pending an approval; applying the chain still needs the Owner's explicit confirmation.",
+        "timestamp": "2026-12-07T13:24:51Z",
+        "affected_artifacts": [],
+        "result": ""
+      },
+      {
+        "activity_id": "act-p0b-restore-proof-20261207",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "rollout_verify_1207 did not exist, was created, the 2026-12-07T131010Z dump restored with pg_restore exit 0, all counters matched the source (103 tables, 4149 tenants, 57 ledger entries, 1329 constraints), and only that scratch database was dropped afterwards.",
+        "timestamp": "2026-12-07T14:04:41Z",
+        "affected_artifacts": [],
+        "result": ""
+      },
+      {
+        "activity_id": "act-p0b-rollout-applied-20261207",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Chain applied 14:32:02-14:32:03Z in the authorized order and window, every step OK; verify-only clean, runtime privileges match the designed matrix, all negative writes refused with 42501, data unchanged (4149 tenants, 57 ledger entries without legs, 0 posting legs, 0 schedules). Step 10a not executed by design.",
+        "timestamp": "2026-12-07T14:35:05Z",
+        "affected_artifacts": [],
+        "result": ""
+      },
+      {
+        "activity_id": "act-p0b-scratch-drop-20261207",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Verified 0 active connections and the pre-chain fingerprint, ran only DROP DATABASE rollout_verify_1207, then confirmed it is gone (26 -> 25 non-template databases) while the target database and every other database stayed in place.",
+        "timestamp": "2026-12-07T15:47:51Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-02T14:29:26Z",
+    "last_updated": "2026-12-07T15:47:51Z",
     "updated_by": "hermes"
   },
   "activities": [

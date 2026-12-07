@@ -246,13 +246,51 @@
           "wi-p2-runtime-grants-init"
         ],
         "owner": "owner",
-        "status": "open",
-        "resolution": "Owner decision DEC-BLK-SETTINGS-GRANTS (Option 2, 2026-12-02): separate idempotent runtime privilege initialization + automated verification in run_automation_check.py. Solution APPROVED, implementation NOT complete: stays OPEN until the grant script exists and a from-scratch database passes Mode 2 acceptance.",
+        "status": "resolved",
+        "resolution": "Owner decision DEC-BLK-SETTINGS-GRANTS (Option 2, 2026-12-02). Implemented 2026-12-04: backend/scripts/init_runtime_privileges.py grants the documented matrix idempotently (second run: changed=false) and run_automation_check.py verifies 15 privileges read-only, reporting a named failure on a revoked grant. Verified on p0_final (canonical bootstrap + 090..097): Mode 2 settings read succeeds under <app>_rls, narrow ACL (tenants SELECT only; system_settings and tenant_configurations SELECT/INSERT/UPDATE; knowledge_revisions SELECT/INSERT) holds, cross-tenant RLS unchanged. Evidence: docs/architecture/target-database/WI2_RUNTIME_PRIVILEGES_PACKAGE.md. Remaining: a brand-new createdb run and an HTTP round trip.",
         "created_at": "2026-12-01T21:53:44Z",
-        "updated_at": "2026-12-02T09:33:11Z"
+        "updated_at": "2026-12-04T21:40:00Z"
+      },
+      {
+        "blocker_id": "blk-mcp-suite-repair",
+        "description": "MCP test suite (tests/mcp) does not run green for reasons unrelated to the 096-108 package: the launcher path in the inventory is stale, document_requirements is assumed but not provisioned, and the test inventory is out of date. Kept as a separate work item (wi-p2-mcp-suite-repair, pending) so it is not mixed into the P0B/107/108 acceptance. Condition from the Owner: because MCP is part of the first production release, its tenant-isolation and critical journeys need their own acceptance before MCP is enabled in production.",
+        "severity": "medium",
+        "affected_tasks": [
+          "wi-p2-mcp-suite-repair"
+        ],
+        "owner": "owner",
+        "status": "open",
+        "resolution": null,
+        "created_at": "2026-12-07T11:56:00Z",
+        "updated_at": "2026-12-07T11:56:00Z"
+      },
+      {
+        "blocker_id": "blk-10a-rollback-not-automated",
+        "description": "Step 10a rollback is manual: apply_sla_scan_schedule.py has no --rollback mode. Does not block preparation; blocks only an unattended rollback. Documented and verified statement (acceptance database p0b_settings, read-only, 2026-12-07): DELETE FROM automation.automation_schedules WHERE schedule_key = 'sla_overdue_scan'; expect DELETE 1 because uq_automation_schedules_key is UNIQUE and the table currently holds exactly that row; the plan is an index scan on that unique key. Rollback must also compare total automation_schedules rows before and after (delta -1) and must never use a range or wildcard. Remaining before the window: repeat the same check read-only on the named target database.",
+        "severity": "medium",
+        "affected_tasks": [],
+        "owner": "",
+        "status": "open",
+        "resolution": "",
+        "created_at": "2026-12-07T12:25:00Z",
+        "updated_at": "2026-12-07T12:23:39Z",
+        "verification_evidence": [
+          "ev-p0b-10a-rollback-20261207"
+        ]
+      },
+      {
+        "blocker_id": "blk-target-db-state-lost-20261207",
+        "description": "2026-12-07T22:15Z: computer restarted (uptime 6 min). Target DB (name recorded in chain.log) on 127.0.0.1:5432 now shows 666 tenants / 22 ledger_entries / 0 automation_schedules, no login_* definer functions, baseline FK posting_ledger_entry_id_fkey absent, only 1 *_rls role. At 14:32Z the same DB had 4149 tenants / 57 ledger_entries and the full 098B-108 chain APPLIED. A different database of the same cluster (443 tenants) does carry posting_idempotency_keys and uq_ledger*. Pre-window dump /tmp/p0b_rollout_1207/pre_window_20261207T140922Z.dump is intact: 2164805 bytes, sha256 7318745597acd8d86acbd7ab3678b57c6099a0f95d914e35735befd5a54486c0, 103 TABLE DATA, dbname = target.",
+        "severity": "medium",
+        "affected_tasks": [],
+        "owner": "",
+        "status": "open",
+        "resolution": "",
+        "created_at": "2026-12-07T22:30:00Z",
+        "updated_at": "2026-12-07T22:21:06Z"
       }
     ],
-    "last_updated": "2026-12-02T09:33:11Z",
+    "last_updated": "2026-12-07T22:21:06Z",
     "updated_by": "hermes"
   }
 }

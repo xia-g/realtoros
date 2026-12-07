@@ -78,8 +78,14 @@ async def login(body: LoginRequest):
             FROM public.users u
             JOIN public.user_credentials uc ON uc.user_id = u.user_id
             LEFT JOIN LATERAL (
+                -- B10 returns every active membership (tenant_id,
+                -- organization_id, role_code) and deliberately no ordering, so
+                -- the caller picks one deterministically: uq_org_members_org_user
+                -- makes organization_id a unique tie-breaker for this user.
                 SELECT lm.role_code, lm.tenant_id
                 FROM app.login_membership(u.user_id) lm
+                ORDER BY lm.organization_id
+                LIMIT 1
             ) om ON true
             WHERE u.email = $1
               AND u.deleted_at IS NULL
