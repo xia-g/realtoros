@@ -834,9 +834,18 @@
         "timestamp": "2026-12-08T15:30:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-app-release-acceptance-20261208",
+        "task_id": "wi-p0b-reconciliation-env-target",
+        "activity_type": "acceptance",
+        "summary": "Application release acceptance §4 executed on the fresh .env DB; posting endpoints return RFC 7807, runtime cannot write automation schedules.",
+        "timestamp": "2026-12-08T22:05:00Z",
+        "affected_artifacts": [],
+        "result": "passed"
       }
     ],
-    "last_updated": "2026-12-08T21:45:54Z",
-    "updated_by": "opus"
+    "last_updated": "2026-12-08T21:53:07Z",
+    "updated_by": "hermes"
   }
 }

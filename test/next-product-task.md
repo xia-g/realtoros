@@ -1,17 +1,19 @@
 NEXT PRODUCT TASK
 
-Task: Owner decision on the application release and production acceptance for package 096–108 (migrations are applied)
-Source: docs/project_memory/PROJECT_STATE.json (canonical state, 2026-12-07T14:35Z); docs/architecture/target-database/WO_PRODUCTION_ROLLOUT_107_108.md §9
-Current status: The chain 098B → resolver → 099 → 100 → 101 → init → 107 → 108 → init → verify-only was applied to the target database (127.0.0.1:5432) at 2026-12-07 14:32:02–14:32:03Z inside the authorised 14:30–15:00 UTC window. Every step OK, verify-only missing=[]. Runtime checks under NOBYPASSRLS passed, all negative writes refused with 42501. Data unchanged: 4149 tenants, 57 ledger entries without legs, 0 posting legs, 0 schedule rows. Evidence ev-p0b-rollout-applied-20261207 and ev-p0b-runtime-checks-target-20261207. Branch opus/p0-6-green-suites, HEAD e89e8a1; no commits or push.
+Task: Production window — apply 109_soft_delete_read_policy to the production database and roll the application release onto it
+Source: docs/project_memory/PROJECT_STATE.json (canonical state, 2026-12-08); docs/architecture/target-database/WO_APPLICATION_RELEASE_ACCEPTANCE.md §7
+Current status: The `.env` target was rebuilt from canonical bootstrap + DDL 090–109 on 2026-12-08, migration 109 is applied there, and the application release acceptance (§4) passed on it — evidence ev-app-release-acceptance-20261208. App + P0B integration 109 passed, frontend vitest 44 passed, tsc clean, mobile login verified in the browser at 390px. Branch opus/p0-6-green-suites, HEAD 64dfa36 pushed.
 Dependencies:
-  - Owner approval of the application release (compatible app version, runtime checks, smoke tests)
-  - Owner approval of production acceptance scope (tenant isolation, posting/idempotency, audit, outbox, scheduler, monitoring)
+  - Owner approval of the production window (server, date and time, start in TZ, duration, end)
+  - Fresh `pg_dump` of the production database plus a proven restore into a scratch database before any DDL
+  - The deploy step order stays: `init_runtime_privileges --verify-only` before the API starts
   - Step 10a apply_sla_scan_schedule --apply needs its own ticket and explicit authorisation; it is not part of this approval
   - MCP suite repair (wi-p2-mcp-suite-repair) remains a separate blocker for the first release; it does not block release approval itself
 Acceptance criteria:
-  - Release approval recorded with the app version and the deploy step order (init_runtime_privileges --verify-only before start)
-  - Production acceptance results attached as evidence per surface (tenant isolation, posting/idempotency, audit, outbox, scheduler, monitoring)
-  - Step 10a, if authorised separately, records exactly one row for schedule_key = 'sla_overdue_scan' and its rollback is the single-row DELETE with expected DELETE 1
-Why this is next: The database half of P0B is closed and verified on the target; the only remaining gates are the application release, production acceptance, and the separately authorised schedule row.
+  - 109 applied in the window with the verification block reporting zero remaining `tenant_read_not_deleted` policies on app.clients and app.properties
+  - Soft delete works under the runtime role: DELETE 204, re-read 404, row still present with deleted_at set
+  - The same §4 acceptance probe passes against production: NOBYPASSRLS startup, health/ready 200, posting 201 with idempotent replay, problem+json on posting errors, runtime INSERT into automation.automation_schedules refused with 42501
+  - Results attached as evidence per surface (tenant isolation, posting/idempotency, audit, outbox, scheduler, monitoring)
+Why this is next: the dev target is closed and accepted; the only remaining gates are the production application of 109 with the release, and the separately authorised schedule row.
 
-Previous value (superseded 2026-12-07): "Owner approval of the P0B rollout window (package 096–108), then read-only preflight on the named target database". The window was approved, the preflight passed, and the chain was applied; that gate is closed.
+Previous value (superseded 2026-12-08): "Owner decision on the application release and production acceptance for package 096–108 (migrations are applied)". The decision was taken, the fresh target was built and the acceptance ran there; that gate is closed.

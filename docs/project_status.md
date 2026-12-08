@@ -1,16 +1,17 @@
 # Project Status
 
-> **CURRENT STATE — canonical, 2026-12-07.** Project memory (`docs/project_memory/`) is the source of truth; read `PROJECT_STATE.json` first.
+> **CURRENT STATE — canonical, 2026-12-08.** Project memory (`docs/project_memory/`) is the source of truth; read `PROJECT_STATE.json` first.
 >
-> - Phase: **P0B — database/RLS restoration package `096`–`108`**, status **APPLIED AND VERIFIED** on the target database in the authorised window `2026-12-07 14:30–15:00 UTC`.
-> - Applied 14:32:02–14:32:03Z, strictly in the authorised order `098B → resolver → 099 → 100 → 101 → init → 107 → 108 → init → verify-only`; every step OK, `verify-only` reports `missing=[]`.
-> - Next action: Owner decision on the application release and production acceptance. Step 10a (`apply_sla_scan_schedule --apply`) was **not** executed and stays a separate, explicitly authorised task.
-> - Verified: chain evidence `ev-p0b-rollout-applied-20261207`; runtime checks under `NOBYPASSRLS` `ev-p0b-runtime-checks-target-20261207` (all negative writes refused with `42501`, matrix matches the design); backup/rollback readiness proven by a scratch restore `ev-p0b-restore-proof-20261207`; earlier rehearsal PASS, HTTP runtime acceptance 19/19 PASS, app + P0B integration 109 passed.
-> - Data unchanged by the rollout: 4149 tenants, 57 ledger entries without legs, 0 posting legs, 0 schedule rows.
-> - Open: MCP suite (`blk-mcp-suite-repair`, work item `wi-p2-mcp-suite-repair`) before MCP enters the first release; step 10a rollback is manual (no `--rollback` in the executor).
-> - Repository: branch `opus/p0-6-green-suites`, HEAD `e89e8a1`, working tree not committed at sync time.
+> - Phase: **P0B closed on a fresh target**; the application release acceptance ran on it on 2026-12-08 and passed.
+> - Database: `.env` target rebuilt from `canonical_schema_bootstrap.sql` + DDL `090`–`109`, `init_runtime_privileges` after `108`, alembic stamped `001_canonical_schema_baseline`, partitions created; demo agency + random data (22 tenants, 63 clients). Old 4149-tenant DB dropped after a `pg_dump` (`/tmp/freshdb/old_target_20261208.dump`, sha256 `bca777b9…b16c1`).
+> - Migration `109_soft_delete_read_policy` applied on the target: the restrictive `tenant_read_not_deleted` policy is gone from `app.clients` and `app.properties` (it made every soft delete fail with 42501); reads filter `deleted_at IS NULL` in the API modules. Rollback file exists; **not** applied to any other database yet.
+> - Acceptance evidence `ev-app-release-acceptance-20261208`: startup under NOBYPASSRLS (`rolsuper=False`, `rolbypassrls=False`), `/health` and `/health/ready` 200, HTTP round on clients/properties/deals/dashboard, posting 201 with an idempotent replay (`idempotent-original-status: 201`), posting errors in `application/problem+json`, runtime INSERT into `automation.automation_schedules` refused with 42501. Suite: app + P0B 109 passed, frontend `vitest` 44 passed, `tsc` clean.
+> - Known gap: older endpoints (clients 404) still answer `application/json` with `detail`, not RFC 7807; only the posting endpoints were in scope.
+> - Next action: apply `109` to the remaining databases in their own window with a backup; step 10a (`apply_sla_scan_schedule --apply`) stays a separate, explicitly authorised ticket.
+> - Repository: branch `opus/p0-6-green-suites`, HEAD `64dfa36` (pushed).
+> - Dev DB has two QA logins for the browser and vitest checks: `qa.mobile@example.com` and `test@example.com`, password `Realtoros2026!`, admin role.
 >
-> Everything below this block is the historical log written before 2026-12-07 and is superseded where it conflicts with the block above.
+> Everything below this block is the historical log written before 2026-12-08 and is superseded where it conflicts with the block above.
 
 ## Historical log (as of 2026-10-21)
 

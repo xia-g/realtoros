@@ -7,10 +7,10 @@
     "project_name": "Real Estate OS",
     "repository": "/home/xiag/real-estate-os",
     "branch": "opus/p0-6-green-suites",
-    "current_head": "e89e8a1",
-    "current_phase": "P0B — пакет 096–108: APPLIED AND VERIFIED на целевой БД в авторизованном окне 2026-12-07 14:30–15:00 UTC; шаг 10a (расписание SLA scan) НЕ выполнялся и остаётся отдельной задачей; релиз приложения и production acceptance — по отдельному разрешению",
-    "overall_status": "active — пакет 096–108 применён и проверен на целевой БД; следующие шаги (релиз приложения, production acceptance, шаг 10a) требуют отдельного явного разрешения Owner",
-    "last_updated": "2026-12-08T15:25:19Z",
+    "current_head": "64dfa36",
+    "current_phase": "P0B закрыт на новой целевой БД (2026-12-08): база пересобрана по canonical bootstrap + DDL 090–109, миграция 109_soft_delete_read_policy применена, приёмка релиза приложения §4 пройдена (evidence ev-app-release-acceptance-20261208). Следующее — производственное окно: применить 109 и раскатать релиз на прод-БД; шаг 10a остаётся отдельным тикетом.",
+    "overall_status": "active — dev-цель принята: app + P0B 109 passed, frontend vitest 44 passed, tsc clean, мобильный вход проверен в браузере; открыт производственный rollout 109 + релиза",
+    "last_updated": "2026-12-08T21:53:47Z",
     "current_architecture_baseline": "faabf30fe6fead08088f83ba971ba4d154b3e109",
     "current_next_action": "Owner authorization of the production window; run RUNBOOK_FRESH_DB.md section 8 on the production host. Step 10a (SLA scan schedule) is a separate ticket.",
     "production_readiness_status": "blocked_on_owner_window",
@@ -87,7 +87,7 @@
         ]
       }
     },
-    "database": "Единственная рабочая БД окружения — база из .env (PostgreSQL 127.0.0.1:5432, cluster 7713679479422419709), пересоздана 2026-12-08 по canonical_schema_bootstrap + DDL 090–108, alembic stamped 001_canonical_schema_baseline, partitions created, runtime role <runtime>_rls NOBYPASSRLS. Данные: демо-агентство (seed_dev) + 20 случайных агентств, 22 тенанта / 63 клиента. Старая база (oid 16387, 4149 tenants, 57 ledger, без alembic) удалена 2026-12-08 по решению Owner; дамп до удаления: /tmp/freshdb/old_target_20261208.dump sha256 bca777b92d0cc4d6aea48fc1e2ac5a75583925425ab758a05a50d62efd3b16c1. p0b_settings больше не используется как замена целевой БД.",
+    "database": "свежая .env-БД на 127.0.0.1:5432 (canonical bootstrap + DDL 090–109, alembic stamped, 22 тенанта, 63 клиента); старая 4149-тенантная БД удалена после pg_dump /tmp/freshdb/old_target_20261208.dump",
     "alembic_head": "068_backfill_company_tax_regimes",
     "phase_03_commit": "3fe18e8158c951706c7c90370057223223fb4103",
     "backend_port": 8090,
@@ -356,6 +356,6 @@
       "note": "На момент синхронизации рабочее дерево не закоммичено: файлы пакета 096–108, скрипты, тесты и docs/project_memory — локальные. Клон ветки увидит это состояние только после commit + push."
     },
     "current_state_note": "Chain 098B→resolver→099→100→101→init→107→108 applied 14:32:02–14:32:03Z, every step OK; verify-only missing=[]; runtime checks under NOBYPASSRLS passed, all negative writes 42501; data unchanged (4149 tenants, 57 ledger entries, 0 posting legs, 0 schedules). Evidence ev-p0b-rollout-applied-20261207, ev-p0b-runtime-checks-target-20261207.",
-    "next_action": "Owner decision on the application release and production acceptance; step 10a (admin-executor apply_sla_scan_schedule --apply) only on a separate explicit ticket and authorization."
+    "next_action": "Owner approval производственного окна (сервер, дата/время, длительность, конец), свежий pg_dump и проверенный restore, затем 109 + init_runtime_privileges --verify-only + релиз"
   }
 }

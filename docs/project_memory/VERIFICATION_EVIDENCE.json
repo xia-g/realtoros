@@ -1382,9 +1382,20 @@
         "verification_date": "2026-12-08",
         "verification_result": "passed",
         "verified_by": "agent"
+      },
+      {
+        "evidence_id": "ev-app-release-acceptance-20261208",
+        "task_id": "wi-p0b-reconciliation-env-target",
+        "evidence_type": "acceptance_run",
+        "description": "Application release acceptance (WO_APPLICATION_RELEASE_ACCEPTANCE §4) on the fresh .env database, uvicorn 8090 under the NOBYPASSRLS runtime role. §4.1 startup: rolsuper=False, rolbypassrls=False, /health and /health/ready 200, automation_schedules 0 rows tolerated. §4.2 HTTP round: login, clients, properties, deals, dashboard, no-token 403, openapi - all 200. §4.3 posting 201, retry with the same Idempotency-Key returned the same ledger_entry_id with idempotent-original-status: 201. §4.4 new endpoints return application/problem+json (400 no key, 404 unknown posting). §4.5 runtime INSERT into automation.automation_schedules rejected with 42501.",
+        "source_path_or_reference": "",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-08T21:53:07Z",
+        "verification_result": "not_verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-08T15:25:19Z",
+    "last_updated": "2026-12-08T21:53:07Z",
     "updated_by": "hermes"
   }
 }

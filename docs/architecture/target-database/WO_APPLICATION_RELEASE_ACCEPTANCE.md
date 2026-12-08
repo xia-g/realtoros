@@ -1,17 +1,36 @@
 # Work Order: Application Release Acceptance
 
-**Status: PREPARED — NOT AUTHORIZED.** Nothing in this document is executed.
-Approval for this acceptance is a separate owner decision. It is **not** granted by the
-DDL-window approval of 2026-12-07 (14:30–15:00 UTC), and it does **not** include step 10a
-(`apply_sla_scan_schedule --apply`). The two actions must never be requested or approved
-under one permission.
+**Status: EXECUTED on the `.env` dev target, 2026-12-08 — PASS.** The owner approved the
+application release acceptance together with the soft-delete fix; §4 was run against the
+fresh database (canonical bootstrap + DDL `090`–`109`) under the runtime role. Evidence
+`ev-app-release-acceptance-20261208`. Production rollout of the same order is still a
+separate decision — see §7. Step 10a (`apply_sla_scan_schedule --apply`) remains outside
+this approval and needs its own ticket.
 
-## 0. Current gate (2026-12-08T12:20Z)
+## 0. Result of the executed acceptance (2026-12-08)
 
-Blocked: `blk-target-db-state-lost-20261207` stays **OPEN**. A passing
-`init_runtime_privileges --verify-only` and a working runtime login confirm important parts
-of the state, but the blocker closes only after every criterion of
-`WO_P0B_RECONCILIATION_ENV_TARGET.md` §9 is met. No window can be opened before that.
+Fresh target: rebuilt from `canonical_schema_bootstrap.sql` + DDL `090`–`109`,
+`init_runtime_privileges` after `108`, alembic stamped `001_canonical_schema_baseline`,
+partitions created, demo agency + random data (22 tenants, 63 clients). The previous
+4149-tenant database was dumped and dropped earlier the same day.
+
+| §4 check | Result |
+|---|---|
+| 4.1 startup under runtime identity | PASS — `rolsuper=False`, `rolbypassrls=False`; `/health`, `/health/ready` 200; `automation.automation_schedules` 0 rows tolerated |
+| 4.2 HTTP round | PASS — login, clients, properties, deals, dashboard, openapi 200; no token → 403 |
+| 4.3 posting + idempotency | PASS — `201`, replay with the same `Idempotency-Key` returned the same `ledger_entry_id`, `idempotent-original-status: 201` |
+| 4.4 RFC 7807 on new endpoints | PASS — posting answers `application/problem+json` (400 no key, 404 unknown posting) |
+| 4.5 scheduler negative | PASS — runtime INSERT into `automation.automation_schedules` refused with 42501 |
+| 4.6 suites | PASS — app + P0B 109 passed, frontend `vitest` 44 passed, `tsc` clean |
+
+Known gap outside the §4 scope: older endpoints (clients 404) still answer
+`application/json` with `detail` instead of RFC 7807.
+
+## 0a. Superseded gate note (2026-12-08T12:20Z)
+
+`blk-target-db-state-lost-20261207` was about the lost 4149-tenant database; the owner
+replaced that target with a fresh build instead of reconciling it, so the note below is
+history only.
 
 **Target identity** — verified read-only over TCP
 (`ev-p0b-target-recheck-tcp-20261208`):
