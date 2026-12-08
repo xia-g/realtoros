@@ -1,9 +1,23 @@
 {
   "schema_version": "1.0.0",
-  "last_updated": "2026-11-29T12:14:00Z",
-  "updated_by": "opus-5.5r",
+  "last_updated": "2026-12-08T21:45:54Z",
+  "updated_by": "opus",
   "data": {
     "activities": [
+      {
+        "activity_id": "act-003",
+        "task_id": "p0-3-principle-registry",
+        "activity_type": "documentation",
+        "summary": "Created principle registry with 21 files under docs/principles/ (REGISTRY.md + 18 RP-XXX.md + MODULE_TRACEABILITY.md + TRACEABILITY_RULES.md)",
+        "timestamp": "2026-11-20T00:00:00Z",
+        "affected_artifacts": [
+          "docs/principles/REGISTRY.md",
+          "docs/principles/RP-001_unified_platform.md",
+          "docs/principles/MODULE_TRACEABILITY.md",
+          "docs/principles/TRACEABILITY_RULES.md"
+        ],
+        "result": "success"
+      },
       {
         "activity_id": "act-001",
         "task_id": "p0-5-project-memory",
@@ -31,98 +45,6 @@
         ],
         "result": "success"
       },
-      {
-        "activity_id": "act-003",
-        "task_id": "p0-3-principle-registry",
-        "activity_type": "documentation",
-        "summary": "Created principle registry with 21 files under docs/principles/ (REGISTRY.md + 18 RP-XXX.md + MODULE_TRACEABILITY.md + TRACEABILITY_RULES.md)",
-        "timestamp": "2026-11-20T00:00:00Z",
-        "affected_artifacts": [
-          "docs/principles/REGISTRY.md",
-          "docs/principles/RP-001_unified_platform.md",
-          "docs/principles/MODULE_TRACEABILITY.md",
-          "docs/principles/TRACEABILITY_RULES.md"
-        ],
-        "result": "success"
-      },
-      {
-        "activity_id": "act-004",
-        "task_id": "p0-6-b",
-        "activity_type": "architecture_governance",
-        "summary": "Owner-approval synchronization of P0.6-B Domain Architecture: transitioned all 8 ADR-P0.6-B-001..008 from PROPOSED to OWNER_APPROVED (2026-11-22, Owner Decision P0.6-B) across B00-B17 and the package report; recorded owner approval and Package C mandates F-MED-B01/F-MED-B02/F-LOW-B02; synchronized Project Memory (8 decision records, pkg-domain-001 approval, PROJECT_STATE -> P0.6-C, new p0-6-c tasks, ev-015/ev-016, block-007); authorized Package C Database Architecture design (pkg-database-002) as design-only and created C00 binding-input document. No code, database, migration or git commit.",
-        "timestamp": "2026-11-22T13:00:00Z",
-        "affected_artifacts": [
-          "docs/architecture/P0.6/B_DOMAIN/B00_DOMAIN_ARCHITECTURE_OVERVIEW.md",
-          "docs/architecture/P0.6/B_DOMAIN/B01_DOMAIN_INVENTORY.md",
-          "docs/architecture/P0.6/B_DOMAIN/B02_DOMAIN_BOUNDARIES.md",
-          "docs/architecture/P0.6/B_DOMAIN/B03_CORE_DOMAIN_MODEL.md",
-          "docs/architecture/P0.6/B_DOMAIN/B04_AGGREGATE_CATALOG.md",
-          "docs/architecture/P0.6/B_DOMAIN/B05_BUSINESS_INVARIANTS.md",
-          "docs/architecture/P0.6/B_DOMAIN/B06_LIFECYCLE_STATE_MACHINES.md",
-          "docs/architecture/P0.6/B_DOMAIN/B07_DOMAIN_EVENT_CATALOG.md",
-          "docs/architecture/P0.6/B_DOMAIN/B08_INTER_DOMAIN_CONTRACTS.md",
-          "docs/architecture/P0.6/B_DOMAIN/B09_TENANCY_AND_OWNERSHIP_MODEL.md",
-          "docs/architecture/P0.6/B_DOMAIN/B10_AI_DOMAIN_INTERACTION_MATRIX.md",
-          "docs/architecture/P0.6/B_DOMAIN/B11_DOMAIN_SECURITY_MODEL.md",
-          "docs/architecture/P0.6/B_DOMAIN/B12_RUSSIAN_REAL_ESTATE_DOMAIN_RULES.md",
-          "docs/architecture/P0.6/B_DOMAIN/B13_DOMAIN_DEPENDENCY_MAP.md",
-          "docs/architecture/P0.6/B_DOMAIN/B14_RP_TRACEABILITY_MATRIX.md",
-          "docs/architecture/P0.6/B_DOMAIN/B15_PACKAGE_C_HANDOFF.md",
-          "docs/architecture/P0.6/B_DOMAIN/B16_DOMAIN_ARCHITECTURE_DECISIONS.md",
-          "docs/architecture/P0.6/B_DOMAIN/B17_OPEN_QUESTIONS_AND_RISKS.md",
-          "docs/architecture/P0.6/B_DOMAIN/EVIDENCE_MANIFEST.md",
-          "docs/architecture/P0.6/C_DATABASE/C00_PACKAGE_C_MANDATED_REQUIREMENTS.md",
-          "P0_6_B_DOMAIN_ARCHITECTURE_REPORT.md",
-          "docs/project_memory/ARCHITECTURE_DECISIONS.json",
-          "docs/project_memory/ARCHITECTURE_PACKAGES.json",
-          "docs/project_memory/PROJECT_STATE.json",
-          "docs/project_memory/WORK_ITEMS.json",
-          "docs/project_memory/VERIFICATION_EVIDENCE.json",
-          "docs/project_memory/AGENT_ACTIVITY.json",
-          "docs/project_memory/BLOCKERS.json"
-        ],
-        "result": "success"
-      },
-      {
-        "activity_id": "act-005",
-        "task_id": "p0-6-c-review",
-        "activity_type": "independent_architecture_review",
-        "summary": "Executed independent acceptance review of P0.6-C Database Architecture. Read all 19 Package C deliverables plus Package A/B baselines and principles registry. Re-derived evidence by command: 27/27 aggregates present but 0 CREATE TABLE in C03 (9 total for 69 named tables); 14/71 invariants referenced; 13/20 domains untraced; 0 PERMISSIVE policies package-wide; 19/19 manifest SHA-256 match with 18/19 stale size fields. Published 6 review artifacts. Verdict FAIL (3 Critical, 13 High, 16 Medium, 8 Low). Corrected p0-6-c verification_status from unsupported 'verified' to design_complete_unverified with the change recorded. Registered ev-018. No code, database, migration or git operation performed; no ADR approved.",
-        "timestamp": "2026-11-22T11:03:00Z",
-        "affected_artifacts": [
-          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_INDEPENDENT_ARCHITECTURE_REVIEW.md",
-          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_PERSISTENCE_AND_INVARIANT_REVIEW.md",
-          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_TENANCY_AND_SECURITY_REVIEW.md",
-          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_OUTBOX_AND_STORAGE_REVIEW.md",
-          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_TRACEABILITY_AND_HANDOFF_REVIEW.md",
-          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_REVIEW_EVIDENCE.md",
-          "docs/project_memory/WORK_ITEMS.json",
-          "docs/project_memory/VERIFICATION_EVIDENCE.json",
-          "docs/project_memory/PROJECT_STATE.json",
-          "docs/project_memory/AGENT_ACTIVITY.json"
-        ],
-        "result": "success"
-      },
-      {
-        "activity_id": "act-006",
-        "task_id": "p0-6-accounting-item1-2ab",
-        "activity_type": "implementation_change",
-        "summary": "Executed the owner-approved work order items assigned to Opus: item 1 (single ACCOUNTING_EVENT_INTEGRATION_ENABLED flag for emitter + DealAccounting consumer, default off, DCR commit preserved), 2A(b) (accounting_full_schema.sql moved to backend/accounting/ddl/ with a provenance header, no runtime surface touched), and two docstring corrections (xml_detector.py xml_nested_block, sla_scan.py two independent filters; SQL untouched). adapters.py and property_resolver.py left as-is. Verified: 3077 unit passed / 11 skipped, DCR integration file 9 passed. Registered ev-workorder-accounting-item1-2ab-20261129. Protected commits b1b9333 / d5f4b4b / 5df0080 untouched; work committed as 428813e. ADR for the extra schemas (compliance/automation/knowledge/accounting) registered as an open work item, not closed.",
-        "timestamp": "2026-11-29T12:14:00Z",
-        "affected_artifacts": [
-          "backend/config.py",
-          "backend/main.py",
-          "backend/infrastructure/consumers/deal_context_resolution_consumer.py",
-          "backend/accounting/ddl/accounting_full_schema.sql",
-          "backend/services/knowledge/security/xml_detector.py",
-          "backend/infrastructure/automation/sla_scan.py",
-          "backend/tests/integration/test_deal_context_resolution.py",
-          "docs/project_memory/WORK_ITEMS.json",
-          "docs/project_memory/VERIFICATION_EVIDENCE.json"
-        ]
-      }
-    ],
-    "activity": [
       {
         "activity_id": "act-004",
         "task_id": "p0-5-a",
@@ -182,48 +104,22 @@
         "result": "success"
       },
       {
-        "activity_id": "act-008",
-        "task_id": "p0-6-b-review",
+        "activity_id": "act-005-direct",
+        "task_id": "p0-6-c-review",
         "activity_type": "independent_architecture_review",
-        "summary": "Completed independent technical acceptance review of P0.6-B Domain Architecture across 10 mandatory dimensions. Authored 6 review deliverables in docs/architecture/P0.6/B_DOMAIN/independent_review/. Reconciled Package A approval timing discrepancy. Registered review evidence ev-014. Final verdict: CONDITIONAL PASS.",
-        "timestamp": "2026-11-22T12:54:30Z",
+        "summary": "Executed independent acceptance review of P0.6-C Database Architecture. Read all 19 Package C deliverables plus Package A/B baselines and principles registry. Re-derived evidence by command: 27/27 aggregates present but 0 CREATE TABLE in C03 (9 total for 69 named tables); 14/71 invariants referenced; 13/20 domains untraced; 0 PERMISSIVE policies package-wide; 19/19 manifest SHA-256 match with 18/19 stale size fields. Published 6 review artifacts. Verdict FAIL (3 Critical, 13 High, 16 Medium, 8 Low). Corrected p0-6-c verification_status from unsupported 'verified' to design_complete_unverified with the change recorded. Registered ev-018. No code, database, migration or git operation performed; no ADR approved.",
+        "timestamp": "2026-11-22T11:03:00Z",
         "affected_artifacts": [
-          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_INDEPENDENT_ARCHITECTURE_REVIEW.md",
-          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_AGGREGATE_AND_LIFECYCLE_REVIEW.md",
-          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_TENANCY_AND_SECURITY_REVIEW.md",
-          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_DOMAIN_TRACEABILITY_REVIEW.md",
-          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_PACKAGE_C_HANDOFF_REVIEW.md",
-          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_REVIEW_EVIDENCE.md"
-        ],
-        "result": "success"
-      },
-      {
-        "activity_id": "act-009",
-        "task_id": "p0-6-c",
-        "activity_type": "architecture_design",
-        "summary": "Completed P0.6-C Database Architecture Design with 19 deliverables in docs/architecture/P0.6/C_DATABASE/ (C00-C17, P0_6_C_DATABASE_ARCHITECTURE_REPORT.md, EVIDENCE_MANIFEST.md). F-MED-B01 (hybrid extracted data), F-MED-B02 (centralized outbox), F-LOW-B02 (partial unique indexes), F-MED-01 (personal tenants), and legal gates L-001..L-007 fully addressed. Status: READY_FOR_INDEPENDENT_REVIEW.",
-        "timestamp": "2026-11-22T13:40:00Z",
-        "affected_artifacts": [
-          "docs/architecture/P0.6/C_DATABASE/C00_PACKAGE_C_MANDATED_REQUIREMENTS.md",
-          "docs/architecture/P0.6/C_DATABASE/C01_DATABASE_ARCHITECTURE_OVERVIEW.md",
-          "docs/architecture/P0.6/C_DATABASE/C02_SCHEMA_AND_NAMESPACE_STRATEGY.md",
-          "docs/architecture/P0.6/C_DATABASE/C03_AGGREGATE_PERSISTENCE_MAPPING.md",
-          "docs/architecture/P0.6/C_DATABASE/C04_TENANCY_AND_RLS_ARCHITECTURE.md",
-          "docs/architecture/P0.6/C_DATABASE/C05_RELATIONSHIPS_AND_INTEGRITY.md",
-          "docs/architecture/P0.6/C_DATABASE/C06_INDEX_AND_CONSTRAINT_STRATEGY.md",
-          "docs/architecture/P0.6/C_DATABASE/C07_EXTRACTED_DATA_HYBRID_STORAGE.md",
-          "docs/architecture/P0.6/C_DATABASE/C08_TRANSACTIONAL_OUTBOX_ARCHITECTURE.md",
-          "docs/architecture/P0.6/C_DATABASE/C09_AUDIT_AND_COMPLIANCE_PERSISTENCE.md",
-          "docs/architecture/P0.6/C_DATABASE/C10_BOOTSTRAP_AND_INITIALIZATION_ARCHITECTURE.md",
-          "docs/architecture/P0.6/C_DATABASE/C11_DATABASE_SECURITY_MODEL.md",
-          "docs/architecture/P0.6/C_DATABASE/C12_VERIFICATION_AND_TEST_STRATEGY.md",
-          "docs/architecture/P0.6/C_DATABASE/C13_DATABASE_DECISIONS.md",
-          "docs/architecture/P0.6/C_DATABASE/C14_OPEN_QUESTIONS_AND_RISKS.md",
-          "docs/architecture/P0.6/C_DATABASE/C15_PACKAGE_D_HANDOFF.md",
-          "docs/architecture/P0.6/C_DATABASE/C16_RP_TRACEABILITY_MATRIX.md",
-          "docs/architecture/P0.6/C_DATABASE/C17_DATABASE_ARCHITECTURE_DIAGRAMS.md",
-          "docs/architecture/P0.6/C_DATABASE/EVIDENCE_MANIFEST.md",
-          "docs/architecture/P0.6/C_DATABASE/P0_6_C_DATABASE_ARCHITECTURE_REPORT.md"
+          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_INDEPENDENT_ARCHITECTURE_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_PERSISTENCE_AND_INVARIANT_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_TENANCY_AND_SECURITY_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_OUTBOX_AND_STORAGE_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_TRACEABILITY_AND_HANDOFF_REVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/independent_review/P0_6_C_REVIEW_EVIDENCE.md",
+          "docs/project_memory/WORK_ITEMS.json",
+          "docs/project_memory/VERIFICATION_EVIDENCE.json",
+          "docs/project_memory/PROJECT_STATE.json",
+          "docs/project_memory/AGENT_ACTIVITY.json"
         ],
         "result": "success"
       },
@@ -280,6 +176,60 @@
         "result": "success"
       },
       {
+        "activity_id": "act-008",
+        "task_id": "p0-6-b-review",
+        "activity_type": "independent_architecture_review",
+        "summary": "Completed independent technical acceptance review of P0.6-B Domain Architecture across 10 mandatory dimensions. Authored 6 review deliverables in docs/architecture/P0.6/B_DOMAIN/independent_review/. Reconciled Package A approval timing discrepancy. Registered review evidence ev-014. Final verdict: CONDITIONAL PASS.",
+        "timestamp": "2026-11-22T12:54:30Z",
+        "affected_artifacts": [
+          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_INDEPENDENT_ARCHITECTURE_REVIEW.md",
+          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_AGGREGATE_AND_LIFECYCLE_REVIEW.md",
+          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_TENANCY_AND_SECURITY_REVIEW.md",
+          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_DOMAIN_TRACEABILITY_REVIEW.md",
+          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_PACKAGE_C_HANDOFF_REVIEW.md",
+          "docs/architecture/P0.6/B_DOMAIN/independent_review/P0_6_B_REVIEW_EVIDENCE.md"
+        ],
+        "result": "success"
+      },
+      {
+        "activity_id": "act-004-direct",
+        "task_id": "p0-6-b",
+        "activity_type": "architecture_governance",
+        "summary": "Owner-approval synchronization of P0.6-B Domain Architecture: transitioned all 8 ADR-P0.6-B-001..008 from PROPOSED to OWNER_APPROVED (2026-11-22, Owner Decision P0.6-B) across B00-B17 and the package report; recorded owner approval and Package C mandates F-MED-B01/F-MED-B02/F-LOW-B02; synchronized Project Memory (8 decision records, pkg-domain-001 approval, PROJECT_STATE -> P0.6-C, new p0-6-c tasks, ev-015/ev-016, block-007); authorized Package C Database Architecture design (pkg-database-002) as design-only and created C00 binding-input document. No code, database, migration or git commit.",
+        "timestamp": "2026-11-22T13:00:00Z",
+        "affected_artifacts": [
+          "docs/architecture/P0.6/B_DOMAIN/B00_DOMAIN_ARCHITECTURE_OVERVIEW.md",
+          "docs/architecture/P0.6/B_DOMAIN/B01_DOMAIN_INVENTORY.md",
+          "docs/architecture/P0.6/B_DOMAIN/B02_DOMAIN_BOUNDARIES.md",
+          "docs/architecture/P0.6/B_DOMAIN/B03_CORE_DOMAIN_MODEL.md",
+          "docs/architecture/P0.6/B_DOMAIN/B04_AGGREGATE_CATALOG.md",
+          "docs/architecture/P0.6/B_DOMAIN/B05_BUSINESS_INVARIANTS.md",
+          "docs/architecture/P0.6/B_DOMAIN/B06_LIFECYCLE_STATE_MACHINES.md",
+          "docs/architecture/P0.6/B_DOMAIN/B07_DOMAIN_EVENT_CATALOG.md",
+          "docs/architecture/P0.6/B_DOMAIN/B08_INTER_DOMAIN_CONTRACTS.md",
+          "docs/architecture/P0.6/B_DOMAIN/B09_TENANCY_AND_OWNERSHIP_MODEL.md",
+          "docs/architecture/P0.6/B_DOMAIN/B10_AI_DOMAIN_INTERACTION_MATRIX.md",
+          "docs/architecture/P0.6/B_DOMAIN/B11_DOMAIN_SECURITY_MODEL.md",
+          "docs/architecture/P0.6/B_DOMAIN/B12_RUSSIAN_REAL_ESTATE_DOMAIN_RULES.md",
+          "docs/architecture/P0.6/B_DOMAIN/B13_DOMAIN_DEPENDENCY_MAP.md",
+          "docs/architecture/P0.6/B_DOMAIN/B14_RP_TRACEABILITY_MATRIX.md",
+          "docs/architecture/P0.6/B_DOMAIN/B15_PACKAGE_C_HANDOFF.md",
+          "docs/architecture/P0.6/B_DOMAIN/B16_DOMAIN_ARCHITECTURE_DECISIONS.md",
+          "docs/architecture/P0.6/B_DOMAIN/B17_OPEN_QUESTIONS_AND_RISKS.md",
+          "docs/architecture/P0.6/B_DOMAIN/EVIDENCE_MANIFEST.md",
+          "docs/architecture/P0.6/C_DATABASE/C00_PACKAGE_C_MANDATED_REQUIREMENTS.md",
+          "P0_6_B_DOMAIN_ARCHITECTURE_REPORT.md",
+          "docs/project_memory/ARCHITECTURE_DECISIONS.json",
+          "docs/project_memory/ARCHITECTURE_PACKAGES.json",
+          "docs/project_memory/PROJECT_STATE.json",
+          "docs/project_memory/WORK_ITEMS.json",
+          "docs/project_memory/VERIFICATION_EVIDENCE.json",
+          "docs/project_memory/AGENT_ACTIVITY.json",
+          "docs/project_memory/BLOCKERS.json"
+        ],
+        "result": "success"
+      },
+      {
         "activity_id": "act-012",
         "task_id": "p0-6-c-r2-rr",
         "activity_type": "independent_architecture_review",
@@ -296,6 +246,36 @@
           "docs/project_memory/VERIFICATION_EVIDENCE.json",
           "docs/project_memory/AGENT_ACTIVITY.json",
           "docs/project_memory/PROJECT_STATE.json"
+        ],
+        "result": "success"
+      },
+      {
+        "activity_id": "act-009",
+        "task_id": "p0-6-c",
+        "activity_type": "architecture_design",
+        "summary": "Completed P0.6-C Database Architecture Design with 19 deliverables in docs/architecture/P0.6/C_DATABASE/ (C00-C17, P0_6_C_DATABASE_ARCHITECTURE_REPORT.md, EVIDENCE_MANIFEST.md). F-MED-B01 (hybrid extracted data), F-MED-B02 (centralized outbox), F-LOW-B02 (partial unique indexes), F-MED-01 (personal tenants), and legal gates L-001..L-007 fully addressed. Status: READY_FOR_INDEPENDENT_REVIEW.",
+        "timestamp": "2026-11-22T13:40:00Z",
+        "affected_artifacts": [
+          "docs/architecture/P0.6/C_DATABASE/C00_PACKAGE_C_MANDATED_REQUIREMENTS.md",
+          "docs/architecture/P0.6/C_DATABASE/C01_DATABASE_ARCHITECTURE_OVERVIEW.md",
+          "docs/architecture/P0.6/C_DATABASE/C02_SCHEMA_AND_NAMESPACE_STRATEGY.md",
+          "docs/architecture/P0.6/C_DATABASE/C03_AGGREGATE_PERSISTENCE_MAPPING.md",
+          "docs/architecture/P0.6/C_DATABASE/C04_TENANCY_AND_RLS_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/C05_RELATIONSHIPS_AND_INTEGRITY.md",
+          "docs/architecture/P0.6/C_DATABASE/C06_INDEX_AND_CONSTRAINT_STRATEGY.md",
+          "docs/architecture/P0.6/C_DATABASE/C07_EXTRACTED_DATA_HYBRID_STORAGE.md",
+          "docs/architecture/P0.6/C_DATABASE/C08_TRANSACTIONAL_OUTBOX_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/C09_AUDIT_AND_COMPLIANCE_PERSISTENCE.md",
+          "docs/architecture/P0.6/C_DATABASE/C10_BOOTSTRAP_AND_INITIALIZATION_ARCHITECTURE.md",
+          "docs/architecture/P0.6/C_DATABASE/C11_DATABASE_SECURITY_MODEL.md",
+          "docs/architecture/P0.6/C_DATABASE/C12_VERIFICATION_AND_TEST_STRATEGY.md",
+          "docs/architecture/P0.6/C_DATABASE/C13_DATABASE_DECISIONS.md",
+          "docs/architecture/P0.6/C_DATABASE/C14_OPEN_QUESTIONS_AND_RISKS.md",
+          "docs/architecture/P0.6/C_DATABASE/C15_PACKAGE_D_HANDOFF.md",
+          "docs/architecture/P0.6/C_DATABASE/C16_RP_TRACEABILITY_MATRIX.md",
+          "docs/architecture/P0.6/C_DATABASE/C17_DATABASE_ARCHITECTURE_DIAGRAMS.md",
+          "docs/architecture/P0.6/C_DATABASE/EVIDENCE_MANIFEST.md",
+          "docs/architecture/P0.6/C_DATABASE/P0_6_C_DATABASE_ARCHITECTURE_REPORT.md"
         ],
         "result": "success"
       },
@@ -319,6 +299,24 @@
           "docs/project_memory/PROJECT_STATE.json"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "act-016",
+        "task_id": "p0-6-d1-r1",
+        "activity_type": "architecture_remediation",
+        "summary": "Executed P0.6-D1-R1 remediation across all 19 findings. Produced 7 deliverables + 1 evidence manifest in docs/architecture/P0.6/D_BACKEND/remediation_r1/. Updated D00-D17 in place. Recomputed manifests (24 files in main manifest, 7 files in remediation manifest). Status: READY_FOR_SECOND_INDEPENDENT_REVIEW.",
+        "timestamp": "2026-11-22T15:19:26Z",
+        "affected_artifacts": [],
+        "result": ""
+      },
+      {
+        "activity_id": "act-017",
+        "task_id": "p0-6-d1-r2",
+        "activity_type": "independent_acceptance_review",
+        "summary": "Completed P0.6-D1-R2 second independent acceptance review of Package D. Evaluated all 19 findings (18 resolved, 1 justified false positive). Authored 9 deliverables under docs/architecture/P0.6/D_BACKEND/independent_review_r2/. Manifest verified (8 files). Verdict: PASS. Authorized Hermes to begin P0.6-D2 backend implementation within pure code boundary.",
+        "timestamp": "2026-11-22T15:34:31Z",
+        "affected_artifacts": [],
+        "result": ""
       },
       {
         "activity_id": "act-014",
@@ -367,24 +365,6 @@
         "result": "success"
       },
       {
-        "activity_id": "act-016",
-        "task_id": "p0-6-d1-r1",
-        "activity_type": "architecture_remediation",
-        "summary": "Executed P0.6-D1-R1 remediation across all 19 findings. Produced 7 deliverables + 1 evidence manifest in docs/architecture/P0.6/D_BACKEND/remediation_r1/. Updated D00-D17 in place. Recomputed manifests (24 files in main manifest, 7 files in remediation manifest). Status: READY_FOR_SECOND_INDEPENDENT_REVIEW.",
-        "timestamp": "2026-11-22T15:19:26Z",
-        "affected_artifacts": [],
-        "result": ""
-      },
-      {
-        "activity_id": "act-017",
-        "task_id": "p0-6-d1-r2",
-        "activity_type": "independent_acceptance_review",
-        "summary": "Completed P0.6-D1-R2 second independent acceptance review of Package D. Evaluated all 19 findings (18 resolved, 1 justified false positive). Authored 9 deliverables under docs/architecture/P0.6/D_BACKEND/independent_review_r2/. Manifest verified (8 files). Verdict: PASS. Authorized Hermes to begin P0.6-D2 backend implementation within pure code boundary.",
-        "timestamp": "2026-11-22T15:34:31Z",
-        "affected_artifacts": [],
-        "result": ""
-      },
-      {
         "activity_id": "act-018",
         "task_id": "p0-6-d-impl",
         "activity_type": "backend_architecture_implementation",
@@ -405,6 +385,42 @@
         "activity_type": "acceptance_review",
         "summary": "",
         "timestamp": "2026-11-23",
+        "affected_artifacts": [],
+        "result": ""
+      },
+      {
+        "activity_id": "act-023",
+        "task_id": "p0-6-e-independent-acceptance-review",
+        "activity_type": "",
+        "summary": "",
+        "timestamp": "2026-11-23T00:00:00Z",
+        "affected_artifacts": [],
+        "result": ""
+      },
+      {
+        "activity_id": "act-021",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "",
+        "timestamp": "2026-11-23T09:58:40Z",
+        "affected_artifacts": [],
+        "result": ""
+      },
+      {
+        "activity_id": "act-022",
+        "task_id": "p0-6-e-independent-acceptance-review",
+        "activity_type": "",
+        "summary": "Completed independent technical acceptance review of Phase P0.6-E PostgreSQL database implementation with verdict CONDITIONAL PASS. Delivered 11 review artifacts and manifest ev-032.",
+        "timestamp": "2026-11-23T10:12:38Z",
+        "affected_artifacts": [],
+        "result": ""
+      },
+      {
+        "activity_id": "act-024",
+        "task_id": "p0-6-f-api-postgres-integration",
+        "activity_type": "",
+        "summary": "Wired PostgreSQL persistence into the running FastAPI application, replacing in-memory stubs. Root cause: router.py used module-level InMemoryRepository/InMemoryUnitOfWork singletons so API writes never reached PostgreSQL. Secondary defects found and fixed: field-alias mapping absent (Deal.agreed_price->transaction_price, Client.full_name->first_name/last_name, status->qualification_status), Decimal values silently dropped to NOT NULL defaults, and pooled connections causing cross-event-loop failures.",
+        "timestamp": "2026-11-23T11:27:52Z",
         "affected_artifacts": [],
         "result": ""
       },
@@ -446,42 +462,6 @@
         "result": "success"
       },
       {
-        "activity_id": "act-021",
-        "task_id": "",
-        "activity_type": "",
-        "summary": "",
-        "timestamp": "2026-11-23T09:58:40Z",
-        "affected_artifacts": [],
-        "result": ""
-      },
-      {
-        "activity_id": "act-022",
-        "task_id": "p0-6-e-independent-acceptance-review",
-        "activity_type": "",
-        "summary": "Completed independent technical acceptance review of Phase P0.6-E PostgreSQL database implementation with verdict CONDITIONAL PASS. Delivered 11 review artifacts and manifest ev-032.",
-        "timestamp": "2026-11-23T10:12:38Z",
-        "affected_artifacts": [],
-        "result": ""
-      },
-      {
-        "activity_id": "act-023",
-        "task_id": "p0-6-e-independent-acceptance-review",
-        "activity_type": "",
-        "summary": "",
-        "timestamp": "2026-11-23T00:00:00Z",
-        "affected_artifacts": [],
-        "result": ""
-      },
-      {
-        "activity_id": "act-024",
-        "task_id": "p0-6-f-api-postgres-integration",
-        "activity_type": "",
-        "summary": "Wired PostgreSQL persistence into the running FastAPI application, replacing in-memory stubs. Root cause: router.py used module-level InMemoryRepository/InMemoryUnitOfWork singletons so API writes never reached PostgreSQL. Secondary defects found and fixed: field-alias mapping absent (Deal.agreed_price->transaction_price, Client.full_name->first_name/last_name, status->qualification_status), Decimal values silently dropped to NOT NULL defaults, and pooled connections causing cross-event-loop failures.",
-        "timestamp": "2026-11-23T11:27:52Z",
-        "affected_artifacts": [],
-        "result": ""
-      },
-      {
         "activity_id": "act-p06f-r1",
         "task_id": "p0-6-f-api-postgres-integration",
         "activity_type": "",
@@ -509,6 +489,35 @@
         "result": "conditional_pass"
       },
       {
+        "activity_id": "act-1795605582",
+        "task_id": "p0-6-m5-document-upload-promote",
+        "agent": "opencode",
+        "activity_type": "implementation_and_verification",
+        "summary": "P0.6-M5 Document Upload / Promote to Deal vertical slice: canonical backend service, API routes, disposable PG integration tests (17/17 passed), frontend domain layer (6 vitest), tsc clean, ESLint clean on changed files, production build OK. Verdict: CONDITIONAL PASS (browser E2E blocked by pre-existing AuthProvider.session() bug).",
+        "timestamp": "2026-11-25T11:19:42.689772Z",
+        "affected_artifacts": [
+          "backend/application/document_service.py",
+          "backend/api/routes/documents.py",
+          "backend/tests/integration/test_m5_document_upload_promote.py",
+          "frontend/lib/api-client.ts",
+          "frontend/lib/api.ts",
+          "frontend/app/documents/page.tsx",
+          "frontend/app/documents/upload/page.tsx",
+          "frontend/app/documents/[id]/page.tsx",
+          "frontend/tests/documents.test.ts",
+          "docs/implementation/P0.6/M5/M5_FINAL_ACCEPTANCE_REPORT.md",
+          "frontend/tests/setup.ts"
+        ],
+        "result": "conditional_pass",
+        "verdict_breakdown": {
+          "service_tests": "17/17 passed",
+          "frontend_vitest": "24/24 passed",
+          "tsc": "0 errors",
+          "eslint": "0 errors on changed files",
+          "browser_e2e": "BLOCKED — pre-existing AuthProvider.session() bug"
+        }
+      },
+      {
         "activity_id": "antigravity-m5-independent-review",
         "task_id": "p0-6-m5-document-upload-promote",
         "activity_type": "",
@@ -516,6 +525,29 @@
         "timestamp": "2026-11-25T11:43:07Z",
         "affected_artifacts": [],
         "result": "conditional_pass"
+      },
+      {
+        "activity_id": "act-1795687958",
+        "task_id": "p0-6-c-c1",
+        "agent": "antigravity",
+        "activity_type": "independent_architecture_review",
+        "summary": "Independent architecture review of C1 Hybrid Extracted-Data Persistence (F-MED-B01). Reviewed C1 design document, C07 hybrid storage spec, C10 S7.22 canonical DDL, C03/C04/C05/C06/C09 supporting artifacts, C18 invariants INV-031..033, and ADR-P0.6-B-007 + ADR-P0.6-C-001..008. Verdict: CONDITIONAL PASS — NOT READY FOR OWNER APPROVAL. 5 critical findings (missing schema_version column, ocr_metadata omitted from catalogue, non-composite FK cross-tenant bypass, missing (tenant_id,document_id) index for Q1, validation triggers defined but not attached in DDL), 6 major findings, 4 minor findings. Review deliverables registered under docs/architecture/P0.6/C_DATABASE/c1/independent_review/.",
+        "timestamp": "2026-11-26T10:12:38.444916Z",
+        "affected_artifacts": [
+          "docs/architecture/P0.6/C_DATABASE/c1/C1_HYBRID_EXTRACTED_DATA_PERSISTENCE.md",
+          "docs/architecture/P0.6/C_DATABASE/c1/independent_review/C1_INDEPENDENT_REVIEW_REPORT.md",
+          "docs/architecture/P0.6/C_DATABASE/c1/independent_review/C1_FINDINGS_REGISTER.md",
+          "docs/architecture/P0.6/C_DATABASE/c1/independent_review/C1_ACCEPTANCE_MATRIX.md"
+        ],
+        "result": "conditional_pass",
+        "verdict_breakdown": {
+          "critical_findings": 5,
+          "major_findings": 6,
+          "minor_findings": 4,
+          "total_findings": 15,
+          "ready_for_owner_approval": false,
+          "ready_for_package_d": false
+        }
       },
       {
         "activity_id": "act-025",
@@ -540,6 +572,26 @@
           "backend/infrastructure/automation/sla_scan.py"
         ],
         "result": "fail_full_acceptance"
+      },
+      {
+        "activity_id": "act-006-direct",
+        "task_id": "p0-6-accounting-item1-flag",
+        "activity_type": "implementation_change",
+        "summary": "Executed the owner-approved work order items assigned to Opus: item 1 (single ACCOUNTING_EVENT_INTEGRATION_ENABLED flag for emitter + DealAccounting consumer, default off, DCR commit preserved), 2A(b) (accounting_full_schema.sql moved to backend/accounting/ddl/ with a provenance header, no runtime surface touched), and two docstring corrections (xml_detector.py xml_nested_block, sla_scan.py two independent filters; SQL untouched). adapters.py and property_resolver.py left as-is. Verified: 3077 unit passed / 11 skipped, DCR integration file 9 passed. Registered ev-workorder-accounting-item1-2ab-20261129. Protected commits b1b9333 / d5f4b4b / 5df0080 untouched; work committed as 428813e. ADR for the extra schemas (compliance/automation/knowledge/accounting) registered as an open work item, not closed.",
+        "timestamp": "2026-11-29T12:14:00Z",
+        "affected_artifacts": [
+          "backend/config.py",
+          "backend/main.py",
+          "backend/infrastructure/consumers/deal_context_resolution_consumer.py",
+          "backend/accounting/ddl/accounting_full_schema.sql",
+          "backend/services/knowledge/security/xml_detector.py",
+          "backend/infrastructure/automation/sla_scan.py",
+          "backend/tests/integration/test_deal_context_resolution.py",
+          "docs/project_memory/WORK_ITEMS.json",
+          "docs/project_memory/VERIFICATION_EVIDENCE.json"
+        ],
+        "result": "success",
+        "legacy_task_id": "p0-6-accounting-item1-2ab"
       },
       {
         "activity_id": "act-p1-0-p45-acceptance-20261201",
@@ -719,63 +771,72 @@
         "timestamp": "2026-12-07T15:47:51Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-p0b-prewindow-restore-identity-20261207",
+        "task_id": "",
+        "activity_type": "verification",
+        "summary": "",
+        "timestamp": "2026-12-07T22:54:58Z",
+        "affected_artifacts": [],
+        "result": "PASS with open cleanup item"
+      },
+      {
+        "activity_id": "act-p0b-prewindow-restore-recheck-20261208",
+        "task_id": "",
+        "activity_type": "verification",
+        "summary": "",
+        "timestamp": "2026-12-08T07:55:40Z",
+        "affected_artifacts": [],
+        "result": "PASS"
+      },
+      {
+        "activity_id": "act-p0b-target-recheck-20261208",
+        "task_id": "wi-p0b-reconciliation-env-target",
+        "activity_type": "audit",
+        "summary": "Re-ran the five checks on the real .env target over TCP after finding two PostgreSQL instances on the computer. Canonical cluster 7713679479422419709, oid 16387: 4149/57/110, 096-108 applied, verify-only OK, runtime authenticates NOBYPASSRLS, pre-auth contracts correct, tenant-root RLS forced. Earlier 666/22 figures came from the stale Debian cluster reachable only via the unix socket. Blockers now reduced to retire defect, step 10a, role/DB housekeeping, the stale cluster and an RLS assessment for global auth tables. Evidence ev-p0b-target-recheck-tcp-20261208.",
+        "timestamp": "2026-12-08T12:05:00Z",
+        "affected_artifacts": [],
+        "result": "success"
+      },
+      {
+        "activity_id": "act-p0b-store-fix-20261208",
+        "task_id": "wi-p0b-reconciliation-env-target",
+        "activity_type": "defect_fix",
+        "summary": "Fixed AGENT_ACTIVITY.json entity mapping in project_memory_store.py: FILE_TO_ENTITY and ENTITY_SCHEMAS now use 'activities' (was 'activity'). Merged the shadow 'activity' list (47 records) into 'activities' and removed the shadow key: 53 records, then one more from this write. Canonical ids act-004/005/006 renamed act-004-direct/005-direct/006-direct to resolve the historic id collision documented in P0_6_C_REVIEW_EVIDENCE.md; act-006-direct keeps its original task id as legacy_task_id because p0-6-accounting-item1-2ab was split into p0-6-accounting-item1-flag and p0-6-accounting-2ab-ddl-isolation. No other JSON file touched.",
+        "timestamp": "2026-12-08T12:20:00Z",
+        "affected_artifacts": [],
+        "result": "success"
+      },
+      {
+        "activity_id": "act-cluster-inventory-20261208",
+        "task_id": "wi-p0b-reconciliation-env-target",
+        "activity_type": "audit",
+        "summary": "Inventoried the two PostgreSQL instances. Managed service 7713679479422419709 is the only listener on TCP 5432 (pid 719) and serves the .env target (oid 16387). Debian cluster 7706691567124338189 (666 tenants) is down, port 5432, unix socket only, autostart disabled via [hidden: stored credential]ql@.service; no repo references to its socket, no docker consumers. Root-only log/state not read, so historical Debian clients are unproven. Nothing stopped or changed. Evidence ev-cluster-inventory-20261208.",
+        "timestamp": "2026-12-08T12:25:00Z",
+        "affected_artifacts": [],
+        "result": "success"
+      },
+      {
+        "activity_id": "act-fresh-db-20261208",
+        "task_id": "wi-p0b-reconciliation-env-target",
+        "activity_type": "build",
+        "summary": "",
+        "timestamp": "2026-12-08T14:55:00Z",
+        "affected_artifacts": [],
+        "result": ""
+      },
+      {
+        "activity_id": "act-fresh-db-final-20261208",
+        "task_id": "wi-p0b-reconciliation-env-target",
+        "activity_type": "build",
+        "summary": "",
+        "timestamp": "2026-12-08T15:30:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-07T15:47:51Z",
-    "updated_by": "hermes"
-  },
-  "activities": [
-    {
-      "activity_id": "act-1795605582",
-      "task_id": "p0-6-m5-document-upload-promote",
-      "agent": "opencode",
-      "activity_type": "implementation_and_verification",
-      "summary": "P0.6-M5 Document Upload / Promote to Deal vertical slice: canonical backend service, API routes, disposable PG integration tests (17/17 passed), frontend domain layer (6 vitest), tsc clean, ESLint clean on changed files, production build OK. Verdict: CONDITIONAL PASS (browser E2E blocked by pre-existing AuthProvider.session() bug).",
-      "timestamp": "2026-11-25T11:19:42.689772Z",
-      "affected_artifacts": [
-        "backend/application/document_service.py",
-        "backend/api/routes/documents.py",
-        "backend/tests/integration/test_m5_document_upload_promote.py",
-        "frontend/lib/api-client.ts",
-        "frontend/lib/api.ts",
-        "frontend/app/documents/page.tsx",
-        "frontend/app/documents/upload/page.tsx",
-        "frontend/app/documents/[id]/page.tsx",
-        "frontend/tests/documents.test.ts",
-        "docs/implementation/P0.6/M5/M5_FINAL_ACCEPTANCE_REPORT.md",
-        "frontend/tests/setup.ts"
-      ],
-      "result": "conditional_pass",
-      "verdict_breakdown": {
-        "service_tests": "17/17 passed",
-        "frontend_vitest": "24/24 passed",
-        "tsc": "0 errors",
-        "eslint": "0 errors on changed files",
-        "browser_e2e": "BLOCKED — pre-existing AuthProvider.session() bug"
-      }
-    },
-    {
-      "activity_id": "act-1795687958",
-      "task_id": "p0-6-c-c1",
-      "agent": "antigravity",
-      "activity_type": "independent_architecture_review",
-      "summary": "Independent architecture review of C1 Hybrid Extracted-Data Persistence (F-MED-B01). Reviewed C1 design document, C07 hybrid storage spec, C10 S7.22 canonical DDL, C03/C04/C05/C06/C09 supporting artifacts, C18 invariants INV-031..033, and ADR-P0.6-B-007 + ADR-P0.6-C-001..008. Verdict: CONDITIONAL PASS — NOT READY FOR OWNER APPROVAL. 5 critical findings (missing schema_version column, ocr_metadata omitted from catalogue, non-composite FK cross-tenant bypass, missing (tenant_id,document_id) index for Q1, validation triggers defined but not attached in DDL), 6 major findings, 4 minor findings. Review deliverables registered under docs/architecture/P0.6/C_DATABASE/c1/independent_review/.",
-      "timestamp": "2026-11-26T10:12:38.444916Z",
-      "affected_artifacts": [
-        "docs/architecture/P0.6/C_DATABASE/c1/C1_HYBRID_EXTRACTED_DATA_PERSISTENCE.md",
-        "docs/architecture/P0.6/C_DATABASE/c1/independent_review/C1_INDEPENDENT_REVIEW_REPORT.md",
-        "docs/architecture/P0.6/C_DATABASE/c1/independent_review/C1_FINDINGS_REGISTER.md",
-        "docs/architecture/P0.6/C_DATABASE/c1/independent_review/C1_ACCEPTANCE_MATRIX.md"
-      ],
-      "result": "conditional_pass",
-      "verdict_breakdown": {
-        "critical_findings": 5,
-        "major_findings": 6,
-        "minor_findings": 4,
-        "total_findings": 15,
-        "ready_for_owner_approval": false,
-        "ready_for_package_d": false
-      }
-    }
-  ]
+    "last_updated": "2026-12-08T21:45:54Z",
+    "updated_by": "opus"
+  }
 }

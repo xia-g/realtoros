@@ -162,7 +162,7 @@ ENTITY_SCHEMAS: dict[str, dict[str, Any]] = {
         "status_enum": ("proposed", "approved", "rejected", "superseded"),
         "ref_fields": ("affected_packages", "evidence"),
     },
-    "activity": {
+    "activities": {
         "item_type": "activity",
         "id_field": "activity_id",
         "required": ("activity_id", "task_id", "activity_type", "summary",
@@ -193,7 +193,7 @@ FILE_TO_ENTITY: dict[str, str] = {
     "VERIFICATION_EVIDENCE.json": "evidence",
     "ARCHITECTURE_PACKAGES.json": "packages",
     "ARCHITECTURE_DECISIONS.json": "decisions",
-    "AGENT_ACTIVITY.json": "activity",
+    "AGENT_ACTIVITY.json": "activities",
     "PRODUCTION_READINESS.json": "readiness",
     "SNAPSHOT_HISTORY.json": "snapshots",
 }

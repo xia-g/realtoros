@@ -1,8 +1,11 @@
 'use client'
+import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import { api, endpoints, ApiError } from '@lib/api-client'
 import { formatCurrency } from '@lib/utils'
+import { useAuthStore } from '@/store/auth'
 import { Sidebar } from '@/components/layout/sidebar'
 
 type StageRow = { stage: string; count: number; amount: number }
@@ -68,10 +71,22 @@ function Kpi({
 }
 
 export default function DashboardPage() {
+  const store = useAuthStore()
+  const isAuthenticated = store.isAuthenticated
+  const router = useRouter()
+  // Auth state only exists in the browser; redirecting during the server
+  // render would touch `location` and throw.
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
+  useEffect(() => {
+    if (mounted && !isAuthenticated) router.push('/login')
+  }, [mounted, isAuthenticated, router])
+
   const { data, isLoading, isError, error, refetch } = useQuery<Overview>({
     queryKey: ['dashboard', 'overview'],
     queryFn: () => api.get<Overview>(endpoints.dashboardOverview),
     retry: false,
+    enabled: mounted && isAuthenticated,
   })
 
   const unauthorized = error instanceof ApiError && (error.status === 401 || error.status === 403)

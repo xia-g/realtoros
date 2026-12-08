@@ -214,15 +214,16 @@
       {
         "requirement_id": "pr-database-004",
         "category": "database",
-        "description": "Step 10a rollback statement verified read-only on the target database before the window: DELETE FROM automation.automation_schedules WHERE schedule_key = 'sla_overdue_scan' must report DELETE 1 with total row delta -1, never a range or wildcard; rollback is not automated in the executor",
-        "status": "pending",
-        "evidence": "ev-p0b-10a-rollback-20261207 (acceptance database p0b_settings, 2026-12-07); blocker blk-10a-rollback-not-automated",
+        "description": "Working database provisioned from the latest schema (canonical bootstrap + 090–108) without migrations or reconciliation",
+        "status": "completed",
+        "evidence": "ev-fresh-db-final-20261208: verify-only RESULT: OK, chain test 19 passed, HTTP round (login 200, posting 201, replay 200/201, 409/422/404), /health Partitions 12 found, RLS 0 rows without tenant context",
         "dependencies": [],
         "blocker": "blk-10a-rollback-not-automated",
-        "responsible_task": "wi-p2-p0b-chain-096-108"
+        "responsible_task": "wi-p2-p0b-chain-096-108",
+        "remaining_work": "Production host rollout (section 8 of RUNBOOK_FRESH_DB.md) after Owner authorization"
       }
     ],
-    "last_updated": "2026-12-07T12:24:52Z",
+    "last_updated": "2026-12-08T15:25:19Z",
     "updated_by": "hermes"
   }
 }

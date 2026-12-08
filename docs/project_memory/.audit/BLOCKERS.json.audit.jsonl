@@ -31,3 +31,8 @@
 {"timestamp": "2026-12-07T12:21:57Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "f48108be432cd45c0c3257f8dc399ebcb7c01b2faf2785dbde14ee494b2fa7ae"}
 {"timestamp": "2026-12-07T12:23:39Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "3f2296d1ce34d57a97c5cdcd3fc7a9dacf6f5bf0b0cc4cc2d2a4ea6346baf977"}
 {"timestamp": "2026-12-07T22:21:06Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "6d69a9a84cd51b7b0899d75a3419e3e7202275711b023be2856d00f55306070f"}
+{"timestamp": "2026-12-07T22:54:58Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "0e3df45404b17f66c87becd18be3f6f9ebdda5cc64daa07c7aa6f1d999d150fe"}
+{"timestamp": "2026-12-08T07:55:40Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "1db98b468f6119ca87c526161d24d07b2e8bbd4c2476fa04f4a0197830b6c3c8"}
+{"timestamp": "2026-12-08T11:57:26Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "22896758e97c46a27fa517d03c9f7d2a8470da59ec53ae777065f88f3d967f7f"}
+{"timestamp": "2026-12-08T12:12:30Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "c46ff3d8a80e445fa3c3b3845dcf3dbd08807b5a617c2a5e7ee98df82590bff1"}
+{"timestamp": "2026-12-08T14:49:43Z", "actor": "hermes", "operation": "update_entity_list", "file": "BLOCKERS.json", "sha256_after": "eb13a882a06472a075465f817db83f277de2ab1ea4c80a0b28482f62d7f5a241"}

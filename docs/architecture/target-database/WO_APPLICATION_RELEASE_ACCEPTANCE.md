@@ -6,18 +6,42 @@ DDL-window approval of 2026-12-07 (14:30–15:00 UTC), and it does **not** inclu
 (`apply_sla_scan_schedule --apply`). The two actions must never be requested or approved
 under one permission.
 
-## 0. Current gate (2026-12-07T22:20Z)
+## 0. Current gate (2026-12-08T12:20Z)
 
-Blocked: `blk-target-db-state-lost-20261207`. The cloud computer was recreated (uptime
-6 minutes at probe time) and the target database named in `chain.log` no longer holds the
-APPLIED chain state — 666 tenants / 22 `ledger_entries` / 0 schedule rows, no `login_*`
-definer functions, no baseline FK `posting_ledger_entry_id_fkey`, one `*_rls` role, versus
-4149 tenants / 57 ledger entries at 14:32Z. The database holding `posting_idempotency_keys`
-and `uq_ledger*` (443 tenants) is a different one. The pre-window dump
-`/tmp/p0b_rollout_1207/pre_window_20261207T140922Z.dump` is intact (2 164 805 bytes, sha256
-`7318745597acd8d86acbd7ab3678b57c6099a0f95d914e35735befd5a54486c0`, 103 `TABLE DATA`).
-No window can be opened until the target state is re-established or the window is
-re-pointed; both are separate owner decisions.
+Blocked: `blk-target-db-state-lost-20261207` stays **OPEN**. A passing
+`init_runtime_privileges --verify-only` and a working runtime login confirm important parts
+of the state, but the blocker closes only after every criterion of
+`WO_P0B_RECONCILIATION_ENV_TARGET.md` §9 is met. No window can be opened before that.
+
+**Target identity** — verified read-only over TCP
+(`ev-p0b-target-recheck-tcp-20261208`):
+
+| Property | Value |
+|---|---|
+| Cluster `system_identifier` | `7713679479422419709` |
+| Instance | managed PostgreSQL service, `data_directory` `/vercel/sandbox/.mini/services/*/data` |
+| Connection used by `.env` | `DATABASE_URL` / `DATABASE_ADMIN_URL` over TCP `127.0.0.1:5432` |
+| Database OID | `16387` |
+| Counters | 4149 tenants, 57 `app.ledger_entries`, 110 user tables, 26 MB |
+| Chain objects | 096–108 applied; `app.posting_idempotency_keys`, `uq_ledger*`, `login_*` definer functions present; 0 rows in `automation.automation_schedules` |
+| Runtime role | NOBYPASSRLS, authenticates with the `.env` DSN |
+
+**Superseded source — do not repeat it.** A stale Debian cluster on the same host
+(`data_directory` `/var/lib/*/18/main`, `system_identifier` `7706691567124338189`,
+666 tenants / 22 `ledger_entries`, no 096–108 objects) is reachable only through the unix
+socket `/var/run/*ql`; it is currently down (`ev-cluster-inventory-20261208`). A `psql`
+without `-h` reads that cluster, and every figure of the previous 2026-12-07T22:20Z gate —
+`666 tenants`, `22 ledger_entries`, `no login_* definer functions`, `no posting_idempotency_keys`,
+`443 tenants` in "a different database" — came from it. Those readings are superseded by
+`ev-p0b-target-runtime-config-20261208` and must not be used to re-point or re-scope this WO.
+
+Before the acceptance window, re-verify `data_directory`, `system_identifier`, the OID and
+the counters above over the DSN; a mismatch means the window does not open.
+
+The pre-window dump `/tmp/p0b_rollout_1207/pre_window_20261207T140922Z.dump` is intact
+(2 164 805 bytes, sha256
+`7318745597acd8d86acbd7ab3678b57c6099a0f95d914e35735befd5a54486c0`, 103 `TABLE DATA`) and
+remains the rollback point of the DDL window.
 
 ## 1. Scope
 

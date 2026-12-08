@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -29,8 +30,25 @@ BASELINE_DEF = (
 )
 
 
+def pg_flags() -> list[str]:
+    """Connection flags from DATABASE_URL — a bare psql would use the unix socket
+    and land on whichever cluster happens to listen there (2026-12-08 incident)."""
+    raw = os.environ.get("DATABASE_URL")
+    if not raw:
+        return []
+    parsed = urllib.parse.urlparse(raw.replace("+asyncpg", "", 1))
+    flags: list[str] = []
+    if parsed.hostname:
+        flags += ["-h", parsed.hostname]
+    if parsed.port:
+        flags += ["-p", str(parsed.port)]
+    if parsed.username:
+        flags += ["-U", parsed.username]
+    return flags
+
+
 def psql(db: str, *args: str, sql: str | None = None, check: bool = True):
-    cmd = ["psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-d", db, *args]
+    cmd = ["psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", *pg_flags(), "-d", db, *args]
     if sql is not None:
         cmd += ["-c", sql]
     res = subprocess.run(cmd, capture_output=True, text=True)
@@ -44,7 +62,7 @@ def q(db: str, sql: str) -> str:
 
 
 def apply(db: str, name: str, *vars_: str) -> str:
-    cmd = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-d", db]
+    cmd = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", *pg_flags(), "-d", db]
     for v in vars_:
         cmd += ["-v", v]
     cmd += ["-f", str(DDL / name)]
@@ -61,8 +79,8 @@ def runtime_role() -> str:
 
 @pytest.fixture(scope="module")
 def chain_db():
-    subprocess.run(["dropdb", "--if-exists", DB], check=True)
-    subprocess.run(["createdb", DB], check=True)
+    subprocess.run(["dropdb", "--if-exists", *pg_flags(), DB], check=True)
+    subprocess.run(["createdb", *pg_flags(), DB], check=True)
     psql(DB, *["-f", str(DDL / "canonical_schema_bootstrap.sql")])
     rt = runtime_role()
     assert rt, "runtime role is not provisioned on this cluster"
@@ -99,7 +117,7 @@ def chain_db():
     apply(DB, "101_p0b_runtime_acl.sql", f"runtime_role={rt}")
 
     yield {"rt": rt, "accounting_before": before, "accounting_after": accounting_snapshot()}
-    subprocess.run(["dropdb", "--if-exists", DB], check=False)
+    subprocess.run(["dropdb", "--if-exists", *pg_flags(), DB], check=False)
 
 
 def test_chain_objects_exist(chain_db):
@@ -448,7 +466,7 @@ def test_rollback_partial(chain_db):
 
 def test_rollback_refuses_without_baseline(chain_db):
     res = subprocess.run(
-        ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-d", DB,
+        ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", *pg_flags(), "-d", DB,
          "-f", str(DDL / "098B_p0b_ledger_structural_integrity_rollback.sql")],
         capture_output=True, text=True)
     assert res.returncode != 0
@@ -457,7 +475,7 @@ def test_rollback_refuses_without_baseline(chain_db):
 
 def test_artifact_identity_refuses_foreign_database(chain_db):
     res = subprocess.run(
-        ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-d", DB,
+        ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", *pg_flags(), "-d", DB,
          "-v", "artifact_verified=1", "-v", "artifact_database=some_other_db",
          "-f", str(DDL / "098B_p0b_ledger_structural_integrity.sql")],
         capture_output=True, text=True)

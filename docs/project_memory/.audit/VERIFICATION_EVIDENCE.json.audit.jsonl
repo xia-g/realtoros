@@ -88,3 +88,10 @@
 {"timestamp": "2026-12-07T15:47:51Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "bec710f7e0bd6a50d56f263a0caf5a2aaff914668ff9a217a02fd6f73bfdcda8"}
 {"timestamp": "2026-12-07T16:06:31Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "4022e5514dfffe7d9294aa35e0ecb0ee374171743a8ebc2323b7aa00cdca22b1"}
 {"timestamp": "2026-12-07T22:21:33Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "40429a1a7666f7cc2a2768b4827eff4dd00b63b1a2207aa756e1c8d7910ee586"}
+{"timestamp": "2026-12-07T22:54:58Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "7fadb53f8e4a1e5ee5c765a7ee241feb2790df9a59ea7c830d959466508641bd"}
+{"timestamp": "2026-12-08T07:55:40Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "8d8a0df580708d4a41a820c9f51c6541a8e37f667d6d58b67a6e4f0afda64b4c"}
+{"timestamp": "2026-12-08T11:57:35Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "e3f5ddeb6f58c3dba991236efdc97fc96fccfcd07e7f417abf036f84d9277e40"}
+{"timestamp": "2026-12-08T12:12:30Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "3b0220acc5cfa6c26bb9932256add371b82fe89f440c3cf6514fbecd4ecdf230"}
+{"timestamp": "2026-12-08T12:47:47Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "e5c6742a7c6c0ecba75d6ff943aa5ad4b0574eef84a8392483cbbae9f11bd668"}
+{"timestamp": "2026-12-08T14:49:42Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "0e6cd990277438b6cd85a0cf26527e7b343faf5d20bc20d6493643d8d7a27cca"}
+{"timestamp": "2026-12-08T15:25:19Z", "actor": "hermes", "operation": "update_entity_list", "file": "VERIFICATION_EVIDENCE.json", "sha256_after": "83b8f6f93fbe9ee41a651b01bb64ceb4c4cefbbe39ca97cee3b9c26b56927926"}

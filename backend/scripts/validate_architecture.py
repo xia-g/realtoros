@@ -61,7 +61,7 @@ async def startup_health_check() -> list[str]:
             errors.append("Migration: no alembic_version table")
         # Partition check
         count = await conn.fetchval(
-            "SELECT count(*) FROM pg_class WHERE relname ~ '^(ai_call_log|agent_tool_calls|compliance_audits)_\\d{4}_\\d{2}$'"
+            "SELECT count(*) FROM pg_class WHERE relname ~ '^(ai_call_log|agent_tool_calls|compliance_audits)_(y\\d{4}m\\d{2}|\\d{4}_\\d{2})$'"
         )
         if count and count > 0:
             errors.append(f"Partitions: {count} found")

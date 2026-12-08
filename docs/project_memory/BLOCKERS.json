@@ -284,13 +284,14 @@
         "severity": "medium",
         "affected_tasks": [],
         "owner": "",
-        "status": "open",
-        "resolution": "",
+        "status": "resolved",
+        "resolution": "Superseded 2026-12-08 by Owner decision: no historical clients, dev-only database, no reconciliation. The .env target was rebuilt from canonical schema + 090-108 and passes acceptance (ev-fresh-db-provision-20261208). Legacy DB retained as <name>_legacy_20261208.",
         "created_at": "2026-12-07T22:30:00Z",
-        "updated_at": "2026-12-07T22:21:06Z"
+        "updated_at": "2026-12-08T14:49:43Z",
+        "description_addendum": "2026-12-08T12:05Z correction: the 11:56Z addendum and ev-p0b-target-runtime-config-20261208 describe the wrong instance. Two clusters run on this computer; the audit reached the stale Debian one through the unix socket (7706691567124338189, 666/22/147). The .env target over TCP is the managed service cluster 7713679479422419709, oid 16387, 4149/57/110, with 096-108 applied, verify-only OK, runtime DSN authenticating as NOBYPASSRLS, pre-auth functions on the 096/097/099/100 contract and tenant-root RLS forced. So the accepted target is present and its runtime configuration is compliant; the blocker stays OPEN only for the residual items: retire defect DEF-P06F-OUTBOX-MAINT-001, step 10a not authorized, leftover roles and p0b* scratch databases, the stale Debian cluster that can still bind 5432, and the RLS assessment for public.users/user_sessions/user_credentials. Evidence: ev-p0b-target-recheck-tcp-20261208 (corrective), ev-p0b-target-runtime-config-20261208 (superseded)."
       }
     ],
-    "last_updated": "2026-12-07T22:21:06Z",
+    "last_updated": "2026-12-08T14:49:43Z",
     "updated_by": "hermes"
   }
 }

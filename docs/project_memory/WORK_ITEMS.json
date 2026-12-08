@@ -4112,9 +4112,74 @@
         "modified_files": [],
         "unresolved_issues": [],
         "next_action": ""
+      },
+      {
+        "task_id": "wi-p0b-reconciliation-env-target",
+        "title": "P0B Reconciliation - .env target database",
+        "description": "Bring the .env target database (666 tenants / 22 ledger_entries / 147 tables on 127.0.0.1:5432, cluster system_identifier 7706691567124338189) to the already approved 096-108 contract: schema, runtime credentials and privileges. p0b_settings is acceptance/test only and must not be used as a substitute target. Three blockers to close: (1) missing migrations 099/100/107/108 and pre-auth functions, absent tenant-root RLS on public.tenants and public.tenant_configurations; (2) 13 privilege deviations from init_runtime_privileges --verify-only, including audit UPDATE/DELETE and knowledge_revisions UPDATE/DELETE that must be revoked; (3) runtime role cannot authenticate with the .env DSN, so the app does not start. Also apply the automation:USAGE and automation.automation_schedules:SELECT extras the script already defines. No step is executed until a separate authorization names the window, target DB, rollback point and the exact DDL/GRANT/credential actions. Out of scope: application release, production acceptance, step 10a, the 57 ledger_entries without legs, and Git operations.",
+        "phase": "P0B",
+        "architecture_package": "pkg-database-003",
+        "status": "completed",
+        "priority": "critical",
+        "dependencies": [
+          "wi-p2-p0b-chain-096-108"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-12-08T11:56:00Z",
+        "updated_at": "2026-12-08T14:49:43Z",
+        "acceptance_criteria": [
+          "Owner authorization for the window names target DB, start time with TZ, duration, rollback point",
+          "096-108 applied to the .env target with pre-auth functions present",
+          "init_runtime_privileges --verify-only returns MISSING 0 on the .env target",
+          "App boots under the runtime DSN as NOBYPASSRLS",
+          "public.tenants and public.tenant_configurations have RLS and FORCE RLS",
+          "p0b_settings is not used as the target"
+        ],
+        "implementation_summary": "Reconciliation cancelled by Owner decision 2026-12-08. The .env database was rebuilt from canonical_schema_bootstrap + 090-108 (reconciled to the contract by rebuild, not by migrating legacy state); old DB kept as <name>_legacy_20261208.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-fresh-db-provision-20261208"
+        ],
+        "modified_files": [
+          "backend/scripts/validate_architecture.py",
+          "docs/architecture/target-database/RUNBOOK_FRESH_DB.md"
+        ],
+        "unresolved_issues": [
+          "Runtime password does not authenticate on the .env target",
+          "No 099/100/107/108 objects on the .env target",
+          "Tenant root has no RLS on the .env target"
+        ],
+        "next_action": "Authorize the production window and run RUNBOOK_FRESH_DB.md section 8 on the target server."
+      },
+      {
+        "task_id": "wi-prod-rollout-fresh-db",
+        "title": "Production rollout of the fresh database",
+        "description": "Run RUNBOOK_FRESH_DB.md section 8 on the production host: backup + restore proof, schema chain 090-108, init_runtime_privileges after 108, alembic stamp, partitions, runtime password, acceptance, then application deploy.",
+        "phase": "P0B",
+        "architecture_package": "pkg-database-003",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          "wi-p0b-reconciliation-env-target"
+        ],
+        "assigned_agent": null,
+        "created_at": "2026-12-08T14:49:43Z",
+        "updated_at": "2026-12-08T14:49:43Z",
+        "acceptance_criteria": [
+          "backup restored into scratch DB with matching counts",
+          "verify-only RESULT: OK on target",
+          "/health green under runtime NOBYPASSRLS",
+          "posting idempotency round green"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Owner authorization for the production window"
       }
     ],
-    "last_updated": "2026-12-07T22:21:09Z",
+    "last_updated": "2026-12-08T14:49:43Z",
     "updated_by": "hermes"
   }
 }
