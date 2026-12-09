@@ -7,12 +7,12 @@
     "project_name": "Real Estate OS",
     "repository": "/home/xiag/real-estate-os",
     "branch": "opus/p0-6-green-suites",
-    "current_head": "64dfa36",
-    "current_phase": "P0B закрыт на новой целевой БД (2026-12-08): база пересобрана по canonical bootstrap + DDL 090–109, миграция 109_soft_delete_read_policy применена, приёмка релиза приложения §4 пройдена (evidence ev-app-release-acceptance-20261208). Следующее — производственное окно: применить 109 и раскатать релиз на прод-БД; шаг 10a остаётся отдельным тикетом.",
-    "overall_status": "active — dev-цель принята: app + P0B 109 passed, frontend vitest 44 passed, tsc clean, мобильный вход проверен в браузере; открыт производственный rollout 109 + релиза",
-    "last_updated": "2026-12-08T21:53:47Z",
+    "current_head": "b1866ee",
+    "current_phase": "P2 OCR: стадия анализа документа после Tesseract реализована (Qwen4, doc-analysis/1.0, маршрутизация по типу, eval/SFT), коммит b1866ee. Открыто: приёмка на dev-хосте с реальной моделью, базовая линия eval, дообучение Qwen4 на GPU-хосте.",
+    "overall_status": "active — dev-цель принята ранее; добавлена стадия анализа документа после OCR (17 новых тестов, unit 3175 passed/11 skipped). Реальный вызов Qwen4 и дообучение ещё не выполнялись.",
+    "last_updated": "2026-12-09T21:52:46Z",
     "current_architecture_baseline": "faabf30fe6fead08088f83ba971ba4d154b3e109",
-    "current_next_action": "Owner authorization of the production window; run RUNBOOK_FRESH_DB.md section 8 on the production host. Step 10a (SLA scan schedule) is a separate ticket.",
+    "current_next_action": "Dev-host acceptance of the analysis stage and eval baseline (ocr-qwen4-dev-acceptance-finetune)",
     "production_readiness_status": "blocked_on_owner_window",
     "principles_registry": "docs/principles/REGISTRY.md",
     "mcp_server": "real-estate-os/mcp/server/main.py",
@@ -92,7 +92,7 @@
     "phase_03_commit": "3fe18e8158c951706c7c90370057223223fb4103",
     "backend_port": 8090,
     "frontend_port": 3000,
-    "testing_suite": "unit 3158 passed; app+P0B integration 109 passed (evidence ev-p0b-integration-109-20261207); HTTP runtime acceptance 19/19 PASS под runtime NOBYPASSRLS (evidence ev-p0b-http-runtime-20261207); MCP suite — отдельный блокер blk-mcp-suite-repair",
+    "testing_suite": "backend/tests/unit: 3175 passed, 11 skipped (2026-12-09)",
     "event_publisher_disabled": true,
     "updated_by": "hermes",
     "previous_phase": "P1.1/P-2 (P-2.x settings, outbox, automation)",
@@ -269,9 +269,9 @@
       "report": "docs/implementation/P0.6/E_DATABASE/P0_6_E_DATABASE_IMPLEMENTATION_REPORT.md",
       "manifest": "docs/implementation/P0.6/E_DATABASE/EVIDENCE_MANIFEST.md"
     },
-    "last_completed_task": "Согласованность rollout-документации: PREPARED — NOT AUTHORIZED; порядок в WO/DECISIONS/командах совпадает, 4 поля допуска и rollback 10a зафиксированы",
-    "last_verification_evidence": "ev-p1-0-p45-reverification-20261201",
-    "git_head": "e89e8a1",
+    "last_completed_task": "ocr-qwen4-doc-analysis-stage",
+    "last_verification_evidence": "ev-ocr-doc-analysis-stage-20261209",
+    "git_head": "b1866ee",
     "p0_6_f_forensic": {
       "verdict": "FAIL_PREMISE_INVALID",
       "evidence": "ev-035",
@@ -298,7 +298,7 @@
         "F6 fixture leakage residue"
       ]
     },
-    "next_recommended_task": "Owner approval окна rollout (4 параметра) → read-only preflight на целевой БД",
+    "next_recommended_task": "ocr-qwen4-dev-acceptance-finetune",
     "production_rollout": {
       "status": "NOT AUTHORIZED",
       "gate": "четыре обязательных параметра окна (БД+host:port, начало с TZ, длительность и конец, backup + rollback)",
@@ -356,6 +356,6 @@
       "note": "На момент синхронизации рабочее дерево не закоммичено: файлы пакета 096–108, скрипты, тесты и docs/project_memory — локальные. Клон ветки увидит это состояние только после commit + push."
     },
     "current_state_note": "Chain 098B→resolver→099→100→101→init→107→108 applied 14:32:02–14:32:03Z, every step OK; verify-only missing=[]; runtime checks under NOBYPASSRLS passed, all negative writes 42501; data unchanged (4149 tenants, 57 ledger entries, 0 posting legs, 0 schedules). Evidence ev-p0b-rollout-applied-20261207, ev-p0b-runtime-checks-target-20261207.",
-    "next_action": "Owner approval производственного окна (сервер, дата/время, длительность, конец), свежий pg_dump и проверенный restore, затем 109 + init_runtime_privileges --verify-only + релиз"
+    "next_action": "Dev host: pull b1866ee, set AI_QWEN_ENDPOINT/AI_QWEN_MODEL, run doc_analysis eval baseline, then SFT + LoRA"
   }
 }

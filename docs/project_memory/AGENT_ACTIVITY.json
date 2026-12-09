@@ -843,9 +843,25 @@
         "timestamp": "2026-12-08T22:05:00Z",
         "affected_artifacts": [],
         "result": "passed"
+      },
+      {
+        "activity_id": "act-ocr-doc-analysis-stage",
+        "task_id": "ocr-qwen4-doc-analysis-stage",
+        "activity_type": "implementation",
+        "summary": "Implemented and verified the Qwen4 post-OCR analysis stage, wired it into the upload job, added eval/SFT tooling and the golden set; committed as b1866ee.",
+        "timestamp": "2026-12-09T21:52:46Z",
+        "affected_artifacts": [
+          "backend/ai/document_analysis/",
+          "backend/ai/providers/qwen.py",
+          "backend/api/routes/uploads.py",
+          "backend/scripts/doc_analysis.py",
+          "datasets/golden/doc_analysis/dkp_2182_nshi.jsonl",
+          "docs/ocr/DOCUMENT_ANALYSIS_PIPELINE.md"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-08T21:53:07Z",
+    "last_updated": "2026-12-09T21:52:46Z",
     "updated_by": "hermes"
   }
 }

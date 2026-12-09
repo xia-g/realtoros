@@ -21,3 +21,4 @@
 {"timestamp": "2026-12-07T12:21:57Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "f4b4ae684ce5559bc3dc55fff4aaa62e7cc57fa75265f211e59442fa70098e34"}
 {"timestamp": "2026-12-07T12:21:57Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "eb54d3ded1818c04d8c652ecea967f83b7fbc95999d6081a0b239137f9ba2490"}
 {"timestamp": "2026-12-07T12:21:57Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "c92285b2866eebd8a68c7611cb71e6dcaa231a3ce01e2a0d430fc28d4c210ca5"}
+{"timestamp": "2026-12-09T21:52:54Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_DECISIONS.json", "sha256_after": "3f3422f24a99c55e578f1829c6de57f45ac90e92d55059d53294b26ba92d723b"}

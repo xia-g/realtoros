@@ -1240,9 +1240,32 @@
         "evidence": [],
         "created_at": "2026-12-07T12:21:57Z",
         "updated_at": "2026-12-07T12:21:57Z"
+      },
+      {
+        "decision_id": "dec-ocr-analysis-merge-policy",
+        "title": "Post-OCR analysis: checksum-validated deterministic values override the LLM; model outage degrades to manual review",
+        "context": "The Qwen stage must produce entities that downstream deal/property/accounting steps can trust, while Tesseract text contains split words and OCR digit noise.",
+        "decision": "Two layers: deterministic anchors (regex + official checksums, OCR line refold) and Qwen4 structuring. A checksum-valid anchor always wins over the model; disagreements are recorded as *_disagreement warnings and lower confidence. Invalid identifiers are removed. Without a model response the result is built from anchors only, marked manual_review and never blocks document intake.",
+        "rationale": "A generated value can look plausible while failing an INN/OGRN/cadastral checksum; deterministic validation is the only defence. Degrading to a reviewable result keeps intake availability.",
+        "status": "approved",
+        "owner_approval": "Owner requested a proper Tesseract -> Qwen4 -> JSON pipeline, 2026-12-09",
+        "affected_packages": [
+          "pkg-backend-001"
+        ],
+        "consequences": [
+          "Field-level confidence and warnings are part of the public JSON contract",
+          "Fine-tuning is measured by the same eval that the merge policy enforces"
+        ],
+        "open_questions": [
+          "Baseline entity_field_f1 on the dev host before fine-tuning"
+        ],
+        "supersedes": "",
+        "evidence": [],
+        "created_at": "2026-12-09T21:52:54Z",
+        "updated_at": "2026-12-09T21:52:54Z"
       }
     ],
-    "last_updated": "2026-12-07T12:21:57Z",
+    "last_updated": "2026-12-09T21:52:54Z",
     "updated_by": "hermes"
   }
 }

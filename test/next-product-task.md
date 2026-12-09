@@ -1,19 +1,18 @@
 NEXT PRODUCT TASK
 
-Task: Production window — apply 109_soft_delete_read_policy to the production database and roll the application release onto it
-Source: docs/project_memory/PROJECT_STATE.json (canonical state, 2026-12-08); docs/architecture/target-database/WO_APPLICATION_RELEASE_ACCEPTANCE.md §7
-Current status: The `.env` target was rebuilt from canonical bootstrap + DDL 090–109 on 2026-12-08, migration 109 is applied there, and the application release acceptance (§4) passed on it — evidence ev-app-release-acceptance-20261208. App + P0B integration 109 passed, frontend vitest 44 passed, tsc clean, mobile login verified in the browser at 390px. Branch opus/p0-6-green-suites, HEAD 64dfa36 pushed.
+Task: Accept the OCR document-analysis stage on the dev host and close the Qwen4 fine-tuning loop
+Source: docs/project_memory/PROJECT_STATE.json (canonical state, 2026-12-09); docs/ocr/DOCUMENT_ANALYSIS_PIPELINE.md
+Current status: The stage is implemented and committed (`b1866ee`): upload → OCR (Tesseract / OCR Node) → Qwen4 structuring → `doc-analysis/1.0` JSON → routing by document type, with checksum-validated anchors, per-field confidence and anchors-only degradation. Unit checks on the coding host: 17 new tests, full unit 3175 passed / 11 skipped. Evidence `ev-ocr-doc-analysis-stage-20261209`. Not verified: a real Qwen4 call, the dev-DB write and any fine-tuning.
 Dependencies:
-  - Owner approval of the production window (server, date and time, start in TZ, duration, end)
-  - Fresh `pg_dump` of the production database plus a proven restore into a scratch database before any DDL
-  - The deploy step order stays: `init_runtime_privileges --verify-only` before the API starts
-  - Step 10a apply_sla_scan_schedule --apply needs its own ticket and explicit authorisation; it is not part of this approval
-  - MCP suite repair (wi-p2-mcp-suite-repair) remains a separate blocker for the first release; it does not block release approval itself
+  - Dev host with Tesseract + Qwen4 served over an OpenAI-compatible endpoint (port 8002 assumed); `.env` gets `AI_QWEN_ENDPOINT`, `AI_QWEN_MODEL=qwen4`, `DOC_ANALYSIS_MIN_CONFIDENCE=0.75`
+  - Migration `110_document_intake_chain.sql` applied on the dev DB, then `init_runtime_privileges` re-run and `--verify-only` reporting `RESULT: OK`
+  - Branch `opus/p0-6-green-suites` at `b1866ee` pulled on the dev host
+  - GPU host for LoRA training (this workspace has no GPU)
 Acceptance criteria:
-  - 109 applied in the window with the verification block reporting zero remaining `tenant_read_not_deleted` policies on app.clients and app.properties
-  - Soft delete works under the runtime role: DELETE 204, re-read 404, row still present with deleted_at set
-  - The same §4 acceptance probe passes against production: NOBYPASSRLS startup, health/ready 200, posting 201 with idempotent replay, problem+json on posting errors, runtime INSERT into automation.automation_schedules refused with 42501
-  - Results attached as evidence per surface (tenant isolation, posting/idempotency, audit, outbox, scheduler, monitoring)
-Why this is next: the dev target is closed and accepted; the only remaining gates are the production application of 109 with the release, and the separately authorised schedule row.
-
-Previous value (superseded 2026-12-08): "Owner decision on the application release and production acceptance for package 096–108 (migrations are applied)". The decision was taken, the fresh target was built and the acceptance ran there; that gate is closed.
+  - `doc_analysis analyze <real document>` returns `analysis_mode: "llm"` with document type, parties, property, amounts and routing
+  - Web upload: `GET /api/v1/upload/job/{id}` carries `analysis`, and `public.document_intake.metadata.analysis` holds the same JSON
+  - Baseline `doc_analysis eval` recorded: `entity_field_f1` and `document_type_accuracy` on `datasets/golden/doc_analysis/`
+  - 300+ reviewed `{text, expected}` pairs collected; `sft` export produced; LoRA trained on the GPU host
+  - Post-training gate: `entity_field_f1` improved, `document_type_accuracy` not lower, zero checksum mismatches
+Why this is next: the stage is code-complete but has never run against the real model; without the dev acceptance and a measured baseline the fine-tune has nothing to improve against.
+Later gate (unchanged): production application of `109` plus the application release in its own approved window; step 10a `apply_sla_scan_schedule --apply` remains a separate ticket.

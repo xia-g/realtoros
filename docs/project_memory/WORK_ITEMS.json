@@ -4006,14 +4006,14 @@
         "description": "Migrations 096, 096g, 097, 098, 098B, 099, 100, 101, init_runtime_privileges, 107, 108 plus the production posting API and the tenant-membership variant A. Verified on the acceptance database p0b_settings only; the main database is untouched and the production rollout stays PREPARED — NOT AUTHORIZED until the owner names the target database and the window.",
         "phase": "P-2",
         "architecture_package": "ADR-056 / target database design",
-        "status": "in_progress",
+        "status": "completed",
         "priority": "critical",
         "dependencies": [
           "wi-p2-p0b-preauth-tenant-access"
         ],
         "assigned_agent": "opus",
         "created_at": "2026-12-07T11:22:00Z",
-        "updated_at": "2026-12-07T14:35:17Z",
+        "updated_at": "2026-12-09T21:53:39Z",
         "acceptance_criteria": [
           "Full chain applies on a clone of the target database, twice in a row, with ACLs equal to the matrix",
           "108 idempotency verified over real HTTP: replay 200 + same body, payload conflict 409, tenant-scoped keys",
@@ -4177,9 +4177,80 @@
         "modified_files": [],
         "unresolved_issues": [],
         "next_action": "Owner authorization for the production window"
+      },
+      {
+        "task_id": "ocr-qwen4-doc-analysis-stage",
+        "title": "P2 OCR: Qwen4 post-OCR analysis stage (Tesseract -> validated JSON -> routing)",
+        "description": "Implemented backend/ai/document_analysis: OCR line refold, checksum-validated anchors (INN/OGRN/SNILS/cadastral/passport), Qwen4 JSON prompt, merge policy (deterministic anchors override model), per-field confidence, document-type routing. Wired into /upload job: analysis in response and in public.document_intake.metadata.analysis; degrades to anchors_only + manual review when the model endpoint is down. Added CLI analyze/eval/sft and golden set from real DKP 2182-НШИ.",
+        "phase": "P2-OCR",
+        "architecture_package": "pkg-backend-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-12-09T21:52:46Z",
+        "updated_at": "2026-12-09T21:52:46Z",
+        "acceptance_criteria": [
+          "Pipeline upload -> Tesseract -> Qwen4 -> JSON is wired and covered by unit tests",
+          "Invalid INN/OGRN/SNILS/cadastral values never reach the result (checksum validation)",
+          "Model outage does not break document intake (anchors_only + manual review)",
+          "Routing per document type is computed and persisted with the analysis",
+          "Golden set and eval/SFT tooling exist for the fine-tuning loop"
+        ],
+        "implementation_summary": "New package backend/ai/document_analysis (schema, normalize, prompt, analyzer, routing, finetune), provider backend/ai/providers/qwen.py, scripts/doc_analysis.py, migration 110 document intake chain, runtime grants for accounting/compliance, docs/ocr/DOCUMENT_ANALYSIS_PIPELINE.md. Commit b1866ee.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-ocr-doc-analysis-stage-20261209"
+        ],
+        "modified_files": [
+          "backend/ai/document_analysis/",
+          "backend/ai/providers/qwen.py",
+          "backend/api/routes/uploads.py",
+          "backend/config.py",
+          "backend/scripts/doc_analysis.py",
+          "backend/scripts/init_runtime_privileges.py",
+          "backend/migrations/ddl/110_document_intake_chain.sql",
+          "datasets/golden/doc_analysis/dkp_2182_nshi.jsonl",
+          "docs/ocr/DOCUMENT_ANALYSIS_PIPELINE.md"
+        ],
+        "unresolved_issues": [
+          "Real Qwen4 call not executed in this environment (endpoint 127.0.0.1:8002 not running)",
+          "Dev-server acceptance (web upload -> analysis in job response) pending",
+          "Routing steps are computed only; execution is the next stage",
+          "Fine-tune not trained (requires GPU host)"
+        ],
+        "next_action": "Dev host: pull b1866ee, set AI_QWEN_ENDPOINT/AI_QWEN_MODEL, run doc_analysis eval to capture the baseline"
+      },
+      {
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "title": "P2 OCR: dev-host acceptance of the analysis stage and Qwen4 fine-tune loop",
+        "description": "Accept the stage on the dev host (real Tesseract + Qwen4), capture eval baseline on the golden set, accumulate 300+ labelled documents, export SFT dataset and train LoRA on the GPU host, then accept only if entity_field_f1 improves and document_type_accuracy does not regress.",
+        "phase": "P2-OCR",
+        "architecture_package": "pkg-backend-001",
+        "status": "pending",
+        "priority": "high",
+        "dependencies": [
+          "ocr-qwen4-doc-analysis-stage"
+        ],
+        "assigned_agent": "",
+        "created_at": "2026-12-09T21:52:46Z",
+        "updated_at": "2026-12-09T21:52:46Z",
+        "acceptance_criteria": [
+          "doc_analysis analyze on a real document returns analysis_mode=llm with document_type, entities and prices",
+          "GET /api/v1/upload/job/{id} contains analysis and it is persisted in public.document_intake.metadata.analysis",
+          "Eval baseline (entity_field_f1, document_type_accuracy) recorded before training",
+          "SFT dataset exported and LoRA trained on the GPU host",
+          "Post-training eval gate passed: entity_field_f1 up, document_type_accuracy not down, no checksum mismatches"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": "Run dev-host acceptance steps 1-7 from docs/ocr/DOCUMENT_ANALYSIS_PIPELINE.md"
       }
     ],
-    "last_updated": "2026-12-08T14:49:43Z",
+    "last_updated": "2026-12-09T21:53:39Z",
     "updated_by": "hermes"
   }
 }

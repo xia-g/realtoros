@@ -23,6 +23,11 @@ Rosreestr/FNS/CBR adapters, RegulationParser, RegulationDiff
 ### Sprint 6B — Deal Operations
 Playbooks, SLA, Timeline, Stakeholders, Document Validation, Deal Health
 
+### P2 OCR — Document analysis after Tesseract (2026-12-09, `b1866ee`)
+Tesseract text → Qwen4 structuring → `doc-analysis/1.0` JSON with checksum-validated
+identifiers, per-field confidence and routing by document type; CLI `analyze`/`eval`/`sft`
+and a golden set for the fine-tuning loop. Real-model acceptance pending on the dev host.
+
 ### Sprint 7A — Analytics
 Business Metrics, Funnel, Team Performance, Portfolio, Predictions
 
