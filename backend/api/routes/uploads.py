@@ -383,6 +383,24 @@ async def get_upload_job(
             raw_text = ocr_result.get("raw_text", "")
             ocr_type = ocr_result.get("classification", "unknown")
             ocr_conf = ocr_result.get("confidence", 0.0)
+
+            # Post-OCR analysis: Tesseract text → Qwen4 → validated JSON + routing.
+            # Degrades to anchors-only when the model endpoint is down; never fails intake.
+            doc_analysis: dict | None = None
+            try:
+                from backend.ai.document_analysis import DocumentAnalyzer
+
+                analyzed = await DocumentAnalyzer().analyze(
+                    raw_text,
+                    filename=str(data.get("original_filename") or ""),
+                    ocr_entities=ocr_result.get("entities") or {},
+                    page_count=int(nd.get("page_count") or 0),
+                    doc_type_hint=ocr_type if ocr_type != "unknown" else "",
+                )
+                doc_analysis = analyzed.to_json_dict()
+            except Exception as e:
+                logger.warning("Document analysis stage failed: %s", e)
+
             final_type = ocr_type
             final_confidence = ocr_conf
             semantic_type = ""
@@ -786,7 +804,8 @@ async def get_upload_job(
                                   COALESCE(a.mime_type, 'application/octet-stream'),
                                   0, COALESCE(a.file_size, 0),
                                   COALESCE(a.file_hash, ''), COALESCE(a.file_name, ''),
-                                  jsonb_build_object('source', 'ocr_poll'),
+                                  jsonb_build_object('source', 'ocr_poll')
+                                    || jsonb_build_object('analysis', COALESCE(CAST($5 AS jsonb), 'null'::jsonb)),
                                   COALESCE(CAST($4 AS jsonb), '{}'::jsonb),
                                   now(), now()
                            FROM accounting.document_intake a
@@ -794,6 +813,7 @@ async def get_upload_job(
                            ON CONFLICT (document_id) DO UPDATE
                            SET status = EXCLUDED.status,
                                pipeline_stage = EXCLUDED.pipeline_stage,
+                               metadata = public.document_intake.metadata || EXCLUDED.metadata,
                                profile = CASE WHEN EXCLUDED.profile = '{}'::jsonb
                                               THEN public.document_intake.profile
                                               ELSE EXCLUDED.profile END,
@@ -802,6 +822,7 @@ async def get_upload_job(
                         company_id,
                         str(tenant.organization_id),
                         json.dumps(ocr_profile) if ocr_profile else None,
+                        json.dumps(doc_analysis) if doc_analysis else None,
                     )
 
             return {
@@ -830,6 +851,7 @@ async def get_upload_job(
                 "transaction_tags": party_result.get("transaction_tags", []),
                 "party_warnings": party_result.get("party_warnings", []),
                 "v2_1_pipeline": pipeline_result,
+                "analysis": doc_analysis,
             }
     except httpx.ConnectError:
         return {"job_id": job_id, "status": "error", "error": "OCR Node недоступен"}

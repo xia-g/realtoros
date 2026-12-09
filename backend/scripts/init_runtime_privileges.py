@@ -12,10 +12,14 @@ only what is missing, revokes what must never be held, and a second run reports
 
 Grant matrix — every line has a runtime justification:
 
-  schema USAGE                public, app, audit, outbox, analytics.
+  schema USAGE                public, app, audit, outbox, analytics, accounting,
+                              compliance.
                               Every runtime query resolves tables and functions
                               in these schemas; without USAGE the API fails with
-                              ``permission denied for schema``.
+                              ``permission denied for schema``. ``accounting`` and
+                              ``compliance`` (since 110) are read-only for the
+                              runtime except ``accounting.document_intake`` — the
+                              upload path.
   schema USAGE automation     read path only (Owner decision 2026-12-07): the
                               startup lifespan reads the ONE canonical
                               ``automation_schedules`` row. ``automation`` is a
@@ -79,7 +83,18 @@ from urllib.parse import urlparse
 import psycopg2
 from psycopg2 import sql
 
-SCHEMAS: tuple[str, ...] = ("public", "app", "audit", "outbox", "analytics")
+SCHEMAS: tuple[str, ...] = (
+    "public",
+    "app",
+    "audit",
+    "outbox",
+    "analytics",
+    # 110_document_intake_chain.sql created the schema for the upload path; the
+    # runtime reads/writes exactly one relation in it (see NARROW_TABLE_PRIVS).
+    "accounting",
+    # Upload resolves organization → legal entity through the mapping table.
+    "compliance",
+)
 
 TABLE_PRIVS: tuple[str, ...] = ("SELECT", "INSERT", "UPDATE", "DELETE")
 
@@ -96,6 +111,9 @@ NARROW_TABLE_PRIVS: dict[tuple[str, str], tuple[str, ...]] = {
     # Key + posting + saved response are written once and completed in place;
     # DELETE belongs to the retention job under the admin role (108).
     ("app", "posting_idempotency_keys"): ("SELECT", "INSERT", "UPDATE"),
+    # Intake rows are written by the upload worker and updated by resolve; the
+    # retention job owns DELETE. Never DELETE from the runtime.
+    ("accounting", "document_intake"): ("SELECT", "INSERT", "UPDATE"),
 }
 
 #: Never granted to the runtime role, on any table.
@@ -120,6 +138,11 @@ EXTRA_TABLE_PRIVS: dict[tuple[str, str], tuple[str, ...]] = {
 SCHEMA_TABLE_PRIVS: dict[str, tuple[str, ...]] = {
     "audit": ("SELECT", "INSERT"),
     "analytics": ("SELECT",),
+    # Money tables: the runtime reads them; writes are narrowed per table above.
+    "accounting": ("SELECT",),
+    # Legal-entity mapping is written by the admin CLI (manage_tenant_mappings);
+    # the runtime only resolves organization → company, so read-only.
+    "compliance": ("SELECT",),
 }
 
 #: ``ALTER DEFAULT PRIVILEGES`` per schema: future tables start from this set.
@@ -127,6 +150,7 @@ SCHEMA_TABLE_PRIVS: dict[str, tuple[str, ...]] = {
 DEFAULT_SCHEMA_PRIVS: dict[str, tuple[str, ...]] = {
     "audit": ("SELECT", "INSERT"),
     "analytics": ("SELECT",),
+    "accounting": ("SELECT",),
 }
 
 

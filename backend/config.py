@@ -86,7 +86,13 @@ class Settings(BaseSettings):
 
     # ── AI Models ─────────────────────────────────────────────────
     AI_DEEPSEEK_API_KEY: str = ""
-    AI_QWEN_ENDPOINT: str = "http://localhost:8001/v1"
+    AI_QWEN_ENDPOINT: str = "http://localhost:8002/v1"
+    AI_QWEN_API_KEY: str = ""                 # local llama.cpp/vLLM usually needs none
+    AI_QWEN_MODEL: str = "qwen4"
+    AI_QWEN_TIMEOUT_S: float = 120.0
+    DOC_ANALYSIS_ENABLED: bool = True
+    DOC_ANALYSIS_TIMEOUT_S: float = 90.0
+    DOC_ANALYSIS_MIN_CONFIDENCE: float = 0.75
     AI_DEEPSEEK_FLASH: str = "deepseek-chat"
     AI_DEEPSEEK_PRO: str = "deepseek-reasoner"
     AI_CHATGPT_API_KEY: str                  # REQUIRED: set in .env. No default.

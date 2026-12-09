@@ -1,0 +1,545 @@
+"""Document analysis stage: OCR text → validated, routable JSON.
+
+Two layers cooperate:
+
+* deterministic (:mod:`.normalize`) — repairs Tesseract output and extracts
+  identifiers with official checksums;
+* generative (Qwen4 through :class:`~backend.ai.providers.qwen.QwenProvider`) —
+  reads meaning: roles, document type, obligations, addresses in free form.
+
+Merge policy: a checksum-valid deterministic value always wins over the model;
+the model fills what regex cannot see.  Disagreement is recorded as a warning
+and lowers confidence — never silently resolved in the model's favour.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from datetime import date
+from decimal import Decimal
+
+from backend.ai.providers.qwen import QwenProvider, QwenUnavailable, parse_json_content
+from backend.config import settings
+from backend.core.logging import get_logger
+
+from .normalize import (
+    cadastral_valid,
+    clean_text_value,
+    extract_anchors,
+    inn_valid,
+    ogrn_valid,
+    parse_amount,
+    parse_date,
+    refold_lines,
+    snils_valid,
+)
+from .prompt import SYSTEM_PROMPT, build_user_prompt, truncate_for_model
+from .routing import build_routing
+from .schema import (
+    FAMILY,
+    AnalysisResult,
+    DocumentType,
+    MoneyAmount,
+    Obligation,
+    Organization,
+    Person,
+    Property,
+)
+
+logger = get_logger("integration")
+
+_VALID_TYPES = {t.value for t in DocumentType}
+
+#: (field key, weight) — overall confidence is the weighted mean over present keys.
+_KEY_WEIGHTS: tuple[tuple[str, float], ...] = (
+    ("document_type", 0.15),
+    ("number", 0.10),
+    ("date", 0.05),
+    ("persons", 0.20),
+    ("organizations", 0.10),
+    ("properties", 0.20),
+    ("amounts", 0.20),
+)
+
+
+class DocumentAnalyzer:
+    def __init__(self, provider: QwenProvider | None = None, enabled: bool | None = None):
+        self._provider = provider
+        self._enabled = settings.DOC_ANALYSIS_ENABLED if enabled is None else enabled
+
+    @property
+    def provider(self) -> QwenProvider:
+        if self._provider is None:
+            self._provider = QwenProvider()
+        return self._provider
+
+    async def analyze(
+        self,
+        text: str,
+        *,
+        filename: str = "",
+        ocr_entities: dict | None = None,
+        page_count: int = 0,
+        doc_type_hint: str = "",
+    ) -> AnalysisResult:
+        started = time.monotonic()
+        folded = refold_lines(text or "")
+        anchors = extract_anchors(folded)
+        if ocr_entities:
+            anchors = _merge_ocr_entities(anchors, ocr_entities)
+
+        warnings: list[str] = []
+        llm_payload: dict | None = None
+        model_name = ""
+        mode = "anchors_only"
+
+        if self._enabled:
+            prepared, truncated = truncate_for_model(folded)
+            if truncated:
+                warnings.append("text_truncated_for_model")
+            try:
+                llm_payload = await asyncio.wait_for(
+                    self.provider.chat_json(
+                        build_user_prompt(
+                            prepared,
+                            anchors=anchors,
+                            filename=filename,
+                            doc_type_hint=doc_type_hint,
+                            page_count=page_count,
+                        ),
+                        SYSTEM_PROMPT,
+                    ),
+                    timeout=settings.DOC_ANALYSIS_TIMEOUT_S,
+                )
+                mode = "llm"
+                model_name = self.provider.model_name
+            except asyncio.TimeoutError:
+                warnings.append("llm_timeout")
+                logger.warning("doc_analysis_llm_timeout")
+            except (QwenUnavailable, Exception) as e:  # noqa: BLE001 — degrade, never fail intake
+                warnings.append(f"llm_unavailable: {type(e).__name__}")
+                logger.warning("doc_analysis_llm_unavailable", error=str(e)[:300])
+        else:
+            warnings.append("llm_disabled")
+
+        result = self._merge(anchors, llm_payload or {}, warnings)
+        result.analysis_mode = mode  # type: ignore[assignment]
+        result.model = model_name
+        result.language = "ru"
+        result.text_chars = len(folded)
+        result.page_count = page_count
+        result.routing = build_routing(result, settings.DOC_ANALYSIS_MIN_CONFIDENCE)
+        if mode != "llm":
+            # Without the semantic layer a human must confirm the result.
+            result.routing.review_state = "manual"  # type: ignore[assignment]
+            for step in result.routing.steps:
+                step.required = step.action == "manual_review"
+        result.overall_confidence = _overall_confidence(result)
+        result.needs_review = result.routing.review_state != "auto"
+        if result.needs_review and "manual_review_required" not in result.warnings:
+            result.warnings.append("manual_review_required")
+        result.latency_ms = int((time.monotonic() - started) * 1000)
+        return result
+
+    # ── merge ────────────────────────────────────────────────────
+
+    def _merge(self, anchors: dict, llm: dict, warnings: list[str]) -> AnalysisResult:
+        confidence: dict[str, float] = {}
+
+        doc_type = self._merge_type(anchors, llm, confidence, warnings)
+        result = AnalysisResult(
+            document_type=doc_type,
+            document_family=FAMILY[doc_type],
+            title=clean_text_value(llm.get("title") or "")[:200],
+            number=self._merge_scalar(
+                anchors.get("number"), llm.get("number"), "number", confidence, warnings
+            ),
+            date=self._merge_date(anchors.get("dates") or [], llm.get("date"), confidence, warnings),
+            place=clean_text_value(llm.get("place") or "")[:120],
+            warnings=warnings,
+        )
+
+        result.persons = _build_persons(llm.get("persons") or [], anchors, confidence, warnings)
+        result.organizations = _build_organizations(llm.get("organizations") or [], anchors, confidence, warnings)
+        result.properties = _build_properties(llm.get("properties") or [], anchors, confidence, warnings)
+        result.amounts = _build_amounts(llm.get("amounts") or [], anchors, confidence, warnings)
+        result.obligations = _build_obligations(llm.get("obligations") or [])
+        result.key_dates = _build_key_dates(llm.get("key_dates") or {})
+
+        for key, value in (llm.get("confidence") or {}).items():
+            if isinstance(value, (int, float)):
+                confidence.setdefault(str(key), _clamp(float(value)))
+        result.warnings = list(warnings)
+        result.field_confidence = {k: round(v, 3) for k, v in confidence.items()}
+        return result
+
+    def _merge_type(
+        self,
+        anchors: dict,
+        llm: dict,
+        confidence: dict[str, float],
+        warnings: list[str],
+    ) -> DocumentType:
+        hint = anchors.get("type_hint") or "unknown"
+        llm_type = str(llm.get("document_type") or "").strip().lower()
+        llm_type = llm_type if llm_type in _VALID_TYPES else ""
+        llm_conf = _clamp(float((llm.get("confidence") or {}).get("document_type", 0.0) or 0.0))
+
+        if llm_type and hint not in ("unknown", "") and llm_type != hint:
+            warnings.append(f"type_disagreement: pattern={hint}, llm={llm_type}")
+            if llm_conf >= 0.75:
+                confidence["document_type"] = llm_conf
+                return DocumentType(llm_type)
+            confidence["document_type"] = 0.6
+            return DocumentType(hint)
+        if llm_type and hint == llm_type:
+            confidence["document_type"] = max(0.9, llm_conf)
+            return DocumentType(llm_type)
+        if llm_type:
+            confidence["document_type"] = max(0.5, llm_conf)
+            return DocumentType(llm_type)
+        if hint in _VALID_TYPES and hint != "unknown":
+            confidence["document_type"] = 0.7
+            return DocumentType(hint)
+        confidence["document_type"] = 0.2
+        return DocumentType.UNKNOWN
+
+    def _merge_scalar(
+        self,
+        anchor_value,
+        llm_value,
+        key: str,
+        confidence: dict[str, float],
+        warnings: list[str],
+    ) -> str:
+        anchor_value = clean_text_value(anchor_value or "")
+        llm_value = clean_text_value(llm_value or "")
+        if anchor_value and llm_value and anchor_value != llm_value:
+            warnings.append(f"{key}_disagreement: pattern={anchor_value}, llm={llm_value}")
+            confidence[key] = 0.7
+            return anchor_value
+        if anchor_value:
+            confidence[key] = 0.95 if llm_value else 0.8
+            return anchor_value
+        if llm_value:
+            confidence[key] = 0.75
+            return llm_value
+        return ""
+
+    def _merge_date(
+        self,
+        anchor_dates: list[date],
+        llm_value,
+        confidence: dict[str, float],
+        warnings: list[str],
+    ) -> date | None:
+        llm_date = parse_date(llm_value)
+        if llm_date and anchor_dates:
+            if llm_date in anchor_dates:
+                confidence["date"] = 0.95
+                return llm_date
+            warnings.append(f"date_disagreement: pattern={anchor_dates[0]}, llm={llm_date}")
+            confidence["date"] = 0.7
+            return anchor_dates[0]
+        if llm_date:
+            confidence["date"] = 0.8
+            return llm_date
+        if anchor_dates:
+            confidence["date"] = 0.7
+            return anchor_dates[0]
+        return None
+
+
+# ── entity builders ─────────────────────────────────────────────────
+
+
+def _clamp(value: float, low: float = 0.0, high: float = 0.98) -> float:
+    return max(low, min(high, value))
+
+
+def _evidence(value) -> str:
+    return clean_text_value(str(value or ""))[:160]
+
+
+def _build_persons(
+    raw: list[dict],
+    anchors: dict,
+    confidence: dict[str, float],
+    warnings: list[str],
+) -> list[Person]:
+    persons: list[Person] = []
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        person = Person(
+            role=clean_text_value(item.get("role") or ""),
+            full_name=clean_text_value(item.get("full_name") or ""),
+            birth_date=parse_date(item.get("birth_date")),
+            inn=re.sub(r"\D", "", str(item.get("inn") or "")),
+            snils=re.sub(r"\D", "", str(item.get("snils") or "")),
+            passport_series=re.sub(r"\D", "", str(item.get("passport_series") or "")),
+            passport_number=re.sub(r"\D", "", str(item.get("passport_number") or "")),
+            passport_issued_by=clean_text_value(item.get("passport_issued_by") or ""),
+            passport_issue_date=parse_date(item.get("passport_issue_date")),
+            passport_department_code=clean_text_value(item.get("passport_department_code") or ""),
+            registration_address=clean_text_value(item.get("registration_address") or ""),
+            phone=clean_text_value(item.get("phone") or ""),
+            email=clean_text_value(item.get("email") or ""),
+            evidence=_evidence(item.get("evidence")),
+        )
+        prefix = f"persons[{i}]"
+        if person.inn and not inn_valid(person.inn):
+            warnings.append(f"{prefix}.inn invalid checksum ({person.inn})")
+            person.inn = ""
+        if person.snils and not snils_valid(person.snils):
+            warnings.append(f"{prefix}.snils invalid checksum")
+            person.snils = ""
+        if person.full_name:
+            confidence.setdefault(f"{prefix}.full_name", 0.85 if person.evidence else 0.75)
+            if not person.evidence:
+                warnings.append(f"{prefix}.full_name without evidence")
+        if person.inn:
+            confidence[f"{prefix}.inn"] = 0.95
+        if person.full_name:
+            persons.append(person)
+
+    known_passports = {(p["series"], p["number"]) for p in anchors.get("passports", [])}
+    attached = {(p.passport_series, p.passport_number) for p in persons if p.passport_number}
+    for series, number in known_passports - attached:
+        if persons and not any(p.passport_number for p in persons):
+            persons[0].passport_series = series
+            persons[0].passport_number = number
+            confidence[f"persons[0].passport"] = 0.95
+        else:
+            warnings.append(f"passport {series} {number} without owner")
+    return persons
+
+
+def _build_organizations(
+    raw: list[dict],
+    anchors: dict,
+    confidence: dict[str, float],
+    warnings: list[str],
+) -> list[Organization]:
+    orgs: list[Organization] = []
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        org = Organization(
+            role=clean_text_value(item.get("role") or ""),
+            name=clean_text_value(item.get("name") or ""),
+            inn=re.sub(r"\D", "", str(item.get("inn") or "")),
+            ogrn=re.sub(r"\D", "", str(item.get("ogrn") or "")),
+            kpp=re.sub(r"\D", "", str(item.get("kpp") or "")),
+            address=clean_text_value(item.get("address") or ""),
+            bik=re.sub(r"\D", "", str(item.get("bik") or "")),
+            bank_account=re.sub(r"\D", "", str(item.get("bank_account") or "")),
+            evidence=_evidence(item.get("evidence")),
+        )
+        prefix = f"organizations[{i}]"
+        if org.inn and not inn_valid(org.inn):
+            warnings.append(f"{prefix}.inn invalid checksum ({org.inn})")
+            org.inn = ""
+        if org.ogrn and not ogrn_valid(org.ogrn):
+            warnings.append(f"{prefix}.ogrn invalid checksum ({org.ogrn})")
+            org.ogrn = ""
+        if org.name:
+            orgs.append(org)
+            confidence.setdefault(f"{prefix}.name", 0.85)
+            if org.inn:
+                confidence[f"{prefix}.inn"] = 0.95
+
+    if not orgs:
+        valid_inns = [v for v, ok in (anchors.get("inns") or {}).items() if ok]
+        valid_ogrns = [v for v, ok in (anchors.get("ogrns") or {}).items() if ok]
+        if valid_inns or valid_ogrns:
+            orgs.append(
+                Organization(
+                    inn=valid_inns[0] if valid_inns else "",
+                    ogrn=valid_ogrns[0] if valid_ogrns else "",
+                )
+            )
+            confidence["organizations[0].inn"] = 0.9
+            warnings.append("organization_name_missing")
+    return orgs
+
+
+def _build_properties(
+    raw: list[dict],
+    anchors: dict,
+    confidence: dict[str, float],
+    warnings: list[str],
+) -> list[Property]:
+    props: list[Property] = []
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        prop = Property(
+            address=clean_text_value(item.get("address") or ""),
+            cadastral_number=clean_text_value(item.get("cadastral_number") or ""),
+            area_sqm=parse_amount(item.get("area_sqm")) if item.get("area_sqm") is not None else None,
+            purpose=clean_text_value(item.get("purpose") or ""),
+            property_type=clean_text_value(item.get("property_type") or ""),
+            floor=clean_text_value(str(item.get("floor") or "")),
+            share=clean_text_value(str(item.get("share") or "")),
+            encumbrances=[clean_text_value(x) for x in (item.get("encumbrances") or []) if x],
+            evidence=_evidence(item.get("evidence")),
+        )
+        prefix = f"properties[{i}]"
+        if prop.cadastral_number and not cadastral_valid(prop.cadastral_number):
+            warnings.append(f"{prefix}.cadastral_number invalid format")
+            prop.cadastral_number = ""
+        if prop.address:
+            confidence.setdefault(f"{prefix}.address", 0.85)
+        if prop.cadastral_number:
+            confidence[f"{prefix}.cadastral_number"] = 0.95
+        if prop.address or prop.cadastral_number:
+            props.append(prop)
+
+    anchor_cadastrals = anchors.get("cadastrals") or []
+    anchor_area = anchors.get("area_sqm")
+    anchor_address = anchors.get("property_address") or ""
+    if props:
+        prop = props[0]
+        if not prop.cadastral_number and anchor_cadastrals:
+            prop.cadastral_number = anchor_cadastrals[0]
+            confidence["properties[0].cadastral_number"] = 0.95
+        if prop.area_sqm is None and anchor_area is not None:
+            prop.area_sqm = Decimal(anchor_area)
+            confidence["properties[0].area_sqm"] = 0.9
+        if not prop.address and anchor_address:
+            prop.address = anchor_address
+            confidence["properties[0].address"] = 0.75
+    elif anchor_cadastrals or anchor_address:
+        prop = Property(
+            address=anchor_address,
+            cadastral_number=anchor_cadastrals[0] if anchor_cadastrals else "",
+            area_sqm=Decimal(anchor_area) if anchor_area is not None else None,
+        )
+        props.append(prop)
+        if anchor_address:
+            confidence["properties[0].address"] = 0.75
+        if anchor_cadastrals:
+            confidence["properties[0].cadastral_number"] = 0.95
+        warnings.append("property_from_anchors_only")
+    return props
+
+
+_AMOUNT_KINDS = ("price", "vat", "deposit", "remainder", "penalty", "rent")
+
+
+def _build_amounts(
+    raw: list[dict],
+    anchors: dict,
+    confidence: dict[str, float],
+    warnings: list[str],
+) -> list[MoneyAmount]:
+    amounts: list[MoneyAmount] = []
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        value = parse_amount(item.get("amount"))
+        if value is None:
+            warnings.append(f"amounts[{i}] unparseable: {str(item.get('amount'))[:40]}")
+            continue
+        kind = clean_text_value(item.get("kind") or "").lower()
+        amounts.append(
+            MoneyAmount(
+                kind=kind if kind in _AMOUNT_KINDS else kind or "other",
+                amount=value,
+                currency=clean_text_value(item.get("currency") or "RUB")[:8],
+                vat_included=item.get("vat_included") if isinstance(item.get("vat_included"), bool) else None,
+                evidence=_evidence(item.get("evidence")),
+            )
+        )
+        confidence[f"amounts[{i}].amount"] = 0.9
+        confidence[f"amounts[{i}].kind"] = 0.85
+
+    anchor_amounts: dict = anchors.get("amounts") or {}
+    for kind, value in anchor_amounts.items():
+        existing = next((a for a in amounts if a.kind == kind), None)
+        if existing is None:
+            amounts.append(MoneyAmount(kind=kind, amount=Decimal(value)))
+            confidence[f"amounts[{len(amounts)-1}].amount"] = 0.95
+            confidence[f"amounts[{len(amounts)-1}].kind"] = 0.95
+            continue
+        if existing.amount and abs(Decimal(value) - existing.amount) > max(Decimal(1), existing.amount * Decimal("0.01")):
+            warnings.append(
+                f"amount_disagreement[{kind}]: pattern={value}, llm={existing.amount}"
+            )
+            existing.amount = Decimal(value)
+            confidence[f"amounts[{amounts.index(existing)}].amount"] = 0.9
+    return amounts
+
+
+def _build_obligations(raw: list[dict]) -> list[Obligation]:
+    out: list[Obligation] = []
+    for item in raw:
+        if not isinstance(item, dict) or not item.get("description"):
+            continue
+        deadline = item.get("deadline_days")
+        out.append(
+            Obligation(
+                party=clean_text_value(item.get("party") or ""),
+                kind=clean_text_value(item.get("kind") or ""),
+                description=clean_text_value(item.get("description"))[:500],
+                deadline_days=int(deadline) if isinstance(deadline, (int, float, str)) and str(deadline).isdigit() else None,
+                deadline_date=parse_date(item.get("deadline_date")),
+            )
+        )
+    return out
+
+
+def _build_key_dates(raw: dict) -> dict[str, date]:
+    out: dict[str, date] = {}
+    for key, value in (raw or {}).items():
+        parsed = parse_date(value)
+        if parsed:
+            out[str(key)] = parsed
+    return out
+
+
+def _merge_ocr_entities(anchors: dict, ocr_entities: dict) -> dict:
+    """Fold the OCR provider's own entity hints into the anchor bag."""
+    merged = dict(anchors)
+    for key, target in (("persons", "ocr_person_names"), ("company", "ocr_company_names"),
+                        ("addresses", "ocr_addresses"), ("document_number", "ocr_numbers")):
+        value = ocr_entities.get(key)
+        if value:
+            merged[target] = value if isinstance(value, list) else [value]
+    return merged
+
+
+def _overall_confidence(result: AnalysisResult) -> float:
+    values: dict[str, float] = {}
+    fc = result.field_confidence
+    if "document_type" in fc:
+        values["document_type"] = fc["document_type"]
+    if "number" in fc:
+        values["number"] = fc["number"]
+    if "date" in fc:
+        values["date"] = fc["date"]
+    if result.persons:
+        values["persons"] = max(
+            fc.get(f"persons[{i}].full_name", 0.6) for i in range(len(result.persons))
+        )
+    if result.organizations:
+        values["organizations"] = max(
+            fc.get(f"organizations[{i}].name", fc.get(f"organizations[{i}].inn", 0.6))
+            for i in range(len(result.organizations))
+        )
+    if result.properties:
+        values["properties"] = max(
+            fc.get(f"properties[{i}].cadastral_number", fc.get(f"properties[{i}].address", 0.6))
+            for i in range(len(result.properties))
+        )
+    if result.amounts:
+        values["amounts"] = max(
+            fc.get(f"amounts[{i}].amount", 0.7) for i in range(len(result.amounts))
+        )
+    total_weight = sum(w for k, w in _KEY_WEIGHTS if k in values)
+    if not total_weight:
+        return 0.0
+    return round(sum(values[k] * w for k, w in _KEY_WEIGHTS if k in values) / total_weight, 3)

@@ -1,0 +1,114 @@
+"""Prompt contract for the Qwen post-OCR stage.
+
+The model is a *corrector and structurer*, not a reader: Tesseract already
+produced the characters, and the deterministic layer separately extracts every
+checksummed identifier.  So the prompt forbids invention, demands an evidence
+quote for each entity, and asks for per-field confidence — that confidence is
+what the fine-tuning loop learns to calibrate.
+"""
+
+from __future__ import annotations
+
+import json
+
+SYSTEM_PROMPT = """Ты — модуль структурирования документов по недвижимости (Россия).
+На вход подаётся текст, распознанный Tesseract. Твоя задача — вернуть ТОЛЬКО JSON
+по схеме, без пояснений и markdown.
+
+Правила:
+1. Не выдумывай значения. Если поля нет в тексте — null (для строк "").
+2. Исправляй только очевидные ошибки OCR (латинские символы в кириллице, разорванные
+   слова, лишние пробелы). Числа, ИНН, ОГРН, кадастровые номера, серии паспортов
+   меняй только при явном искажении распознавания; сомнительное — в warnings.
+3. У каждого человека/организации/объекта/суммы указывай evidence — короткую точную
+   цитату из текста (до 120 символов), откуда взято значение.
+4. Роли сторон: seller, buyer, landlord, tenant, representative, other.
+5. Даты — в формате ISO YYYY-MM-DD. Суммы — только цифры (18 178 000 → 18178000),
+   валюта RUB, если не указано иное.
+6. confidence — объект «путь поля → число 0..1» по ключевым полям:
+   document_type, number, date, persons[0].full_name, persons[0].inn,
+   organizations[0].inn, properties[0].cadastral_number, properties[0].address,
+   amounts[0].amount. Ставь ниже 0.7, если значение восстановлено по смыслу.
+7. document_type — одно из: dkp, lease, contract, egrn, passport,
+   power_of_attorney, act, receipt, invoice, bank_document, tax_document,
+   communication, commercial_offer, unknown.
+8. Никаких персональных данных сверх тех, что есть в тексте.
+
+Схема ответа:
+{
+  "schema_version": "doc-analysis/1.0",
+  "document_type": "dkp",
+  "title": "Договор купли-продажи нежилого помещения",
+  "number": "2182-НШИ",
+  "date": "2026-05-26",
+  "place": "Санкт-Петербург",
+  "persons": [{"role": "buyer", "full_name": "...", "birth_date": null,
+               "inn": "", "snils": "", "passport_series": "", "passport_number": "",
+               "passport_issued_by": "", "passport_issue_date": null,
+               "passport_department_code": "", "registration_address": "",
+               "phone": "", "email": "", "evidence": "..."}],
+  "organizations": [{"role": "seller", "name": "...", "inn": "", "ogrn": "",
+                     "kpp": "", "address": "", "bik": "", "bank_account": "",
+                     "evidence": "..."}],
+  "properties": [{"address": "...", "cadastral_number": "", "area_sqm": null,
+                  "purpose": "", "property_type": "", "floor": "", "share": "",
+                  "encumbrances": [], "evidence": "..."}],
+  "amounts": [{"kind": "price", "amount": 18178000, "currency": "RUB",
+               "vat_included": true, "evidence": "..."}],
+  "obligations": [{"party": "buyer", "kind": "payment", "description": "...",
+                   "deadline_days": 30, "deadline_date": null}],
+  "key_dates": {"payment_deadline": null},
+  "confidence": {"document_type": 0.95},
+  "warnings": []
+}"""
+
+
+def build_user_prompt(
+    text: str,
+    *,
+    anchors: dict | None = None,
+    filename: str = "",
+    doc_type_hint: str = "",
+    page_count: int = 0,
+) -> str:
+    anchors = anchors or {}
+    known: dict = {}
+    if anchors.get("number"):
+        known["document_number"] = anchors["number"]
+    if anchors.get("cadastrals"):
+        known["cadastral_numbers"] = anchors["cadastrals"]
+    if anchors.get("inns"):
+        known["inn"] = {k: ("valid" if v else "invalid_checksum") for k, v in anchors["inns"].items()}
+    if anchors.get("ogrns"):
+        known["ogrn"] = {k: ("valid" if v else "invalid_checksum") for k, v in anchors["ogrns"].items()}
+    if anchors.get("amounts"):
+        known["amounts"] = {k: str(v) for k, v in anchors["amounts"].items()}
+    if anchors.get("property_address"):
+        known["property_address"] = anchors["property_address"]
+    if anchors.get("type_hint"):
+        known["type_hint"] = anchors["type_hint"]
+
+    header = [
+        f"Файл: {filename or 'без имени'}",
+        f"Страниц: {page_count or '?'}",
+    ]
+    if doc_type_hint:
+        header.append(f"Подсказка классификатора: {doc_type_hint}")
+    parts = ["\n".join(header)]
+    if known:
+        parts.append(
+            "Детерминированно извлечено (проверь и используй, но не противоречь тексту):\n"
+            + json.dumps(known, ensure_ascii=False, indent=1)
+        )
+    parts.append("Текст документа:\n<<<\n" + text + "\n>>>")
+    parts.append("Верни JSON по схеме.")
+    return "\n\n".join(parts)
+
+
+def truncate_for_model(text: str, limit: int = 28000) -> tuple[str, bool]:
+    """Keep head and tail — parties and requisites live at both ends."""
+    if len(text) <= limit:
+        return text, False
+    head = int(limit * 0.7)
+    tail = limit - head
+    return text[:head] + "\n...[фрагмент опущен]...\n" + text[-tail:], True

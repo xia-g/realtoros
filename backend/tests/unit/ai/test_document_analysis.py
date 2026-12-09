@@ -1,0 +1,212 @@
+"""Unit tests for the post-OCR document analysis stage (no network, no DB)."""
+
+from __future__ import annotations
+
+import json
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from backend.ai.document_analysis import DocumentAnalyzer, DocumentType
+from backend.ai.document_analysis.finetune import diff_fields, evaluate, load_golden, to_sft_records
+from backend.ai.document_analysis.normalize import (
+    cadastral_valid,
+    extract_anchors,
+    inn_valid,
+    ogrn_valid,
+    refold_lines,
+    snils_valid,
+)
+from backend.ai.document_analysis.routing import build_routing
+from backend.ai.document_analysis.schema import AnalysisResult
+from backend.ai.providers.qwen import QwenUnavailable
+
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+CAPTURED = PROJECT_ROOT / "backend/tests/integration/data/ocr_dkp_2182_captured.json"
+GOLDEN = PROJECT_ROOT / "datasets/golden/doc_analysis/dkp_2182_nshi.jsonl"
+
+
+def _ocr_text() -> str:
+    return json.loads(CAPTURED.read_text(encoding="utf-8"))["raw_text"]
+
+
+class FakeQwen:
+    """Stands in for QwenProvider; records the prompt it was given."""
+
+    model_name = "qwen4-test"
+
+    def __init__(self, payload: dict | None = None, error: Exception | None = None):
+        self.payload = payload or {}
+        self.error = error
+        self.prompts: list[str] = []
+
+    async def chat_json(self, prompt: str, system_prompt: str, **kwargs) -> dict:
+        self.prompts.append(prompt)
+        if self.error:
+            raise self.error
+        return self.payload
+
+
+class TestTextRepair:
+    def test_refolds_word_per_line_ocr(self):
+        raw = "ДОГОВОР\n№\n2182-НШИ\nкупли-продажи\nнежилого\nпомещения\n"
+        assert refold_lines(raw) == "ДОГОВОР № 2182-НШИ купли-продажи нежилого помещения"
+
+    def test_keeps_normal_text(self):
+        text = "Договор купли-продажи\n\nПункт 1. Продавец передаёт объект покупателю.\n"
+        assert refold_lines(text) == text
+
+
+class TestValidators:
+    @pytest.mark.parametrize(
+        "inn",
+        ["7832000076", "7840066803", "780527855675"],
+    )
+    def test_valid_inn(self, inn):
+        assert inn_valid(inn)
+
+    def test_invalid_inn(self):
+        assert not inn_valid("7832000077")
+        assert not inn_valid("12345")
+
+    def test_valid_ogrn(self):
+        assert ogrn_valid("1027809244561")
+        assert not ogrn_valid("1027809244562")
+
+    def test_snils(self):
+        assert snils_valid("110-567-192 27")
+        assert not snils_valid("110-567-192 28")
+
+    def test_cadastral(self):
+        assert cadastral_valid("78:07:0003009:1342")
+        assert not cadastral_valid("78-07-0003009")
+
+
+class TestAnchors:
+    def test_real_dkp_anchors(self):
+        anchors = extract_anchors(_ocr_text())
+        assert anchors["number"] == "2182-НШИ"
+        assert anchors["type_hint"] == "dkp"
+        assert anchors["dates"][0].isoformat() == "2026-05-26"
+        assert anchors["cadastrals"] == ["78:07:0003009:1342"]
+        assert anchors["area_sqm"] == Decimal("218.7")
+        assert anchors["amounts"]["price"] == 18178000
+        assert anchors["amounts"]["vat"] == 3278000
+        assert anchors["amounts"]["deposit"] == 1817800
+        assert anchors["amounts"]["remainder"] == 13082200
+        assert anchors["passports"] == [{"series": "4015", "number": "486003"}]
+        assert all(anchors["inns"].values())
+        assert all(anchors["ogrns"].values())
+
+
+class TestAnalyzer:
+    @pytest.mark.asyncio
+    async def test_degrades_to_anchors_when_model_is_down(self):
+        analyzer = DocumentAnalyzer(provider=FakeQwen(error=QwenUnavailable("down")))
+        result = await analyzer.analyze(_ocr_text(), filename="dkp.pdf")
+        assert result.analysis_mode == "anchors_only"
+        assert result.document_type is DocumentType.DKP
+        assert result.routing.intent == "create_deal"
+        assert result.routing.review_state == "manual"
+        assert result.needs_review
+        assert any(w.startswith("llm_unavailable") for w in result.warnings)
+        assert result.amounts[0].kind == "price"
+
+    @pytest.mark.asyncio
+    async def test_merge_prefers_checksum_anchors(self):
+        payload = {
+            "document_type": "dkp",
+            "number": "2182-НШИ",
+            "date": "2026-05-26",
+            "persons": [
+                {
+                    "role": "buyer",
+                    "full_name": "Шульгина Ирина Юрьевна",
+                    "inn": "780527855675",
+                    "passport_series": "4015",
+                    "passport_number": "486003",
+                    "evidence": "Шульгина Ирина Юрьевна",
+                }
+            ],
+            "organizations": [
+                {
+                    "role": "seller",
+                    "name": "Комитет имущественных отношений Санкт-Петербурга",
+                    "inn": "7832000076",
+                    "ogrn": "1027809244561",
+                    "evidence": "Комитет имущественных отношений",
+                },
+                {"role": "seller", "name": "Битый ИНН", "inn": "1234567890"},
+            ],
+            "properties": [
+                {
+                    "cadastral_number": "78:07:0003009:1342",
+                    "address": "Санкт-Петербург, наб. Петроградская, д. 18",
+                    "area_sqm": 218.7,
+                }
+            ],
+            "amounts": [
+                {"kind": "price", "amount": 15000000, "currency": "RUB"},
+                {"kind": "vat", "amount": 3278000, "currency": "RUB"},
+            ],
+            "confidence": {"document_type": 0.95, "number": 0.95},
+        }
+        fake = FakeQwen(payload)
+        result = await DocumentAnalyzer(provider=fake).analyze(_ocr_text(), filename="dkp.pdf")
+
+        assert result.analysis_mode == "llm"
+        prices = [a.amount for a in result.amounts if a.kind == "price"]
+        assert prices[0] == 18178000  # anchor wins over the model's guess
+        assert any("amount_disagreement[price]" in w for w in result.warnings)
+        assert result.organizations[1].inn == ""
+        assert any("organizations[1].inn invalid checksum" in w for w in result.warnings)
+        assert result.persons[0].full_name == "Шульгина Ирина Юрьевна"
+        assert result.persons[0].passport_number == "486003"
+        assert result.routing.review_state == "manual"  # checksum warning
+        assert "2182-НШИ" in fake.prompts[0]
+        assert "Шульгина" in fake.prompts[0]
+
+    @pytest.mark.asyncio
+    async def test_result_is_json_serialisable(self):
+        result = await DocumentAnalyzer(provider=FakeQwen()).analyze("Договор аренды № 5")
+        payload = json.loads(json.dumps(result.to_json_dict(), ensure_ascii=False))
+        assert payload["schema_version"] == "doc-analysis/1.0"
+        assert payload["document_type"] == "lease"
+
+
+class TestRouting:
+    def test_passport_requires_manual_identity_check(self):
+        result = AnalysisResult(document_type=DocumentType.PASSPORT, document_family="passport")
+        routing = build_routing(result, min_confidence=0.5)
+        assert routing.review_state == "manual"
+        assert [s.action for s in routing.steps][:2] == [
+            "update_client_identity",
+            "verify_identity",
+        ]
+
+    def test_unknown_is_blocked(self):
+        result = AnalysisResult(document_type=DocumentType.UNKNOWN)
+        routing = build_routing(result, min_confidence=0.75)
+        assert routing.review_state == "blocked"
+        assert routing.intent == "manual_review"
+
+
+class TestFinetuneArtifacts:
+    def test_sft_record_shape(self):
+        records = load_golden(GOLDEN)
+        sft = to_sft_records(records)
+        assert len(sft) == 1
+        roles = [m["role"] for m in sft[0]["messages"]]
+        assert roles == ["system", "user", "assistant"]
+        assert json.loads(sft[0]["messages"][2]["content"])["document_type"] == "dkp"
+
+    @pytest.mark.asyncio
+    async def test_eval_is_perfect_when_model_matches_golden(self):
+        record = load_golden(GOLDEN)[0]
+        analyzer = DocumentAnalyzer(provider=FakeQwen(record["expected"]))
+        actual = await analyzer.analyze(record["text"], filename=record["id"])
+        report = evaluate([(actual, record["expected"])])
+        assert report["document_type_accuracy"] == 1.0
+        assert report["entity_field_f1"] == 1.0
+        assert diff_fields(actual, record["expected"]) == []

@@ -1,0 +1,322 @@
+"""Deterministic layer: OCR text repair, identifier validation, pattern anchors.
+
+Tesseract output for scanned Russian contracts frequently arrives one word per
+line (``ДОГОВОР\\n№\\n2182-НШИ\\nкупли-продажи``).  Everything downstream —
+regex anchors and the LLM prompt — needs readable paragraphs, so
+:func:`refold_lines` rebuilds them first.
+
+The validators here are the source of truth for identifiers: a value that fails
+an official checksum is never promoted to the analysis result, whatever the LLM
+claims.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+
+# ── OCR text repair ──────────────────────────────────────────────────
+
+_PAGE_MARKER = re.compile(r"^---\s*Page\s+\d+\s*---$", re.IGNORECASE)
+_CLAUSE = re.compile(r"^\d+(?:\.\d+)*\.?$")
+
+
+def refold_lines(text: str) -> str:
+    """Join the Tesseract "one token per line" artefact back into paragraphs.
+
+    Only runs when the majority of non-empty lines are 1–2 tokens; normal text
+    is returned untouched.  A line that looks like a clause number
+    (``2.1.``) and follows terminal punctuation starts a new paragraph.
+    """
+    if not text:
+        return text
+    lines = [ln.strip() for ln in text.splitlines()]
+    meaningful = [ln for ln in lines if ln and not _PAGE_MARKER.match(ln)]
+    if len(meaningful) < 4:
+        return text
+    short = sum(1 for ln in meaningful if len(ln.split()) <= 2)
+    if short / len(meaningful) < 0.6:
+        return text
+
+    out: list[str] = []
+    buf: list[str] = []
+
+    def flush() -> None:
+        if buf:
+            out.append(" ".join(buf))
+            buf.clear()
+
+    for line in lines:
+        if not line:
+            flush()
+            continue
+        if _PAGE_MARKER.match(line):
+            flush()
+            out.append(line)
+            continue
+        if _CLAUSE.match(line) and buf and buf[-1].endswith((".", ",", ";", ":")):
+            flush()
+        buf.append(line)
+    flush()
+    return "\n".join(out)
+
+
+def squeeze_whitespace(text: str) -> str:
+    text = re.sub(r"[ \t\u00a0]+", " ", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+# ── Identifier checksums ────────────────────────────────────────────
+
+def digits_only(value: str) -> str:
+    return re.sub(r"\D", "", value or "")
+
+
+def inn_valid(inn: str) -> bool:
+    """10-digit (org) and 12-digit (person) INN checksums from ФНС."""
+    d = digits_only(inn)
+    if len(d) == 10:
+        weights = (2, 4, 10, 3, 5, 9, 4, 6, 8)
+        control = sum(int(x) * w for x, w in zip(d, weights)) % 11 % 10
+        return control == int(d[9])
+    if len(d) == 12:
+        w1 = (7, 2, 4, 10, 3, 5, 9, 4, 6, 8)
+        w2 = (3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8)
+        c1 = sum(int(x) * w for x, w in zip(d, w1)) % 11 % 10
+        c2 = sum(int(x) * w for x, w in zip(d, w2)) % 11 % 10
+        return c1 == int(d[10]) and c2 == int(d[11])
+    return False
+
+
+def ogrn_valid(ogrn: str) -> bool:
+    d = digits_only(ogrn)
+    if len(d) == 13:
+        return int(d[:12]) % 11 % 10 == int(d[12])
+    if len(d) == 15:
+        return int(d[:14]) % 13 % 10 == int(d[14])
+    return False
+
+
+def snils_valid(snils: str) -> bool:
+    d = digits_only(snils)
+    if len(d) != 11:
+        return False
+    base = d[:9]
+    total = sum(int(c) * (9 - i) for i, c in enumerate(base))
+    if total < 100:
+        check = total
+    elif total in (100, 101):
+        check = 0
+    else:
+        check = total % 101
+        if check == 100:
+            check = 0
+    return check == int(d[9:11])
+
+
+_CADASTRAL = re.compile(r"^\d{2}:\d{2}:\d{6,7}:\d{1,6}$")
+
+
+def cadastral_valid(value: str) -> bool:
+    return bool(_CADASTRAL.match((value or "").strip()))
+
+
+def passport_valid(series: str, number: str) -> bool:
+    return bool(re.fullmatch(r"\d{4}", digits_only(series))) and bool(
+        re.fullmatch(r"\d{6}", digits_only(number))
+    )
+
+
+# ── Value normalisation ─────────────────────────────────────────────
+
+_MONTHS = {
+    "января": 1, "февраля": 2, "марта": 3, "апреля": 4, "мая": 5, "июня": 6,
+    "июля": 7, "августа": 8, "сентября": 9, "октября": 10, "ноября": 11,
+    "декабря": 12,
+}
+_TEXT_DATE = re.compile(
+    r"\b(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|"
+    r"сентября|октября|ноября|декабря)\s+(\d{4})",
+    re.IGNORECASE,
+)
+_NUM_DATE = re.compile(r"\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b")
+
+
+def parse_date(value: str | date | None) -> date | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, date):
+        return value
+    s = str(value).strip()
+    m = _NUM_DATE.search(s)
+    if m:
+        try:
+            return date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        except ValueError:
+            return None
+    m = _TEXT_DATE.search(s)
+    if m:
+        try:
+            return date(int(m.group(3)), _MONTHS[m.group(2).lower()], int(m.group(1)))
+        except ValueError:
+            return None
+    m = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", s)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    try:
+        return datetime.fromisoformat(s).date()
+    except ValueError:
+        return None
+
+
+_AMOUNT = re.compile(r"\d[\d\s\u00a0]*(?:[.,]\d{1,2})?")
+
+
+def parse_amount(value: str | int | float | Decimal | None) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, Decimal):
+        return value
+    s = str(value).strip().replace("\u00a0", " ")
+    s = re.sub(r"(руб\.?|рублей|₽|коп\.?|копеек)", "", s, flags=re.IGNORECASE).strip()
+    m = _AMOUNT.search(s)
+    if not m:
+        return None
+    raw = m.group(0).replace(" ", "").replace(",", ".")
+    try:
+        return Decimal(raw)
+    except InvalidOperation:
+        return None
+
+
+def clean_text_value(value: str) -> str:
+    if not value:
+        return ""
+    value = re.sub(r"\s+", " ", str(value)).strip(" .,;:")
+    return value
+
+
+# ── Pattern anchors ─────────────────────────────────────────────────
+
+_ORG_SUFFIX = (
+    r"(?:ООО|АО|ПАО|ЗАО|ИП|ОАО|ФГУП|ГУП|ГБУ|ГКУ|МУП|НКО|ТСЖ|ЖСК|СНТ|Комитет|"
+    r"Учреждение|Фонд|Департамент|Администрация)"
+)
+
+
+def extract_anchors(text: str) -> dict:
+    """Deterministic fields every stage can trust more than a generative guess."""
+    folded = refold_lines(text)
+    anchors: dict = {"text": folded}
+
+    m = re.search(r"([А-ЯЁ][А-ЯЁ\s\-]{2,60})[^\n]{0,30}?№\s*([\wА-ЯЁа-яё\-/]{2,32})", folded)
+    if m:
+        anchors["number"] = clean_text_value(m.group(2))
+
+    dates_with_pos = [
+        (m.start(), parse_date(m.group(0))) for m in _NUM_DATE.finditer(folded)
+    ] + [(m.start(), parse_date(m.group(0))) for m in _TEXT_DATE.finditer(folded)]
+    ordered = [d for _, d in sorted(dates_with_pos, key=lambda x: x[0]) if d]
+    anchors["dates"] = ordered
+
+    inns = {}
+    for m in re.finditer(r"ИНН\s*[:\s]?\s*(\d{10,12})", folded):
+        v = m.group(1)
+        inns[v] = inn_valid(v)
+    anchors["inns"] = inns
+
+    ogrns = {}
+    for m in re.finditer(
+        r"(?:ОГРН|основной\s+государственный\s+регистрационный\s+номер)\s*[:\s]?\s*(\d{13,15})",
+        folded,
+        re.IGNORECASE,
+    ):
+        v = m.group(1)
+        ogrns[v] = ogrn_valid(v)
+    anchors["ogrns"] = ogrns
+
+    kpps = set(re.findall(r"КПП\s*[:\s]?\s*(\d{9})", folded))
+    anchors["kpps"] = sorted(kpps)
+
+    cadastrals = {v for v in re.findall(r"\b\d{2}:\d{2}:\d{6,7}:\d{1,6}\b", folded)
+                  if cadastral_valid(v)}
+    anchors["cadastrals"] = sorted(cadastrals)
+
+    snils = sorted({digits_only(v) for v in re.findall(r"СНИЛС\s*[:\s]?([\d\s\-]{11,16})", folded)})
+    anchors["snils"] = [s for s in snils if snils_valid(s)]
+
+    passports = []
+    for m in re.finditer(r"паспорт[^\d]{0,20}(\d{2})\s*(\d{2})\s*(\d{6})", folded, re.IGNORECASE):
+        series, number = m.group(1) + m.group(2), m.group(3)
+        if passport_valid(series, number):
+            passports.append({"series": series, "number": number})
+    for m in re.finditer(r"серия\s*(\d{4})\s*(?:номер|№)\s*(\d{6})", folded, re.IGNORECASE):
+        if passport_valid(m.group(1), m.group(2)):
+            passports.append({"series": m.group(1), "number": m.group(2)})
+    anchors["passports"] = passports
+
+    m = re.search(r"площад\w*[^\d]{0,15}([\d\s.,]+)\s*кв\.?\s*м", folded, re.IGNORECASE)
+    if m:
+        anchors["area_sqm"] = parse_amount(m.group(1))
+
+    amounts = {}
+    price = re.search(
+        r"Цена\s+продажи[\w\s]*?составляет\s+([\d\s\u00a0]+?)\s*\([^)]*\)\s*рубл",
+        folded, re.IGNORECASE,
+    )
+    if price:
+        amounts["price"] = parse_amount(price.group(1))
+    deposit = re.search(
+        r"задаток[^\d]{0,60}?([\d\s\u00a0]{4,})\s*\([^)]*\)\s*рубл", folded, re.IGNORECASE
+    )
+    if deposit:
+        amounts["deposit"] = parse_amount(deposit.group(1))
+    remainder = re.search(
+        r"оставшаяся\s+часть[^\d]{0,80}?составляет\s+([\d\s\u00a0]{4,})\s*\([^)]*\)\s*рубл",
+        folded, re.IGNORECASE,
+    )
+    if remainder:
+        amounts["remainder"] = parse_amount(remainder.group(1))
+    vat = re.search(
+        r"НДС[^\d]{0,80}?составляет\s+([\d\s\u00a0]{4,})\s*\([^)]*\)\s*рубл", folded, re.IGNORECASE
+    )
+    if vat:
+        amounts["vat"] = parse_amount(vat.group(1))
+    anchors["amounts"] = {k: v for k, v in amounts.items() if v is not None}
+
+    m = re.search(r"по\s+адресу:\s*(.{10,220}?)(?:,\s*площад|;|\n)", folded, re.IGNORECASE)
+    if m:
+        anchors["property_address"] = clean_text_value(m.group(1))
+
+    type_hint = _detect_type(folded, anchors)
+    anchors["type_hint"] = type_hint
+    return anchors
+
+
+_TYPE_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("egrn", ("егрн", "единого государственного реестра недвижимости", "выписка из егрн")),
+    ("passport", ("паспорт гражданина", "серия", "код подразделения")),
+    ("power_of_attorney", ("доверенность", "уполномочива")),
+    ("act", ("передаточный акт", "акт приема-передачи", "акт приёма-передачи")),
+    ("receipt", ("расписка", "квитанция")),
+    ("invoice", ("счет-фактура", "счёт-фактура", "упд", "счет на оплату")),
+    ("lease", ("договор аренды", "договор найма")),
+    ("dkp", ("договор купли-продажи", "купли-продажи")),
+    ("contract", ("договор",)),
+]
+
+
+def _detect_type(text: str, anchors: dict) -> str:
+    head = text[:2500].lower()
+    best, best_hits = "unknown", 0
+    for name, needles in _TYPE_RULES:
+        hits = sum(1 for n in needles if n in head)
+        if hits > best_hits:
+            best, best_hits = name, hits
+    if best == "passport" and anchors.get("cadastrals"):
+        return "egrn"
+    return best
