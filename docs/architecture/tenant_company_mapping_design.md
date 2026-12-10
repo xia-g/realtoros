@@ -14,7 +14,7 @@
 | Decision | Value |
 |---|---|
 | UUID unification | REJECTED |
-| `public.companies.id = 1d51315b-1a7d-494f-ae9d-ec710fb0de33` | Remains — Individual entrepreneur, INN `780527855675`, tax regime USN/PSN |
+| `public.companies.id = 1d51315b-1a7d-494f-ae9d-ec710fb0de33` | Remains — Individual entrepreneur, INN `780100000090`, tax regime USN/PSN |
 | `compliance.organization_profiles.organization_id = c5b3428e-433a-4ec8-90b4-354829dbbd93` | Remains — Pilot Test Org, INN `7700000000`, legal entity, tax regime OSNO |
 | `seed_production_demo.py` | NOT modified |
 | Fail-closed authorization | NOT weakened |

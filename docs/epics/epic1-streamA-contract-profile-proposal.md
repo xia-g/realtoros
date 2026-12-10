@@ -119,7 +119,7 @@ ContractProfile
 Что это за документ?
 
 ```
-contract_number:  "2182-НШИ"
+contract_number:  "4471-СМ"
 contract_date:   2026-05-26
 place_of_signing: "Санкт-Петербург"
 ```
@@ -139,9 +139,9 @@ seller:
   ogrn: "1177847189190"
 
 buyer:
-  name: "Шульгина Ирина Юрьевна"
+  name: "Соколова Ирина Юрьевна"
   type: "individual"
-  inn: "780527855675"
+  inn: "780100000090"
 ```
 
 Источник: секции "Продавец" и "Покупатель" в теле документа. Извлекается через поиск заголовков секций + контекстные паттерны.
@@ -166,10 +166,10 @@ currency:          "RUB"
 
 ```
 type:              "non_residential"
-address:           "Санкт-Петербург, наб. Петроградская, д. 18, корп. 3, лит. В, пом. 20-Н"
+address:           "Санкт-Петербург, наб. Примерная, д. 1, корп. 3, лит. В, пом. 20-Н"
 area_sqm:          218.7
 floor:             4
-cadastral_number:  "78:07:0003009:1342"
+cadastral_number:  "78:07:0003009:0871"
 ```
 
 Источник: секция "Предмет договора". Кадастровый номер и площадь — ключевые поля.
@@ -336,7 +336,7 @@ backend/services/processing/extraction/
   "confidence": 0.75,
   "sections": {
     "identification": {
-      "contract_number": "2182-НШИ",
+      "contract_number": "4471-СМ",
       "contract_date": "2026-05-26"
     },
     "parties": {
@@ -346,9 +346,9 @@ backend/services/processing/extraction/
         "inn": "7832000076"
       },
       "buyer": {
-        "name": "Шульгина Ирина Юрьевна",
+        "name": "Соколова Ирина Юрьевна",
         "type": "individual",
-        "inn": "780527855675"
+        "inn": "780100000090"
       }
     },
     "financial_terms": {
@@ -364,8 +364,8 @@ backend/services/processing/extraction/
       }
     },
     "property": {
-      "cadastral_number": "78:07:0003009:1342",
-      "address": "наб. Петроградская, д. 18, корп. 3, лит. В, пом. 20-Н",
+      "cadastral_number": "78:07:0003009:0871",
+      "address": "наб. Примерная, д. 1, корп. 3, лит. В, пом. 20-Н",
       "area_sqm": 218.7
     }
   },

@@ -32,7 +32,7 @@ from domain.deal_resolution.resolver import DealResolver, Decision, ResolutionRe
 # ── Fixtures ──
 
 SAMPLE_CADASTRAL = "78:10:0005522:3018"
-SAMPLE_ADDRESS = "г. Санкт-Петербург, Петроградская наб, дом 18, корп. 3, лит. В, пом. 20-Н"
+SAMPLE_ADDRESS = "г. Санкт-Петербург, Примерная наб, дом 1, корп. 3, лит. В, пом. 20-Н"
 
 
 def make_property(cadastral: str = SAMPLE_CADASTRAL, address: str = SAMPLE_ADDRESS) -> PropertyIdentity:
@@ -43,7 +43,7 @@ def make_fingerprint(
     doc_type="contract",
     doc_role="sale_contract",
     buyer="Покупатель ООО",
-    seller="Шульгина Ирина Юрьевна",
+    seller="Соколова Ирина Юрьевна",
     amount=Decimal("5000000"),
     contract_date=date(2026, 5, 26),
     contract_number="2182-НП/И",
@@ -74,7 +74,7 @@ class TestPropertyIdentity:
         assert PropertyIdentity.extract_cadastral(text) == SAMPLE_CADASTRAL
 
     def test_address_normalization(self):
-        raw = "г. СПб, Петроградская наб., д. 18"
+        raw = "г. СПб, Примерная наб., д. 1"
         norm = PropertyIdentity.normalize_address(raw)
         assert "город" in norm
         assert "набережная" in norm
@@ -100,8 +100,8 @@ class TestPropertyIdentity:
 
 class TestTransactionFingerprint:
     def test_direction_purchase(self):
-        """OUR_SIDE (Шульгина) is the seller → direction is sale (мы продаём)."""
-        fp = make_fingerprint(seller="Шульгина Ирина Юрьевна")
+        """OUR_SIDE (Соколова) is the seller → direction is sale (мы продаём)."""
+        fp = make_fingerprint(seller="Соколова Ирина Юрьевна")
         tx = TransactionFingerprint.from_document_fingerprint(fp)
         assert tx.transaction_direction == "sale"
 
@@ -230,7 +230,7 @@ class TestDealResolver:
         store.add({"id": "deal-exact", "deal_type": "purchase", "title": "Покупка - тест",
                     "status": "initiated", "lifecycle_stage": "deal_candidate",
                     "cadastral_number": SAMPLE_CADASTRAL, "address": SAMPLE_ADDRESS,
-                    "buyer": "Покупатель ООО", "seller": "Шульгина Ирина Юрьевна",
+                    "buyer": "Покупатель ООО", "seller": "Соколова Ирина Юрьевна",
                     "contract_number": "2182-НП/И",
                     "contract_date": date(2026, 5, 26), "price": 5000000})
         finder = CandidateFinder(store)
@@ -266,12 +266,12 @@ class TestDealResolver:
         store.add({"id": "deal-a", "deal_type": "purchase", "title": "Сделка A",
                     "status": "initiated", "lifecycle_stage": "deal_candidate",
                     "cadastral_number": SAMPLE_CADASTRAL, "address": SAMPLE_ADDRESS,
-                    "buyer": "Покупатель ООО", "seller": "Шульгина Ирина Юрьевна",
+                    "buyer": "Покупатель ООО", "seller": "Соколова Ирина Юрьевна",
                     "contract_number": "2182-НП/И", "price": 5000000})
         store.add({"id": "deal-b", "deal_type": "lease", "title": "Аренда",
                     "status": "initiated", "lifecycle_stage": "deal_candidate",
                     "cadastral_number": SAMPLE_CADASTRAL, "address": SAMPLE_ADDRESS,
-                    "buyer": "Арендатор", "seller": "Шульгина Ирина Юрьевна",
+                    "buyer": "Арендатор", "seller": "Соколова Ирина Юрьевна",
                     "contract_number": "LEASE-001", "price": 100000})
         finder = CandidateFinder(store)
         resolver = DealResolver(finder)
@@ -295,7 +295,7 @@ class TestDealResolver:
         store.add({"id": "deal-other", "deal_type": "purchase", "title": "Другая сделка",
                     "status": "initiated", "lifecycle_stage": "deal_candidate",
                     "cadastral_number": "78:10:9999999:9999", "address": "Другой адрес",
-                    "buyer": "Покупатель ООО", "seller": "Шульгина Ирина Юрьевна", "price": 3000000})
+                    "buyer": "Покупатель ООО", "seller": "Соколова Ирина Юрьевна", "price": 3000000})
         finder = CandidateFinder(store)
         resolver = DealResolver(finder)
         doc_fp = make_fingerprint()
@@ -309,7 +309,7 @@ class TestDealResolver:
         store.add({"id": "deal-evidence", "deal_type": "purchase", "title": "С evidence",
                     "status": "initiated", "lifecycle_stage": "deal_candidate",
                     "cadastral_number": SAMPLE_CADASTRAL, "address": SAMPLE_ADDRESS,
-                    "buyer": "Покупатель ООО", "seller": "Шульгина Ирина Юрьевна",
+                    "buyer": "Покупатель ООО", "seller": "Соколова Ирина Юрьевна",
                     "contract_number": "2182-НП/И", "price": 5000000})
         finder = CandidateFinder(store)
         resolver = DealResolver(finder)

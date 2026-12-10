@@ -76,8 +76,8 @@ class TestFactId:
 
 class TestFactValue:
     def test_string_value(self):
-        v = FactValue.from_str("ИНН 780527855675")
-        assert str(v) == "ИНН 780527855675"
+        v = FactValue.from_str("ИНН 780100000090")
+        assert str(v) == "ИНН 780100000090"
 
     def test_decimal_value(self):
         v = FactValue.from_decimal(Decimal("5000000"))
@@ -334,7 +334,7 @@ class TestFactBuilder:
         assert str(f.value) == "2026-05-26"
 
     def test_document_has_identifier(self):
-        f = FactBuilder.document_has_identifier(document_id="doc-1", identifier_value="780527855675")
+        f = FactBuilder.document_has_identifier(document_id="doc-1", identifier_value="780100000090")
         assert f.fact_type == FactType.DOCUMENT_HAS_IDENTIFIER
         assert f.value is not None
 

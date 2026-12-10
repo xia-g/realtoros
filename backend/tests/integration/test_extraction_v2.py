@@ -24,7 +24,7 @@ from backend.services.processing.extraction.helpers import normalize_text
 # Real DKP OCR text (truncated to key sections, ~13000 chars)
 _RAW_DKP = """ДОГОВОР
 №
-2182-НШИ
+4471-СМ
 купли-продажи
 нежилого
 помещения,
@@ -83,7 +83,7 @@ _RAW_DKP = """ДОГОВОР
 подготовки
 торгов
 Учреждения
-Федюшовой
+Орловой
 Екатерины
 Юрьевны,
 действующего
@@ -139,7 +139,7 @@ _RAW_DKP = """ДОГОВОР
 адресу:
 Санкт-Петербург,
 наб.
-Петроградская,
+Примерная,
 д.
 18,
 корп.
@@ -152,7 +152,7 @@ _RAW_DKP = """ДОГОВОР
 одной
 стороны,
 и
-Шульгина
+Соколова
 Ирина
 Юрьевна,
 именуемая
@@ -273,7 +273,7 @@ torgi.gov.ru:
 адресу:
 Санкт-Петербург,
 наб.
-Петроградская,
+Примерная,
 д.
 18,
 корп.
@@ -293,7 +293,7 @@ torgi.gov.ru:
 4,
 кадастровый
 номер
-78:07:0003009:1342.
+78:07:0003009:0871.
 2.
 Цена
 и
@@ -481,7 +481,7 @@ class TestPartyExtractor:
     def test_buyer_name(self):
         section = extract_parties(DKP_TEXT)
         assert section.buyer.name is not None
-        assert "Шульгина" in section.buyer.name.value
+        assert "Соколова" in section.buyer.name.value
 
 
 class TestFinancialTermsExtractor:
@@ -505,12 +505,12 @@ class TestPropertyExtractor:
     def test_address(self):
         section = extract_property(DKP_TEXT)
         assert section.address is not None
-        assert "Петроградская" in section.address.value
+        assert "Примерная" in section.address.value
 
     def test_cadastral_number(self):
         section = extract_property(DKP_TEXT)
         assert section.cadastral_number is not None
-        assert "78:07:0003009:1342" in section.cadastral_number.value
+        assert "78:07:0003009:0871" in section.cadastral_number.value
 
     def test_area(self):
         section = extract_property(DKP_TEXT)

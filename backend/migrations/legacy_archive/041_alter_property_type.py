@@ -1,7 +1,7 @@
 """Expand property_type from VARCHAR(20) to VARCHAR(100) and drop CHECK constraint.
 
 Stream 01 P0 fix: OCR may emit concatenated property_type values
-(e.g. 'нежилое, этаж № 4, кадастровый номер 78:07:0003009:1342' — 57 chars).
+(e.g. 'нежилое, этаж № 4, кадастровый номер 78:07:0003009:0871' — 57 chars).
 VARCHAR(20) + CHECK constraint causes overflow → consumer dead-letter.
 Normalization at the resolver layer provides safety; the CHECK is moved
 to application-level validation.

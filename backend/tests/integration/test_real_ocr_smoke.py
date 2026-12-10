@@ -32,7 +32,7 @@ DSN = os.getenv("REALTOROS_DISPOSABLE_DSN")
 CONTROL_DOC = os.getenv(
     "REALTOROS_OCR_CONTROL_DOC",
     "/home/xiag/real-estate-os/temp_docs/"
-    "2026-05-26 ДКП-2182 НП_И-СПб, Петроградская наб, дом 18, корп. 3, лит. В, пом. 20-Н.pdf",
+    "2026-05-26 ДКП-2182 НП_И-СПб, Примерная наб, дом 1, корп. 3, лит. В, пом. 20-Н.pdf",
 )
 OCR_URL = os.getenv("OCR_NODE_URL", "http://127.0.0.1:8001/api/v1")
 POLL_SECONDS = int(os.getenv("REALTOROS_OCR_POLL_SECONDS", "240"))
@@ -204,7 +204,7 @@ async def test_real_ocr_upload_promote(provider, db):
                     confirmed = await confirm_job_property(
                         job_id=job_id,
                         payload=PropertyConfirmation(
-                            address="Санкт-Петербург, Петроградская наб., д. 18, корп. 3, лит. В, пом. 20-Н",
+                            address="Санкт-Петербург, Примерная наб., д. 1, корп. 3, лит. В, пом. 20-Н",
                             property_type="commercial",
                         ),
                         company_id=db["company_id"],

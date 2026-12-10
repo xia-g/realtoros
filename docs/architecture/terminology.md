@@ -125,7 +125,7 @@
 | **PredicateRegistry** | Maps predicate_type → semantics (subject types, required params, backend hint). |
 | **Projection** | Immutable read model. Never source of truth. Fully rebuildable. |
 | **ProjectionCoordinator** | Decides WHAT to rebuild (stale check → plan → refresh). |
-| **ProjectionId** | Identity of a projection: `Entity:780527855675`, `Property:78:10:1`. |
+| **ProjectionId** | Identity of a projection: `Entity:780100000090`, `Property:78:10:1`. |
 | **ProjectionQueryService** | Read-only access to projections. |
 | **ProjectionRefreshService** | Executes BuildPlan. No decision-making. |
 | **ProjectionStore** | Replace-only persistence. No merge, no patch. |

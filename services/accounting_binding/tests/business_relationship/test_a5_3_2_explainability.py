@@ -99,7 +99,7 @@ class TestExplanationReasonFactory:
         assert r.reason_type == ExplanationReasonType.AGREEMENT_MATCH
 
     def test_from_identity(self):
-        r = ExplanationReasonFactory.from_identity("780527855675")
+        r = ExplanationReasonFactory.from_identity("780100000090")
         assert r.reason_type == ExplanationReasonType.IDENTITY_MATCH
 
     def test_from_authority(self):

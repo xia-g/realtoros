@@ -129,7 +129,7 @@ Upload a document for processing.
   "extracted_fields": {
     "amounts": [5000000.0],
     "dates": ["22.06.2026"],
-    "inn": "780527855675",
+    "inn": "780100000090",
     "counterparty": null
   },
   "warnings": [],

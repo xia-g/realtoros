@@ -31,8 +31,8 @@ class FakeMasterData(MasterDataStore):
         self._our = [
             PartyIdentity(
                 party_id="our-ip-1",
-                name="Шульгина Ирина Юрьевна",
-                inn="780527855675",
+                name="Соколова Ирина Юрьевна",
+                inn="780100000090",
                 entity_type=EntityType.INDIVIDUAL_IP,
                 business_status=BusinessStatus.IP,
                 confidence=1.0,
@@ -63,7 +63,7 @@ async def test_individual_ip_detected():
     """ИП определяется по паттерну 'ИП' в названии."""
     classifier = PartyClassifier()
     result = await classifier.classify(
-        company_names=["ИП Шульгина Ирина Юрьевна"],
+        company_names=["ИП Соколова Ирина Юрьевна"],
         person_names=[],
     )
     assert len(result.parties) == 1
@@ -78,9 +78,9 @@ async def test_our_side_detection():
     """OUR_SIDE определяется из мастер-данных."""
     classifier = PartyClassifier(master_data=FakeMasterData())
     result = await classifier.classify(
-        company_names=["Шульгина Ирина Юрьевна"],
+        company_names=["Соколова Ирина Юрьевна"],
         person_names=[],
-        counterparty_inn="780527855675",
+        counterparty_inn="780100000090",
     )
     assert len(result.parties) == 1
     party = result.parties[0]

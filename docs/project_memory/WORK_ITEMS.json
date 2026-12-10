@@ -4181,7 +4181,7 @@
       {
         "task_id": "ocr-qwen4-doc-analysis-stage",
         "title": "P2 OCR: Qwen4 post-OCR analysis stage (Tesseract -> validated JSON -> routing)",
-        "description": "Implemented backend/ai/document_analysis: OCR line refold, checksum-validated anchors (INN/OGRN/SNILS/cadastral/passport), Qwen4 JSON prompt, merge policy (deterministic anchors override model), per-field confidence, document-type routing. Wired into /upload job: analysis in response and in public.document_intake.metadata.analysis; degrades to anchors_only + manual review when the model endpoint is down. Added CLI analyze/eval/sft and golden set from real DKP 2182-НШИ.",
+        "description": "Implemented backend/ai/document_analysis: OCR line refold, checksum-validated anchors (INN/OGRN/SNILS/cadastral/passport), Qwen4 JSON prompt, merge policy (deterministic anchors override model), per-field confidence, document-type routing. Wired into /upload job: analysis in response and in public.document_intake.metadata.analysis; degrades to anchors_only + manual review when the model endpoint is down. Added CLI analyze/eval/sft and golden set from real DKP 4471-СМ.",
         "phase": "P2-OCR",
         "architecture_package": "pkg-backend-001",
         "status": "completed",

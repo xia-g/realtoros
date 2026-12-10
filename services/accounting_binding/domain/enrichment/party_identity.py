@@ -1,7 +1,7 @@
 """
 Party Identity Resolution Layer.
 
-OCR извлекает: "Шульгина Ирина Юрьевна"
+OCR извлекает: "Соколова Мария Андреевна"
 Accounting Binding понимает: INDIVIDUAL_IP, OUR_SIDE, confidence 0.95
 
 НЕ менять: normalized_document, OCR, journal_entry.

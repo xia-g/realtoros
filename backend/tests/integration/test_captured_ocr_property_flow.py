@@ -192,7 +192,7 @@ class TestCapturedRealOcrFlow:
         confirmed = await _confirm(
             job,
             db["a"]["company_id"],
-            address="Санкт-Петербург, Петроградская наб., д. 18, корп. 3, лит. В, пом. 20-Н",
+            address="Санкт-Петербург, Примерная наб., д. 1, корп. 3, лит. В, пом. 20-Н",
             property_type="commercial",
         )
         assert confirmed["promotable"] is True
@@ -225,7 +225,7 @@ class TestCapturedRealOcrFlow:
 
         assert row["property_id"] is not None
         assert str(row["organization_id"]) == db["a"]["company_id"]
-        assert "Петроградская" in prop
+        assert "Примерная" in prop
 
     async def test_confirmation_is_idempotent_and_keeps_cadastral(self, db, app_env, stub):
         job = await _upload(db["a"])

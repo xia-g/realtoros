@@ -1,7 +1,7 @@
 """Deterministic layer: OCR text repair, identifier validation, pattern anchors.
 
 Tesseract output for scanned Russian contracts frequently arrives one word per
-line (``ДОГОВОР\\n№\\n2182-НШИ\\nкупли-продажи``).  Everything downstream —
+line (``ДОГОВОР\\n№\\n4471-СМ\\nкупли-продажи``).  Everything downstream —
 regex anchors and the LLM prompt — needs readable paragraphs, so
 :func:`refold_lines` rebuilds them first.
 
@@ -142,7 +142,7 @@ _TEXT_DATE = re.compile(
 )
 _NUM_DATE = re.compile(r"\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b")
 
-#: Words that introduce the document's own number ("ДОГОВОР № 2182-НШИ").
+#: Words that introduce the document's own number ("ДОГОВОР № 4471-СМ").
 #: A bare uppercase run is not enough: "ТП № 27" (passport office) must not win.
 _DOC_NUMBER_WORD = (
     r"ДОГОВОР\w*|АКТ\w*|СОГЛАШЕНИ\w+|КОНТРАКТ\w*|ПОЛИС\w*|"
@@ -270,7 +270,7 @@ def extract_anchors(text: str) -> dict:
 
     m = None
     for candidate in _NUMBER_RE.finditer(folded):
-        # "К договору ... № 2182-НШИ" is a reference to another document, not
+        # "К договору ... № 4471-СМ" is a reference to another document, not
         # this document's own number.
         if _is_reference_number(folded, candidate.start()):
             continue

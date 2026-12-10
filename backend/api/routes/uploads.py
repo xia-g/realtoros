@@ -494,7 +494,7 @@ async def get_upload_job(
                 import re as _re
                 for line in raw_text.split("\n"):
                     line_s = line.strip()
-                    # № 2182-НШИИ or No 2182-Н or номер 2182
+                    # № 4471-СМ or No 4471-С or номер 4471
                     m = _re.search(r"[№#НNn]\s*([\w\-]+)", line_s)
                     if m:
                         contract_no = m.group(1)

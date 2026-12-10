@@ -92,9 +92,9 @@ DealContextResolver.resolve()                ✅
     ↓
 profile.get("profile", {}).get("sections", {})  ✅ structured profile
     ↓
-PropertyResolver.resolve()                ✅ cadastral 78:07:0003009:1342 → NOT_FOUND → created
+PropertyResolver.resolve()                ✅ cadastral 78:07:0003009:0871 → NOT_FOUND → created
     ↓
-ClientResolver.resolve() (buyer)          ✅ Шульгина И.Ю. → NOT_FOUND → created
+ClientResolver.resolve() (buyer)          ✅ Соколова И.Ю. → NOT_FOUND → created
     ↓
 ClientResolver.resolve() (seller)         ✅ Комитет → NOT_FOUND → created
     ↓

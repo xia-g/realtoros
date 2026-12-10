@@ -39,7 +39,7 @@ SYSTEM_PROMPT = """Ты — модуль структурирования док
   "schema_version": "doc-analysis/1.0",
   "document_type": "dkp",
   "title": "Договор купли-продажи нежилого помещения",
-  "number": "2182-НШИ",
+  "number": "4471-СМ",
   "date": "2026-05-26",
   "place": "Санкт-Петербург",
   "persons": [{"role": "buyer", "full_name": "...", "birth_date": null,

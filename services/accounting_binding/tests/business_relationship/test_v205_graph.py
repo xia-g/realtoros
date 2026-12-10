@@ -18,7 +18,7 @@ from domain.business_relationship.knowledge_graph import (
 def _graph() -> KnowledgeGraph:
     g = KnowledgeGraph()
     g._add_node(GraphNode("doc-1", GraphNodeType.DOCUMENT, "doc-1", "ДКП"))
-    g._add_node(GraphNode("e-shul", GraphNodeType.ENTITY, "e-shul", "Шульгина"))
+    g._add_node(GraphNode("e-shul", GraphNodeType.ENTITY, "e-shul", "Соколова"))
     g._add_node(GraphNode("e-kom", GraphNodeType.ENTITY, "e-kom", "Комитет"))
     g._add_node(GraphNode("prop-1", GraphNodeType.PROPERTY, "prop-1", "78:10:1"))
     g._add_node(GraphNode("ag-1", GraphNodeType.AGREEMENT, "ag-1", "2182-НП"))
@@ -136,7 +136,7 @@ class TestGraphBuilder:
     def test_build_from_entities(self):
         from domain.business_relationship.entity import BusinessEntity
         from domain.business_relationship.entity_types import EntityType
-        e = BusinessEntity(EntityType.COMPANY, "Шульгина"); e.id = "e-1"
+        e = BusinessEntity(EntityType.COMPANY, "Соколова"); e.id = "e-1"
         g = GraphBuilder.build("doc-1", entities=[e])
         assert g.node_count >= 2
 

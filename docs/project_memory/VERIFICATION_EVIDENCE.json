@@ -1398,7 +1398,7 @@
         "evidence_id": "ev-ocr-doc-analysis-stage-20261209",
         "task_id": "ocr-qwen4-doc-analysis-stage",
         "evidence_type": "test_run",
-        "description": "17 new unit tests passed (backend/tests/unit/ai/test_document_analysis.py); full unit suite: 3175 passed, 11 skipped, RC 0; anchors-only run on the real DKP 2182-НШИ text produced document_type=dkp, number=2182-НШИ, price=18178000, deposit=1817800, remainder=13082200, vat=3278000, cadastral=78:07:0003009:1342, area=218.7, passport=4015 486003; polling INSERT verified via PREPARE in a rolled-back transaction. NOT verified: real Qwen4 call (endpoint 8002 down), dev DB write, LoRA training.",
+        "description": "17 new unit tests passed (backend/tests/unit/ai/test_document_analysis.py); full unit suite: 3175 passed, 11 skipped, RC 0; anchors-only run on the real DKP 4471-СМ text produced document_type=dkp, number=4471-СМ, price=18178000, deposit=1817800, remainder=13082200, vat=3278000, cadastral=78:07:0003009:0871, area=218.7, passport=4015 274951; polling INSERT verified via PREPARE in a rolled-back transaction. NOT verified: real Qwen4 call (endpoint 8002 down), dev DB write, LoRA training.",
         "source_path_or_reference": "backend/tests/unit/ai/test_document_analysis.py; backend/scripts/doc_analysis.py; commit b1866ee",
         "sha256_if_available": "",
         "verification_date": "2026-12-09T21:52:46Z",

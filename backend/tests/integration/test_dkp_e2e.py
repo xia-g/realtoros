@@ -16,7 +16,7 @@ from backend.main import create_app
 from backend.services.accounting.posting import PostingService
 from backend.config import settings
 
-DKP_PATH = "/home/xiag/2026-05-26 ДКП-2182 НП_И-СПб, Петроградская наб, дом 18, корп. 3, лит. В, пом. 20-Н.pdf"
+DKP_PATH = "/home/xiag/2026-05-26 ДКП-2182 НП_И-СПб, Примерная наб, дом 1, корп. 3, лит. В, пом. 20-Н.pdf"
 
 
 @pytest.fixture
@@ -70,13 +70,13 @@ class TestDKPFullLifecycle:
             "extraction_confidence": 0.60,
             "fields": {
                 "supplier": "Комитет имущественных отношений Санкт-Петербурга",
-                "customer": "Шульгина Ирина Юрьевна",
+                "customer": "Соколова Ирина Юрьевна",
                 "amount": "18178000.00",
                 "vat": "3278000.00",
                 "date": "26.05.2026",
-                "contract_number": "2182-НШИ",
-                "cadastral_number": "78:07:0003009:1342",
-                "property_address": "наб. Петроградская, д. 18, корп. 3, лит. В, пом. 20-Н",
+                "contract_number": "4471-СМ",
+                "cadastral_number": "78:07:0003009:0871",
+                "property_address": "наб. Примерная, д. 1, корп. 3, лит. В, пом. 20-Н",
             }
         }
         import psycopg2, psycopg2.extras

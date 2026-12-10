@@ -64,7 +64,7 @@ class NormalizationService:
 
     @staticmethod
     def normalize_address(address: str) -> str:
-        """г. Санкт-Петербург, наб. Петроградская, д.18 → единый формат."""
+        """г. Санкт-Петербург, наб. Примерная, д.1 → единый формат."""
         if not address:
             return ""
         v = address.lower().strip()

@@ -19,7 +19,7 @@ async def main():
     async with pool.acquire() as conn:
         # Get IP Shulgina
         ip = await conn.fetchrow(
-            "SELECT id, name, inn FROM public.companies WHERE inn = '780527855675'"
+            "SELECT id, name, inn FROM public.companies WHERE inn = '780100000090'"
         )
         if not ip:
             print("❌ IP Shulgina not found in DB")
@@ -150,7 +150,7 @@ async def main():
         count = await conn.fetchval(
             "SELECT COUNT(*) FROM public.obligations WHERE company_id = $1", cid
         )
-        print(f"\n📊 Всего обязательств для ИП Шульгина: {count}")
+        print(f"\n📊 Всего обязательств для ИП Соколова: {count}")
 
     await pool.close()
     print("\n✅ Seed complete!")

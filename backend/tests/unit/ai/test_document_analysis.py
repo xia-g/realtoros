@@ -25,7 +25,7 @@ from backend.ai.providers.qwen import QwenUnavailable
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 FIXTURE = PROJECT_ROOT / "backend/tests/integration/data/ocr_dkp_synthetic.json"
-GOLDEN = PROJECT_ROOT / "datasets/golden/doc_analysis/dkp_2182_nshi.jsonl"
+GOLDEN = PROJECT_ROOT / "datasets/golden/doc_analysis/dkp_synthetic_4471.jsonl"
 
 
 def _ocr_text() -> str:
@@ -51,8 +51,8 @@ class FakeQwen:
 
 class TestTextRepair:
     def test_refolds_word_per_line_ocr(self):
-        raw = "ДОГОВОР\n№\n2182-НШИ\nкупли-продажи\nнежилого\nпомещения\n"
-        assert refold_lines(raw) == "ДОГОВОР № 2182-НШИ купли-продажи нежилого помещения"
+        raw = "ДОГОВОР\n№\n4471-СМ\nкупли-продажи\nнежилого\nпомещения\n"
+        assert refold_lines(raw) == "ДОГОВОР № 4471-СМ купли-продажи нежилого помещения"
 
     def test_keeps_normal_text(self):
         text = "Договор купли-продажи\n\nПункт 1. Продавец передаёт объект покупателю.\n"
@@ -62,7 +62,7 @@ class TestTextRepair:
 class TestValidators:
     @pytest.mark.parametrize(
         "inn",
-        ["7832000076", "7840066803", "780527855675"],
+        ["7832000076", "7840066803", "780100000090"],
     )
     def test_valid_inn(self, inn):
         assert inn_valid(inn)
@@ -76,11 +76,11 @@ class TestValidators:
         assert not ogrn_valid("1027809244562")
 
     def test_snils(self):
-        assert snils_valid("110-567-192 27")
-        assert not snils_valid("110-567-192 28")
+        assert snils_valid("112-233-445 95")
+        assert not snils_valid("112-233-445 96")
 
     def test_cadastral(self):
-        assert cadastral_valid("78:07:0003009:1342")
+        assert cadastral_valid("78:07:0003009:0871")
         assert not cadastral_valid("78-07-0003009")
 
 
@@ -160,8 +160,8 @@ class TestAnalyzer:
             ],
             "properties": [
                 {
-                    "cadastral_number": "78:07:0003009:1342",
-                    "address": "Санкт-Петербург, наб. Петроградская, д. 18",
+                    "cadastral_number": "78:07:0003009:0871",
+                    "address": "Санкт-Петербург, наб. Примерная, д. 1",
                     "area_sqm": 218.7,
                 }
             ],

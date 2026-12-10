@@ -108,9 +108,9 @@ class TestTraversalOptions:
 
 class TestGraphBuilder:
     def test_build_generates_stable_ids(self):
-        e = BusinessEntity(ET.COMPANY, "Test"); e.id = "780527855675"
+        e = BusinessEntity(ET.COMPANY, "Test"); e.id = "780100000090"
         g = GraphBuilder.build("doc-1", entities=[e])
-        assert g.exists("ENTITY:780527855675")
+        assert g.exists("ENTITY:780100000090")
 
     def test_build_sets_provenance(self):
         e = BusinessEntity(ET.COMPANY, "Test"); e.id = "e-1"

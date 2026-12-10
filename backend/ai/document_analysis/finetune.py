@@ -11,7 +11,7 @@ Golden-set file format (``datasets/golden/doc_analysis/*.jsonl``), one object pe
 line::
 
     {"id": "dkp-2182", "text": "...OCR text...",
-     "expected": {"document_type": "dkp", "number": "2182-НШИ", ...}}
+     "expected": {"document_type": "dkp", "number": "4471-СМ", ...}}
 """
 
 from __future__ import annotations

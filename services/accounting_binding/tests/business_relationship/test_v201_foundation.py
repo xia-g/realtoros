@@ -39,8 +39,8 @@ class TestEntityCreation:
 
 class TestIdentifierNormalization:
     def test_inn_normalization(self):
-        v = EntityIdentifier.normalize("7805.2785.5675", IdentifierType.INN)
-        assert v == "780527855675"
+        v = EntityIdentifier.normalize("7801.0000.0090", IdentifierType.INN)
+        assert v == "780100000090"
 
     def test_contract_number_normalization(self):
         v = EntityIdentifier.normalize("  №2182-НП/И ", IdentifierType.CONTRACT_NUMBER)
@@ -50,9 +50,9 @@ class TestIdentifierNormalization:
 class TestEntityDedup:
     def test_dedup_by_inn(self):
         resolver = EntityResolver()
-        idf = EntityIdentifier(IdentifierType.INN, "780527855675", "", confidence=0.95)
+        idf = EntityIdentifier(IdentifierType.INN, "780100000090", "", confidence=0.95)
         e1, _ = resolver.resolve([idf])
-        idf2 = EntityIdentifier(IdentifierType.INN, "780527855675", "", confidence=0.90)
+        idf2 = EntityIdentifier(IdentifierType.INN, "780100000090", "", confidence=0.90)
         e2, _ = resolver.resolve([idf2])
         assert e1.id == e2.id
 
@@ -88,7 +88,7 @@ class TestNeutralFactExtraction:
         return BusinessEntity(EntityType.COMPANY, name)
 
     def test_document_has_party(self):
-        e = self._make_company("Шульгина")
+        e = self._make_company("Соколова")
         facts = FactExtractor().extract(
             entities=[e], identifiers=[], document_id="d",
             document_role="sale_contract", semantic_type="contract",
@@ -185,21 +185,21 @@ class TestEntityExtraction:
 class TestIntegration:
     def test_full_dkp_pipeline_neutral(self):
         ocr_entities = {
-            "company": ["ИП Шульгина"],
-            "vat_number": ["780527855675"],
+            "company": ["ИП Соколова"],
+            "vat_number": ["780100000090"],
             "amount": [5000000],
         }
         raw_text = (
             "ДОГОВОР №2182-НП/И купли-продажи нежилого помещения\n"
             "Кадастровый номер: 78:10:0005522:3018\n"
-            "ИНН 780527855675"
+            "ИНН 780100000090"
         )
 
         # Extract
         extractor = EntityExtractor()
         raw_entities, raw_identifiers = extractor.extract(
             ocr_entities=ocr_entities, raw_text=raw_text, document_id="dkp-1",
-            company_names=["ИП Шульгина"], vat_numbers=["780527855675"],
+            company_names=["ИП Соколова"], vat_numbers=["780100000090"],
         )
 
         # Resolve

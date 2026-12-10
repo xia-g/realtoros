@@ -61,11 +61,11 @@ class TestCanonicalEntityId:
 class TestEntityAlias:
     def test_create(self):
         a = EntityAlias(
-            original_value="ИП Шульгина",
+            original_value="ИП Соколова",
             normalized_value="ип шульгина",
             alias_type=AliasType.NAME_VARIANT,
         )
-        assert a.original_value == "ИП Шульгина"
+        assert a.original_value == "ИП Соколова"
         assert a.normalized_value == "ип шульгина"
 
     def test_with_source(self):
@@ -89,10 +89,10 @@ class TestEntityIdentifier:
     def test_create(self):
         ei = EntityIdentifier(
             identifier_type=IdentifierType.INN,
-            value="780527855675",
+            value="780100000090",
         )
         assert ei.identifier_type == IdentifierType.INN
-        assert ei.value == "780527855675"
+        assert ei.value == "780100000090"
 
     def test_with_confidence(self):
         ei = EntityIdentifier(IdentifierType.INN, "123", confidence=0.95)
@@ -159,7 +159,7 @@ class TestCanonicalEntity:
         assert ce.primary_identifier == ""
 
     def test_with_identifiers(self):
-        ei = EntityIdentifier(IdentifierType.INN, "780527855675")
+        ei = EntityIdentifier(IdentifierType.INN, "780100000090")
         ce = CanonicalEntity(
             entity_type=EntityType.COMPANY,
             id=CanonicalEntityId.generate(),
@@ -167,7 +167,7 @@ class TestCanonicalEntity:
             identifiers=(ei,),
         )
         assert len(ce.identifiers) == 1
-        assert ce.primary_identifier == "780527855675"
+        assert ce.primary_identifier == "780100000090"
 
     def test_with_aliases(self):
         a = EntityAlias("Ромашка", "ромашка")

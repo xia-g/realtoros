@@ -273,7 +273,7 @@ doc.profile["total_price"] = sections["financial_terms"]["total_price"].get("val
     "confidence": 0.85,
     "sections": {
         "identification": {
-            "contract_number": "2182-НШИИ",
+            "contract_number": "4471-СМИ",
             "contract_date": "2025-03-15",
             "place_of_signing": "Санкт-Петербург"
         },

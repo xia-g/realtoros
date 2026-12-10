@@ -32,9 +32,9 @@ from domain.business_relationship.canonical_entity_id import CanonicalEntityId
 
 class TestNormalizedIdentifier:
     def test_create(self):
-        ni = NormalizedIdentifier(IdentifierType.INN, "780527855675", "780527855675")
+        ni = NormalizedIdentifier(IdentifierType.INN, "780100000090", "780100000090")
         assert ni.identifier_type == IdentifierType.INN
-        assert ni.normalized == "780527855675"
+        assert ni.normalized == "780100000090"
 
     def test_normalized_flag(self):
         ni = NormalizedIdentifier(IdentifierType.INN, "123", "123")
@@ -60,14 +60,14 @@ class TestIdentityCandidate:
         assert c.identifier_count == 0
 
     def test_with_identifiers(self):
-        ni = NormalizedIdentifier(IdentifierType.INN, "780527855675", "780527855675")
+        ni = NormalizedIdentifier(IdentifierType.INN, "780100000090", "780100000090")
         c = IdentityCandidate(
             entity_type=EntityType.COMPANY,
             display_name="ООО Ромашка",
             identifiers=(ni,),
         )
         assert c.identifier_count == 1
-        assert c.primary_identifier == "780527855675"
+        assert c.primary_identifier == "780100000090"
 
     def test_immutable(self):
         c = IdentityCandidate(entity_type=EntityType.COMPANY, display_name="X")
@@ -100,7 +100,7 @@ class TestIdentityMatchResult:
 
 class TestNormalization:
     def test_inn_digits_only(self):
-        assert NormalizationService.normalize_inn("7805 2785 5675") == "780527855675"
+        assert NormalizationService.normalize_inn("7801 0000 0090") == "780100000090"
 
     def test_inn_max_12(self):
         assert len(NormalizationService.normalize_inn("1234567890123")) == 12
@@ -121,13 +121,13 @@ class TestNormalization:
         assert "2182" in r
 
     def test_address(self):
-        r = NormalizationService.normalize_address("г. СПб, наб. Петроградская, д. 18")
+        r = NormalizationService.normalize_address("г. СПб, наб. Примерная, д. 1")
         assert "город" in r
         assert "набережная" in r
 
     def test_deterministic(self):
-        r1 = NormalizationService.normalize_inn("780527855675")
-        r2 = NormalizationService.normalize_inn("780527855675")
+        r1 = NormalizationService.normalize_inn("780100000090")
+        r2 = NormalizationService.normalize_inn("780100000090")
         assert r1 == r2
 
 
@@ -137,7 +137,7 @@ class TestIdentityResolver:
     def test_create_new_entity(self):
         entity = BusinessEntity(entity_type=EntityType.COMPANY, display_name="ООО Ромашка")
         identifiers = [
-            EntityIdentifier(IdentifierType.INN, "780527855675", entity_id=entity.id, confidence=0.95),
+            EntityIdentifier(IdentifierType.INN, "780100000090", entity_id=entity.id, confidence=0.95),
         ]
         result = IdentityResolver.resolve(
             entity=entity, identifiers=identifiers,
@@ -145,7 +145,7 @@ class TestIdentityResolver:
         )
         assert result.entity is not None
         assert result.entity.entity_type == EntityType.COMPANY
-        assert result.entity.display_name == "780527855675"  # INN becomes display
+        assert result.entity.display_name == "780100000090"  # INN becomes display
         assert len(result.entity.identifiers) == 1
         assert result.is_new
 
@@ -172,11 +172,11 @@ class TestIdentityResolver:
             id=CanonicalEntityId(value="existing-1"),
             display_name="ООО Ромашка",
             identifiers=(
-                EntityIdentifier(IdentifierType.INN, "780527855675"),
+                EntityIdentifier(IdentifierType.INN, "780100000090"),
             ),
         )
         entity = BusinessEntity(entity_type=EntityType.COMPANY, display_name="ООО Ромашка")
-        identifiers = [EntityIdentifier(IdentifierType.INN, "780527855675", entity_id=entity.id)]
+        identifiers = [EntityIdentifier(IdentifierType.INN, "780100000090", entity_id=entity.id)]
         result = IdentityResolver.resolve(
             entity=entity, identifiers=identifiers,
             document_id="doc-1",

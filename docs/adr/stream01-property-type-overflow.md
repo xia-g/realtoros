@@ -15,7 +15,7 @@ CHECK (property_type IN ('apartment', 'house', 'commercial', 'land', 'townhouse'
 
 OCR-экстрактор (`property_extractor.py:49`) выдаёт строку длиной 57 символов:
 ```
-нежилое, этаж № 4, кадастровый номер 78:07:0003009:1342
+нежилое, этаж № 4, кадастровый номер 78:07:0003009:0871
 ```
 
 Consumer (`deal_context_resolution_consumer.py`) падает с overflow при вставке в `properties`, retries 3 раза, уходит в dead.

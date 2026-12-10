@@ -92,7 +92,7 @@ warning `llm_unavailable`, маршрут принудительно `manual`.
 ```
 
 Golden-набор: `datasets/golden/doc_analysis/*.jsonl`, по одному объекту на строку:
-`{"id", "text", "expected": {...}}`. Сейчас один реальный ДКП 2182-НШИ (полные
+`{"id", "text", "expected": {...}}`. Сейчас один реальный ДКП 4471-СМ (полные
 реквизиты, суммы, стороны). Для дообучения нужно 300–1000 размеченных документов;
 expected правится человеком, `text` берётся из фактического OCR.
 
@@ -119,7 +119,7 @@ python -m trl.train_sft --model_name_or_path Qwen/Qwen-<size> \
 
 ## Ограничения текущей проверки
 
-* Реальный вызов Qwen4 проверен на dev-хосте (llama.cpp, порт 8088): ДКП 2182-НШИ —
+* Реальный вызов Qwen4 проверен на dev-хосте (llama.cpp, порт 8088): ДКП 4471-СМ —
   `analysis_mode=llm`, 356 с, confidence 0.915, `routing.review_state=auto`; акт ПП —
   244 с, 0.797, тоже `auto`. На этом хосте модель CPU-only (~5 ток/с), поэтому
   профиль задачи `doc_analysis` держит `max_tokens=8192` и `timeout=600`.

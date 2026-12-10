@@ -147,7 +147,7 @@ class TestDocumentProjection:
     def test_resolver_profile_jsonb_fields(self):
         # contract_number/buyer_name/seller_name — из profile JSONB (frozen document.ready)
         sql = _sql(
-            DocumentProjection.resolver("contract_number") == "2182-НШИИ"
+            DocumentProjection.resolver("contract_number") == "4471-СМИ"
         )
         assert "profile" in sql
         assert "contract_number" in sql

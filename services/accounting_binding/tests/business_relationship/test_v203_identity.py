@@ -52,10 +52,10 @@ class TestNormalization:
         assert r == "иванов иван иванович"
 
     def test_address_normalization(self):
-        r = NormalizationService.normalize_address("г. Санкт-Петербург, наб. Петроградская, д. 18, лит. В")
+        r = NormalizationService.normalize_address("г. Санкт-Петербург, наб. Примерная, д. 1, лит. В")
         assert "город" in r
         assert "набережная" in r
-        assert "дом 18" in r
+        assert "дом 1" in r
         assert "литера в" in r
 
     def test_contract_number_normalization(self):
@@ -137,7 +137,7 @@ class TestConfidenceHistory:
 class TestIdentityResolver:
     def test_resolve_new_entity(self):
         entity = BusinessEntity(EntityType.COMPANY, "ООО Ромашка")
-        identifiers = [EntityIdentifier(IdentifierType.INN, "780527855675", entity_id=entity.id)]
+        identifiers = [EntityIdentifier(IdentifierType.INN, "780100000090", entity_id=entity.id)]
         result = IdentityResolver.resolve(entity=entity, identifiers=identifiers, document_id="doc-1")
         assert result.entity is not None
         assert result.entity.entity_type == EntityType.COMPANY
@@ -146,10 +146,10 @@ class TestIdentityResolver:
         existing = CanonicalEntity(
             entity_type=EntityType.COMPANY, id=CanonicalEntityId.generate(),
             display_name="Ромашка",
-            identifiers=(EntityIdentifier(IdentifierType.INN, "780527855675"),),
+            identifiers=(EntityIdentifier(IdentifierType.INN, "780100000090"),),
         )
         entity = BusinessEntity(EntityType.COMPANY, "ООО Ромашка")
-        identifiers = [EntityIdentifier(IdentifierType.INN, "780527855675", entity_id=entity.id)]
+        identifiers = [EntityIdentifier(IdentifierType.INN, "780100000090", entity_id=entity.id)]
         result = IdentityResolver.resolve(
             entity=entity, identifiers=identifiers, document_id="doc-1",
             existing_entities=[existing],
@@ -184,7 +184,7 @@ class TestIdentityResolver:
         """Full pipeline: BusinessEntity → IdentityCandidate → CanonicalEntity."""
         entity = BusinessEntity(EntityType.COMPANY, "ООО Ромашка")
         identifiers = [
-            EntityIdentifier(IdentifierType.INN, "780527855675", entity_id=entity.id),
+            EntityIdentifier(IdentifierType.INN, "780100000090", entity_id=entity.id),
             EntityIdentifier(IdentifierType.PHONE, "+7 (921) 123-45-67", entity_id=entity.id),
         ]
         result = IdentityResolver.resolve(
