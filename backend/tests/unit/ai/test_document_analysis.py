@@ -85,6 +85,24 @@ class TestValidators:
 
 
 class TestAnchors:
+    def test_reference_number_and_foreign_date_are_not_adopted(self):
+        # An act opens with the contract it belongs to; neither that number nor
+        # that date describe the act itself.
+        text = (
+            "К договору купли-продажи от 26.05.2026 № 2182-НШИ\n"
+            "АКТ\nприема-передачи нежилого помещения\n"
+            "«29» июня 2026 г.\nСанкт-Петербург\n"
+            "Паспорт 40 15 486003 выдан ТП № 27 08.06.2016\n"
+        )
+        anchors = extract_anchors(text)
+        assert anchors.get("number") is None
+        assert anchors["date"].isoformat() == "2026-06-29"
+        assert anchors["dates"][0].isoformat() == "2026-06-29"
+
+    def test_number_comes_from_the_document_title(self):
+        assert extract_anchors("Договор аренды № 5 от 01.02.2026")["number"] == "5"
+        assert extract_anchors("Соглашение № 12/2026 от 10.01.2026")["number"] == "12/2026"
+
     def test_real_dkp_anchors(self):
         anchors = extract_anchors(_ocr_text())
         assert anchors["number"] == "2182-НШИ"
@@ -177,6 +195,29 @@ class TestAnalyzer:
 
 
 class TestRouting:
+    def test_routing_sees_the_real_confidence(self):
+        # Regression: build_routing used to run before overall_confidence was
+        # computed, so every document looked like 0.00 and was forced to manual.
+        result = AnalysisResult(
+            document_type=DocumentType.DKP,
+            document_family="contract",
+            overall_confidence=0.92,
+            field_confidence={"document_type": 0.9, "number": 0.9, "date": 0.9},
+        )
+        routing = build_routing(result, min_confidence=0.75)
+        assert routing.review_state == "auto"
+        assert not any("ниже порога" in warning for warning in result.warnings)
+
+    def test_low_confidence_still_requires_review(self):
+        result = AnalysisResult(
+            document_type=DocumentType.DKP,
+            document_family="contract",
+            overall_confidence=0.4,
+        )
+        routing = build_routing(result, min_confidence=0.75)
+        assert routing.review_state == "manual"
+        assert any("ниже порога" in warning for warning in result.warnings)
+
     def test_passport_requires_manual_identity_check(self):
         result = AnalysisResult(document_type=DocumentType.PASSPORT, document_family="passport")
         routing = build_routing(result, min_confidence=0.5)

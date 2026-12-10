@@ -134,13 +134,16 @@ class DocumentAnalyzer:
         result.language = "ru"
         result.text_chars = len(folded)
         result.page_count = page_count
+        # Confidence must exist before routing: build_routing compares it with the
+        # threshold. Computing it later made every document look like 0.00 and
+        # forced review_state="manual" with a bogus warning.
+        result.overall_confidence = _overall_confidence(result)
         result.routing = build_routing(result, settings.DOC_ANALYSIS_MIN_CONFIDENCE)
         if mode != "llm":
             # Without the semantic layer a human must confirm the result.
             result.routing.review_state = "manual"  # type: ignore[assignment]
             for step in result.routing.steps:
                 step.required = step.action == "manual_review"
-        result.overall_confidence = _overall_confidence(result)
         result.needs_review = result.routing.review_state != "auto"
         if result.needs_review and "manual_review_required" not in result.warnings:
             result.warnings.append("manual_review_required")
@@ -444,9 +447,14 @@ def _build_amounts(
     for i, item in enumerate(raw):
         if not isinstance(item, dict):
             continue
-        value = parse_amount(item.get("amount"))
+        raw_value = item.get("amount")
+        if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
+            # The model emits {"kind": ..., "amount": null} for amounts it could
+            # not find; that is absence, not an unparsable value.
+            continue
+        value = parse_amount(raw_value)
         if value is None:
-            warnings.append(f"amounts[{i}] unparseable: {str(item.get('amount'))[:40]}")
+            warnings.append(f"amounts[{i}] unparseable: {str(raw_value)[:40]}")
             continue
         kind = clean_text_value(item.get("kind") or "").lower()
         amounts.append(

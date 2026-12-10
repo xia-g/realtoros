@@ -136,11 +136,29 @@ _MONTHS = {
     "декабря": 12,
 }
 _TEXT_DATE = re.compile(
-    r"\b(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|"
+    r"\b(\d{1,2})[»\"'’]?\s+(января|февраля|марта|апреля|мая|июня|июля|августа|"
     r"сентября|октября|ноября|декабря)\s+(\d{4})",
     re.IGNORECASE,
 )
 _NUM_DATE = re.compile(r"\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b")
+
+#: Words that introduce the document's own number ("ДОГОВОР № 2182-НШИ").
+#: A bare uppercase run is not enough: "ТП № 27" (passport office) must not win.
+_DOC_NUMBER_WORD = (
+    r"ДОГОВОР\w*|АКТ\w*|СОГЛАШЕНИ\w+|КОНТРАКТ\w*|ПОЛИС\w*|"
+    r"СЧ[ЕЁ]Т\w*|НАКЛАДНАЯ|ДОВЕРЕННОСТЬ|РАСПИСКА"
+)
+_NUMBER_RE = re.compile(
+    rf"(?:{_DOC_NUMBER_WORD})[^\n]{{0,40}}?№\s*(?P<num>[\wА-ЯЁа-яё\-/]{{1,32}})",
+    re.IGNORECASE,
+)
+
+#: Document-type words used to locate the document's own date as opposed to a
+#: referenced one ("К договору ... от 26.05.2026" is not the act's date).
+_DOC_KEYWORD_RE = re.compile(
+    rf"\b(?:{_DOC_NUMBER_WORD})\b",
+    re.IGNORECASE,
+)
 
 
 def parse_date(value: str | date | None) -> date | None:
@@ -208,20 +226,69 @@ _ORG_SUFFIX = (
 )
 
 
+def _primary_date(folded: str, dates_with_pos: list[tuple[int, date | None]]) -> date | None:
+    """Pick the document's own date instead of a date it merely refers to.
+
+    The document's own date follows its title; a referenced document is quoted
+    before it — an act opens with "К договору ... от 26.05.2026" and only then
+    gives its own "«29» июня 2026". So: take the first date that appears after
+    the first document keyword that is not itself a reference ("К договору").
+    """
+    candidates = sorted((item for item in dates_with_pos if item[1]), key=lambda item: item[0])
+    if not candidates:
+        return None
+
+    for match in _DOC_KEYWORD_RE.finditer(folded[:4000]):
+        before = folded[max(0, match.start() - 14):match.start()]
+        if re.search(r"(?:^|\s)[Кк]\s+$", before) or re.search(
+            r"(?:во\s+исполнение|на\s+основании)\s+$", before, re.IGNORECASE
+        ):
+            continue  # the keyword introduces a reference, not this document
+        for pos, value in candidates:
+            if pos >= match.start():
+                return value
+        break
+    return candidates[0][1]
+
+
+#: Words introducing a cross-reference, e.g. "К договору ... №", "в соответствии с договором ... №".
+_REFERENCE_MARKER = re.compile(
+    r"(?:^|\s)(?:к|ко|с|со|по|согласно|во\s+исполнение|на\s+основании|в\s+соответствии\s+с)(?:\s|$)"
+)
+
+
+def _is_reference_number(text: str, start: int) -> bool:
+    """True when the match is part of a reference to another document."""
+    window = text[max(0, start - 60):start].lower()
+    return bool(_REFERENCE_MARKER.search(window))
+
+
 def extract_anchors(text: str) -> dict:
     """Deterministic fields every stage can trust more than a generative guess."""
     folded = refold_lines(text)
     anchors: dict = {"text": folded}
 
-    m = re.search(r"([А-ЯЁ][А-ЯЁ\s\-]{2,60})[^\n]{0,30}?№\s*([\wА-ЯЁа-яё\-/]{2,32})", folded)
+    m = None
+    for candidate in _NUMBER_RE.finditer(folded):
+        # "К договору ... № 2182-НШИ" is a reference to another document, not
+        # this document's own number.
+        if _is_reference_number(folded, candidate.start()):
+            continue
+        m = candidate
+        break
     if m:
-        anchors["number"] = clean_text_value(m.group(2))
+        anchors["number"] = clean_text_value(m.group("num"))
 
     dates_with_pos = [
         (m.start(), parse_date(m.group(0))) for m in _NUM_DATE.finditer(folded)
     ] + [(m.start(), parse_date(m.group(0))) for m in _TEXT_DATE.finditer(folded)]
     ordered = [d for _, d in sorted(dates_with_pos, key=lambda x: x[0]) if d]
     anchors["dates"] = ordered
+    primary = _primary_date(folded, dates_with_pos)
+    if primary:
+        # The document's own date first: downstream merge takes [0].
+        anchors["dates"] = [primary] + [d for d in ordered if d != primary]
+        anchors["date"] = primary
 
     inns = {}
     for m in re.finditer(r"ИНН\s*[:\s]?\s*(\d{10,12})", folded):

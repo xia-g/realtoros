@@ -344,6 +344,24 @@ async def get_upload_job(
             job_id,
             company_id,
         )
+        persisted_analysis = None
+        if owned:
+            # Polling must not re-run the LLM stage: once a full (llm) analysis is
+            # stored for this document, reuse it. The GET used to recompute the
+            # whole pipeline on every poll, which took minutes per call and
+            # queued up behind the single-slot model server.
+            raw = await conn.fetchval(
+                "SELECT metadata -> 'analysis' FROM public.document_intake "
+                "WHERE document_id = $1 AND metadata ? 'analysis'",
+                str(job_id),
+            )
+            if raw:
+                try:
+                    candidate = json.loads(raw) if isinstance(raw, str) else raw
+                except ValueError:
+                    candidate = None
+                if isinstance(candidate, dict) and candidate.get("analysis_mode") == "llm":
+                    persisted_analysis = candidate
     if not owned:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -386,18 +404,21 @@ async def get_upload_job(
 
             # Post-OCR analysis: Tesseract text → Qwen4 → validated JSON + routing.
             # Degrades to anchors-only when the model endpoint is down; never fails intake.
-            doc_analysis: dict | None = None
+            doc_analysis: dict | None = persisted_analysis
             try:
                 from backend.ai.document_analysis import DocumentAnalyzer
 
-                analyzed = await DocumentAnalyzer().analyze(
-                    raw_text,
-                    filename=str(data.get("original_filename") or ""),
-                    ocr_entities=ocr_result.get("entities") or {},
-                    page_count=int(nd.get("page_count") or 0),
-                    doc_type_hint=ocr_type if ocr_type != "unknown" else "",
-                )
-                doc_analysis = analyzed.to_json_dict()
+                if doc_analysis is not None:
+                    logger.info("doc_analysis reused from storage: job=%s", job_id[:8])
+                else:
+                    analyzed = await DocumentAnalyzer().analyze(
+                        raw_text,
+                        filename=str(data.get("original_filename") or ""),
+                        ocr_entities=ocr_result.get("entities") or {},
+                        page_count=int(nd.get("page_count") or 0),
+                        doc_type_hint=ocr_type if ocr_type != "unknown" else "",
+                    )
+                    doc_analysis = analyzed.to_json_dict()
             except Exception as e:
                 logger.warning("Document analysis stage failed: %s", e)
 

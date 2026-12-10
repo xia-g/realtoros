@@ -138,11 +138,19 @@ async def assert_cluster_identity(connection) -> None:
             raise
 
     if allow_tcp:
-        # TCP-specific cluster verification
-        if row["db"] != "realtoros" or row["db"] != os.environ.get("ALEMBIC_ALLOW_DB"):
-            _fail(f"connected database {row['db']!r} != 'realtoros'.")
-        if row["usr"] != "realtoros":
-            _fail(f"connected user {row['usr']!r} != 'realtoros'.")
+        allowed_db = os.environ.get("ALEMBIC_ALLOW_DB")
+        # The allowed database is the single source of truth: a fresh database is
+        # provisioned under a temporary name ("realtoros_dev") and renamed only
+        # after its schema is verified, so a hardcoded literal here made that
+        # documented flow impossible.
+        if not allowed_db or row["db"] != allowed_db:
+            _fail(
+                f"connected database {row['db']!r} != allowed database {allowed_db!r} "
+                "(set ALEMBIC_ALLOW_DB)."
+            )
+        allowed_user = os.environ.get("ALEMBIC_ALLOW_USER", "realtoros")
+        if row["usr"] != allowed_user:
+            _fail(f"connected user {row['usr']!r} != {allowed_user!r}.")
         addr = (row["addr"] or "").split("/")[0]
         if addr not in ("127.0.0.1", "::1"):
             _fail(f"server address {row['addr']!r} is not loopback.")
