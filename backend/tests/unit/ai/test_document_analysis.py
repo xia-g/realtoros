@@ -24,12 +24,12 @@ from backend.ai.llm_params import TASK_DEFAULTS, get_llm_params
 from backend.ai.providers.qwen import QwenUnavailable
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
-CAPTURED = PROJECT_ROOT / "backend/tests/integration/data/ocr_dkp_2182_captured.json"
+FIXTURE = PROJECT_ROOT / "backend/tests/integration/data/ocr_dkp_synthetic.json"
 GOLDEN = PROJECT_ROOT / "datasets/golden/doc_analysis/dkp_2182_nshi.jsonl"
 
 
 def _ocr_text() -> str:
-    return json.loads(CAPTURED.read_text(encoding="utf-8"))["raw_text"]
+    return json.loads(FIXTURE.read_text(encoding="utf-8"))["raw_text"]
 
 
 class FakeQwen:
@@ -89,10 +89,10 @@ class TestAnchors:
         # An act opens with the contract it belongs to; neither that number nor
         # that date describe the act itself.
         text = (
-            "К договору купли-продажи от 26.05.2026 № 2182-НШИ\n"
+            "К договору купли-продажи от 26.05.2026 № 4471-СМ\n"
             "АКТ\nприема-передачи нежилого помещения\n"
             "«29» июня 2026 г.\nСанкт-Петербург\n"
-            "Паспорт 40 15 486003 выдан ТП № 27 08.06.2016\n"
+            "Паспорт 40 15 274951 выдан ТП № 27 08.06.2016\n"
         )
         anchors = extract_anchors(text)
         assert anchors.get("number") is None
@@ -105,16 +105,16 @@ class TestAnchors:
 
     def test_real_dkp_anchors(self):
         anchors = extract_anchors(_ocr_text())
-        assert anchors["number"] == "2182-НШИ"
+        assert anchors["number"] == "4471-СМ"
         assert anchors["type_hint"] == "dkp"
         assert anchors["dates"][0].isoformat() == "2026-05-26"
-        assert anchors["cadastrals"] == ["78:07:0003009:1342"]
+        assert anchors["cadastrals"] == ["78:07:0003009:0871"]
         assert anchors["area_sqm"] == Decimal("218.7")
         assert anchors["amounts"]["price"] == 18178000
         assert anchors["amounts"]["vat"] == 3278000
         assert anchors["amounts"]["deposit"] == 1817800
         assert anchors["amounts"]["remainder"] == 13082200
-        assert anchors["passports"] == [{"series": "4015", "number": "486003"}]
+        assert anchors["passports"] == [{"series": "4015", "number": "274951"}]
         assert all(anchors["inns"].values())
         assert all(anchors["ogrns"].values())
 
@@ -136,16 +136,16 @@ class TestAnalyzer:
     async def test_merge_prefers_checksum_anchors(self):
         payload = {
             "document_type": "dkp",
-            "number": "2182-НШИ",
+            "number": "4471-СМ",
             "date": "2026-05-26",
             "persons": [
                 {
                     "role": "buyer",
-                    "full_name": "Шульгина Ирина Юрьевна",
-                    "inn": "780527855675",
+                    "full_name": "Соколова Мария Андреевна",
+                    "inn": "780100000090",
                     "passport_series": "4015",
-                    "passport_number": "486003",
-                    "evidence": "Шульгина Ирина Юрьевна",
+                    "passport_number": "274951",
+                    "evidence": "Соколова Мария Андреевна",
                 }
             ],
             "organizations": [
@@ -180,11 +180,11 @@ class TestAnalyzer:
         assert any("amount_disagreement[price]" in w for w in result.warnings)
         assert result.organizations[1].inn == ""
         assert any("organizations[1].inn invalid checksum" in w for w in result.warnings)
-        assert result.persons[0].full_name == "Шульгина Ирина Юрьевна"
-        assert result.persons[0].passport_number == "486003"
+        assert result.persons[0].full_name == "Соколова Мария Андреевна"
+        assert result.persons[0].passport_number == "274951"
         assert result.routing.review_state == "manual"  # checksum warning
-        assert "2182-НШИ" in fake.prompts[0]
-        assert "Шульгина" in fake.prompts[0]
+        assert "4471-СМ" in fake.prompts[0]
+        assert "Соколова" in fake.prompts[0]
 
     @pytest.mark.asyncio
     async def test_result_is_json_serialisable(self):

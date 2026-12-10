@@ -1,7 +1,8 @@
 """Real-OCR output → property confirmation → deal (disposable PostgreSQL).
 
-The OCR response used here is a *captured* payload from a live OCRNode 1.1.0 run
-(Tesseract, CPU) on a real ДКП: `data/ocr_dkp_2182_captured.json`. That keeps the
+The OCR payload here has the shape a live OCRNode 1.1.0 run (Tesseract, CPU)
+returns for a ДКП, but the document itself is synthetic — no real personal data:
+`data/ocr_dkp_synthetic.json`. That keeps the
 regression deterministic while staying faithful to what the provider really
 returns — notably `entities.addresses == []` and `overall_confidence == 0.59`,
 i.e. no object identity.
@@ -32,7 +33,7 @@ from backend.tests.integration.fixtures_builder import build_tenant
 from backend.tests.integration.ocr_stub import StubOCRServer
 
 DSN = os.getenv("REALTOROS_DISPOSABLE_DSN")
-CAPTURED = Path(__file__).parent / "data" / "ocr_dkp_2182_captured.json"
+CAPTURED = Path(__file__).parent / "data" / "ocr_dkp_synthetic.json"
 pytestmark = pytest.mark.skipif(not DSN, reason="REALTOROS_DISPOSABLE_DSN not set")
 
 
