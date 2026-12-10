@@ -62,11 +62,11 @@ class TestEntityAlias:
     def test_create(self):
         a = EntityAlias(
             original_value="ИП Соколова",
-            normalized_value="ип шульгина",
+            normalized_value="ип соколова",
             alias_type=AliasType.NAME_VARIANT,
         )
         assert a.original_value == "ИП Соколова"
-        assert a.normalized_value == "ип шульгина"
+        assert a.normalized_value == "ип соколова"
 
     def test_with_source(self):
         a = EntityAlias("ИП", "ип", source_document_id="doc-1")

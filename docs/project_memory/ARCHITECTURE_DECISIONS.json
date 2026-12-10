@@ -1263,9 +1263,32 @@
         "evidence": [],
         "created_at": "2026-12-09T21:52:54Z",
         "updated_at": "2026-12-09T21:52:54Z"
+      },
+      {
+        "decision_id": "dec-llm-launch-command-20261210",
+        "title": "Canonical dev launch command for the Qwen4 llama-server on port 8088",
+        "context": "The post-OCR analysis stage and every local LLM task call the Qwen4-35B-A3B llama.cpp server on 127.0.0.1:8088. The exact launch line determines NUMA memory placement, context, concurrency and therefore throughput, and it was recorded nowhere, so each agent started the server differently (one run used --numa distribute -t 36 without numactl).",
+        "decision": "numactl --interleave=all /home/xiag/llama.cpp/build/bin/llama-server -m /home/xiag/models/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf --numa numactl -t 32 -ngl 0 --spec-type draft-mtp --spec-draft-n-max 2 -c 32768 -np 1 --jinja --cache-type-k q8_0 --cache-type-v q8_0 --host 0.0.0.0 --port 8088",
+        "rationale": "Owner supplied this line as the current one (2026-12-10). numactl --interleave=all plus --numa numactl spread the 35B Q4 model across NUMA nodes instead of pinning it; -t 32 matches the available physical cores, -ngl 0 keeps it CPU-only, -np 1 makes the single slot explicit (concurrent analysis requests queue and can hit the per-task timeout), -c 32768 covers a 13k-char ДКП prompt plus an 8k-token answer, --jinja enables the Qwen chat template used for chat_template_kwargs{enable_thinking:false}.",
+        "status": "approved",
+        "owner_approval": "Owner-provided command, 2026-12-10",
+        "affected_packages": [
+          "pkg-backend-001"
+        ],
+        "consequences": [
+          "The stage throughput measured on this host is ~5 output tokens/s, so the post-OCR profile keeps max_tokens 8192 and timeout 600 s.",
+          "Only one analysis runs at a time; polling GET /upload/job must reuse a stored analysis instead of re-running the model."
+        ],
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [
+          "ev-ocr-doc-analysis-stage-20261209"
+        ],
+        "created_at": "2026-12-10T16:09:21Z",
+        "updated_at": "2026-12-10T16:09:21Z"
       }
     ],
-    "last_updated": "2026-12-09T21:52:54Z",
+    "last_updated": "2026-12-10T16:09:21Z",
     "updated_by": "hermes"
   }
 }

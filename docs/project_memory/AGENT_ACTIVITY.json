@@ -877,9 +877,21 @@
           "docs/project_memory/*.lock"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-llm-launch-command-recorded-20261210",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "activity_type": "configuration",
+        "summary": "Recorded the canonical Qwen4 llama-server launch command (8088, numactl interleave, 32 threads, single slot) in project memory after the owner supplied it; the running dev server was restarted with this exact line.",
+        "timestamp": "2026-12-10T16:07:23Z",
+        "affected_artifacts": [
+          "docs/project_memory/ARCHITECTURE_DECISIONS.json",
+          "docs/project_memory/AGENT_ACTIVITY.json"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-10T15:07:42Z",
+    "last_updated": "2026-12-10T16:08:25Z",
     "updated_by": "hermes"
   }
 }

@@ -67,6 +67,64 @@ OCR_POLL_INTERVAL = 3
 OCR_MAX_RETRIES = 120  # 6 мин (первый запуск — загрузка PaddleOCR в GPU)
 
 
+async def _persist_original(
+    *,
+    organization_id: str,
+    job_id: str,
+    filename: str,
+    content: bytes,
+    mime_type: str,
+) -> str:
+    """Store the uploaded original in object storage and return its locator.
+
+    Documents are evidence: the binary must survive the OCR request, so it goes
+    to the configured object storage (S3/MinIO when ``STORAGE_BACKEND=s3`` with
+    writes enabled, otherwise the write-enabled local root). The returned value
+    is the bucket key (S3) or the absolute path (local) and is written to
+    ``public.document_intake.storage_uri``.
+    """
+    from pathlib import Path
+
+    from backend.application.storage.reference import StorageReference
+    from backend.config import settings
+    from backend.infrastructure.storage.service import (
+        build_local_write_adapter,
+        build_storage_adapter,
+        local_upload_root,
+    )
+
+    checksum = hashlib.sha256(content).hexdigest()
+    suffix = Path(filename or "").suffix.lower() or ".bin"
+    s3_writes = settings.STORAGE_BACKEND == "s3" and settings.STORAGE_S3_WRITES_ENABLED
+
+    if s3_writes:
+        # The adapter enforces the trusted tenant prefix organizations/<org>/documents/.
+        key = f"organizations/{organization_id}/documents/{job_id}/original{suffix}"
+        ref = StorageReference.from_s3(
+            bucket=settings.STORAGE_S3_BUCKET,
+            key=key,
+            checksum_sha256=checksum,
+            size_bytes=len(content),
+            mime_type=mime_type,
+        )
+        adapter = build_storage_adapter(settings)
+        await adapter.put(ref, content, str(organization_id))
+        return key
+
+    target = (
+        Path(local_upload_root(settings))
+        / "organizations"
+        / str(organization_id)
+        / "documents"
+        / str(job_id)
+        / f"original{suffix}"
+    )
+    ref = StorageReference.from_local(str(target))
+    adapter = build_local_write_adapter(settings)
+    await adapter.put(ref, content, str(organization_id))
+    return str(target)
+
+
 async def _ocr_node_submit(file_content: bytes, filename: str) -> str | None:
     """Отправить файл на OCR Node, вернуть job_id."""
     import httpx
@@ -235,6 +293,46 @@ async def upload_document(
                SET status='pending', file_size=$4""",
             job_id, company_id, file.filename, len(content), file.content_type or "application/octet-stream",
             hashlib.sha256(content).hexdigest(),
+        )
+
+        # The original is evidence: keep it in object storage before the OCR
+        # result is even available, and remember where.
+        storage_uri = ""
+        try:
+            storage_uri = await _persist_original(
+                # Tenant scope, not the accounting company: keys stay inside
+                # organizations/<tenant>/documents/ for isolation.
+                organization_id=str(tenant.organization_id),
+                job_id=str(job_id),
+                filename=file.filename or "",
+                content=content,
+                mime_type=file.content_type or "application/octet-stream",
+            )
+        except Exception as exc:  # noqa: BLE001 — intake must not die on storage
+            logger.error("Original not persisted for job=%s: %s", job_id[:8], exc)
+
+        await conn.execute(
+            """INSERT INTO public.document_intake
+               (document_id, organization_id, uploaded_by, uploaded_at, status,
+                pipeline_stage, storage_uri, mime_type, page_count, size_bytes,
+                checksum, original_filename, metadata, profile, created_at, updated_at)
+               VALUES ($1, $2, 'system', now(), 'uploaded', 'ocr_submitted', $3, $4,
+                       0, $5, $6, $7, jsonb_build_object('source', 'ocr_upload'),
+                       '{}'::jsonb, now(), now())
+               ON CONFLICT (document_id) DO UPDATE
+               SET storage_uri = EXCLUDED.storage_uri,
+                   size_bytes = EXCLUDED.size_bytes,
+                   checksum = EXCLUDED.checksum,
+                   mime_type = EXCLUDED.mime_type,
+                   original_filename = EXCLUDED.original_filename,
+                   updated_at = now()""",
+            str(job_id),
+            str(tenant.organization_id),
+            storage_uri,
+            file.content_type or "application/octet-stream",
+            len(content),
+            hashlib.sha256(content).hexdigest(),
+            file.filename or "",
         )
 
     logger.info("Upload accepted: job=%s company=%s", job_id[:8], company_id[:8])

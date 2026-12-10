@@ -46,7 +46,9 @@ export default function AdminAIPage() {
     setSaving(true)
     setError('')
     try {
-      await api.put(endpoints.platformSettings, draft)
+      // PUT /platform/settings expects {scope, settings}; sending the flat
+      // key→value draft is rejected with 422.
+      await api.put(endpoints.platformSettings, { scope: 'global', settings: draft })
       setDraft({})
       await qc.invalidateQueries({ queryKey: ['platform-settings'] })
     } catch (e) {
