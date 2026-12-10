@@ -1,7 +1,10 @@
 """What happens after analysis: document type → concrete next steps.
 
-Routing is a pure function of (document_type, confidence, review flags) so the
-upload endpoint, the CLI and tests all agree on the consequence of a document.
+The decision is a function of (document_type, overall_confidence, review flags)
+so the upload endpoint, the CLI and tests all agree on the consequence of a
+document. ``build_routing`` writes the resulting ``warnings``/``needs_review``
+back onto the result, so ``overall_confidence`` must already be computed when
+it is called.
 """
 
 from __future__ import annotations
@@ -126,9 +129,10 @@ def build_routing(result: AnalysisResult, min_confidence: float) -> Routing:
     warnings = list(result.warnings)
 
     if result.overall_confidence < min_confidence and review_state != "blocked":
-        warnings.append(
-            f"overall_confidence {result.overall_confidence:.2f} ниже порога {min_confidence:.2f}"
-        )
+        if not any(w.startswith("overall_confidence") for w in warnings):
+            warnings.append(
+                f"overall_confidence {result.overall_confidence:.2f} ниже порога {min_confidence:.2f}"
+            )
         review_state = "manual"
     if any("checksum" in w or "несовпад" in w for w in result.warnings):
         review_state = "manual"

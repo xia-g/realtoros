@@ -859,9 +859,27 @@
           "docs/ocr/DOCUMENT_ANALYSIS_PIPELINE.md"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-ocr-doc-analysis-consistency-rawdump-20261210",
+        "task_id": "ocr-doc-analysis-consistency-rawdump-20261210",
+        "activity_type": "implementation",
+        "summary": "Unified the anchor-vs-model disagreement rule, added the dev-only raw-answer dump outside git, and untracked project-memory runtime artifacts; all unit tests, tsc and next build passed.",
+        "timestamp": "2026-12-10T00:00:00Z",
+        "affected_artifacts": [
+          "backend/ai/document_analysis/analyzer.py",
+          "backend/ai/providers/qwen.py",
+          "backend/config.py",
+          ".gitignore",
+          ".env.example",
+          "docs/ocr/DOCUMENT_ANALYSIS_PIPELINE.md",
+          "docs/project_memory/.audit/",
+          "docs/project_memory/*.lock"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-09T21:52:46Z",
+    "last_updated": "2026-12-10T15:07:42Z",
     "updated_by": "hermes"
   }
 }

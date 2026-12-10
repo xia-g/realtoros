@@ -7,20 +7,25 @@ Two layers cooperate:
 * generative (Qwen4 through :class:`~backend.ai.providers.qwen.QwenProvider`) —
   reads meaning: roles, document type, obligations, addresses in free form.
 
-Merge policy: a checksum-valid deterministic value always wins over the model;
-the model fills what regex cannot see.  Disagreement is recorded as a warning
-and lowers confidence — never silently resolved in the model's favour.
+Merge policy: a checksum-valid deterministic identifier (ИНН, ОГРН, СНИЛС,
+cadastral number, passport) always wins over the model.  Free-form fields are
+different: when the anchor and the model disagree, a confident model answer
+(>= :data:`CONFIDENT_MODEL_WINS`) is kept, otherwise the anchor is kept.  Every
+disagreement is recorded as a warning and lowers the field confidence — it is
+never resolved silently.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 
-from backend.ai.llm_params import get_llm_params
+from backend.ai.llm_params import LLMCallParams, get_llm_params
 from backend.ai.providers.qwen import QwenProvider, QwenUnavailable, parse_json_content
 from backend.config import settings
 from backend.core.logging import get_logger
@@ -65,15 +70,85 @@ _KEY_WEIGHTS: tuple[tuple[str, float], ...] = (
 )
 
 
+#: A model answer replaces a disagreeing anchor only when the model states at
+#: least this confidence for that field.  Kept in one place so type, scalar,
+#: date and amount merges all follow the same rule.
+CONFIDENT_MODEL_WINS = 0.75
+
+#: Dev dump folder for raw model answers — git-ignored (see .gitignore).
+RAW_ANSWER_DIR = Path("storage") / "doc_analysis_raw"
+
+
+def _params_from_task_config(task_config) -> LLMCallParams:
+    """Call profile from the per-task admin settings (registry) instead of env."""
+    base = get_llm_params("doc_analysis")
+    return LLMCallParams(
+        max_tokens=task_config.max_tokens,
+        temperature=task_config.temperature,
+        enable_thinking=base.enable_thinking,
+        timeout_s=float(task_config.timeout_s),
+    )
+
+
+def _raw_answers_enabled() -> bool:
+    flag = settings.DOC_ANALYSIS_SAVE_RAW
+    return settings.APP_DEBUG if flag is None else flag
+
+
+def _save_raw_answer(content: str, *, filename: str, model: str, prompt: str, meta: dict) -> None:
+    """Dev aid: keep the model's raw answer on disk for debugging.
+
+    Never affects the analysis and never fails the stage; the folder is
+    ``storage/doc_analysis_raw/``, which is excluded from git.
+    """
+    if not content or not _raw_answers_enabled():
+        return
+    try:
+        RAW_ANSWER_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        safe_name = re.sub(r"[^\w.-]+", "_", filename or "document")[:60]
+        path = RAW_ANSWER_DIR / f"{stamp}_{safe_name}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "model": model,
+                    "filename": filename,
+                    "meta": meta,
+                    "prompt": prompt,
+                    "raw_answer": content,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except OSError as e:
+        logger.warning("doc_analysis_raw_save_failed", error=str(e)[:200])
+
+
 class DocumentAnalyzer:
-    def __init__(self, provider: QwenProvider | None = None, enabled: bool | None = None):
+    def __init__(
+        self,
+        provider: QwenProvider | None = None,
+        enabled: bool | None = None,
+        task_config=None,
+    ):
         self._provider = provider
+        self._task_config = task_config
+        if enabled is None and task_config is not None:
+            enabled = task_config.enabled
         self._enabled = settings.DOC_ANALYSIS_ENABLED if enabled is None else enabled
+        self._params = _params_from_task_config(task_config) if task_config is not None else None
 
     @property
     def provider(self) -> QwenProvider:
         if self._provider is None:
-            self._provider = QwenProvider()
+            if self._task_config is not None:
+                from backend.ai.task_config import build_provider
+
+                self._provider = build_provider(self._task_config)
+            else:
+                self._provider = QwenProvider()
         return self._provider
 
     async def analyze(
@@ -97,25 +172,33 @@ class DocumentAnalyzer:
         mode = "anchors_only"
 
         if self._enabled:
-            params = get_llm_params("doc_analysis")
+            params = self._params or get_llm_params("doc_analysis")
             prepared, truncated = truncate_for_model(folded)
             if truncated:
                 warnings.append("text_truncated_for_model")
             try:
+                prompt = build_user_prompt(
+                    prepared,
+                    anchors=anchors,
+                    filename=filename,
+                    doc_type_hint=doc_type_hint,
+                    page_count=page_count,
+                )
                 llm_payload = await asyncio.wait_for(
                     self.provider.chat_json(
-                        build_user_prompt(
-                            prepared,
-                            anchors=anchors,
-                            filename=filename,
-                            doc_type_hint=doc_type_hint,
-                            page_count=page_count,
-                        ),
+                        prompt,
                         SYSTEM_PROMPT,
                         timeout=params.timeout_s,
                         **params.as_kwargs(),
                     ),
                     timeout=params.timeout_s,
+                )
+                _save_raw_answer(
+                    getattr(self.provider, "last_raw_answer", ""),
+                    filename=filename,
+                    model=getattr(self.provider, "model_name", ""),
+                    prompt=prompt,
+                    meta=getattr(self.provider, "last_raw_meta", {}) or {},
                 )
                 mode = "llm"
                 model_name = self.provider.model_name
@@ -161,9 +244,20 @@ class DocumentAnalyzer:
             document_family=FAMILY[doc_type],
             title=clean_text_value(llm.get("title") or "")[:200],
             number=self._merge_scalar(
-                anchors.get("number"), llm.get("number"), "number", confidence, warnings
+                anchors.get("number"),
+                llm.get("number"),
+                "number",
+                confidence,
+                warnings,
+                llm_conf=_field_llm_conf(llm, "number"),
             ),
-            date=self._merge_date(anchors.get("dates") or [], llm.get("date"), confidence, warnings),
+            date=self._merge_date(
+                anchors.get("dates") or [],
+                llm.get("date"),
+                confidence,
+                warnings,
+                llm_conf=_field_llm_conf(llm, "date"),
+            ),
             place=clean_text_value(llm.get("place") or "")[:120],
             warnings=warnings,
         )
@@ -171,7 +265,13 @@ class DocumentAnalyzer:
         result.persons = _build_persons(llm.get("persons") or [], anchors, confidence, warnings)
         result.organizations = _build_organizations(llm.get("organizations") or [], anchors, confidence, warnings)
         result.properties = _build_properties(llm.get("properties") or [], anchors, confidence, warnings)
-        result.amounts = _build_amounts(llm.get("amounts") or [], anchors, confidence, warnings)
+        result.amounts = _build_amounts(
+            llm.get("amounts") or [],
+            anchors,
+            confidence,
+            warnings,
+            llm_confidence=llm.get("confidence") or {},
+        )
         result.obligations = _build_obligations(llm.get("obligations") or [])
         result.key_dates = _build_key_dates(llm.get("key_dates") or {})
 
@@ -220,11 +320,15 @@ class DocumentAnalyzer:
         key: str,
         confidence: dict[str, float],
         warnings: list[str],
+        llm_conf: float = 0.0,
     ) -> str:
         anchor_value = clean_text_value(anchor_value or "")
         llm_value = clean_text_value(llm_value or "")
         if anchor_value and llm_value and anchor_value != llm_value:
             warnings.append(f"{key}_disagreement: pattern={anchor_value}, llm={llm_value}")
+            if llm_conf >= CONFIDENT_MODEL_WINS:
+                confidence[key] = CONFIDENT_MODEL_WINS
+                return llm_value
             confidence[key] = 0.7
             return anchor_value
         if anchor_value:
@@ -241,6 +345,7 @@ class DocumentAnalyzer:
         llm_value,
         confidence: dict[str, float],
         warnings: list[str],
+        llm_conf: float = 0.0,
     ) -> date | None:
         llm_date = parse_date(llm_value)
         if llm_date and anchor_dates:
@@ -248,6 +353,9 @@ class DocumentAnalyzer:
                 confidence["date"] = 0.95
                 return llm_date
             warnings.append(f"date_disagreement: pattern={anchor_dates[0]}, llm={llm_date}")
+            if llm_conf >= CONFIDENT_MODEL_WINS:
+                confidence["date"] = CONFIDENT_MODEL_WINS
+                return llm_date
             confidence["date"] = 0.7
             return anchor_dates[0]
         if llm_date:
@@ -264,6 +372,15 @@ class DocumentAnalyzer:
 
 def _clamp(value: float, low: float = 0.0, high: float = 0.98) -> float:
     return max(low, min(high, value))
+
+
+def _field_llm_conf(llm: dict, key: str) -> float:
+    """Per-field confidence the model stated, 0.0 when it said nothing."""
+    value = (llm.get("confidence") or {}).get(key, 0.0)
+    try:
+        return _clamp(float(value or 0.0))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _evidence(value) -> str:
@@ -442,8 +559,10 @@ def _build_amounts(
     anchors: dict,
     confidence: dict[str, float],
     warnings: list[str],
+    llm_confidence: dict | None = None,
 ) -> list[MoneyAmount]:
     amounts: list[MoneyAmount] = []
+    stated_amount_conf: dict[int, float] = {}
     for i, item in enumerate(raw):
         if not isinstance(item, dict):
             continue
@@ -466,8 +585,12 @@ def _build_amounts(
                 evidence=_evidence(item.get("evidence")),
             )
         )
-        confidence[f"amounts[{i}].amount"] = 0.9
+        # Confidence the model itself stated for this amount (the prompt asks
+        # for ``amounts[N].amount``); 0.9 is only the display default.
+        stated = _field_llm_conf({"confidence": llm_confidence or {}}, f"amounts[{i}].amount")
+        confidence[f"amounts[{i}].amount"] = stated or 0.9
         confidence[f"amounts[{i}].kind"] = 0.85
+        stated_amount_conf[id(amounts[-1])] = stated
 
     anchor_amounts: dict = anchors.get("amounts") or {}
     for kind, value in anchor_amounts.items():
@@ -481,8 +604,13 @@ def _build_amounts(
             warnings.append(
                 f"amount_disagreement[{kind}]: pattern={value}, llm={existing.amount}"
             )
-            existing.amount = Decimal(value)
-            confidence[f"amounts[{amounts.index(existing)}].amount"] = 0.9
+            # Same rule as scalars and dates: a model answer the model itself
+            # marked as confident wins; otherwise the pattern value stays.
+            if stated_amount_conf.get(id(existing), 0.0) >= CONFIDENT_MODEL_WINS:
+                confidence[f"amounts[{amounts.index(existing)}].amount"] = CONFIDENT_MODEL_WINS
+            else:
+                existing.amount = Decimal(value)
+                confidence[f"amounts[{amounts.index(existing)}].amount"] = 0.75
     return amounts
 
 

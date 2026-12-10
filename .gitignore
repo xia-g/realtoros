@@ -34,6 +34,12 @@ Thumbs.db
 # Logs & data
 logs/
 *.log
+# Project-memory runtime artifacts (locks, backups, audit trail) are local state
+docs/project_memory/*.lock
+docs/project_memory/*.bak-pre-r1
+docs/project_memory/.audit/
+# Raw model answers dumped in dev (never committed)
+storage/doc_analysis_raw/
 storage/
 !backend/application/storage/
 screenshots/

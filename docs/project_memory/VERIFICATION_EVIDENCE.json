@@ -1404,9 +1404,20 @@
         "verification_date": "2026-12-09T21:52:46Z",
         "verification_result": "passed_with_known_items",
         "verified_by": "ML AI Code"
+      },
+      {
+        "evidence_id": "ev-ocr-doc-analysis-consistency-rawdump-20261210",
+        "task_id": "ocr-doc-analysis-consistency-rawdump-20261210",
+        "evidence_type": "test_run",
+        "description": "pytest backend/tests/unit -> 3190 passed, 11 skipped, RC 0; pytest backend/tests/unit/ai -> 117 passed; npx tsc --noEmit RC 0; npx next build RC 0 (page /admin/ai compiled). Raw-answer dump exercised directly: file written under storage/doc_analysis_raw with the raw JSON and prompt, git check-ignore confirms .gitignore:43 covers it; unit tests no longer create empty dumps. NOT verified: live model call through the admin settings and the raw dump against a real Qwen endpoint (dev host only).",
+        "source_path_or_reference": "backend/tests/unit/ai/test_document_analysis.py; backend/tests/unit/ai/test_task_config.py; backend/ai/document_analysis/analyzer.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-10T00:00:00Z",
+        "verification_result": "passed_with_known_items",
+        "verified_by": "ML AI Code"
       }
     ],
-    "last_updated": "2026-12-09T21:52:46Z",
+    "last_updated": "2026-12-10T15:07:42Z",
     "updated_by": "hermes"
   }
 }

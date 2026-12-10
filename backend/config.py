@@ -111,6 +111,9 @@ class Settings(BaseSettings):
     DOC_ANALYSIS_ENABLED: bool = True
     DOC_ANALYSIS_TIMEOUT_S: float = 600.0   # legacy alias for LLM_DOC_ANALYSIS_TIMEOUT_S
     DOC_ANALYSIS_MIN_CONFIDENCE: float = 0.75
+    # Dev aid: dump every raw model answer to storage/doc_analysis_raw/ (git-ignored).
+    # Unset → follows APP_DEBUG, so it is on in dev and off in production.
+    DOC_ANALYSIS_SAVE_RAW: bool | None = None
     AI_DEEPSEEK_FLASH: str = "deepseek-chat"
     AI_DEEPSEEK_PRO: str = "deepseek-reasoner"
     AI_CHATGPT_API_KEY: str                  # REQUIRED: set in .env. No default.

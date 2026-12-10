@@ -4248,9 +4248,36 @@
         "modified_files": [],
         "unresolved_issues": [],
         "next_action": "Run dev-host acceptance steps 1-7 from docs/ocr/DOCUMENT_ANALYSIS_PIPELINE.md"
+      },
+      {
+        "task_id": "ocr-doc-analysis-consistency-rawdump-20261210",
+        "title": "P2 OCR: single disagreement rule, dev raw-answer dump, data kept out of git",
+        "description": "Post-OCR analysis: replaced the 'anchor always wins' merge policy with one rule (CONFIDENT_MODEL_WINS=0.75: the model wins only when it stated per-field confidence >= 0.75, checksum identifiers always keep the valid anchor); added a dev-only dump of the raw model answer to storage/doc_analysis_raw (git-ignored, DOC_ANALYSIS_SAVE_RAW follows APP_DEBUG); untracked project-memory runtime artifacts (locks, .bak-pre-r1, .audit jsonl) from git.",
+        "phase": "P2-OCR",
+        "architecture_package": "pkg-backend-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [
+          "ocr-qwen4-doc-analysis-stage"
+        ],
+        "assigned_agent": "ML AI Code",
+        "created_at": "2026-12-10T15:07:42Z",
+        "updated_at": "2026-12-10T15:07:42Z",
+        "acceptance_criteria": [
+          "One disagreement rule in analyzer.py applied to type/scalar/date/amount; checksum identifiers still prefer the valid anchor",
+          "Raw model answer dumped in dev to storage/doc_analysis_raw, never tracked by git",
+          "docs/project_memory runtime artifacts untracked and ignored",
+          "pytest backend/tests/unit green, npx tsc --noEmit RC 0, npx next build RC 0"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
       }
     ],
-    "last_updated": "2026-12-09T21:53:39Z",
+    "last_updated": "2026-12-10T15:07:42Z",
     "updated_by": "hermes"
   }
 }

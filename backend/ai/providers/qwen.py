@@ -130,6 +130,14 @@ class QwenProvider(AIProvider):
             raise QwenUnavailable("malformed chat completion response") from e
 
         usage = body.get("usage") or {}
+        # Kept for the dev-only raw-answer dump in the document-analysis stage;
+        # nothing in the response path reads it.
+        self.last_raw_answer = content
+        self.last_raw_meta = {
+            "finish_reason": choice.get("finish_reason") or "",
+            "latency_ms": latency_ms,
+            "completion_tokens": int(usage.get("completion_tokens") or 0),
+        }
         return AIProviderResponse(
             content=content,
             provider="qwen",

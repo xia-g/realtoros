@@ -1,9 +1,0 @@
-{"timestamp": "2026-11-21T10:21:45Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "b27a0b4d5331603d9af08ab97f960fac43b38e8a6883513c3117d122da5596ac"}
-{"timestamp": "2026-11-21T10:21:45Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "fec4d6a6f0c079ac1839a555596d891c328bdaac07f879e828a061671cb0a84d"}
-{"timestamp": "2026-11-21T10:21:50Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "c37a1f50f7a2c020605d4dfa119e781c868fd0afe2f1013a0948fbc33f8f38b6"}
-{"timestamp": "2026-11-21T10:21:53Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "b2924383cf7f9779d12af91431f2e554974b6f9fb4a1d7f71b898c565547acf9"}
-{"timestamp": "2026-11-21T10:22:06Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "eed1dcdc6181e0f5b305525c683253fb31961c3d04a022dfe25d56f8aaa554b0"}
-{"timestamp": "2026-11-21T10:22:06Z", "actor": "hermes", "operation": "import_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "b2924383cf7f9779d12af91431f2e554974b6f9fb4a1d7f71b898c565547acf9"}
-{"timestamp": "2026-12-02T09:46:09Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "2860a6ed562a8c5aff0e7cbf64c7c612025f626efee082705450e091bbd1501f"}
-{"timestamp": "2026-12-08T12:02:31Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "0b43fe3227e789f79d97690cc04cbb2f7c0c2738d857b70cb5a7c473ba268210"}
-{"timestamp": "2026-12-08T12:02:57Z", "actor": "hermes", "operation": "export_snapshot", "file": "SNAPSHOT_HISTORY.json", "sha256_after": "9ad0f171fe61c96ec17a04c29be3d3cf9fb8d84fda305536dc265c7643d49402"}

@@ -44,18 +44,50 @@ async def route(
         user_id: Required if cost_tracker is provided
     """
     config = TASK_ROUTING.get(task_type, TASK_ROUTING[TaskType.CHAT])
-    max_tokens = config["max_tokens"]
-    temperature = config["temperature"]
+
+    # Business-task settings (ai.business.*) override the static defaults:
+    # provider/model/endpoint and the call parameters all come from the
+    # platform settings, editable in the admin UI. If the profile is disabled
+    # or resolution fails, fall through to the static chain.
+    from backend.ai.task_config import load_task_ai_config
+
+    try:
+        business = await load_task_ai_config("business")
+    except Exception:  # noqa: BLE001 — settings store unavailable → static chain
+        business = None
 
     providers = []
-    if config["provider"] in ("primary", "auto"):
-        p = get_primary()
-        if p:
-            providers.append(p)
-    if config["provider"] in ("fallback", "auto"):
-        f = get_fallback()
-        if f:
-            providers.append(f)
+    if business is not None and not business.enabled:
+        logger.info("business_ai_disabled", task_type=task_type.value)
+        return AIProviderResponse(
+            content="", provider="none", model_name="none",
+            task_type=task_type.value, status="error",
+            error_message="AI disabled by settings (ai.business.enabled=false)",
+        )
+    if business is not None and business.provider != "qwen":
+        # Online SaaS providers keep their own env credentials and fallback.
+        selected = get_provider(business.provider)
+        if selected:
+            providers.append(selected)
+    elif business is not None:
+        # qwen: OpenAI-compatible endpoint — local or online, per settings.
+        from backend.ai.task_config import build_provider
+
+        providers.append(build_provider(business))
+
+    max_tokens = business.max_tokens if business else config["max_tokens"]
+    temperature = business.temperature if business else config["temperature"]
+    timeout_s = business.timeout_s if business else 65
+
+    if not providers:
+        if config["provider"] in ("primary", "auto"):
+            p = get_primary()
+            if p:
+                providers.append(p)
+        if config["provider"] in ("fallback", "auto"):
+            f = get_fallback()
+            if f:
+                providers.append(f)
 
     if not providers:
         logger.error("no_providers_available", task_type=task_type.value)
@@ -81,7 +113,7 @@ async def route(
                 provider.chat(prompt=prompt, system_prompt=system_prompt,
                               max_tokens=max_tokens, temperature=temperature,
                               correlation_id=correlation_id),
-                timeout=65,
+                timeout=timeout_s,
             )
             if result.status == "success":
                 logger.info("provider_success", provider=provider.name, task_type=task_type.value, cost=result.cost_usd)

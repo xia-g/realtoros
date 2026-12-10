@@ -1,8 +1,0 @@
-{"timestamp": "2026-11-21T10:21:45Z", "actor": "hermes", "operation": "update_entity_list", "file": "PRODUCTION_READINESS.json", "sha256_after": "dd8e2b915b3eeae45a5ac21570665b52c3cb9d76af8664ed32119f49f43e0c57"}
-{"timestamp": "2026-11-21T10:22:06Z", "actor": "hermes", "operation": "import_snapshot", "file": "PRODUCTION_READINESS.json", "sha256_after": "dd8e2b915b3eeae45a5ac21570665b52c3cb9d76af8664ed32119f49f43e0c57"}
-{"timestamp": "2026-12-01T12:53:33Z", "actor": "hermes", "operation": "update_entity_list", "file": "PRODUCTION_READINESS.json", "sha256_after": "ce513274643926d6531d43e78668a06e7782dbb15fb887b0922adeea93b6d70f"}
-{"timestamp": "2026-12-01T12:53:33Z", "actor": "hermes", "operation": "update_entity_list", "file": "PRODUCTION_READINESS.json", "sha256_after": "09209f3b4d5d2d25e90df283a3ad1b8feac72d206233d9e2931a0ef8bea22d87"}
-{"timestamp": "2026-12-07T12:24:47Z", "actor": "hermes", "operation": "update_entity_list", "file": "PRODUCTION_READINESS.json", "sha256_after": "94394de2c4c6eb896cfe75d0407441a6593d838ed6035d59ba942f8732d20916"}
-{"timestamp": "2026-12-07T12:24:52Z", "actor": "hermes", "operation": "update_entity_list", "file": "PRODUCTION_READINESS.json", "sha256_after": "c7d46e2b981f179110ed6fabc8b381fae1dfd90893b3fc744d836eaed3660872"}
-{"timestamp": "2026-12-07T12:24:52Z", "actor": "hermes", "operation": "update_entity_list", "file": "PRODUCTION_READINESS.json", "sha256_after": "24bab322d4de3d71a7127c99cf9caf85575f93c0a52cb742485c2aa730b92295"}
-{"timestamp": "2026-12-08T15:25:19Z", "actor": "hermes", "operation": "update_entity_list", "file": "PRODUCTION_READINESS.json", "sha256_after": "2e0deb1c62ac0d473eb3b0d79aa4158b7fdb4562a4ba9abd7acc84d80cd1da32"}

@@ -407,11 +407,13 @@ async def get_upload_job(
             doc_analysis: dict | None = persisted_analysis
             try:
                 from backend.ai.document_analysis import DocumentAnalyzer
+                from backend.ai.task_config import load_task_ai_config
 
                 if doc_analysis is not None:
                     logger.info("doc_analysis reused from storage: job=%s", job_id[:8])
                 else:
-                    analyzed = await DocumentAnalyzer().analyze(
+                    task_config = await load_task_ai_config("post_ocr")
+                    analyzed = await DocumentAnalyzer(task_config=task_config).analyze(
                         raw_text,
                         filename=str(data.get("original_filename") or ""),
                         ocr_entities=ocr_result.get("entities") or {},

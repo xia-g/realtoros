@@ -1,4 +1,0 @@
-{"timestamp": "2026-11-21T10:22:06Z", "actor": "hermes", "operation": "import_snapshot", "file": "ARCHITECTURE_PACKAGES.json", "sha256_after": "aa3bc8934b8466bc73f055edb92a1a9c0c49634b5f3615d45966e248d5bb351a"}
-{"timestamp": "2026-11-21T21:21:57Z", "actor": "owner", "operation": "update_entity_list", "file": "ARCHITECTURE_PACKAGES.json", "sha256_after": "155f77b26b7031e7a9f2758c63619ac4881d115ddfdfd207d8a7ee7798ee781a"}
-{"timestamp": "2026-11-22T10:45:24Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_PACKAGES.json", "sha256_after": "5cce49bbad5211af89cc15d8337c8f7e781f189997077e55fcb50dc861723d5f"}
-{"timestamp": "2026-11-22T14:34:02Z", "actor": "hermes", "operation": "update_entity_list", "file": "ARCHITECTURE_PACKAGES.json", "sha256_after": "5a55f4d940678ede98d159b7179b2ff4d2090f08db93fb0e6f04fde12c39bc1a"}
