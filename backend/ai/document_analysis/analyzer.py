@@ -20,6 +20,7 @@ import time
 from datetime import date
 from decimal import Decimal
 
+from backend.ai.llm_params import get_llm_params
 from backend.ai.providers.qwen import QwenProvider, QwenUnavailable, parse_json_content
 from backend.config import settings
 from backend.core.logging import get_logger
@@ -96,6 +97,7 @@ class DocumentAnalyzer:
         mode = "anchors_only"
 
         if self._enabled:
+            params = get_llm_params("doc_analysis")
             prepared, truncated = truncate_for_model(folded)
             if truncated:
                 warnings.append("text_truncated_for_model")
@@ -110,8 +112,10 @@ class DocumentAnalyzer:
                             page_count=page_count,
                         ),
                         SYSTEM_PROMPT,
+                        timeout=params.timeout_s,
+                        **params.as_kwargs(),
                     ),
-                    timeout=settings.DOC_ANALYSIS_TIMEOUT_S,
+                    timeout=params.timeout_s,
                 )
                 mode = "llm"
                 model_name = self.provider.model_name

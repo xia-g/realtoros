@@ -31,11 +31,15 @@ class QwenProvider(AIProvider):
         model: str | None = None,
         api_key: str | None = None,
         timeout: float | None = None,
+        enable_thinking: bool | None = None,
     ):
         self._endpoint = (endpoint or settings.AI_QWEN_ENDPOINT).rstrip("/")
         self._model = model or settings.AI_QWEN_MODEL
         self._api_key = settings.AI_QWEN_API_KEY if api_key is None else api_key
         self._timeout = timeout or settings.AI_QWEN_TIMEOUT_S
+        self._enable_thinking = (
+            settings.AI_QWEN_ENABLE_THINKING if enable_thinking is None else enable_thinking
+        )
 
     @property
     def name(self) -> str:
@@ -70,7 +74,11 @@ class QwenProvider(AIProvider):
         temperature: float = 0.3,
         correlation_id: str = "",
         json_mode: bool = False,
+        enable_thinking: bool | None = None,
+        timeout: float | None = None,
     ) -> AIProviderResponse:
+        thinking = self._enable_thinking if enable_thinking is None else enable_thinking
+        client_timeout = timeout or self._timeout
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
@@ -81,18 +89,27 @@ class QwenProvider(AIProvider):
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
+        if not thinking:
+            # Qwen4 chat template: skip the reasoning block entirely. With it on,
+            # the model spends the whole max_tokens budget on reasoning_content
+            # and the JSON answer never closes (finish_reason=length).
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
 
         started = time.monotonic()
         try:
-            async with httpx.AsyncClient(timeout=self._timeout, trust_env=False) as client:
+            async with httpx.AsyncClient(timeout=client_timeout, trust_env=False) as client:
                 resp = await client.post(
                     f"{self._endpoint}/chat/completions", json=payload, headers=self._headers()
                 )
-                if json_mode and resp.status_code == 400:
-                    # Older llama.cpp builds reject response_format.
+                if resp.status_code == 400 and (
+                    "response_format" in payload or "chat_template_kwargs" in payload
+                ):
+                    # Older llama.cpp builds reject response_format and/or
+                    # chat_template_kwargs; retry with the plain request.
                     payload.pop("response_format", None)
+                    payload.pop("chat_template_kwargs", None)
                     resp = await client.post(
                         f"{self._endpoint}/chat/completions", json=payload, headers=self._headers()
                     )
@@ -130,8 +147,10 @@ class QwenProvider(AIProvider):
         self,
         prompt: str,
         system_prompt: str,
-        max_tokens: int = 4096,
+        max_tokens: int = 8192,
         temperature: float = 0.0,
+        enable_thinking: bool | None = None,
+        timeout: float | None = None,
     ) -> dict:
         """Chat and return parsed JSON, repairing the usual model noise."""
         response = await self.chat(
@@ -140,6 +159,8 @@ class QwenProvider(AIProvider):
             max_tokens=max_tokens,
             temperature=temperature,
             json_mode=True,
+            enable_thinking=enable_thinking,
+            timeout=timeout,
         )
         return parse_json_content(response.content)
 

@@ -20,6 +20,7 @@ from backend.ai.document_analysis.normalize import (
 )
 from backend.ai.document_analysis.routing import build_routing
 from backend.ai.document_analysis.schema import AnalysisResult
+from backend.ai.llm_params import TASK_DEFAULTS, get_llm_params
 from backend.ai.providers.qwen import QwenUnavailable
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -210,3 +211,77 @@ class TestFinetuneArtifacts:
         assert report["document_type_accuracy"] == 1.0
         assert report["entity_field_f1"] == 1.0
         assert diff_fields(actual, record["expected"]) == []
+
+
+class _FakeConfig:
+    """Attribute bag stand-in for ``Settings``."""
+
+    def __init__(self, **values):
+        self._values = values
+
+    def __getattr__(self, item):
+        return self._values.get(item)
+
+
+class TestLLMParams:
+    def test_task_defaults_are_used_when_nothing_is_configured(self):
+        params = get_llm_params("doc_analysis", _FakeConfig())
+        assert params.max_tokens == 8192
+        assert params.temperature == 0.0
+        assert params.enable_thinking is False
+        assert params.timeout_s == 600.0
+
+    def test_task_override_wins(self):
+        cfg = _FakeConfig(
+            LLM_DOC_ANALYSIS_MAX_TOKENS=4096,
+            LLM_DOC_ANALYSIS_TEMPERATURE=0.1,
+            LLM_DOC_ANALYSIS_ENABLE_THINKING=True,
+            LLM_DOC_ANALYSIS_TIMEOUT_S=90.0,
+        )
+        params = get_llm_params("doc_analysis", cfg)
+        assert (params.max_tokens, params.temperature) == (4096, 0.1)
+        assert params.enable_thinking is True
+        assert params.timeout_s == 90.0
+
+    def test_global_defaults_fill_the_gaps(self):
+        # A profile that declares only some keys takes the rest from LLM_DEFAULT_*.
+        TASK_DEFAULTS["_partial_test"] = {"max_tokens": 512}
+        try:
+            cfg = _FakeConfig(LLM_DEFAULT_TIMEOUT_S=45.0, LLM_DEFAULT_TEMPERATURE=0.2,
+                              LLM_DEFAULT_ENABLE_THINKING=True)
+            params = get_llm_params("_partial_test", cfg)
+        finally:
+            TASK_DEFAULTS.pop("_partial_test", None)
+        assert params.max_tokens == 512
+        assert params.timeout_s == 45.0
+        assert params.temperature == 0.2
+        assert params.enable_thinking is True
+
+    def test_legacy_doc_analysis_timeout_is_honoured(self):
+        params = get_llm_params("doc_analysis", _FakeConfig(DOC_ANALYSIS_TIMEOUT_S=120.0))
+        assert params.timeout_s == 120.0
+
+    def test_unknown_task_is_rejected(self):
+        with pytest.raises(KeyError):
+            get_llm_params("no_such_task", _FakeConfig())
+
+    @pytest.mark.asyncio
+    async def test_analyzer_passes_task_profile_to_the_model(self):
+        class RecordingQwen:
+            model_name = "qwen4-test"
+
+            def __init__(self):
+                self.kwargs: dict = {}
+
+            async def chat_json(self, prompt, system_prompt, **kwargs):
+                self.kwargs = kwargs
+                return {}
+
+        provider = RecordingQwen()
+        await DocumentAnalyzer(provider=provider).analyze("Договор аренды № 5")  # type: ignore[arg-type]
+        assert provider.kwargs == {
+            "max_tokens": 8192,
+            "temperature": 0.0,
+            "enable_thinking": False,
+            "timeout": 600.0,
+        }

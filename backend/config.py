@@ -86,12 +86,30 @@ class Settings(BaseSettings):
 
     # ── AI Models ─────────────────────────────────────────────────
     AI_DEEPSEEK_API_KEY: str = ""
-    AI_QWEN_ENDPOINT: str = "http://localhost:8002/v1"
+    AI_QWEN_ENDPOINT: str = "http://127.0.0.1:8088/v1"  # main Qwen4 server; 8001 is OCR, 8090 the API
     AI_QWEN_API_KEY: str = ""                 # local llama.cpp/vLLM usually needs none
     AI_QWEN_MODEL: str = "qwen4"
+    # Qwen4 is a reasoning model: it emits reasoning_content before the answer,
+    # which costs tokens and breaks strict-JSON extraction. Disable it unless a
+    # caller explicitly needs the chain of thought. Tasks override this in their
+    # own profile (see backend/ai/llm_params.py).
+    AI_QWEN_ENABLE_THINKING: bool = False
     AI_QWEN_TIMEOUT_S: float = 120.0
+
+    # Per-task LLM call profiles. Anything left unset falls back to the task
+    # default and then to LLM_DEFAULT_*. See backend/ai/llm_params.py.
+    LLM_DEFAULT_MAX_TOKENS: int = 2048
+    LLM_DEFAULT_TEMPERATURE: float = 0.3
+    LLM_DEFAULT_ENABLE_THINKING: bool = False
+    LLM_DEFAULT_TIMEOUT_S: float = 120.0
+    # Post-OCR document analysis (upload pipeline, stage after OCR)
+    LLM_DOC_ANALYSIS_MAX_TOKENS: int | None = None
+    LLM_DOC_ANALYSIS_TEMPERATURE: float | None = None
+    LLM_DOC_ANALYSIS_ENABLE_THINKING: bool | None = None
+    LLM_DOC_ANALYSIS_TIMEOUT_S: float | None = None
+
     DOC_ANALYSIS_ENABLED: bool = True
-    DOC_ANALYSIS_TIMEOUT_S: float = 90.0
+    DOC_ANALYSIS_TIMEOUT_S: float = 600.0   # legacy alias for LLM_DOC_ANALYSIS_TIMEOUT_S
     DOC_ANALYSIS_MIN_CONFIDENCE: float = 0.75
     AI_DEEPSEEK_FLASH: str = "deepseek-chat"
     AI_DEEPSEEK_PRO: str = "deepseek-reasoner"
