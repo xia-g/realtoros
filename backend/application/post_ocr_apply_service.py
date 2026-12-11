@@ -1,0 +1,332 @@
+"""Carry out the post-OCR application plan on the canonical model.
+
+Pipeline position::
+
+    upload → OCR → analysis → deal resolution → plan → **executor (this module)**
+
+Writes go to the canonical tables only:
+
+* create → ``app.deals`` through the domain ``DealApplicationService``
+  (same primitives as ``POST /api/v1/deals``);
+* attach → ``app.documents.deal_id`` through ``DocumentService.promote_to_deal``;
+* the intake row is linked to its canonical document by
+  ``canonical_document_bridge.ensure_canonical_document``.
+
+A plan that does not write (review / dry run / off) returns without touching a
+business row. Every call is idempotent: a document already attached to a deal
+reports ``already_applied``, and a repeated create reuses the deal with the same
+number.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Any, Mapping
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.ai.document_analysis.application import plan_application
+from backend.application.canonical_document_bridge import ensure_canonical_document
+from backend.application.document_service import DocumentService
+from backend.core.settings import get_setting
+from backend.domains.deal.application.deal_service import (
+    DealApplicationService as DealService,
+)
+from backend.domains.deal.models import Deal
+from backend.platform.database.postgres_repository import create_repository
+from backend.platform.database.postgres_uow import PostgresUnitOfWork
+from backend.platform.database.tenant_binding import (
+    ActorContext,
+    bind_sqlalchemy_session,
+)
+from backend.platform.session.context import TenantContext as PlatformTenantContext
+
+logger = logging.getLogger(__name__)
+
+MODE_KEY = "ai.post_ocr.apply.mode"
+MIN_CONFIDENCE_KEY = "ai.post_ocr.apply.min_confidence"
+ATTACH_MIN_SCORE_KEY = "ai.post_ocr.apply.attach_min_score"
+
+_STATE_SQL = text(
+    """
+    SELECT dl.deal_id::text AS deal_id, dl.deal_number
+      FROM accounting.document_intake i
+      LEFT JOIN app.documents d ON d.document_id = i.canonical_document_id
+      LEFT JOIN app.deals dl ON dl.deal_id = d.deal_id AND dl.deleted_at IS NULL
+     WHERE i.id = CAST(:document_id AS uuid)
+    """
+)
+
+_DEAL_BY_NUMBER_SQL = text(
+    """
+    SELECT deal_id::text AS deal_id, deal_number
+      FROM app.deals
+     WHERE tenant_id = CAST(:tenant_id AS uuid)
+       AND deal_number = :deal_number
+       AND deleted_at IS NULL
+    """
+)
+
+_PROPERTY_SQL = text(
+    """
+    SELECT property_id::text
+      FROM app.properties
+     WHERE tenant_id = CAST(:tenant_id AS uuid)
+       AND cadastral_number = :cadastral
+       AND deleted_at IS NULL
+     LIMIT 1
+    """
+)
+
+
+@dataclass(frozen=True)
+class ApplyPolicy:
+    """Effective ``ai.post_ocr.apply.*`` settings for one application run."""
+
+    mode: str = "apply"
+    min_confidence: float = 0.85
+    attach_min_score: float = 95.0
+
+    @classmethod
+    async def load(
+        cls,
+        session: AsyncSession,
+        *,
+        tenant_id: Any = None,
+        use_cache: bool = True,
+    ) -> "ApplyPolicy":
+        return cls(
+            mode=str(
+                await get_setting(session, MODE_KEY, tenant_id=tenant_id, use_cache=use_cache)
+            ),
+            min_confidence=_as_float(
+                await get_setting(
+                    session, MIN_CONFIDENCE_KEY, tenant_id=tenant_id, use_cache=use_cache
+                )
+            ),
+            attach_min_score=_as_float(
+                await get_setting(
+                    session, ATTACH_MIN_SCORE_KEY, tenant_id=tenant_id, use_cache=use_cache
+                )
+            ),
+        )
+
+
+class PostOcrApplyService:
+    """Turn an analysis result into a canonical deal write, guarded by the planner."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def apply(
+        self,
+        *,
+        document_id: str,
+        tenant_id: str | UUID,
+        user_id: str | UUID | None,
+        analysis: Mapping[str, Any] | None,
+        resolution: Mapping[str, Any] | None,
+        policy: ApplyPolicy,
+        property_id: str | None = None,
+        transaction_price: Any = None,
+        deal_number: str | None = None,
+    ) -> dict[str, Any]:
+        analysis = analysis or {}
+        await self._bind(tenant_id, user_id)
+        price = _as_decimal(transaction_price if transaction_price is not None else _price_from(analysis))
+        property_id = property_id or await self._property_from_analysis(tenant_id, analysis)
+
+        decision = plan_application(
+            analysis,
+            resolution,
+            mode=policy.mode,
+            min_confidence=policy.min_confidence,
+            attach_min_score=policy.attach_min_score,
+            property_id=property_id,
+            transaction_price=price,
+        )
+        result: dict[str, Any] = {
+            "plan": decision.to_dict(),
+            "applied": False,
+            "status": _status_for_non_write(policy.mode, decision.action.value),
+            "deal_id": None,
+            "deal_number": None,
+            "error": None,
+        }
+
+        state = (
+            await self._session.execute(_STATE_SQL, {"document_id": str(document_id)})
+        ).mappings().first()
+        if state and state["deal_id"]:
+            result.update(status="already_applied", deal_id=state["deal_id"], deal_number=state["deal_number"])
+            return result
+        if not decision.writes:
+            return result
+
+        canonical_document_id = await ensure_canonical_document(
+            self._session,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            document_id=document_id,
+            document_type=str(analysis.get("document_type") or "") or None,
+            title=str(analysis.get("title") or "") or None,
+        )
+        if not canonical_document_id or not user_id:
+            result["status"] = "review"
+            result["plan"]["reasons"] = list(result["plan"]["reasons"]) + ["document_not_stored"]
+            return result
+
+        try:
+            if decision.action.value == "create_deal":
+                deal_id, number = await self._create_deal(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    property_id=str(property_id),
+                    price=price,
+                    deal_number=deal_number or str(analysis.get("number") or "") or _auto_number(document_id),
+                )
+                # The unit of work committed; its transaction-local binding is gone.
+                await self._bind(tenant_id, user_id)
+                await DocumentService(self._session).promote_to_deal(
+                    tenant_id=UUID(str(tenant_id)),
+                    user_id=UUID(str(user_id)),
+                    document_id=canonical_document_id,
+                    deal_id=deal_id,
+                )
+                result.update(status="created", deal_id=deal_id, deal_number=number)
+            else:
+                deal_id = str(decision.deal_id)
+                await DocumentService(self._session).promote_to_deal(
+                    tenant_id=UUID(str(tenant_id)),
+                    user_id=UUID(str(user_id)),
+                    document_id=canonical_document_id,
+                    deal_id=deal_id,
+                )
+                result.update(status="attached", deal_id=deal_id)
+            await self._session.execute(
+                text(
+                    "UPDATE accounting.document_intake SET promoted_deal_id = CAST(:deal AS uuid) "
+                    "WHERE id = CAST(:document_id AS uuid)"
+                ),
+                {"deal": result["deal_id"], "document_id": str(document_id)},
+            )
+            result["applied"] = True
+        except Exception as exc:  # noqa: BLE001 — the caller must still answer the poll
+            logger.warning("post-OCR application failed for %s: %s", document_id, exc)
+            await self._session.rollback()
+            result["status"] = "failed"
+            result["error"] = f"{type(exc).__name__}: {exc}"
+        return result
+
+    async def _bind(self, tenant_id: str | UUID, user_id: str | UUID | None) -> None:
+        """(Re)bind tenant + user: the binding is transaction-local and commits clear it."""
+        if not user_id:
+            return
+        await bind_sqlalchemy_session(
+            self._session,
+            ActorContext(
+                tenant_id=tenant_id,
+                user_id=UUID(str(user_id)),
+                actor_type="USER",
+            ),
+        )
+
+    async def _create_deal(
+        self,
+        *,
+        tenant_id: str | UUID,
+        user_id: str | UUID,
+        property_id: str,
+        price: Decimal,
+        deal_number: str,
+    ) -> tuple[str, str]:
+        existing = (
+            await self._session.execute(
+                _DEAL_BY_NUMBER_SQL,
+                {"tenant_id": str(tenant_id), "deal_number": deal_number},
+            )
+        ).mappings().first()
+        if existing:
+            return str(existing["deal_id"]), str(existing["deal_number"])
+
+        tenant_uuid = UUID(str(tenant_id))
+        user_uuid = UUID(str(user_id))
+        ctx = PlatformTenantContext(tenant_id=tenant_uuid, user_id=user_uuid, actor_type="USER")
+        repo = create_repository(self._session, Deal, actor_id=user_uuid)
+        try:
+            async with PostgresUnitOfWork.from_session(
+                self._session, tenant_id=tenant_uuid, user_id=user_uuid, actor_type="USER"
+            ) as uow:
+                deal = await DealService(repo, uow).create_deal(
+                    ctx,
+                    deal_number=deal_number,
+                    transaction_price=price,
+                    property_id=UUID(str(property_id)),
+                )
+            return str(deal.id), deal.deal_number
+        except IntegrityError:
+            # Concurrent retry created the same business key: reuse it.
+            existing = (
+                await self._session.execute(
+                    _DEAL_BY_NUMBER_SQL,
+                    {"tenant_id": str(tenant_id), "deal_number": deal_number},
+                )
+            ).mappings().first()
+            if existing:
+                return str(existing["deal_id"]), str(existing["deal_number"])
+            raise
+
+    async def _property_from_analysis(
+        self, tenant_id: str | UUID, analysis: Mapping[str, Any]
+    ) -> str | None:
+        for prop in analysis.get("properties") or []:
+            cadastral = (prop or {}).get("cadastral_number")
+            if not cadastral:
+                continue
+            row = (
+                await self._session.execute(
+                    _PROPERTY_SQL, {"tenant_id": str(tenant_id), "cadastral": cadastral}
+                )
+            ).first()
+            if row:
+                return str(row[0])
+        return None
+
+
+def _price_from(analysis: Mapping[str, Any]) -> Any:
+    amounts = analysis.get("amounts") or []
+    for item in amounts:
+        if str((item or {}).get("kind") or "").lower() == "price":
+            return item.get("amount")
+    return max((_as_decimal((i or {}).get("amount")) for i in amounts), default=Decimal("0"))
+
+
+def _auto_number(document_id: str) -> str:
+    return f"AUTO-{str(document_id).replace('-', '')[:12].upper()}"
+
+
+def _as_decimal(value: Any) -> Decimal:
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return Decimal("0")
+
+
+def _as_float(value: Any) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _status_for_non_write(mode: str, action: str) -> str:
+    if action == "skip":
+        return "skipped"
+    if mode == "dry_run":
+        return "dry_run"
+    return "review"

@@ -422,6 +422,64 @@ async def confirm_job_property(
     }
 
 
+async def _apply_post_ocr_result(
+    *,
+    document_id: str,
+    tenant,
+    analysis,
+    resolution,
+) -> dict | None:
+    """Run the post-OCR application plan (create a deal / attach the document).
+
+    Writes go to the canonical model (``app.deals`` / ``app.documents``) under
+    the uploading user. Failures never break polling: the caller still gets the
+    analysis, and the operator can promote the document manually.
+    """
+    if not analysis:
+        return None
+    from backend.application.post_ocr_apply_service import ApplyPolicy, PostOcrApplyService
+    from backend.database import async_session_factory
+    from backend.platform.database.tenant_binding import (
+        ActorContext,
+        bind_sqlalchemy_session,
+        clear_sqlalchemy_session,
+    )
+
+    try:
+        actor = ActorContext(
+            tenant_id=tenant.organization_id,
+            user_id=UUID(str(tenant.user_id)),
+            actor_type="USER",
+        )
+    except (TypeError, ValueError):
+        logger.warning("post-OCR application needs a user identity for %s", document_id)
+        return {"applied": False, "status": "review", "error": "user_identity_unknown"}
+
+    try:
+        async with async_session_factory() as session:
+            await bind_sqlalchemy_session(session, actor)
+            try:
+                policy = await ApplyPolicy.load(
+                    session, tenant_id=tenant.organization_id, use_cache=False
+                )
+                service = PostOcrApplyService(session)
+                result = await service.apply(
+                    document_id=document_id,
+                    tenant_id=tenant.organization_id,
+                    user_id=tenant.user_id,
+                    analysis=analysis,
+                    resolution=resolution,
+                    policy=policy,
+                )
+                await session.commit()
+                return result
+            finally:
+                await clear_sqlalchemy_session(session)
+    except Exception as e:
+        logger.warning("post-OCR application stage failed: %s", e)
+        return {"applied": False, "status": "error", "error": str(e)}
+
+
 @router.get("/job/{job_id}")
 async def get_upload_job(
     job_id: str,
@@ -613,23 +671,65 @@ async def get_upload_job(
 
                 db_pool = await get_pool()
                 async with db_pool.acquire() as db_conn:
+                    _DEAL_COLUMNS = (
+                        "d.id, d.deal_type, d.status, d.lifecycle_stage, d.title, "
+                        "d.price::text, d.start_date AS contract_date"
+                    )
+
                     class LiveStore:
+                        """Real candidate lookups over the legacy public.deals schema.
+
+                        Every method filters by the fingerprint criterion it is
+                        named after — a query that returns "some deals" would let
+                        the resolver auto-attach a document to an unrelated deal.
+                        """
+
                         def __init__(self, c): self._c = c
+
                         async def find_by_cadastral(self, cad):
                             if not cad: return []
-                            return [dict(r) for r in await self._c.fetch("SELECT d.id, d.deal_type, d.status, d.lifecycle_stage, d.title, d.price::text, dr.document_type AS document_role, dp.status AS requirement_status FROM public.deals d LEFT JOIN deal_document_packages dp ON dp.deal_id = d.id LEFT JOIN public.document_requirements dr ON dr.id = dp.requirement_id WHERE d.deleted_at IS NULL AND dp.verified = true AND dr.document_type = 'dkp' LIMIT 20")]
+                            return [dict(r) for r in await self._c.fetch(
+                                f"SELECT {_DEAL_COLUMNS}, p.cadastral_number, p.address "
+                                "FROM public.deals d "
+                                "JOIN app.properties p ON p.property_id = d.property_id "
+                                "WHERE d.deleted_at IS NULL AND p.cadastral_number = $1 "
+                                "ORDER BY d.created_at DESC LIMIT 20", str(cad).strip())]
+
                         async def find_by_address(self, addr):
                             if not addr: return []
-                            return [dict(r) for r in await self._c.fetch("SELECT id, deal_type, status, lifecycle_stage, title, price::text FROM public.deals WHERE deleted_at IS NULL LIMIT 20")]
-                        async def find_by_parties(self, b, s, inn):
-                            if not inn and not b and not s: return []
+                            # Compare punctuation/spacing-insensitively; both sides are
+                            # lowered and reduced to letters and digits.
                             return [dict(r) for r in await self._c.fetch(
-                                "SELECT d.id, d.deal_type, d.status, d.lifecycle_stage, d.title, d.price::text FROM public.deals d WHERE d.deleted_at IS NULL LIMIT 20")]
+                                f"SELECT {_DEAL_COLUMNS}, p.cadastral_number, p.address "
+                                "FROM public.deals d "
+                                "JOIN app.properties p ON p.property_id = d.property_id "
+                                "WHERE d.deleted_at IS NULL AND p.address IS NOT NULL "
+                                "AND regexp_replace(lower(p.address), '[^a-zа-я0-9]', '', 'g') "
+                                "  = regexp_replace(lower($1), '[^a-zа-я0-9]', '', 'g') "
+                                "ORDER BY d.created_at DESC LIMIT 20", str(addr))]
+
+                        async def find_by_parties(self, b, s, inn):
+                            # public.deals has no buyer/seller columns: party data lives
+                            # in the canonical app.deals model. Returning nothing is
+                            # correct — inventing candidates would cause false attaches.
+                            return []
+
                         async def find_by_contract(self, cn):
                             if not cn: return []
-                            return [dict(r) for r in await self._c.fetch("SELECT id, deal_type, status, lifecycle_stage, title, price::text FROM public.deals WHERE deleted_at IS NULL AND title ILIKE $1 LIMIT 5", f"%{cn}%")]
+                            return [dict(r) for r in await self._c.fetch(
+                                f"SELECT {_DEAL_COLUMNS} FROM public.deals d "
+                                "WHERE d.deleted_at IS NULL "
+                                "AND (d.title ILIKE $1 OR d.description ILIKE $1) "
+                                "ORDER BY d.created_at DESC LIMIT 5", f"%{cn}%")]
+
                         async def find_by_date_range(self, dd, days=30):
-                            return []
+                            if not dd: return []
+                            return [dict(r) for r in await self._c.fetch(
+                                f"SELECT {_DEAL_COLUMNS} FROM public.deals d "
+                                "WHERE d.deleted_at IS NULL AND d.start_date IS NOT NULL "
+                                "AND d.start_date BETWEEN ($1::date - $2::int) "
+                                "                     AND ($1::date + $2::int) "
+                                "ORDER BY abs(d.start_date - $1::date) LIMIT 20", dd, int(days))]
 
                     finder = CandidateFinder(LiveStore(db_conn))
                     resolver = DealResolver(finder)
@@ -946,6 +1046,13 @@ async def get_upload_job(
                         json.dumps(doc_analysis) if doc_analysis else None,
                     )
 
+            application = await _apply_post_ocr_result(
+                document_id=job_id,
+                tenant=tenant,
+                analysis=doc_analysis,
+                resolution=resolution.to_dict() if resolution else None,
+            )
+
             return {
                 "job_id": job_id,
                 "status": "completed",
@@ -973,6 +1080,7 @@ async def get_upload_job(
                 "party_warnings": party_result.get("party_warnings", []),
                 "v2_1_pipeline": pipeline_result,
                 "analysis": doc_analysis,
+                "application": application,
             }
     except httpx.ConnectError:
         return {"job_id": job_id, "status": "error", "error": "OCR Node недоступен"}

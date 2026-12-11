@@ -388,6 +388,27 @@ _SPECS: tuple[SettingSpec, ...] = (
         tenant_overridable=False,
     ),
     _spec(
+        "ai.post_ocr.apply.mode",
+        "string",
+        "apply",
+        "ai",
+        "What to do with an analysed document: off, dry_run (plan only) or apply (create/attach a deal)",
+    ),
+    _spec(
+        "ai.post_ocr.apply.min_confidence",
+        "json",
+        0.85,
+        "ai",
+        "Minimum overall confidence for an automatic deal write (JSON number 0..1)",
+    ),
+    _spec(
+        "ai.post_ocr.apply.attach_min_score",
+        "json",
+        95.0,
+        "ai",
+        "Minimum resolution score for attaching to an existing deal (JSON number 0..100)",
+    ),
+    _spec(
         "ai.business.enabled",
         "bool",
         True,

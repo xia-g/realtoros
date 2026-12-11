@@ -712,6 +712,180 @@ class DealApplicationService:
             missing_count=missing_count,
         )
 
+    async def attach_to_deal(
+        self,
+        document_id: str,
+        deal_id: str,
+        *,
+        system_user_id: str | None = None,
+        company_id: str | None = None,
+    ) -> PromoteToDealResponse:
+        """Attach an intake document to an EXISTING deal (no deal is created).
+
+        Same guarantees as ``promote_to_deal``: row lock on the intake, tenant
+        verification against the caller's company, confidence gate, idempotent
+        re-attachment, ``document.ready`` emitted for the downstream chain
+        (property/client resolution and the accounting intent).
+
+        A document already attached to a different deal is refused — moving a
+        document between deals stays an explicit operator action.
+        """
+        uid = system_user_id or settings.SYSTEM_USER_ID
+
+        await self._session.execute(
+            text(
+                "SELECT id FROM accounting.document_intake "
+                "WHERE id = CAST(:doc AS uuid) FOR UPDATE"
+            ),
+            {"doc": document_id},
+        )
+
+        intake = await self._read_document_intake(document_id)
+        if intake is None:
+            raise NotFoundError(message="Document intake not found")
+
+        caller_company = str(company_id).strip() if company_id else ""
+        intake_company = str(intake.get("company_id") or "").strip()
+        company_id = caller_company or intake_company
+
+        organization_id = await self._resolve_organization_id(company_id)
+        if not organization_id:
+            raise ValidationError(message="ACCOUNTING_TENANT_UNMAPPED")
+        if caller_company and intake_company and caller_company != intake_company:
+            raise NotFoundError(message="Document intake not found")
+
+        deal = await self._find_existing_deal(deal_id)
+        if deal is None or str(deal.get("organization_id") or "") != str(
+            organization_id
+        ):
+            # No cross-tenant disclosure: unknown and foreign deals look alike.
+            raise NotFoundError(message="Deal not found")
+
+        promoted = intake.get("promoted_deal_id")
+        if promoted:
+            if str(promoted) == str(deal_id):
+                public_doc_id = await self._resolve_public_document_id(
+                    intake, organization_id=str(organization_id)
+                )
+                if public_doc_id:
+                    await self._emit_document_ready(
+                        public_doc_id, organization_id=str(organization_id)
+                    )
+                return PromoteToDealResponse(
+                    deal_id=str(deal_id),
+                    status="existing",
+                    deal_stage=deal.get("lifecycle_stage") or "deal_candidate",
+                    organization_id=str(organization_id),
+                )
+            raise ValidationError(message="DOCUMENT_ALREADY_ATTACHED")
+
+        doc_type = intake.get("classification") or "unknown"
+        confidence = float(intake.get("confidence") or 0)
+        conf_level = ConfidenceGate.evaluate(confidence)
+        if conf_level == ConfidenceLevel.MANUAL_CLASSIFICATION:
+            raise ValidationError(message=f"Low confidence ({confidence:.2f})")
+        if conf_level == ConfidenceLevel.REVIEW_REQUIRED:
+            return PromoteToDealResponse(
+                deal_id="",
+                status="review_required",
+                document_confidence=round(confidence, 2),
+                document_type=doc_type,
+            )
+
+        fields, parties = self._parse_extracted_fields(intake.get("extracted_fields"))
+        deal_type = deal.get("deal_type") or DOC_TO_DEAL_TYPE.get(doc_type, "other")
+        doc_role = DOC_TYPE_TO_ROLE.get(doc_type, "unknown")
+        counterparty_inn = self._extract_counterparty_inn(fields)
+        counterparty, _ = self._extract_parties(parties)
+        price = self._extract_price(fields)
+        file_name = intake.get("file_name", "")
+        deal_title = deal.get("title") or ""
+        now = datetime.utcnow()
+
+        await self._mark_document_promoted(
+            document_id,
+            str(deal_id),
+            auto_promoted=(conf_level == ConfidenceLevel.AUTO_PROMOTE),
+        )
+
+        public_document_id = await self._resolve_and_update_public_document(
+            intake, str(deal_id), organization_id=organization_id
+        )
+        if public_document_id:
+            profile_parsed = self._parse_profile(intake.get("profile"))
+            await self._emit_document_ready(
+                public_document_id,
+                organization_id=str(organization_id or ""),
+                payload_updates={
+                    "extracted_fields": fields,
+                    "profile": profile_parsed,
+                    "pipeline_stage": "ANALYZED",
+                },
+            )
+
+        doc = Document(
+            id=uuid.uuid4(),
+            document_type=self._canonical_document_type(doc_type),
+            status="received",
+            title=file_name[:200],
+            file_name=file_name,
+            file_path=f"/intake/{document_id}",
+            file_size=0,
+            mime_type="application/octet-stream",
+            uploaded_by=uuid.UUID(uid),
+            deal_id=uuid.UUID(str(deal_id)),
+            created_at=now,
+            updated_at=now,
+        )
+        self._session.add(doc)
+        await self._session.flush()
+
+        requirement_results = await self._create_document_packages(
+            deal_id_str=str(deal_id),
+            doc_id=str(doc.id),
+            deal_type=deal_type,
+            doc_role=doc_role,
+            counterparty_inn=counterparty_inn,
+            now=now,
+        )
+
+        accounting_intent = AccountingIntentClassifier.classify(doc_type)
+        await self._emit_timeline_events(
+            deal_id_str=str(deal_id),
+            deal_title=deal_title,
+            doc_id=str(doc.id),
+            doc_role=doc_role,
+            file_name=file_name,
+            organization_id=organization_id,
+            deal_type=deal_type,
+            doc_type=doc_type,
+            accounting_intent=accounting_intent,
+        )
+
+        await self._session.commit()
+
+        return PromoteToDealResponse(
+            deal_id=str(deal_id),
+            status="attached",
+            deal_type=deal_type,
+            deal_title=deal_title[:200],
+            deal_stage=deal.get("lifecycle_stage") or "deal_candidate",
+            document_type=doc_type,
+            document_role=doc_role,
+            document_confidence=round(confidence, 2),
+            confidence_level=conf_level.value,
+            accounting_intent=accounting_intent.value,
+            auto_promoted=(conf_level == ConfidenceLevel.AUTO_PROMOTE),
+            price=price,
+            counterparty=counterparty,
+            parties=parties,
+            organization_id=organization_id,
+            document_requirements=requirement_results,
+            missing_count=sum(
+                1 for r in requirement_results if r.get("status") != "verified"
+            ),
+        )
+
     # ── Private helpers ───────────────────────────────────────────
 
     async def _read_document_intake(

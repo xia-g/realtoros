@@ -1,0 +1,282 @@
+"""Post-OCR application plan and its canonical executor."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from backend.ai.document_analysis.application import ApplyAction, plan_application
+from backend.application import post_ocr_apply_service as apply_module
+from backend.application.post_ocr_apply_service import ApplyPolicy, PostOcrApplyService
+from backend.core.settings.registry import REGISTRY
+
+
+def _analysis(**overrides):
+    base = {
+        "document_type": "dkp",
+        "analysis_mode": "llm",
+        "review_state": "auto",
+        "overall_confidence": 0.92,
+        "routing": {"review_state": "auto"},
+        "number": "2182-НШИ",
+        "amounts": [{"kind": "price", "amount": "3500000"}],
+        "properties": [{"cadastral_number": "78:07:0003009:0871"}],
+    }
+    base.update(overrides)
+    return base
+
+
+def test_apply_settings_declared_in_registry() -> None:
+    for key in (
+        "ai.post_ocr.apply.mode",
+        "ai.post_ocr.apply.min_confidence",
+        "ai.post_ocr.apply.attach_min_score",
+    ):
+        assert key in REGISTRY, f"{key} missing from the settings registry"
+
+
+def test_mode_off_skips() -> None:
+    decision = plan_application(_analysis(), None, mode="off")
+    assert decision.action is ApplyAction.SKIP
+    assert decision.writes is False
+
+
+def test_dry_run_plans_without_writes() -> None:
+    decision = plan_application(_analysis(), None, mode="dry_run")
+    assert decision.action is ApplyAction.CREATE_DEAL
+    assert decision.writes is False
+
+
+def test_auto_analysis_creates_a_deal() -> None:
+    decision = plan_application(
+        _analysis(),
+        {"decision": "create_new_deal", "score": 0},
+        property_id="p-1",
+        transaction_price=3_500_000,
+    )
+    assert decision.action is ApplyAction.CREATE_DEAL
+    assert decision.writes is True
+    assert decision.reasons == ("no_match",)
+
+
+def test_high_score_attaches_to_the_matched_deal() -> None:
+    decision = plan_application(
+        _analysis(),
+        {"decision": "auto_attach", "score": 97.5, "matched_deal_id": "d-1"},
+    )
+    assert decision.action is ApplyAction.ATTACH_TO_DEAL
+    assert decision.deal_id == "d-1"
+    assert decision.writes is True
+
+
+def test_low_attach_score_goes_to_review() -> None:
+    decision = plan_application(
+        _analysis(),
+        {"decision": "auto_attach", "score": 80.0, "matched_deal_id": "d-1"},
+    )
+    assert decision.action is ApplyAction.REVIEW
+    assert decision.writes is False
+
+
+@pytest.mark.parametrize("missing", ["property", "price"])
+def test_create_without_property_or_price_goes_to_review(missing) -> None:
+    kwargs = {"property_id": "p-1", "transaction_price": 3_500_000}
+    kwargs["property_id" if missing == "property" else "transaction_price"] = None
+    decision = plan_application(_analysis(), None, **kwargs)
+    assert decision.action is ApplyAction.REVIEW
+    assert decision.writes is False
+    assert decision.reasons == (f"{missing}_unresolved",)
+
+
+@pytest.mark.parametrize(
+    "analysis",
+    [
+        _analysis(review_state="manual"),
+        _analysis(overall_confidence=0.5),
+        _analysis(document_type="other"),
+        _analysis(analysis_mode="ocr_only"),
+    ],
+)
+def test_gates_send_the_document_to_review(analysis) -> None:
+    decision = plan_application(analysis, None)
+    assert decision.action is ApplyAction.REVIEW
+    assert decision.writes is False
+
+
+class _FakeResult:
+    def __init__(self, row=None) -> None:
+        self._row = row
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self._row
+
+
+class _FakeSession:
+    def __init__(self, state_row=None) -> None:
+        self._state = state_row
+        self.statements: list[str] = []
+        self.rollback = AsyncMock()
+
+    async def execute(self, statement, params=None):
+        sql = str(statement)
+        self.statements.append(sql)
+        if "FROM accounting.document_intake i" in sql:
+            return _FakeResult(self._state)
+        return _FakeResult(None)
+
+
+class _StubDealService:
+    calls: list[dict] = []
+    fail = False
+
+    def __init__(self, repo, uow) -> None:
+        pass
+
+    async def create_deal(self, ctx, *, deal_number, transaction_price, property_id):
+        if type(self).fail:
+            raise RuntimeError("boom")
+        type(self).calls.append(
+            {
+                "deal_number": deal_number,
+                "transaction_price": str(transaction_price),
+                "property_id": str(property_id),
+            }
+        )
+        return SimpleNamespace(id="11111111-1111-4111-8111-111111111111", deal_number=deal_number)
+
+
+class _StubDocumentService:
+    promoted: list[dict] = []
+
+    def __init__(self, session) -> None:
+        pass
+
+    async def promote_to_deal(self, *, tenant_id, user_id, document_id, deal_id):
+        type(self).promoted.append(
+            {"document_id": str(document_id), "deal_id": str(deal_id)}
+        )
+        return {"deal_id": str(deal_id)}
+
+
+@pytest.fixture()
+def canonical(monkeypatch):
+    _StubDealService.calls = []
+    _StubDealService.fail = False
+    _StubDocumentService.promoted = []
+    bridged: list[dict] = []
+
+    async def fake_bridge(session, **kwargs):
+        bridged.append(kwargs)
+        return "22222222-2222-4222-8222-222222222222"
+
+    monkeypatch.setattr(apply_module, "ensure_canonical_document", fake_bridge)
+    monkeypatch.setattr(apply_module, "DealService", _StubDealService)
+    monkeypatch.setattr(apply_module, "DocumentService", _StubDocumentService)
+    return bridged
+
+
+TENANT = "33333333-3333-4333-8333-333333333333"
+USER = "44444444-4444-4444-8444-444444444444"
+
+
+@pytest.mark.asyncio
+async def test_executor_creates_a_canonical_deal(canonical) -> None:
+    session = _FakeSession()
+    result = await PostOcrApplyService(session).apply(
+        document_id="doc-1",
+        tenant_id=TENANT,
+        user_id=USER,
+        analysis=_analysis(),
+        resolution={"decision": "create_new_deal", "score": 0},
+        policy=ApplyPolicy(),
+        property_id="55555555-5555-4555-8555-555555555555",
+        transaction_price=3_500_000,
+    )
+    assert result["applied"] is True
+    assert result["status"] == "created"
+    assert result["deal_id"] == "11111111-1111-4111-8111-111111111111"
+    assert result["deal_number"] == "2182-НШИ"
+    assert _StubDealService.calls[0]["transaction_price"] == "3500000"
+    assert _StubDocumentService.promoted[0]["document_id"] == "22222222-2222-4222-8222-222222222222"
+    assert canonical[0]["tenant_id"] == TENANT
+
+
+@pytest.mark.asyncio
+async def test_executor_attaches_to_the_matched_deal(canonical) -> None:
+    session = _FakeSession()
+    deal = "66666666-6666-4666-8666-666666666666"
+    result = await PostOcrApplyService(session).apply(
+        document_id="doc-2",
+        tenant_id=TENANT,
+        user_id=USER,
+        analysis=_analysis(),
+        resolution={"decision": "auto_attach", "score": 98.0, "matched_deal_id": deal},
+        policy=ApplyPolicy(),
+    )
+    assert result["applied"] is True
+    assert result["status"] == "attached"
+    assert _StubDocumentService.promoted == [
+        {"document_id": "22222222-2222-4222-8222-222222222222", "deal_id": deal}
+    ]
+    assert _StubDealService.calls == []
+
+
+@pytest.mark.asyncio
+async def test_executor_skips_a_document_already_attached(canonical) -> None:
+    session = _FakeSession(state_row={"deal_id": "77777777-7777-4777-8777-777777777777", "deal_number": "D-7"})
+    result = await PostOcrApplyService(session).apply(
+        document_id="doc-3",
+        tenant_id=TENANT,
+        user_id=USER,
+        analysis=_analysis(),
+        resolution=None,
+        policy=ApplyPolicy(),
+        property_id="55555555-5555-4555-8555-555555555555",
+        transaction_price=100,
+    )
+    assert result["status"] == "already_applied"
+    assert result["deal_id"] == "77777777-7777-4777-8777-777777777777"
+    assert canonical == []
+
+
+@pytest.mark.asyncio
+async def test_executor_dry_run_writes_nothing(canonical) -> None:
+    session = _FakeSession()
+    result = await PostOcrApplyService(session).apply(
+        document_id="doc-4",
+        tenant_id=TENANT,
+        user_id=USER,
+        analysis=_analysis(),
+        resolution=None,
+        policy=ApplyPolicy(mode="dry_run"),
+        property_id="55555555-5555-4555-8555-555555555555",
+        transaction_price=100,
+    )
+    assert result["applied"] is False
+    assert result["status"] == "dry_run"
+    assert canonical == []
+
+
+@pytest.mark.asyncio
+async def test_executor_reports_a_failed_write(canonical) -> None:
+    _StubDealService.fail = True
+    session = _FakeSession()
+    result = await PostOcrApplyService(session).apply(
+        document_id="doc-5",
+        tenant_id=TENANT,
+        user_id=USER,
+        analysis=_analysis(),
+        resolution=None,
+        policy=ApplyPolicy(),
+        property_id="55555555-5555-4555-8555-555555555555",
+        transaction_price=100,
+    )
+    assert result["applied"] is False
+    assert result["status"] == "failed"
+    assert "boom" in result["error"]
+    session.rollback.assert_awaited()

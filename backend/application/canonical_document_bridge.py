@@ -1,0 +1,132 @@
+"""Bridge from the OCR intake pipeline to the canonical document model.
+
+``accounting.document_intake`` is created by the upload endpoint and carries
+the OCR result; ``app.documents`` + ``app.document_versions`` are the canonical
+rows every deal-level operation (attach, timeline, accounting) works with.
+
+The file itself is not copied: the intake already stored it (``storage_uri`` in
+``public.document_intake``), so the canonical version row points at the same
+path. The link is kept in ``accounting.document_intake.canonical_document_id``
+(migration 113) so a second poll returns the same document id.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
+
+_SELECT_INTAKE = text(
+    """
+    SELECT i.canonical_document_id::text AS canonical_document_id,
+           i.file_name, i.file_hash, i.mime_type, i.file_size, i.final_type,
+           i.classification,
+           p.storage_uri, p.original_filename, p.size_bytes, p.checksum
+      FROM accounting.document_intake i
+      LEFT JOIN public.document_intake p ON p.document_id = i.id::text
+     WHERE i.id = CAST(:document_id AS uuid)
+    """
+)
+
+_INSERT_DOCUMENT = text(
+    """
+    INSERT INTO app.documents (
+        document_id, tenant_id, document_type, title, lifecycle_state,
+        version, created_by, updated_by
+    ) VALUES (
+        CAST(:document_id AS uuid), CAST(:tenant_id AS uuid), :document_type, :title,
+        'ANALYZED', 1, CAST(:user_id AS uuid), CAST(:user_id AS uuid)
+    )
+    ON CONFLICT (document_id) DO NOTHING
+    """
+)
+
+_INSERT_VERSION = text(
+    """
+    INSERT INTO app.document_versions (
+        version_id, document_id, tenant_id, version_number, storage_path,
+        file_name, file_size_bytes, mime_type, sha256_hash, uploaded_by
+    ) VALUES (
+        CAST(:version_id AS uuid), CAST(:document_id AS uuid), CAST(:tenant_id AS uuid),
+        1, :storage_path, :file_name, :file_size, :mime_type, :sha256, CAST(:user_id AS uuid)
+    )
+    ON CONFLICT (version_id) DO NOTHING
+    """
+)
+
+_UPDATE_LINK = text(
+    """
+    UPDATE accounting.document_intake
+       SET canonical_document_id = CAST(:canonical_document_id AS uuid)
+     WHERE id = CAST(:document_id AS uuid)
+    """
+)
+
+
+async def ensure_canonical_document(
+    session: AsyncSession,
+    *,
+    tenant_id: str | UUID,
+    user_id: str | UUID | None,
+    document_id: str,
+    document_type: str | None = None,
+    title: str | None = None,
+) -> str | None:
+    """Return the canonical ``app.documents`` id for an intake row.
+
+    Creates the canonical document and its first version when the intake has
+    not been linked yet. Returns ``None`` when the intake has no stored file
+    (nothing to attach) or the caller has no user identity to attribute it to.
+    """
+    if not user_id:
+        logger.warning("canonical document bridge needs a user id for %s", document_id)
+        return None
+
+    row: Any = (
+        await session.execute(_SELECT_INTAKE, {"document_id": str(document_id)})
+    ).mappings().first()
+    if row is None:
+        return None
+    if row["canonical_document_id"]:
+        return str(row["canonical_document_id"])
+
+    storage_path = row["storage_uri"]
+    if not storage_path:
+        logger.info("intake %s has no stored file; canonical link skipped", document_id)
+        return None
+
+    canonical_id = str(uuid4())
+    await session.execute(
+        _INSERT_DOCUMENT,
+        {
+            "document_id": canonical_id,
+            "tenant_id": str(tenant_id),
+            "document_type": (document_type or row["final_type"] or "unknown")[:64],
+            "title": (title or row["original_filename"] or row["file_name"] or "")[:500],
+            "user_id": str(user_id),
+        },
+    )
+    await session.execute(
+        _INSERT_VERSION,
+        {
+            "version_id": str(uuid4()),
+            "document_id": canonical_id,
+            "tenant_id": str(tenant_id),
+            "storage_path": storage_path,
+            "file_name": (row["original_filename"] or row["file_name"] or "")[:255],
+            "file_size": int(row["size_bytes"] or row["file_size"] or 0),
+            "mime_type": row["mime_type"] or "application/octet-stream",
+            "sha256": row["checksum"] or row["file_hash"] or "",
+            "user_id": str(user_id),
+        },
+    )
+    await session.execute(
+        _UPDATE_LINK,
+        {"canonical_document_id": canonical_id, "document_id": str(document_id)},
+    )
+    return canonical_id
