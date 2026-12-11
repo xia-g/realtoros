@@ -1266,18 +1266,20 @@
       },
       {
         "decision_id": "dec-llm-launch-command-20261210",
-        "title": "Canonical dev launch command for the Qwen4 llama-server on port 8088",
+        "title": "Canonical dev launch command for the Qwen4 llama-server on port 8088 (tuned single-NUMA profile)",
         "context": "The post-OCR analysis stage and every local LLM task call the Qwen4-35B-A3B llama.cpp server on 127.0.0.1:8088. The exact launch line determines NUMA memory placement, context, concurrency and therefore throughput, and it was recorded nowhere, so each agent started the server differently (one run used --numa distribute -t 36 without numactl).",
-        "decision": "numactl --interleave=all /home/xiag/llama.cpp/build/bin/llama-server -m /home/xiag/models/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf --numa numactl -t 32 -ngl 0 --spec-type draft-mtp --spec-draft-n-max 2 -c 32768 -np 1 --jinja --cache-type-k q8_0 --cache-type-v q8_0 --host 0.0.0.0 --port 8088",
-        "rationale": "Owner supplied this line as the current one (2026-12-10). numactl --interleave=all plus --numa numactl spread the 35B Q4 model across NUMA nodes instead of pinning it; -t 32 matches the available physical cores, -ngl 0 keeps it CPU-only, -np 1 makes the single slot explicit (concurrent analysis requests queue and can hit the per-task timeout), -c 32768 covers a 13k-char ДКП prompt plus an 8k-token answer, --jinja enables the Qwen chat template used for chat_template_kwargs{enable_thinking:false}.",
+        "decision": "numactl --cpunodebind=0 --membind=0 /home/xiag/llama.cpp/build/bin/llama-server -m /home/xiag/models/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf --numa numactl -t 24 -ngl 0 --spec-type draft-mtp --spec-draft-n-max 4 -b 2048 -ub 1024 -c 32768 -np 1 --jinja --cache-type-k q8_0 --cache-type-v q8_0 --host 0.0.0.0 --port 8088",
+        "rationale": "Benchmarked on this host (2x Xeon E5-2686 v4, 2 NUMA nodes, CPU-only): keeping the model and threads on one NUMA node beats the previous numactl --interleave=all line, and MTP speculative decoding is worth 1.6x on generation. Measured prefill/decode (tokens/s, 2075-token prompt): interleave -t 32 spec2 24.4/4.52; both nodes -t 36 28.0/4.61; node0 -t 18 spec2 31.0/6.12; node0 -t 36 spec2 33.9/6.07; node0 -t 18 spec4 30.9/6.85; node0 -t 18 ub1024 37.3/5.93; without speculative decoding 30.2/2.83. The shipped line combines the winners: single node, -t 24, --spec-draft-n-max 4, -ub 1024 -> 33.7-35.2 / 6.4-7.2. A BLAS rebuild (/home/xiag/llama.cpp/build_blas, GGML_BLAS=OpenBLAS) was measured with the same flags and is SLOWER: 20.8-23.5 prefill and ~6.1 decode in every thread-env variant (default, OMP=24/OPENBLAS=24, OPENBLAS=1), because ggml already parallelises with OpenMP and OpenBLAS threads oversubscribe the same 18 physical cores. Keep the plain build. Note: the model path is the file INSIDE the Qwen4-35B-A3B-UD-Q4_K_XL directory; /home/xiag/models/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf does not exist.",
         "status": "approved",
-        "owner_approval": "Owner-provided command, 2026-12-10",
+        "owner_approval": "Owner asked to commit this configuration and update project memory (2026-12-11)",
         "affected_packages": [
           "pkg-backend-001"
         ],
         "consequences": [
-          "The stage throughput measured on this host is ~5 output tokens/s, so the post-OCR profile keeps max_tokens 8192 and timeout 600 s.",
-          "Only one analysis runs at a time; polling GET /upload/job must reuse a stored analysis instead of re-running the model."
+          "Full ДКП analysis: 509.8 s before tuning, 423.2 s on the tuned line, 407.8 s with the trimmed prompt (same quality, more obligations).",
+          "Re-analysing the same document reuses the server prompt cache: 171.9 s instead of ~400 s.",
+          "Prefill (~190 s of a ДКП run) is now the largest share; further gains need a GPU or a smaller model, not flags.",
+          "OPENBLAS_NUM_THREADS/OMP_NUM_THREADS are only relevant for the BLAS build, which is not used."
         ],
         "open_questions": [],
         "supersedes": "",
@@ -1285,10 +1287,10 @@
           "ev-ocr-doc-analysis-stage-20261209"
         ],
         "created_at": "2026-12-10T16:09:21Z",
-        "updated_at": "2026-12-10T16:09:21Z"
+        "updated_at": "2026-12-11T09:40:23Z"
       }
     ],
-    "last_updated": "2026-12-10T16:09:21Z",
+    "last_updated": "2026-12-11T09:40:23Z",
     "updated_by": "hermes"
   }
 }

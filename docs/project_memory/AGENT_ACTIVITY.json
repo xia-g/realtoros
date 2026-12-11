@@ -889,9 +889,21 @@
           "docs/project_memory/AGENT_ACTIVITY.json"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-llm-launch-tuning-20261211",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "activity_type": "performance_tuning",
+        "summary": "Tuned the Qwen4 llama-server launch line and the post-OCR prompt. Single-NUMA-node binding plus spec-draft-n-max 4 and -ub 1024 raised prefill from 24.4 to ~34 tok/s and decode from 4.5 to ~6.5 tok/s; a ДКП run dropped from 509.8 s to 407.8 s while extracting 7 obligations instead of 3. The owner's OpenBLAS rebuild (build_blas) was benchmarked and is slower (20.8-23.5 prefill), so the plain build stays.",
+        "timestamp": "2026-12-11T09:35:00Z",
+        "affected_artifacts": [
+          "docs/project_memory/ARCHITECTURE_DECISIONS.json",
+          "backend/ai/document_analysis/prompt.py"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-10T16:08:25Z",
+    "last_updated": "2026-12-11T09:40:23Z",
     "updated_by": "hermes"
   }
 }
