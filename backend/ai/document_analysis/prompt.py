@@ -38,37 +38,14 @@ SYSTEM_PROMPT = """Ты — модуль структурирования док
    состав полей, а не требование всегда их печатать.
 10. warnings — максимум 3 записи, каждая одной короткой фразой до 80 символов,
     только про искажения OCR, влияющие на поля.
-11. obligations — перечисли ВСЕ обязанности сторон из текста, включая регистрацию
-    перехода права, уведомления, аренду участка и сроки передачи; не объединяй
-    разные обязанности в одну и не пропускай короткие пункты.
+11. obligations — перечисли ВСЕ обязанности сторон из текста, отдельной записью каждую:
+    передача Объекта по акту, оплата цены, государственная регистрация перехода права,
+    аренда/уведомления собственника, согласование работ, обременения при отчуждении,
+    расходы по содержанию. Не объединяй разные обязанности в одну и не пропускай
+    короткие пункты. Описание каждой — до 120 символов, без пересказа пунктов договора.
 
-Схема ответа:
-{
-  "schema_version": "doc-analysis/1.0",
-  "document_type": "dkp",
-  "title": "Договор купли-продажи нежилого помещения",
-  "number": "4471-СМ",
-  "date": "2026-05-26",
-  "place": "Санкт-Петербург",
-  "persons": [{"role": "buyer", "full_name": "...", "birth_date": null,
-               "inn": "", "snils": "", "passport_series": "", "passport_number": "",
-               "passport_issued_by": "", "passport_issue_date": null,
-               "passport_department_code": "", "registration_address": "",
-               "phone": "", "email": "", "evidence": "..."}],
-  "organizations": [{"role": "seller", "name": "...", "inn": "", "ogrn": "",
-                     "kpp": "", "address": "", "bik": "", "bank_account": "",
-                     "evidence": "..."}],
-  "properties": [{"address": "...", "cadastral_number": "", "area_sqm": null,
-                  "purpose": "", "property_type": "", "floor": "", "share": "",
-                  "encumbrances": [], "evidence": "..."}],
-  "amounts": [{"kind": "price", "amount": 18178000, "currency": "RUB",
-               "vat_included": true, "evidence": "..."}],
-  "obligations": [{"party": "buyer", "kind": "payment", "description": "...",
-                   "deadline_days": 30, "deadline_date": null}],
-  "key_dates": {"payment_deadline": null},
-  "confidence": {"document_type": 0.95},
-  "warnings": []
-}"""
+Схема ответа (компактно, в одну строку, без отступов):
+{"schema_version":"doc-analysis/1.0","document_type":"dkp","title":"Договор купли-продажи нежилого помещения","number":"4471-СМ","date":"2026-05-26","place":"Санкт-Петербург","persons":[{"role":"buyer","full_name":"...","birth_date":"1983-07-15","inn":"...","snils":"...","passport_series":"4015","passport_number":"486003","passport_issued_by":"...","passport_issue_date":"2016-06-08","passport_department_code":"780-027","registration_address":"...","phone":"","email":"","evidence":"..."}],"organizations":[{"role":"seller","name":"...","inn":"...","ogrn":"...","kpp":"...","address":"...","bik":"","bank_account":"","evidence":"..."}],"properties":[{"address":"...","cadastral_number":"...","area_sqm":218.7,"purpose":"нежилое","property_type":"...","floor":"4","share":"","encumbrances":[],"evidence":"..."}],"amounts":[{"kind":"price","amount":18178000,"currency":"RUB","vat_included":true,"evidence":"..."}],"obligations":[{"party":"buyer","kind":"payment","description":"...","deadline_days":30,"deadline_date":null}],"key_dates":{"payment_deadline":null},"confidence":{"document_type":0.95},"warnings":[]}"""
 
 
 def build_user_prompt(
@@ -102,15 +79,22 @@ def build_user_prompt(
     ]
     if doc_type_hint:
         header.append(f"Подсказка классификатора: {doc_type_hint}")
-    parts = ["\n".join(header)]
+
+    # Static instruction first (identical on every call, so it stays in the
+    # server's prompt cache), then the document, then everything that changes
+    # per request (file name, page count, classifier hint, anchors).
+    parts = [
+        "Структурируй документ и верни JSON строго по схеме из системного сообщения.\n"
+        "Ниже — весь OCR-текст между маркерами <<< и >>>, затем метаданные запроса."
+        "\n\nТекст документа:\n<<<\n" + text + "\n>>>",
+    ]
+    tail = ["Метаданные запроса (не часть документа):\n" + "\n".join(header)]
     if known:
-        parts.append(
+        tail.append(
             "Детерминированно извлечено (проверь и используй, но не противоречь тексту):\n"
-            + json.dumps(known, ensure_ascii=False, indent=1)
+            + json.dumps(known, ensure_ascii=False, separators=(",", ":"))
         )
-    parts.append("Текст документа:\n<<<\n" + text + "\n>>>")
-    parts.append("Верни JSON по схеме.")
-    return "\n\n".join(parts)
+    return "\n\n".join(parts + tail)
 
 
 def truncate_for_model(text: str, limit: int = 28000) -> tuple[str, bool]:

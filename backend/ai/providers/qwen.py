@@ -88,6 +88,10 @@ class QwenProvider(AIProvider):
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
+            # Reuse the server-side KV cache for the unchanged prompt prefix
+            # (system rules + schema). Without it every call re-prefills the whole
+            # document, which dominates wall time on a CPU host.
+            "cache_prompt": True,
         }
         if not thinking:
             # Qwen4 chat template: skip the reasoning block entirely. With it on,
@@ -105,11 +109,13 @@ class QwenProvider(AIProvider):
                 )
                 if resp.status_code == 400 and (
                     "response_format" in payload or "chat_template_kwargs" in payload
+                    or "cache_prompt" in payload
                 ):
-                    # Older llama.cpp builds reject response_format and/or
-                    # chat_template_kwargs; retry with the plain request.
+                    # Older llama.cpp builds reject response_format,
+                    # chat_template_kwargs and/or cache_prompt; retry plainly.
                     payload.pop("response_format", None)
                     payload.pop("chat_template_kwargs", None)
+                    payload.pop("cache_prompt", None)
                     resp = await client.post(
                         f"{self._endpoint}/chat/completions", json=payload, headers=self._headers()
                     )
