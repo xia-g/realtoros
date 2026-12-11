@@ -901,9 +901,20 @@
           "backend/ai/document_analysis/prompt.py"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-ik-llama-eval-20261211",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "activity_type": "performance_tuning",
+        "summary": "Benchmarked ik_llama.cpp 5411 on port 8089 with the owner's command: prefill 48.7 vs ~34 tok/s, decode 2.11 vs 6.4-7.2 tok/s; --numa numactl, --spec-type mtp:n_max=4 and -rtr do not help (-rtr OOMs at 33.9 GiB, -no-fa conflicts with the q8_0 KV cache). llama.cpp remains the server.",
+        "timestamp": "2026-12-11T10:40:00Z",
+        "affected_artifacts": [
+          "docs/project_memory/ARCHITECTURE_DECISIONS.json"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-11T09:40:23Z",
+    "last_updated": "2026-12-11T11:11:26Z",
     "updated_by": "hermes"
   }
 }
