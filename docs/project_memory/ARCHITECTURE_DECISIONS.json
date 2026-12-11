@@ -1311,9 +1311,31 @@
         ],
         "created_at": "2026-12-11T14:23:11Z",
         "updated_at": "2026-12-11T14:23:11Z"
+      },
+      {
+        "decision_id": "dec-first-run-setup-wizard-20261212",
+        "title": "A clean installation is provisioned through a public one-shot wizard, not through seed scripts",
+        "context": "bootstrap_test_db.py builds the schema but production starts empty by design (public.tenants is SELECT-only for the runtime role and seed_dev.py is a dev fixture), so the panel had no path from a clean database to a usable installation.",
+        "decision": "GET/POST /api/v1/setup/status|initialize implement the first-run path. The wizard is public, takes a transaction-scoped advisory lock, refuses with 409 once any user or organization exists, and writes tenant + organization + administrator + credentials + membership + compliance profile + company card in one transaction over a privileged DSN (SETUP_ADMIN_DSN, else DB_* variables). Requisites are validated against the domain rules (ИНН length and checksum per legal form, КПП/ОГРН/руководитель for legal entities, tax regime vocabulary mapped to compliance.organization_profiles), tenant_type is INDEPENDENT_REALTOR for ИП/самозанятый and AGENCY for legal entities, and the response carries a JWT so the operator is signed in immediately.",
+        "rationale": "Seed scripts bake in a demo agency and fixed credentials, which is unacceptable once the database is the owner's real one. The wizard keeps the agency's legal data authoritative from the first row and leaves the audit trail bound to the administrator it creates.",
+        "status": "approved",
+        "owner_approval": "",
+        "affected_packages": [],
+        "consequences": [
+          "The setup credentials (SETUP_ADMIN_DSN or DB_*) must exist on the API host; without them the wizard returns setup_dsn_missing.",
+          "The wizard is the only supported way to create the first tenant; after that, tenants are admin-only operations.",
+          "Frontend /login redirects to /setup while status reports an uninitialised installation, so a fresh deploy lands in the wizard rather than in a dead login form."
+        ],
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [
+          "ev-first-run-wizard-20261212"
+        ],
+        "created_at": "2026-12-11T22:40:05Z",
+        "updated_at": "2026-12-11T22:40:05Z"
       }
     ],
-    "last_updated": "2026-12-11T14:23:11Z",
+    "last_updated": "2026-12-11T22:40:05Z",
     "updated_by": "hermes"
   }
 }

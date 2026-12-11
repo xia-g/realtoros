@@ -965,9 +965,25 @@
           "docs/project_memory/WORK_ITEMS.json"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-first-run-wizard-20261212",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "activity_type": "feature",
+        "summary": "Built and verified the first-run setup wizard on a clean database. Fresh DB realtoros_zero built with backend/scripts/bootstrap_test_db.py WITHOUT --seed (schema + DDL 090-115 + partitions, only the platform tenant, 0 users). Added backend/api/routes/setup.py (GET /setup/status, POST /setup/initialize) which collects agency requisites (legal form IP/LLC/AGENCY/SELF_EMPLOYED, name, INN, KPP, OGRN, tax regime, address, contacts, director, optional bank) plus the first administrator and creates tenant + organization + user + credentials + membership + compliance profile + company card atomically over a privileged DSN (SETUP_ADMIN_DSN or DB_* vars), with advisory lock, 409 after initialisation, INN checksum/length per legal form, КПП/ОГРН/director required for legal entities, app.bind_session for the audit triggers and tenant_type INDEPENDENT_REALTOR for ИП. Frontend /setup page plus a login redirect while uninitialised. Verified: status initialized=false, initialize 200 with JWT, login 200 admin, clients/deals/properties 200, second initialize 409, status initialized=true; 12 validator tests, 223 unit tests, tsc clean.",
+        "timestamp": "2026-12-11T23:10:00Z",
+        "affected_artifacts": [
+          "backend/api/routes/setup.py",
+          "backend/api/router.py",
+          "backend/tests/unit/api/test_setup_validation.py",
+          "frontend/app/setup/page.tsx",
+          "frontend/app/login/page.tsx",
+          "frontend/lib/api.ts"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-11T22:19:15Z",
+    "last_updated": "2026-12-11T22:39:48Z",
     "updated_by": "hermes"
   }
 }
