@@ -292,7 +292,7 @@
       },
       {
         "blocker_id": "blk-post-ocr-apply-gaps-20261212",
-        "description": "On the fresh realtoros_v2 database the ДКП 2182-НШИ produced deal 8d872768-a380-4efc-8664-a99ce8bd204e correctly (number, stage INITIATION, property ab4e0056, price 18 178 000), but the companion Акт did not attach: PlanApplication returns review/price_unresolved because every create path requires transaction_price>0 and the deal resolver returned resolution=null for the act (its analysis has an empty document number). Separately, app.deal_parties got 0 rows for the new deal and app.clients stayed at the 3 seeded rows - the ДКП persons (buyer + representative) and the КИО organization are not written as clients/parties, so the deal has no participants. Impact: a document set cannot be assembled end to end from the pipeline alone; acts and participants must be entered by hand.",
+        "description": "On the fresh realtoros_v2 database the ДКП 2182-НШИ produced deal 8d872768-a380-4efc-8664-a99ce8bd204e correctly (number, stage INITIATION, property ab4e0056, price 18 178 000), but the companion Акт did not attach: PlanApplication returns review/price_unresolved because every create path requires transaction_price>0 and the deal resolver returned resolution=null for the act (its analysis has an empty document number). Root cause of the missing participants found later: the semantic role classifier labels the ДКП as document_role=egrn_extract (act as transfer_act), so the party extractor returns parties=[] with party_warnings ['Не удалось определить участников сделки'] for both documents; app.deal_parties stays empty and app.clients keeps only the 3 seeded rows - the ДКП persons (buyer + representative) and the КИО organization never reach the canonical model. Impact: a document set cannot be assembled end to end from the pipeline alone; acts and participants must be entered by hand.",
         "severity": "high",
         "affected_tasks": [
           "ocr-qwen4-dev-acceptance-finetune"
@@ -301,10 +301,11 @@
         "status": "open",
         "resolution": "",
         "created_at": "2026-12-11T22:19:15Z",
-        "updated_at": "2026-12-11T22:19:15Z"
+        "updated_at": "2026-12-11T22:20:29Z",
+        "updated_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-11T22:19:15Z",
+    "last_updated": "2026-12-11T22:20:29Z",
     "updated_by": "hermes"
   }
 }
