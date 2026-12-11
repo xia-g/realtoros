@@ -48,6 +48,8 @@ FROM (
         ('ai.post_ocr.apply.mode', '"apply"'::jsonb, 'What to do with an analysed document: off, dry_run (plan only) or apply (create/attach a deal)'),
         ('ai.post_ocr.apply.min_confidence', '0.85'::jsonb, 'Minimum overall confidence for an automatic deal write (JSON number 0..1)'),
         ('ai.post_ocr.apply.attach_min_score', '95.0'::jsonb, 'Minimum resolution score for attaching to an existing deal (JSON number 0..100)'),
+        ('ai.bank_statement.enabled', 'true'::jsonb, 'Post ledger entries and deal links for an uploaded bank statement'),
+        ('ai.bank_statement.draft_deals.enabled', 'true'::jsonb, 'Create a draft deal for a statement payment that matches no existing deal'),
         ('ai.business.enabled', 'true'::jsonb, 'Enable LLM calls for business tasks (chat, extraction, RAG)'),
         ('ai.business.provider', '"qwen"'::jsonb, 'LLM provider for business tasks: qwen (local/OpenAI-compatible), deepseek or openai'),
         ('ai.business.model', '"qwen4"'::jsonb, 'Model name sent to the endpoint (qwen provider only)'),

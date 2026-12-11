@@ -422,12 +422,18 @@ async def confirm_job_property(
     }
 
 
+def _is_bank_statement(analysis) -> bool:
+    doc_type = str((analysis or {}).get("document_type") or "").lower()
+    return doc_type in {"bank_document", "bank_statement"}
+
+
 async def _apply_post_ocr_result(
     *,
     document_id: str,
     tenant,
     analysis,
     resolution,
+    text: str = "",
 ) -> dict | None:
     """Run the post-OCR application plan (create a deal / attach the document).
 
@@ -437,7 +443,9 @@ async def _apply_post_ocr_result(
     """
     if not analysis:
         return None
+    from backend.application.bank_statement_cycle import BankStatementService
     from backend.application.post_ocr_apply_service import ApplyPolicy, PostOcrApplyService
+    from backend.core.settings import get_setting
     from backend.database import async_session_factory
     from backend.platform.database.tenant_binding import (
         ActorContext,
@@ -459,6 +467,38 @@ async def _apply_post_ocr_result(
         async with async_session_factory() as session:
             await bind_sqlalchemy_session(session, actor)
             try:
+                if _is_bank_statement(analysis) and text:
+                    enabled = bool(
+                        await get_setting(
+                            session,
+                            "ai.bank_statement.enabled",
+                            tenant_id=tenant.organization_id,
+                            use_cache=False,
+                        )
+                    )
+                    if enabled:
+                        drafts = bool(
+                            await get_setting(
+                                session,
+                                "ai.bank_statement.draft_deals.enabled",
+                                tenant_id=tenant.organization_id,
+                                use_cache=False,
+                            )
+                        )
+                        summary = await BankStatementService(
+                            session, actor_id=tenant.user_id
+                        ).process(
+                            document_id=document_id,
+                            tenant_id=tenant.organization_id,
+                            text=text,
+                            create_drafts=drafts,
+                        )
+                        await session.commit()
+                        return {
+                            "applied": summary["posted"] > 0,
+                            "status": "statement_posted",
+                            "statement": summary,
+                        }
                 policy = await ApplyPolicy.load(
                     session, tenant_id=tenant.organization_id, use_cache=False
                 )
@@ -1051,6 +1091,7 @@ async def get_upload_job(
                 tenant=tenant,
                 analysis=doc_analysis,
                 resolution=resolution.to_dict() if resolution else None,
+                text=raw_text,
             )
 
             return {

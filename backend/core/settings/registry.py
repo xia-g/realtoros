@@ -409,6 +409,20 @@ _SPECS: tuple[SettingSpec, ...] = (
         "Minimum resolution score for attaching to an existing deal (JSON number 0..100)",
     ),
     _spec(
+        "ai.bank_statement.enabled",
+        "bool",
+        True,
+        "ai",
+        "Post ledger entries and deal links for an uploaded bank statement",
+    ),
+    _spec(
+        "ai.bank_statement.draft_deals.enabled",
+        "bool",
+        True,
+        "ai",
+        "Create a draft deal for a statement payment that matches no existing deal",
+    ),
+    _spec(
         "ai.business.enabled",
         "bool",
         True,
