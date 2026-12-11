@@ -952,9 +952,22 @@
         "timestamp": "2026-12-11T17:06:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-fresh-db-fill-20261212",
+        "task_id": "",
+        "activity_type": "operations",
+        "summary": "Fresh DB raised from zero on this host and filled with real documents. Cloned the pulled bootstrap path: created database realtoros_v2 with backend/scripts/bootstrap_test_db.py (canonical bootstrap + DDL 090-115 + partitions + seed; RESULT: OK, 2 tenants / 3 clients / 3 deals). Switched .env DATABASE_URL/DATABASE_SYNC_URL/DB_NAME to it (backup .env.pre-v2, pre-zero dump /home/xiag/backups/realtoros/pre-zero-20261212-004312.dump), added REALTOROS_ALLOWED_DSN_TARGETS=127.0.0.1:5432/realtoros_v2 because the accounting DSN guard is fail-closed and rejected the new name. API restarted, /health and /health/ready 200, login 200, clients 3, deals 3. Then loaded the real set: property 78:07:0003009:1342 (COMMERCIAL, 218.7 m2) created through POST /api/v1/properties, ДКП analysed (llm, 0.928, 7 obligations, warnings empty) and applied - deal 2182-НШИ created on the canonical model with price 18 178 000; Акт analysed (llm, 0.911, 2 obligations) but stayed in review with reason price_unresolved. Found and fixed a real defect in the pulled code: backend/api/routes/uploads.py used UUID without importing it, so every analysis on a fresh DB ended as status=error and the analysis was discarded (commit 609d7d1).",
+        "timestamp": "2026-12-11T22:25:00Z",
+        "affected_artifacts": [
+          ".env",
+          "backend/api/routes/uploads.py",
+          "docs/project_memory/WORK_ITEMS.json"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-11T16:42:53Z",
+    "last_updated": "2026-12-11T22:19:15Z",
     "updated_by": "hermes"
   }
 }

@@ -289,9 +289,22 @@
         "created_at": "2026-12-07T22:30:00Z",
         "updated_at": "2026-12-08T14:49:43Z",
         "description_addendum": "2026-12-08T12:05Z correction: the 11:56Z addendum and ev-p0b-target-runtime-config-20261208 describe the wrong instance. Two clusters run on this computer; the audit reached the stale Debian one through the unix socket (7706691567124338189, 666/22/147). The .env target over TCP is the managed service cluster 7713679479422419709, oid 16387, 4149/57/110, with 096-108 applied, verify-only OK, runtime DSN authenticating as NOBYPASSRLS, pre-auth functions on the 096/097/099/100 contract and tenant-root RLS forced. So the accepted target is present and its runtime configuration is compliant; the blocker stays OPEN only for the residual items: retire defect DEF-P06F-OUTBOX-MAINT-001, step 10a not authorized, leftover roles and p0b* scratch databases, the stale Debian cluster that can still bind 5432, and the RLS assessment for public.users/user_sessions/user_credentials. Evidence: ev-p0b-target-recheck-tcp-20261208 (corrective), ev-p0b-target-runtime-config-20261208 (superseded)."
+      },
+      {
+        "blocker_id": "blk-post-ocr-apply-gaps-20261212",
+        "description": "On the fresh realtoros_v2 database the ДКП 2182-НШИ produced deal 8d872768-a380-4efc-8664-a99ce8bd204e correctly (number, stage INITIATION, property ab4e0056, price 18 178 000), but the companion Акт did not attach: PlanApplication returns review/price_unresolved because every create path requires transaction_price>0 and the deal resolver returned resolution=null for the act (its analysis has an empty document number). Separately, app.deal_parties got 0 rows for the new deal and app.clients stayed at the 3 seeded rows - the ДКП persons (buyer + representative) and the КИО organization are not written as clients/parties, so the deal has no participants. Impact: a document set cannot be assembled end to end from the pipeline alone; acts and participants must be entered by hand.",
+        "severity": "high",
+        "affected_tasks": [
+          "ocr-qwen4-dev-acceptance-finetune"
+        ],
+        "owner": "",
+        "status": "open",
+        "resolution": "",
+        "created_at": "2026-12-11T22:19:15Z",
+        "updated_at": "2026-12-11T22:19:15Z"
       }
     ],
-    "last_updated": "2026-12-08T14:49:43Z",
+    "last_updated": "2026-12-11T22:19:15Z",
     "updated_by": "hermes"
   }
 }
