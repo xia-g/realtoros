@@ -270,7 +270,7 @@ class TestLLMParams:
         assert params.max_tokens == 8192
         assert params.temperature == 0.0
         assert params.enable_thinking is False
-        assert params.timeout_s == 600.0
+        assert params.timeout_s == 900.0
 
     def test_task_override_wins(self):
         cfg = _FakeConfig(
@@ -324,5 +324,5 @@ class TestLLMParams:
             "max_tokens": 8192,
             "temperature": 0.0,
             "enable_thinking": False,
-            "timeout": 600.0,
+            "timeout": 900.0,
         }

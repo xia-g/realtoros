@@ -1,0 +1,26 @@
+[Unit]
+Description=Qwen4 llama.cpp server for RealtorOS post-OCR analysis (port 8088)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Warm the page cache for the model before the server starts: the model is
+# mmap-ed, so a cold cache turns every prefill into a disk read and the analysis
+# stage silently hits its timeout. Reading the shards takes ~16 s and is a no-op
+# when they are already cached.
+ExecStartPre=/bin/bash -lc 'cat /home/xiag/models/Qwen4-35B-A3B-UD-Q4_K_XL/*.gguf > /dev/null'
+ExecStart=/usr/bin/numactl --cpunodebind=0 --membind=0 /home/xiag/llama.cpp/build/bin/llama-server \
+  -m /home/xiag/models/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf \
+  --numa numactl -t 24 -ngl 0 \
+  --spec-type draft-mtp --spec-draft-n-max 4 \
+  -b 2048 -ub 1024 -c 32768 -np 1 \
+  --jinja --cache-type-k q8_0 --cache-type-v q8_0 \
+  --host 0.0.0.0 --port 8088
+Restart=on-failure
+RestartSec=5
+# Model is 22 GB; keep the OOM killer away from the rest of the stack.
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=default.target

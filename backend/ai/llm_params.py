@@ -26,12 +26,14 @@ from typing import Any, Mapping
 TASK_DEFAULTS: dict[str, dict[str, Any]] = {
     # Post-OCR document analysis: strict JSON of ~5-6k tokens for a full ДКП,
     # temperature 0 for reproducibility, thinking off so the answer is not
-    # truncated by reasoning_content.
+    # truncated by reasoning_content. The timeout must cover prefill (~200 s for
+    # a 13k-char ДКП on this CPU host) plus decode (~1.3-2k tokens at 6-9 tok/s),
+    # so 600 s was too tight; the panel profile ai.post_ocr.timeout_s overrides.
     "doc_analysis": {
         "max_tokens": 8192,
         "temperature": 0.0,
         "enable_thinking": False,
-        "timeout_s": 600.0,
+        "timeout_s": 900.0,
     },
 }
 

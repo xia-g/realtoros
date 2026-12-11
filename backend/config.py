@@ -109,7 +109,10 @@ class Settings(BaseSettings):
     LLM_DOC_ANALYSIS_TIMEOUT_S: float | None = None
 
     DOC_ANALYSIS_ENABLED: bool = True
-    DOC_ANALYSIS_TIMEOUT_S: float = 600.0   # legacy alias for LLM_DOC_ANALYSIS_TIMEOUT_S
+    # Legacy alias for LLM_DOC_ANALYSIS_TIMEOUT_S. It has a concrete default, so it
+    # silently wins over TASK_DEFAULTS in llm_params — keep the two in sync (900 s
+    # covers prefill + decode of a full ДКП on the CPU host).
+    DOC_ANALYSIS_TIMEOUT_S: float = 900.0
     DOC_ANALYSIS_MIN_CONFIDENCE: float = 0.75
     # Dev aid: dump every raw model answer to storage/doc_analysis_raw/ (git-ignored).
     # Unset → follows APP_DEBUG, so it is on in dev and off in production.
