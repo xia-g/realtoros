@@ -1,0 +1,16 @@
+{
+ "source_dump": "20261211T120156903765Z_document.json",
+ "filename": "",
+ "model": "qwen4",
+ "timings": {
+  "finish_reason": "stop",
+  "latency_ms": 153212,
+  "completion_tokens": 1346
+ },
+ "ocr_chars": 12956,
+ "document_type": "dkp",
+ "number": "2182-НШИ",
+ "date": "2026-05-26",
+ "obligations": 7,
+ "anonymized": true
+}

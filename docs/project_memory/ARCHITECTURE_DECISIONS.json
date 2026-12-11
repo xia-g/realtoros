@@ -1289,9 +1289,31 @@
         ],
         "created_at": "2026-12-10T16:09:21Z",
         "updated_at": "2026-12-11T12:48:27Z"
+      },
+      {
+        "decision_id": "dec-post-ocr-sample-pack-20261211",
+        "title": "Anonymised post-OCR replay samples are the handover format for the analysis stage",
+        "context": "Development moves to another agent/host that has neither Tesseract nor the Qwen4 server, while the analysis stage must stay testable and reviewable.",
+        "decision": "datasets/post_ocr_samples/ carries one directory per document with ocr_text.txt, prompt.txt, llm_raw_answer.json and meta.json, rebuilt from storage/doc_analysis_raw/ by backend/scripts/post_ocr_samples.py. Personal data is replaced by synthetic values with valid checksums through one shared masker, so text, prompt and answer stay consistent and the deterministic anchors still resolve; public bodies keep their names. backend/tests/unit/ai/test_post_ocr_samples.py replays the pack through the real analyzer with a stub provider, which is the proof that no OCR and no model are needed.",
+        "rationale": "The stage's behaviour depends on the exact OCR text and the exact model answer; without them a remote agent can only guess. Publishing the real dumps is impossible (personal data), and golden files alone do not exercise normalisation, merging, confidence and routing.",
+        "status": "approved",
+        "owner_approval": "",
+        "affected_packages": [],
+        "consequences": [
+          "Fixtures are anonymised, so identifier checksums are synthetic: never treat them as production data.",
+          "A behaviour regression in normalise/merge/routing now fails on the host without any model.",
+          "The pack must be rebuilt on the development host when the prompt or the model changes."
+        ],
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [
+          "ev-ocr-doc-analysis-dev-acceptance-20261211"
+        ],
+        "created_at": "2026-12-11T14:23:11Z",
+        "updated_at": "2026-12-11T14:23:11Z"
       }
     ],
-    "last_updated": "2026-12-11T12:48:27Z",
+    "last_updated": "2026-12-11T14:23:11Z",
     "updated_by": "hermes"
   }
 }

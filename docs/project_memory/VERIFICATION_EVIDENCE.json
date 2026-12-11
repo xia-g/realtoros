@@ -1415,9 +1415,20 @@
         "verification_date": "2026-12-10T00:00:00Z",
         "verification_result": "passed_with_known_items",
         "verified_by": "ML AI Code"
+      },
+      {
+        "evidence_id": "ev-ocr-doc-analysis-dev-acceptance-20261211",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "runtime_verification",
+        "description": "Dev-host acceptance of the post-OCR analysis stage with the real Qwen4 server (port 8088) and real Tesseract OCR: both documents of the ДКП 2182-НШИ set analysed end to end through the upload pipeline, analysis persisted in public.document_intake.metadata.analysis and returned by GET /api/v1/upload/job/{id}.",
+        "source_path_or_reference": "",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-11T14:23:11Z",
+        "verification_result": "not_verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-10T15:07:42Z",
+    "last_updated": "2026-12-11T14:23:11Z",
     "updated_by": "hermes"
   }
 }

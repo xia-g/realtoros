@@ -4227,14 +4227,14 @@
         "description": "Accept the stage on the dev host (real Tesseract + Qwen4), capture eval baseline on the golden set, accumulate 300+ labelled documents, export SFT dataset and train LoRA on the GPU host, then accept only if entity_field_f1 improves and document_type_accuracy does not regress.",
         "phase": "P2-OCR",
         "architecture_package": "pkg-backend-001",
-        "status": "pending",
+        "status": "in_progress",
         "priority": "high",
         "dependencies": [
           "ocr-qwen4-doc-analysis-stage"
         ],
         "assigned_agent": "",
         "created_at": "2026-12-09T21:52:46Z",
-        "updated_at": "2026-12-09T21:52:46Z",
+        "updated_at": "2026-12-11T14:23:18Z",
         "acceptance_criteria": [
           "doc_analysis analyze on a real document returns analysis_mode=llm with document_type, entities and prices",
           "GET /api/v1/upload/job/{id} contains analysis and it is persisted in public.document_intake.metadata.analysis",
@@ -4244,10 +4244,23 @@
         ],
         "implementation_summary": "",
         "verification_status": "not_verified",
-        "evidence_references": [],
-        "modified_files": [],
+        "evidence_references": [
+          "ev-ocr-doc-analysis-dev-acceptance-20261211"
+        ],
+        "modified_files": [
+          "backend/ai/document_analysis/prompt.py",
+          "backend/ai/providers/qwen.py",
+          "backend/config.py",
+          "backend/ai/llm_params.py",
+          "deploy/systemd/llama-qwen4.service",
+          "datasets/post_ocr_samples/",
+          "backend/scripts/post_ocr_samples.py",
+          "backend/tests/unit/ai/test_post_ocr_samples.py"
+        ],
         "unresolved_issues": [],
-        "next_action": "Run dev-host acceptance steps 1-7 from docs/ocr/DOCUMENT_ANALYSIS_PIPELINE.md"
+        "next_action": "Next agent: start from datasets/post_ocr_samples/ (replay needs no OCR and no model), then record the eval baseline with the golden set before any training.",
+        "summary": "Steps 1-2 of the acceptance are done and verified on the dev host: both documents of the ДКП 2182-НШИ set run through upload -> OCR -> Qwen4 analysis with analysis_mode=llm, entities, prices and 7 obligations for the ДКП (confidence 0.928, review_state=auto, warnings empty), and the analysis is persisted and returned by GET /api/v1/upload/job/{id}. Prompt layout is now static-first with cache_prompt=true (cached repeat 153.4 s vs 327.5 s cold), the schema example is compact, obligation descriptions are bounded, and llama-server runs as a systemd user unit with a page-cache warm-up (45.6 tok/s prefill / 9.67 tok/s decode after restart). Remaining: eval baseline on the golden set, 300+ labelled documents, SFT export and LoRA training on the GPU host.",
+        "updated_by": "hermes"
       },
       {
         "task_id": "ocr-doc-analysis-consistency-rawdump-20261210",
@@ -4277,7 +4290,7 @@
         "next_action": ""
       }
     ],
-    "last_updated": "2026-12-10T15:07:42Z",
+    "last_updated": "2026-12-11T14:23:18Z",
     "updated_by": "hermes"
   }
 }

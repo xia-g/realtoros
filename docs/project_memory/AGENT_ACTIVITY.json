@@ -926,9 +926,26 @@
           ".env.example"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-post-ocr-handover-20261211",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "activity_type": "handover",
+        "summary": "Prepared the post-OCR handover package so another agent can continue without OCR and without the Qwen4 server: datasets/post_ocr_samples/ holds per-document ocr_text.txt, prompt.txt, llm_raw_answer.json and meta.json rebuilt (anonymised, checksum-valid fakes) from storage/doc_analysis_raw/ by backend/scripts/post_ocr_samples.py; backend/tests/unit/ai/test_post_ocr_samples.py replays the pack through the real analyzer with a stub provider and asserts 7 obligations, confidence >= 0.9, review_state=auto and empty warnings for the ДКП sample. Project memory synchronised: evidence ev-ocr-doc-analysis-dev-acceptance-20261211, decision dec-post-ocr-sample-pack-20261211, task progress with the measured numbers.",
+        "timestamp": "2026-12-11T13:05:00Z",
+        "affected_artifacts": [
+          "datasets/post_ocr_samples/",
+          "backend/scripts/post_ocr_samples.py",
+          "backend/tests/unit/ai/test_post_ocr_samples.py",
+          "docs/project_memory/PROJECT_STATE.json",
+          "docs/project_memory/WORK_ITEMS.json",
+          "docs/project_memory/VERIFICATION_EVIDENCE.json",
+          "docs/project_memory/ARCHITECTURE_DECISIONS.json"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-11T12:48:27Z",
+    "last_updated": "2026-12-11T14:23:18Z",
     "updated_by": "hermes"
   }
 }

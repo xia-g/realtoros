@@ -7,12 +7,12 @@
     "project_name": "Real Estate OS",
     "repository": "/home/xiag/real-estate-os",
     "branch": "opus/p0-6-green-suites",
-    "current_head": "b1866ee",
-    "current_phase": "P2 OCR: стадия анализа документа после Tesseract реализована (Qwen4, doc-analysis/1.0, маршрутизация по типу, eval/SFT), коммит b1866ee. Открыто: приёмка на dev-хосте с реальной моделью, базовая линия eval, дообучение Qwen4 на GPU-хосте.",
+    "current_head": "ebaf054",
+    "current_phase": "P2 OCR: стадия анализа после OCR принята на dev-хосте с реальной моделью (ДКП 2182-НШИ: 7 обязательств, confidence 0.928, review_state=auto; 327.5 s / 1346 токенов, повтор из кэша 153.4 s). Разработка передаётся другому агенту: стадия воспроизводится без OCR и без модели через datasets/post_ocr_samples/. Открыто: eval baseline, SFT/LoRA на GPU-хосте.",
     "overall_status": "active — dev-цель принята ранее; добавлена стадия анализа документа после OCR (17 новых тестов, unit 3175 passed/11 skipped). Реальный вызов Qwen4 и дообучение ещё не выполнялись.",
-    "last_updated": "2026-12-09T21:52:46Z",
+    "last_updated": "2026-12-11T14:23:11Z",
     "current_architecture_baseline": "faabf30fe6fead08088f83ba971ba4d154b3e109",
-    "current_next_action": "Dev-host acceptance of the analysis stage and eval baseline (ocr-qwen4-dev-acceptance-finetune)",
+    "current_next_action": "New agent: replay datasets/post_ocr_samples/ (pytest backend/tests/unit/ai/test_post_ocr_samples.py), then record the eval baseline on the golden set before SFT/LoRA.",
     "production_readiness_status": "blocked_on_owner_window",
     "principles_registry": "docs/principles/REGISTRY.md",
     "mcp_server": "real-estate-os/mcp/server/main.py",
@@ -270,8 +270,8 @@
       "manifest": "docs/implementation/P0.6/E_DATABASE/EVIDENCE_MANIFEST.md"
     },
     "last_completed_task": "ocr-qwen4-doc-analysis-stage",
-    "last_verification_evidence": "ev-ocr-doc-analysis-stage-20261209",
-    "git_head": "b1866ee",
+    "last_verification_evidence": "ev-ocr-doc-analysis-dev-acceptance-20261211",
+    "git_head": "ebaf054",
     "p0_6_f_forensic": {
       "verdict": "FAIL_PREMISE_INVALID",
       "evidence": "ev-035",
@@ -350,10 +350,9 @@
       "MCP suite (tests/mcp) — блокер blk-mcp-suite-repair, отдельная задача wi-p2-mcp-suite-repair; обязателен до включения MCP в первый production-релиз"
     ],
     "repository_state": {
-      "head": "e89e8a1",
+      "head": "ebaf054",
       "branch": "opus/p0-6-green-suites",
-      "dirty_paths_at_sync": 55,
-      "note": "На момент синхронизации рабочее дерево не закоммичено: файлы пакета 096–108, скрипты, тесты и docs/project_memory — локальные. Клон ветки увидит это состояние только после commit + push."
+      "note": "post-OCR work committed and pushed; handover pack datasets/post_ocr_samples/ is in the tree"
     },
     "current_state_note": "Chain 098B→resolver→099→100→101→init→107→108 applied 14:32:02–14:32:03Z, every step OK; verify-only missing=[]; runtime checks under NOBYPASSRLS passed, all negative writes 42501; data unchanged (4149 tenants, 57 ledger entries, 0 posting legs, 0 schedules). Evidence ev-p0b-rollout-applied-20261207, ev-p0b-runtime-checks-target-20261207.",
     "next_action": "Dev host: pull b1866ee, set AI_QWEN_ENDPOINT/AI_QWEN_MODEL, run doc_analysis eval baseline, then SFT + LoRA"

@@ -1,0 +1,23 @@
+{
+ "note": "anonymized replay samples of the post-OCR stage; see README.md",
+ "documents": [
+  {
+   "dir": "act_2182_нши",
+   "document_type": "act",
+   "number": "2182-НШИ",
+   "obligations": 1,
+   "ocr_chars": 2216,
+   "tokens": 1469,
+   "latency_ms": 283003
+  },
+  {
+   "dir": "dkp_2182_нши",
+   "document_type": "dkp",
+   "number": "2182-НШИ",
+   "obligations": 7,
+   "ocr_chars": 12956,
+   "tokens": 1346,
+   "latency_ms": 153212
+  }
+ ]
+}

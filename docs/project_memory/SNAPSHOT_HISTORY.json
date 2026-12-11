@@ -88,9 +88,30 @@
         "repository_state": "exported",
         "verification_status": "not_verified",
         "evidence_references": []
+      },
+      {
+        "snapshot_id": "ab4034df-32d7-4602-bbe9-d8fdbd819e8c",
+        "created_at": "2026-12-11T14:23:24Z",
+        "description": "Repository snapshot export",
+        "files_included": [
+          "VERIFICATION_EVIDENCE.json",
+          "PRODUCTION_READINESS.json",
+          "WORK_ITEMS.json",
+          "AGENT_ACTIVITY.json",
+          "PROJECT_STATE.json",
+          "ARCHITECTURE_PACKAGES.json",
+          "SNAPSHOT_HISTORY.json",
+          "BLOCKERS.json",
+          "ARCHITECTURE_DECISIONS.json"
+        ],
+        "git_head": null,
+        "git_branch": null,
+        "repository_state": "exported",
+        "verification_status": "not_verified",
+        "evidence_references": []
       }
     ],
-    "last_updated": "2026-12-08T12:02:57Z",
+    "last_updated": "2026-12-11T14:23:24Z",
     "updated_by": "hermes"
   }
 }
