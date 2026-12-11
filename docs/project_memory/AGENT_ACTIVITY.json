@@ -912,9 +912,23 @@
           "docs/project_memory/ARCHITECTURE_DECISIONS.json"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-llm-service-warmup-20261211",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "activity_type": "operations",
+        "summary": "llama-server moved from ad-hoc background launches to a systemd user unit with an ExecStartPre page-cache warm-up (deploy/systemd/llama-qwen4.service, linger on, Restart=on-failure, OOMScoreAdjust=-500); doc_analysis timeout raised 600 -> 900 s in the panel profile, backend/config.py legacy alias and .env.example. Restart verified: /v1/models 200, prefill 45.6 tok/s, decode 9.67 tok/s, effective params timeout_s=900.",
+        "timestamp": "2026-12-11T12:50:00Z",
+        "affected_artifacts": [
+          "deploy/systemd/llama-qwen4.service",
+          "backend/config.py",
+          "backend/ai/llm_params.py",
+          ".env.example"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-11T11:11:26Z",
+    "last_updated": "2026-12-11T12:48:27Z",
     "updated_by": "hermes"
   }
 }
