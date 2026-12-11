@@ -1,117 +1,150 @@
-# RUNBOOK — свежая БД по последней схеме (без миграций и сверки)
+# RUNBOOK — тестовая БД с нуля (последняя схема, без миграций)
 
-Статус: **ОТРАБОТАНО на dev 2026-12-08**. Заменяет `WO_P0B_RECONCILIATION_ENV_TARGET.md`
-и снимает необходимость сверки с legacy-базами.
+Статус: **отработано 2026-12-11** на PostgreSQL 18, сборка с нуля одной командой за ~6 с.
+Исторических клиентов нет, alembic-миграции не проигрываются — только штамп.
 
-Основание (Owner decision 2026-12-08): исторических клиентов нет, БД только для
-разработки, миграции не нужны — нужна база по последней схеме, наполняемая
-случайными данными и удаляемая по необходимости.
+## 0. Что чем является
 
-## 0. Что чем не является
+- `backend/migrations/ddl/canonical_schema_bootstrap.sql` + DDL `090`–`115` —
+  единственный источник схемы. Порядок файлов зашит в
+  `backend/scripts/bootstrap_test_db.py`.
+- `098B_p0b_ledger_structural_integrity.sql` обязателен (без него `099`
+  останавливается на preflight). Запускается через
+  `backend/scripts/p0b_apply_098b.py`: обёртка пломбирует артефакт FK-базлайна
+  и только потом применяет файл. Цепочка: `098` → `098B` → `099`.
+- Скрипт идемпотентен: повторный запуск на собранной БД проходит и печатает
+  `skip 098B (already applied)`, `skip runtime role ...`.
+- `app.tenants` — legacy-вью из bootstrap без GRANT для runtime-роли
+  (`has_table_privilege=False`); приложение её не читает, тенанты идут через
+  `public.tenants`.
 
-- `canonical_schema_bootstrap.sql` + DDL `090`–`108` — единственный источник схемы.
-  Alembic-миграции не проигрываются, только штамп head.
-- Старая база не мигрируется: она переименовывается в `<db>_legacy_<date>` и
-  остаётся на диске до отдельного решения об удалении.
-- Имя БД обязано совпадать с `DATABASE_ADMIN_URL` из `.env`: alembic-guard
-  (`backend/migrations/env.py:142`) сверяет db/usr с литералами и отвергает
-  любое другое имя.
+## 1. Что нужно на хосте
 
-## 1. Подготовка
+- PostgreSQL 18 на `127.0.0.1:5432`, суперпользовательский DSN;
+- клиент `psql` в PATH;
+- Python-окружение проекта: `.venv` (asyncpg, psycopg, alembic);
+- `.env` с `DATABASE_URL` / `DATABASE_ADMIN_URL` (для API после сборки).
+
+Проверка доступности:
 
 ```bash
-cd <project>
-test -n "$(ls -A /tmp)"   # рабочая папка для дампов/логов
 pg_isready -h 127.0.0.1 -p 5432
 ```
 
-Нужны: суперпользователь из `DATABASE_ADMIN_URL`, роль `<runtime>_rls`
-(NOBYPASSRLS) и definer-роли, которые создаёт `090`.
-
-## 2. Создание базы
+## 2. Сборка одной командой
 
 ```bash
-NAME=$(python3 -c "import urllib.parse as u,re;print(u.urlparse(re.sub(r'\+asyncpg','',[l for l in open('.env') if l.startswith('DATABASE_ADMIN_URL=')][0].split('=',1)[1].strip().strip('\"'),count=1)).path.lstrip('/'))")
-createdb "${NAME}_dev"
+cd <project>
+PYTHONPATH=$PWD/backend:$PWD .venv/bin/python -m backend.scripts.bootstrap_test_db \
+  --admin-dsn "postgresql://postgres@127.0.0.1:5432/<db>" \
+  --runtime-role "<db>_rls" \
+  --create-db --seed --stamp-alembic
 ```
 
-## 3. Схема
+Ожидаемый хвост:
 
-```bash
-psql -X -q -v ON_ERROR_STOP=1 -d "${NAME}_dev" -f backend/migrations/ddl/canonical_schema_bootstrap.sql
-
-for f in 090_outbox_definer_role.sql \
-         091_outbox_definer_failure_path.sql 092_partition_maintenance_log_v2.sql \
-         093_settings_registry.sql 094_outbox_claim_batch_skip_inactive_tenants.sql \
-         095_outbox_archive_schema.sql 096_knowledge_revisions.sql \
-         097_knowledge_revisions_tenant_fk.sql 096_knowledge_revisions_runtime_grants.sql; do
-  psql -X -q -v ON_ERROR_STOP=1 -v runtime_role="${NAME}_rls" --single-transaction \
-       -d "${NAME}_dev" -f "backend/migrations/ddl/$f" || break
-done
-
-python -m backend.scripts.init_runtime_privileges --admin-dsn "<dsn:_dev>" --runtime-role "${NAME}_rls"
-
-psql ... -f 098_p0b_ledger_integrity_and_preauth_ddl.sql
-psql ... -f 098B_p0b_ledger_structural_integrity.sql   # -v artifact_verified=1 -v artifact_database="${NAME}_dev"
-psql ... -f 099_p0b_definer_ownership.sql
-psql ... -f 100_p0b_identity_rls.sql
-psql ... -f 101_p0b_runtime_acl.sql
-psql ... -f 107_p0b_audit_runtime_privileges.sql
-psql ... -f 108_posting_idempotency.sql
+```
+ok  execute_partitioning.py
+ok  alembic stamp 001_canonical_schema_baseline
+login: admin@<домен> / Realtoros2026!
+ok  init_runtime_privileges --verify-only
+RESULT: OK — database is at the test state
 ```
 
-Каждый файл — с `-v ON_ERROR_STOP=1 -v runtime_role="${NAME}_rls" --single-transaction`;
-`098B`–`107` печатают `RESULT: OK`.
+Флаги:
 
-## 4. Три шага, без которых приложение не стартует зелёным
+| флаг | что делает |
+|---|---|
+| `--create-db` | создаёт БД (подключается к maintenance-базе `postgres`) |
+| `--seed` | `seed_dev.py` (демо-агентство, админ, объекты) + `seed_production_demo.py`; оба идемпотентны |
+| `--stamp-alembic` | `alembic stamp 001_canonical_schema_baseline` |
+| `--verify-only` | только `init_runtime_privileges --verify-only` |
 
-1. **Права после 108.** `108` создаёт `app.posting_idempotency_keys` уже после
-   выдачи матрицы, поэтому `init_runtime_privileges` нужно запустить **после**
-   `107`/`108` в режиме применения (не `--verify-only`); на dev он довыдал
-   `missing before: 3`.
-2. **Штамп alembic.**
-   `ALEMBIC_DATABASE_URL=<admin dsn с host 127.0.0.1> ALEMBIC_ALLOW_TCP=1
-   ALEMBIC_ALLOW_HOST=127.0.0.1 ALEMBIC_ALLOW_DB="$NAME" ALEMBIC_ALLOW_PORT=5432
-   alembic stamp 001_canonical_schema_baseline`
-3. **Партиции.** `python backend/scripts/execute_partitioning.py` (bootstrap создаёт
-   только `y2026m11/m12`; имена — `_yYYYYmMM`, это же принимает
-   `validate_architecture.check_partition_existence` после правки 2026-12-08).
+Без флагов выполняется только схема + права + партиции.
 
-## 5. Пароль runtime и данные
+Что скрипт делает по шагам:
 
-```bash
-# ALTER ROLE <runtime>_rls WITH LOGIN PASSWORD <DB_RUNTIME_PASSWORD>
-python backend/scripts/seed_dev.py                 # демо-агентство + админ
-# +N случайных тенантов/клиентов: insert как admin с
-#   set_config('app.current_tenant_id',...) + app.bind_session(tid, actor,'USER')
-```
+1. создаёт runtime-роль, если её нет: `LOGIN NOBYPASSRLS` (без пароля);
+2. `canonical_schema_bootstrap.sql`;
+3. DDL `090,091,092,093,094,095,096,096_runtime_grants,097,098`;
+4. `098B` через обёртку (или skip, если объекты уже есть);
+5. DDL `099,100,101`;
+6. `init_runtime_privileges` (применение);
+7. DDL `107,108,109,110,111,112,113,114,115`;
+8. `init_runtime_privileges` (применение) — новые таблицы после матрицы прав;
+9. `execute_partitioning.py` (партиции на 12 месяцев);
+10. `--stamp-alembic`, `--seed` — если запрошены;
+11. `init_runtime_privileges --verify-only` → `RESULT: OK`.
 
-## 6. Проверки приёмки
+Все `psql` идут с `--single-transaction` и `ON_ERROR_STOP=1`, получают
+`-v runtime_role=<role>`.
 
-```bash
-python -m backend.scripts.init_runtime_privileges --admin-dsn "<dsn>" --runtime-role "${NAME}_rls" --verify-only   # RESULT: OK
-python -m backend.scripts.run_automation_check --dsn "<runtime dsn>"
-pytest backend/tests/integration/p0b/test_p0b_chain.py -q          # 19 passed (нужен PGPASSWORD для psql под runtime)
-uvicorn backend.main:app (PYTHONPATH=$PWD/backend:$PWD) ; GET /health
-```
+## 3. Два известных ограничения
 
-Ожидаемо в `run_automation_check`: `retire` блокирован дефектом
-`DEF-P06F-OUTBOX-MAINT-001`, `sla_scan_schedule` — до авторизованного step 10a.
-Всё остальное `ok`.
-
-## 7. Переключение без потери данных
+- **Alembic-guard.** `backend/migrations/env.py` разрешает TCP-штамп только для
+  имени БД из `.env` (литерал в коде). При сборке БД с другим именем скрипт
+  печатает `warn alembic stamp skipped: ...` и продолжает: для тестовой БД
+  `alembic_version` не нужен. Если нужен — назовите БД как в `.env`.
+- **Пароль runtime-роли** скрипт не задаёт. Перед запуском API:
 
 ```sql
-ALTER DATABASE "<name>" RENAME TO "<name>_legacy_<date>";
-ALTER DATABASE "<name>_dev" RENAME TO "<name>";
+ALTER ROLE "<db>_rls" WITH PASSWORD '<из DATABASE_URL>';
 ```
-Затем перезапуск API: `.env` не меняется. Старую базу удалять только отдельным
-решением, после подтверждения, что она не нужна.
+
+## 4. Приёмка
+
+```bash
+# права (read-only, 15 проверок) — уже выполнено скриптом
+python -m backend.scripts.init_runtime_privileges --admin-dsn "<admin dsn>" --runtime-role "<db>_rls" --verify-only
+
+# схема и данные
+psql -h 127.0.0.1 -U postgres -d <db> -tAc \
+  "select (select count(*) from public.tenants), (select count(*) from app.clients), (select count(*) from app.deals)"
+
+# API на собранной БД
+DATABASE_URL="postgresql+asyncpg://<db>_rls:<pw>@127.0.0.1:5432/<db>" \
+SECRET_KEY=devsecret PYTHONPATH=$PWD/backend:$PWD \
+  .venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8090
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8090/health        # 200
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8090/health/ready  # 200
+```
+
+Логин — `admin@<домен из seed_dev.py>` / `Realtoros2026!` (email берите из
+`public.users`, он есть и в выводе `--seed`).
+
+Проверенный результат 2026-12-11 на двух новых БД (`reos_zero_v2`,
+`reos_zero_v3`) и новой роли: RC 0, `RESULT: OK`, 2 тенанта, 3 клиента,
+3 сделки, 15 партиций, `/health` и `/health/ready` → 200, `POST /auth/login`
+→ 200, `GET /api/v1/clients` и `/api/v1/deals` → 200.
+
+## 5. Фронт для ручного теста
+
+```bash
+cd frontend
+BACKEND_ORIGIN=http://127.0.0.1:8090 NEXT_PUBLIC_API_URL= npx next build && npx next start -p 3000
+```
+
+## 6. Тесты, которым нужна БД
+
+```bash
+python -m backend.scripts.run_automation_check --dsn "<runtime dsn>"   # ожидаемо: retire-блок и sla_scan_schedule
+pytest backend/tests/integration/p0b/test_p0b_chain.py -q              # нужен суперпользовательский DATABASE_URL
+```
+
+## 7. Очистка
+
+Тестовые БД и роли удаляются только по отдельному решению:
+
+```sql
+DROP DATABASE <db>;
+DROP ROLE "<db>_rls";
+```
 
 ## 8. Продакшн
 
 Тот же порядок на целевом сервере, плюс:
-1. `pg_dump -Fc` и проверенный restore в scratch-БД **до** любых изменений.
-2. Окно и явное разрешение Owner; шаг 10a — отдельным тикетом.
+
+1. `pg_dump -Fc` и проверенный restore в scratch-БД **до** изменений.
+2. Окно и явное разрешение Owner; шаг 10a (SLA-расписание) — отдельным тикетом.
 3. Деплой приложения только после `--verify-only` → `RESULT: OK` и зелёного
    `/health`.
