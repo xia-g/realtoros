@@ -1426,9 +1426,20 @@
         "verification_date": "2026-12-11T14:23:11Z",
         "verification_result": "not_verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-fresh-db-bootstrap-helper-20261211",
+        "task_id": "deploy-fresh-db-bootstrap-helper-20261211",
+        "evidence_type": "runtime_verification",
+        "description": "Build from zero twice with the final helper: reos_zero_v2 (existing role) and reos_zero_v3 (new DB + new role reos_zero_v3_rls, --create-db --seed). Both RC 0, 'RESULT: OK', 2 tenants / 3 clients / 3 deals / 15 partitions, seed login printed. On reos_zero_v2 the API ran as runtime role NOBYPASSRLS: /health 200, /health/ready 200, POST /api/v1/auth/login 200 (token), GET /api/v1/clients 200 (3), GET /api/v1/deals 200. Rerun on built DB: RC 0, 'skip 098B (already applied)'.",
+        "source_path_or_reference": "backend/scripts/bootstrap_test_db.py, docs/architecture/target-database/RUNBOOK_FRESH_DB.md",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-11T17:05:00Z",
+        "verification_result": "passed",
+        "verified_by": "ML AI Code"
       }
     ],
-    "last_updated": "2026-12-11T14:23:11Z",
+    "last_updated": "2026-12-11T16:42:53Z",
     "updated_by": "hermes"
   }
 }

@@ -6,7 +6,7 @@ Current status: The stage is implemented and committed (`b1866ee`): upload → O
 Dependencies:
   - Dev host with Tesseract + Qwen4 served over an OpenAI-compatible endpoint (port 8002 assumed); `.env` gets `AI_QWEN_ENDPOINT`, `AI_QWEN_MODEL=qwen4`, `DOC_ANALYSIS_MIN_CONFIDENCE=0.75`
   - Migration `110_document_intake_chain.sql` applied on the dev DB, then `init_runtime_privileges` re-run and `--verify-only` reporting `RESULT: OK`
-  - Branch `opus/p0-6-green-suites` at `b1866ee` pulled on the dev host
+  - Branch `opus/p0-6-green-suites` at `8683caf` pulled on the dev host; a fresh host builds its test DB with one command from `docs/architecture/target-database/RUNBOOK_FRESH_DB.md` (`python -m backend.scripts.bootstrap_test_db --admin-dsn ... --runtime-role ... --create-db --seed --stamp-alembic`)
   - GPU host for LoRA training (this workspace has no GPU)
 Acceptance criteria:
   - `doc_analysis analyze <real document>` returns `analysis_mode: "llm"` with document type, parties, property, amounts and routing

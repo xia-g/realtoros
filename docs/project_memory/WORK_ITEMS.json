@@ -4288,9 +4288,35 @@
         "modified_files": [],
         "unresolved_issues": [],
         "next_action": ""
+      },
+      {
+        "task_id": "deploy-fresh-db-bootstrap-helper-20261211",
+        "title": "Fresh test DB in one command: bootstrap_test_db helper + rewritten runbook",
+        "description": "Added backend/scripts/bootstrap_test_db.py: creates the database and the runtime role, applies canonical bootstrap + DDL 090..115 in release order (098 -> 098B via p0b_apply_098b -> 099), runs init_runtime_privileges twice (after 101 and after 115), creates partitions, optionally stamps alembic and seeds (seed_dev + seed_production_demo). Idempotent: reruns skip 098B and the role. Rewrote docs/architecture/target-database/RUNBOOK_FRESH_DB.md for a foreign host: prerequisites, one-command build, expected output, flags, known limits (alembic guard pins the .env DB name; runtime role password set separately), acceptance, API/frontend start, prod notes.",
+        "phase": "P0B-DEPLOY",
+        "architecture_package": "pkg-backend-001",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "ML AI Code",
+        "created_at": "2026-12-11T16:42:53Z",
+        "updated_at": "2026-12-11T16:42:53Z",
+        "acceptance_criteria": [
+          "One command builds an empty DB to the test state with RC 0 and RESULT: OK",
+          "Runtime role created automatically with LOGIN NOBYPASSRLS",
+          "098B applied through the sealing wrapper; reruns skip it",
+          "Partitions created and init_runtime_privileges --verify-only passes",
+          "Runbook tells another host exactly what to run, in order, with expected output"
+        ],
+        "implementation_summary": "",
+        "verification_status": "not_verified",
+        "evidence_references": [],
+        "modified_files": [],
+        "unresolved_issues": [],
+        "next_action": ""
       }
     ],
-    "last_updated": "2026-12-11T14:23:18Z",
+    "last_updated": "2026-12-11T16:42:53Z",
     "updated_by": "hermes"
   }
 }
