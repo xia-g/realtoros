@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { login, session } from '@/lib/api'
+import { login, session, setupStatus } from '@/lib/api'
 import { useAuthStore } from '@/store/auth'
 import { loginSchema } from '@/schemas/auth'
 import { safeReturnTo } from '@/lib/form-draft'
@@ -28,6 +28,22 @@ export default function LoginPage() {
     setExpired(params.get('expired') === '1')
     returnToRef.current = params.get('returnTo')
   }, [])
+
+  // A database without users cannot authenticate anyone: send the operator to the
+  // first-run wizard instead of showing a login form that can only fail.
+  useEffect(() => {
+    let cancelled = false
+    setupStatus()
+      .then((status) => {
+        if (!cancelled && !status.initialized) router.replace('/setup')
+      })
+      .catch(() => {
+        // Status is best-effort: a backend hiccup must not hide the login form.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [router])
 
   const form = useForm<z.infer<typeof loginSchema>>({
     resolver: zodResolver(loginSchema),

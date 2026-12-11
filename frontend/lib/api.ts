@@ -254,3 +254,45 @@ export async function promoteDocumentToDeal(
     deal_id: dealId,
   })
 }
+
+// ── First-run setup ───────────────────────────────────────────────────
+// The panel shows this wizard while the installation has no users: a freshly
+// bootstrapped database contains only the platform tenant.
+
+export interface SetupStatus {
+  initialized: boolean
+  users: number
+  organizations: number
+  requires: string[]
+  legal_forms: Record<string, string>
+  tax_regimes: string[]
+}
+
+export interface SetupOrganization {
+  legal_form: 'IP' | 'LLC' | 'AGENCY' | 'SELF_EMPLOYED'
+  name: string
+  legal_name: string
+  inn: string
+  kpp: string
+  ogrn: string
+  tax_regime: string
+  address: { country: string; postal_code: string; city: string; line: string }
+  phone: string
+  email: string
+  director_name: string
+  director_position: string
+}
+
+export interface SetupRequest {
+  organization: SetupOrganization
+  bank: { bank_name: string; bik: string; account: string; corr_account: string }
+  admin: { email: string; password: string; first_name: string; last_name: string; phone: string }
+}
+
+export async function setupStatus(): Promise<SetupStatus> {
+  return api.get<SetupStatus>('/api/v1/setup/status')
+}
+
+export async function setupInitialize(body: SetupRequest): Promise<AuthResponse> {
+  return api.post<AuthResponse>('/api/v1/setup/initialize', body)
+}
