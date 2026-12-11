@@ -19,6 +19,7 @@ import logging
 import os
 import sys
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, Request
 from pydantic import BaseModel
@@ -459,7 +460,7 @@ async def _apply_post_ocr_result(
             user_id=UUID(str(tenant.user_id)),
             actor_type="USER",
         )
-    except (TypeError, ValueError):
+    except Exception:  # noqa: BLE001 — a broken identity must not fail the whole job
         logger.warning("post-OCR application needs a user identity for %s", document_id)
         return {"applied": False, "status": "review", "error": "user_identity_unknown"}
 
