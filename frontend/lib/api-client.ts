@@ -14,9 +14,37 @@ export class ApiError extends Error {
   }
 }
 
+export function isTokenExpired(token: string, skewSeconds = 30): boolean {
+  // The backend answers 403 (not 401) for a missing or invalid bearer, so a stale
+  // token in localStorage would surface as "Authentication required" on every
+  // screen instead of sending the operator back to the login form. Check the JWT
+  // expiry locally before the request leaves the browser.
+  try {
+    const payload = token.split('.')[1]
+    if (!payload) return true
+    const json = JSON.parse(
+      decodeURIComponent(
+        atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
+          .split('')
+          .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+          .join(''),
+      ),
+    ) as { exp?: number }
+    if (!json.exp) return false
+    return json.exp * 1000 <= Date.now() + skewSeconds * 1000
+  } catch {
+    return false
+  }
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const token = getAuthToken()
   const organizationId = getOrganizationId()
+
+  if (token && isTokenExpired(token)) {
+    if (typeof window !== 'undefined') handleSessionExpired(window.location.pathname)
+    throw new ApiError(401, 'AUTH_EXPIRED')
+  }
 
   // Multipart uploads must let the browser set the boundary itself.
   const isFormData =
@@ -33,7 +61,11 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   if (!res.ok) {
     // 401 on a request that carried a token means the session expired (P0-C3):
     // snapshot the screen before anything navigates away, then surface it.
-    if (res.status === 401 && token && typeof window !== 'undefined') {
+    if (token && typeof window !== 'undefined' && res.status === 401) {
+      handleSessionExpired(window.location.pathname)
+    }
+    // The API signals a missing/expired bearer with 403 and this exact wording.
+    if (token && typeof window !== 'undefined' && res.status === 403 && /Authentication required|Bearer token/i.test(await res.clone().text())) {
       handleSessionExpired(window.location.pathname)
     }
     const body = await res.text()
