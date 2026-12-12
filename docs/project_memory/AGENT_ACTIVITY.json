@@ -1029,9 +1029,18 @@
           "backend/api/routes/activity.py"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-post-ocr-manual-apply-20261213",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Post-OCR write path made operator-controlled: auto_create_deal/auto_attach_deal flags (default off) gate deal creation and attachment; the auto-created deal 2182-НШИ was removed at the owner's request and its ДКП unlinked",
+        "timestamp": "2026-12-13T00:45:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-12T17:28:24Z",
+    "last_updated": "2026-12-12T21:43:42Z",
     "updated_by": "hermes"
   }
 }

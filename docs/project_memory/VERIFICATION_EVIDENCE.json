@@ -1492,9 +1492,20 @@
         "verification_date": "2026-12-12T17:28:24Z",
         "verification_result": "not_verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-post-ocr-manual-apply-20261213",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "live_verification",
+        "description": "Post-OCR stops writing without a human: unit tests 148 passed (2 new cases assert that with the flags off nothing is created/attached and the plan comes back as review with auto_create_disabled/auto_attach_disabled); live ДКП re-run returned {action: review, reasons: [auto_create_disabled], proposed_action: create_deal, applied: false}; the auto-created deal 2182-НШИ (32b97675) is soft-deleted with its 3 parties removed and its canonical document unlinked, dashboard reports 0 active deals",
+        "source_path_or_reference": "backend/tests/unit/ai/test_post_ocr_application.py; backend/migrations/ddl/117_post_ocr_auto_apply_flags.sql; commit 1bb3dc1",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-13T00:45:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-12T17:28:24Z",
+    "last_updated": "2026-12-12T21:43:42Z",
     "updated_by": "hermes"
   }
 }
