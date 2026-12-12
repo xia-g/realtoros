@@ -1005,9 +1005,20 @@
           "/etc/letsencrypt/live/ai.spcnn.ru-0001"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-first-run-completed-20261212",
+        "task_id": "",
+        "activity_type": "operations",
+        "summary": "Owner finished the first-run wizard at ai.spcnn.ru/setup on the clean realtoros database: tenant ИП Шульгина ИЮ (INDEPENDENT_REALTOR, owner bound to the admin user), organization legal_form IP, ИНН 780527855675, УСН доходы минус расходы, no КПП (ИП), administrator m@spcnn.ru; membership, company card and compliance profile created. /api/v1/setup/status now reports initialized=true, users=1, organizations=1. Because a fresh database carries default LLM settings (empty endpoint, max_tokens 4096, timeout 120 for post_ocr and 65 for business), the post-OCR profile was pointed at the local server: endpoint http://127.0.0.1:8088/v1, max_tokens 8192, timeout_s 900, temperature 0.0, business timeout 300, and the API was restarted to drop cached settings. Verified afterwards: API health 200, llama.cpp /v1/chat/completions 200, OCR node listening on 8001, panel on 3000, nginx active.",
+        "timestamp": "2026-12-12T13:55:00Z",
+        "affected_artifacts": [
+          "public.system_settings"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-12T13:46:17Z",
+    "last_updated": "2026-12-12T13:55:49Z",
     "updated_by": "hermes"
   }
 }

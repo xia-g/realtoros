@@ -1470,9 +1470,20 @@
         "verification_date": "2026-12-12T13:46:52Z",
         "verification_result": "not_verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-first-run-completed-20261212",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "runtime_verification",
+        "description": "The owner completed the first-run wizard on the clean database through the panel at ai.spcnn.ru/setup, and the installation is now initialised with real agency data.",
+        "source_path_or_reference": "",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-12T13:55:49Z",
+        "verification_result": "not_verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-12T13:46:52Z",
+    "last_updated": "2026-12-12T13:55:49Z",
     "updated_by": "hermes"
   }
 }
