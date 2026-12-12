@@ -40,16 +40,23 @@ async def get_company(company_id: str):
         row = await conn.fetchrow("SELECT * FROM public.companies WHERE id = $1", company_id)
         if not row:
             raise HTTPException(status_code=404, detail="Company not found")
-        # Also load tax_regime info
-        regime = await conn.fetchrow(
-            "SELECT regime_type, valid_from, valid_to FROM accounting.tax_regime WHERE company_id = $1 AND is_active = true",
-            company_id,
-        )
         result = dict(row)
-        if regime:
-            result["regime_type"] = regime["regime_type"]
-            result["regime_valid_from"] = str(regime["valid_from"]) if regime["valid_from"] else None
-            result["regime_valid_to"] = str(regime["valid_to"]) if regime["valid_to"] else None
+        # The canonical column is public.companies.tax_regime; accounting.tax_regime
+        # belongs to the legacy schema and does not exist in a canonical database
+        # (querying it unconditionally made this endpoint answer 500). Consult it
+        # only when the table is there, and then only for the validity window.
+        result["regime_type"] = row.get("tax_regime")
+        has_legacy = await conn.fetchval("SELECT to_regclass('accounting.tax_regime') IS NOT NULL")
+        if has_legacy:
+            regime = await conn.fetchrow(
+                "SELECT regime_type, valid_from, valid_to FROM accounting.tax_regime"
+                " WHERE company_id = $1 AND is_active = true",
+                company_id,
+            )
+            if regime:
+                result["regime_type"] = regime["regime_type"] or result["regime_type"]
+                result["regime_valid_from"] = str(regime["valid_from"]) if regime["valid_from"] else None
+                result["regime_valid_to"] = str(regime["valid_to"]) if regime["valid_to"] else None
         return result
 
 
@@ -143,8 +150,12 @@ async def update_company(company_id: str, body: dict[str, Any]):
                 company_id, combined,
             )
 
-        # Update tax_regime in accounting schema (store main regime only)
-        if "tax_regime" in body or "tax_regime_extra" in body:
+        # Mirror the main regime into the legacy accounting table, but only when it
+        # exists: a canonical database has no accounting.tax_regime, and the
+        # unconditional UPDATE made every save answer 500.
+        if ("tax_regime" in body or "tax_regime_extra" in body) and await conn.fetchval(
+            "SELECT to_regclass('accounting.tax_regime') IS NOT NULL"
+        ):
             await conn.execute(
                 "UPDATE accounting.tax_regime SET regime_type = $2 WHERE company_id = $1 AND is_active = true",
                 company_id, main_regime or body.get("tax_regime", "usn_income"),
