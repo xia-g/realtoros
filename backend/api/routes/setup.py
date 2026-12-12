@@ -351,6 +351,16 @@ async def setup_initialize(body: SetupRequest) -> dict:
                 org.director_position or "",
                 org.tax_regime,
             )
+            # A tenant without a company mapping fails closed on every accounting
+            # scoped endpoint (uploads answer 403 ACCOUNTING_TENANT_UNMAPPED), so the
+            # wizard binds the company it just created to the organization.
+            await conn.execute(
+                """INSERT INTO compliance.company_organization_mapping
+                       (id, organization_id, company_id, is_default, status, created_by)
+                   VALUES (gen_random_uuid(), $1, $2, true, 'active', 'setup')""",
+                tenant_id,
+                company_id,
+            )
     except HTTPException:
         raise
     except asyncpg.UniqueViolationError as exc:  # a race that slipped past the lock

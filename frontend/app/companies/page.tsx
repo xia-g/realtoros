@@ -5,26 +5,51 @@ import { Sidebar } from '@/components/layout/sidebar'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
+// Canonical tax-regime vocabulary (what the backend stores in
+// public.companies.tax_regime). The panel used to speak the legacy lowercase
+// dialect, so a company created through the setup wizard (USN_INCOME_MINUS_EXPENSES)
+// matched no option: the select showed the raw enum and the label fell back to it.
 const REGIME_OPTIONS = [
-  { value: 'usn_income', label: 'УСН «Доходы»' },
-  { value: 'usn_income_expense', label: 'УСН «Доходы минус Расходы»' },
-  { value: 'osno', label: 'ОСНО (общая система)' },
-  { value: 'psn', label: 'Патент (ПСН)' },
+  { value: 'USN_INCOME', label: 'УСН «Доходы»' },
+  { value: 'USN_INCOME_MINUS_EXPENSES', label: 'УСН «Доходы минус расходы»' },
+  { value: 'OSN', label: 'ОСНО (общая система)' },
+  { value: 'PATENT', label: 'Патент (ПСН)' },
+  { value: 'NPD', label: 'НПД (самозанятый)' },
+  { value: 'SELF_EMPLOYED', label: 'Самозанятый' },
 ]
+
+// Legacy spellings still show up in rows written before the canonical model.
+const LEGACY_REGIME: Record<string, string> = {
+  usn_income: 'USN_INCOME',
+  usn_income_expense: 'USN_INCOME_MINUS_EXPENSES',
+  usn_income_minus_expenses: 'USN_INCOME_MINUS_EXPENSES',
+  osno: 'OSN',
+  osn: 'OSN',
+  psn: 'PATENT',
+  patent: 'PATENT',
+  npd: 'NPD',
+  self_employed: 'SELF_EMPLOYED',
+}
+
+const canonRegime = (value?: string): string => {
+  const raw = (value || '').trim()
+  if (!raw) return ''
+  return LEGACY_REGIME[raw.toLowerCase()] ?? raw.toUpperCase()
+}
 
 // Совместимые режимы (какие можно выбирать вместе)
 const COMPATIBLE: Record<string, string[]> = {
-  usn_income: ['psn'],
-  usn_income_expense: ['psn'],
-  psn: ['usn_income', 'usn_income_expense'],
-  osno: [],
+  USN_INCOME: ['PATENT'],
+  USN_INCOME_MINUS_EXPENSES: ['PATENT'],
+  PATENT: ['USN_INCOME', 'USN_INCOME_MINUS_EXPENSES'],
+  OSN: [],
 }
 
 const defaultCompany = {
   name: '', inn: '', kpp: '', ogrn: '', legal_address: '', actual_address: '',
   okved: '', bank_name: '', bank_bik: '', bank_account: '',
   phone: '', email: '', ceo_name: '', ceo_position: '',
-  tax_regime: 'usn_income',
+  tax_regime: 'USN_INCOME',
   tax_regime_extra: '',
 }
 
@@ -58,15 +83,11 @@ export default function CompaniesPage() {
   const loadCompany = async (id: string) => {
     try {
       const r = await api.get<any>(endpoints.companies + '/' + id)
-      let regime = r.tax_regime || r.regime_type || 'usn_income'
-      // Parse combined regimes (e.g. "usn_income+psn")
-      let main = regime
-      let extra = ''
-      if (regime.includes('+')) {
-        const parts = regime.split('+')
-        main = parts[0]
-        extra = parts.slice(1).join('+')
-      }
+      let regime = r.tax_regime || r.regime_type || 'USN_INCOME'
+      // Parse combined regimes (e.g. "USN_INCOME+PATENT") and normalise legacy spellings.
+      const parts = regime.split('+')
+      const main = canonRegime(parts[0])
+      const extra = canonRegime(parts.slice(1).join('+'))
       setForm({
         name: r.name || '', inn: r.inn || '', kpp: r.kpp || '', ogrn: r.ogrn || '',
         legal_address: r.legal_address || '', actual_address: r.actual_address || '',
@@ -88,7 +109,10 @@ export default function CompaniesPage() {
   const regimeLabel = (v: string) => {
     if (!v) return '—'
     const parts = v.split('+')
-    return parts.map(p => REGIME_OPTIONS.find(r => r.value === p)?.label || p).join(' + ')
+    return parts
+      .map((p) => canonRegime(p))
+      .map((p) => REGIME_OPTIONS.find((r) => r.value === p)?.label || p)
+      .join(' + ')
   }
 
   return (

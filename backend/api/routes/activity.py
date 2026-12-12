@@ -23,7 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.api.dependencies import TenantContext, get_session, get_verified_tenant_context
 from backend.core.audit.access_log import record_access
 
-router = APIRouter(prefix="/activity", tags=["Activity"])
+# The prefix comes from include_router(..., prefix="/activity"); repeating it here
+# produced /api/v1/activity/activity/events, which the panel never called.
+router = APIRouter(tags=["Activity"])
 
 READ_ROLES = frozenset({"admin", "manager"})
 
