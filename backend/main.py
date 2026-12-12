@@ -25,7 +25,11 @@ from backend.api.routes.health import router as health_router
 from backend.config import settings
 from backend.core.error_handlers import register_error_handlers
 from backend.core.logging import configure_logging, get_logger, reattach_logging_handler
-from backend.core.middleware import AccessLogMiddleware, RequestContextMiddleware
+from backend.core.middleware import (
+    AccessLogMiddleware,
+    APIKeyAuthMiddleware,
+    RequestContextMiddleware,
+)
 from backend.core.observability import DatabaseHealthCheck
 
 
@@ -815,6 +819,9 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(AccessLogMiddleware)
     app.add_middleware(RequestContextMiddleware)
+    # Innermost: turns X-API-Key into a Bearer token before routing, so the
+    # access log above can record the key as the actor.
+    app.add_middleware(APIKeyAuthMiddleware)
 
     # ── Global error handlers ──────────────────────────────────
     register_error_handlers(app)
