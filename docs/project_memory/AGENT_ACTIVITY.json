@@ -1016,9 +1016,22 @@
           "public.system_settings"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-db-update-116-20261212",
+        "task_id": "",
+        "activity_type": "operations",
+        "summary": "Updated the live database and services to the pulled release 01d13e5 (post-OCR DRAFT property, deal parties, access log). Applied DDL 116 to realtoros (audit.access_log + 3 partitions; runtime has SELECT/INSERT only, no UPDATE/DELETE - default privileges already covered the new table, init_runtime_privileges reported changed=False), re-ran 093 to add retention.access_log_days=365 without touching the tuned ai.* values, restarted the API (new access-log middleware writes audit.access_log: first request produced channel=api event_type=api.request path=/status status=200), rebuilt and restarted the panel (activity tracker). Found and fixed a defect in the pulled code: the activity router declared prefix=/activity and was included with the same prefix, so the panel posted to /api/v1/activity/events and got 404; after removing the duplicate prefix the route answers 403 (auth) and UI events will land in audit.access_log (commit 9f3dcd6). 309 unit tests pass.",
+        "timestamp": "2026-12-12T15:20:00Z",
+        "affected_artifacts": [
+          "backend/migrations/ddl/116_audit_access_log.sql",
+          "public.system_settings",
+          "backend/api/routes/activity.py"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-12T13:55:49Z",
+    "last_updated": "2026-12-12T17:28:24Z",
     "updated_by": "hermes"
   }
 }
