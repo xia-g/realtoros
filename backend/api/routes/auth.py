@@ -25,6 +25,7 @@ import jwt
 from jwt.exceptions import PyJWTError
 
 from backend.config import settings
+from backend.core.audit.access_log import record_access
 from backend.api.dependencies import (
     get_current_user_or_403,
     get_active_tenant_context,
@@ -94,6 +95,14 @@ async def login(body: LoginRequest):
             body.email,
         )
         if not row or row["password_hash"] != pw_hash:
+            record_access(
+                channel="web",
+                event_type="auth.login.failed",
+                path="/api/v1/auth/login",
+                http_status=401,
+                outcome="denied",
+                detail={"email": body.email[:128]},
+            )
             raise HTTPException(status_code=401, detail="Invalid email or password")
         # Tenant status is checked only after the password and an active
         # membership have both been proven (Owner decision W-1): a failed
@@ -132,6 +141,16 @@ async def login(body: LoginRequest):
             payload["tid"] = str(row["tid"])
         token = jwt.encode(
             payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM
+        )
+        record_access(
+            channel="web",
+            event_type="auth.login",
+            actor_type="USER",
+            actor_user_id=str(row["id"]),
+            tenant_id=str(row["tid"]) if row["tid"] is not None else None,
+            path="/api/v1/auth/login",
+            http_status=200,
+            detail={"role": row["role"] or None},
         )
         return {
             "token": token,

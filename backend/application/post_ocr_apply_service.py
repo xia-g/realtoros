@@ -30,7 +30,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.ai.document_analysis.application import plan_application
+from backend.ai.document_analysis.application import ApplyAction, plan_application
 from backend.application.canonical_document_bridge import ensure_canonical_document
 from backend.application.deal_parties import (
     extract_parties,
@@ -86,6 +86,42 @@ _PROPERTY_SQL = text(
        AND deleted_at IS NULL
      LIMIT 1
     """
+)
+
+_PROPERTY_BY_ADDRESS_SQL = text(
+    """
+    SELECT property_id::text
+      FROM app.properties
+     WHERE tenant_id = CAST(:tenant_id AS uuid)
+       AND address_raw = :address
+       AND deleted_at IS NULL
+     LIMIT 1
+    """
+)
+
+_INSERT_PROPERTY_SQL = text(
+    """
+    INSERT INTO app.properties (
+        property_id, tenant_id, property_type, status, cadastral_number,
+        address_raw, address_parsed, total_area, floor, build_year,
+        created_by, updated_by
+    ) VALUES (
+        gen_random_uuid(), CAST(:tenant_id AS uuid), :property_type, 'DRAFT',
+        :cadastral_number, :address_raw, '{}'::jsonb, :total_area, :floor,
+        :build_year, CAST(:user_id AS uuid), CAST(:user_id AS uuid)
+    )
+    RETURNING property_id::text
+    """
+)
+
+#: Analysis ``property_type`` / ``purpose`` vocabulary → ``app.properties.property_type``.
+_PROPERTY_TYPE_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("apartment", "квартира", "жилое помещение"), "APARTMENT"),
+    (("room", "комната"), "ROOM"),
+    (("house", "дом", "ижс", "жилой дом"), "HOUSE"),
+    (("land", "участок", "земельный"), "LAND"),
+    (("parking", "машино", "гараж"), "PARKING"),
+    (("commercial", "нежилое", "офис", "склад", "помещение"), "COMMERCIAL"),
 )
 
 
@@ -155,6 +191,27 @@ class PostOcrApplyService:
             property_id=property_id,
             transaction_price=price,
         )
+        # The document names an object the tenant has not registered yet. A DRAFT
+        # property is recorded from the document itself, then the plan is re-run;
+        # this happens only on the creating path, never for an attach.
+        if (
+            property_id is None
+            and decision.action is ApplyAction.REVIEW
+            and "property_unresolved" in decision.reasons
+        ):
+            property_id = await self._property_from_analysis(
+                tenant_id, analysis, user_id=user_id, create=True
+            )
+            if property_id:
+                decision = plan_application(
+                    analysis,
+                    resolution,
+                    mode=policy.mode,
+                    min_confidence=policy.min_confidence,
+                    attach_min_score=policy.attach_min_score,
+                    property_id=property_id,
+                    transaction_price=price,
+                )
         result: dict[str, Any] = {
             "plan": decision.to_dict(),
             "applied": False,
@@ -326,20 +383,116 @@ class PostOcrApplyService:
             raise
 
     async def _property_from_analysis(
-        self, tenant_id: str | UUID, analysis: Mapping[str, Any]
+        self,
+        tenant_id: str | UUID,
+        analysis: Mapping[str, Any],
+        *,
+        user_id: str | UUID | None = None,
+        create: bool = False,
     ) -> str | None:
+        """Resolve the document's property by cadastral number or address.
+
+        With ``create=True`` a DRAFT candidate is recorded when the tenant has not
+        registered the object yet; the candidate carries only what the document
+        states and never invents values. The default is read-only, so the attach
+        path writes nothing.
+        """
         for prop in analysis.get("properties") or []:
-            cadastral = (prop or {}).get("cadastral_number")
-            if not cadastral:
+            if not isinstance(prop, dict):
                 continue
-            row = (
-                await self._session.execute(
-                    _PROPERTY_SQL, {"tenant_id": str(tenant_id), "cadastral": cadastral}
-                )
-            ).first()
-            if row:
-                return str(row[0])
+            cadastral = str(prop.get("cadastral_number") or "").strip()
+            address = str(prop.get("address") or "").strip()
+            if cadastral:
+                row = (
+                    await self._session.execute(
+                        _PROPERTY_SQL, {"tenant_id": str(tenant_id), "cadastral": cadastral}
+                    )
+                ).first()
+                if row:
+                    return str(row[0])
+            if address:
+                row = (
+                    await self._session.execute(
+                        _PROPERTY_BY_ADDRESS_SQL, {"tenant_id": str(tenant_id), "address": address}
+                    )
+                ).first()
+                if row:
+                    return str(row[0])
+            if not create or not (cadastral or address):
+                continue
+            return await self._create_property(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                prop=prop,
+                cadastral=cadastral or None,
+                address=address or None,
+            )
         return None
+
+    async def _create_property(
+        self,
+        *,
+        tenant_id: str | UUID,
+        user_id: str | UUID | None,
+        prop: Mapping[str, Any],
+        cadastral: str | None,
+        address: str | None,
+    ) -> str | None:
+        params = {
+            "tenant_id": str(tenant_id),
+            "user_id": str(user_id) if user_id else None,
+            "property_type": _property_type(prop),
+            "cadastral_number": cadastral,
+            "address_raw": address,
+            "total_area": _positive_decimal(prop.get("area_sqm")),
+            "floor": _as_int(prop.get("floor")),
+            "build_year": _as_int(prop.get("build_year") or prop.get("year_built")),
+        }
+        for attempt in range(2):
+            try:
+                async with self._session.begin_nested():
+                    row = (await self._session.execute(_INSERT_PROPERTY_SQL, params)).first()
+                if row:
+                    return str(row[0])
+            except IntegrityError:
+                # Concurrent insert of the same cadastral number: reuse it.
+                if not cadastral:
+                    raise
+                row = (
+                    await self._session.execute(
+                        _PROPERTY_SQL, {"tenant_id": str(tenant_id), "cadastral": cadastral}
+                    )
+                ).first()
+                if row:
+                    return str(row[0])
+                if attempt:
+                    raise
+        return None
+
+
+def _property_type(prop: Mapping[str, Any]) -> str:
+    """Map the document's type vocabulary onto ``app.properties.property_type``."""
+    raw = " ".join(
+        str(prop.get(key) or "").strip().lower()
+        for key in ("property_type", "purpose", "category")
+    ).strip()
+    for needles, code in _PROPERTY_TYPE_MAP:
+        if any(needle in raw for needle in needles):
+            return code
+    return "UNKNOWN"
+
+
+def _positive_decimal(value: Any) -> Decimal | None:
+    number = _as_decimal(value)
+    return number if number > 0 else None
+
+
+def _as_int(value: Any) -> int | None:
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
 
 
 def _price_from(analysis: Mapping[str, Any]) -> Any:

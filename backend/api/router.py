@@ -42,6 +42,7 @@ from backend.api.routes.sla import router as sla_router
 from backend.api.routes.deal_workflow_start import router as deal_workflow_start_router
 from backend.api.routes.posting import router as posting_router
 from backend.api.routes.dashboard import router as dashboard_router
+from backend.api.routes.activity import router as activity_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -89,6 +90,7 @@ api_router.include_router(search_router, prefix="", tags=["Search"])
 api_router.include_router(sla_router, prefix="", tags=["Deal SLA"])
 api_router.include_router(deal_workflow_start_router, prefix="", tags=["Deal Workflow"])
 api_router.include_router(dashboard_router, prefix="/dashboard", tags=["Dashboard"])
+api_router.include_router(activity_router, prefix="/activity", tags=["Activity"])
 
 # ── MCP Router (JSON-RPC 2.0 implementation) ────────────────────────────────
 from backend.api.routes.mcp import router as mcp_router

@@ -5,7 +5,7 @@
 
 ## 0. Что чем является
 
-- `backend/migrations/ddl/canonical_schema_bootstrap.sql` + DDL `090`–`115` —
+- `backend/migrations/ddl/canonical_schema_bootstrap.sql` + DDL `090`–`116` —
   единственный источник схемы. Порядок файлов зашит в
   `backend/scripts/bootstrap_test_db.py`.
 - `098B_p0b_ledger_structural_integrity.sql` обязателен (без него `099`
@@ -70,7 +70,7 @@ RESULT: OK — database is at the test state
 4. `098B` через обёртку (или skip, если объекты уже есть);
 5. DDL `099,100,101`;
 6. `init_runtime_privileges` (применение);
-7. DDL `107,108,109,110,111,112,113,114,115`;
+7. DDL `107,108,109,110,111,112,113,114,115,116`;
 8. `init_runtime_privileges` (применение) — новые таблицы после матрицы прав;
 9. `execute_partitioning.py` (партиции на 12 месяцев);
 10. `--stamp-alembic`, `--seed` — если запрошены;

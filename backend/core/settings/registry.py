@@ -144,6 +144,16 @@ _SPECS: tuple[SettingSpec, ...] = (
         tenant_overridable=False,
     ),
     _spec(
+        "retention.access_log_days",
+        "int",
+        365,
+        "retention",
+        "Days an access-log record (API call, panel navigation, channel event) is kept",
+        minimum=30,
+        maximum=36500,
+        tenant_overridable=False,
+    ),
+    _spec(
         "retention.document_years",
         "int",
         5,

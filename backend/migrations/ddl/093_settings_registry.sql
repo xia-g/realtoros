@@ -15,6 +15,7 @@ FROM (
         ('retention.outbox_partition_months', '12'::jsonb, 'Months of outbox_events partitions kept before the old ones are dropped'),
         ('retention.outbox_dedup_days', '90'::jsonb, 'Days a consumer dedup row in app.consumer_dedup_log is kept'),
         ('retention.audit_log_days', '1095'::jsonb, 'Days audit records are kept (3 years by default)'),
+        ('retention.access_log_days', '365'::jsonb, 'Days an access-log record (API call, panel navigation, channel event) is kept'),
         ('retention.document_years', '5'::jsonb, 'Years deal documents are kept (tax and 152-ФЗ storage term)'),
         ('retention.orphan_storage_days', '7'::jsonb, 'Age after which an unreferenced storage object is eligible for deletion'),
         ('retention.orphan_grace_hours', '24'::jsonb, 'Age an unreferenced storage object must reach before it is even a candidate'),

@@ -25,7 +25,7 @@ from backend.api.routes.health import router as health_router
 from backend.config import settings
 from backend.core.error_handlers import register_error_handlers
 from backend.core.logging import configure_logging, get_logger, reattach_logging_handler
-from backend.core.middleware import RequestContextMiddleware
+from backend.core.middleware import AccessLogMiddleware, RequestContextMiddleware
 from backend.core.observability import DatabaseHealthCheck
 
 
@@ -748,6 +748,13 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("apscheduler_stop_failed", error=str(e))
 
+    # Drain the access log last: the shutdown steps above are themselves audited.
+    try:
+        from backend.core.audit.access_log import shutdown_access_log
+        await shutdown_access_log()
+    except Exception as e:
+        logger.warning("access_log_shutdown_failed", error=str(e))
+
     if hasattr(app.state, "publisher_task") and app.state.publisher_task:
         if hasattr(app.state, "event_publisher") and app.state.event_publisher:
             await app.state.event_publisher.stop()
@@ -806,6 +813,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(AccessLogMiddleware)
     app.add_middleware(RequestContextMiddleware)
 
     # ── Global error handlers ──────────────────────────────────
