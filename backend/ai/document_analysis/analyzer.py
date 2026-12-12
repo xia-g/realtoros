@@ -212,6 +212,14 @@ class DocumentAnalyzer:
             warnings.append("llm_disabled")
 
         result = self._merge(anchors, llm_payload or {}, warnings)
+        # A signatory acting for an organisation ("в лице заместителя директора
+        # Учреждения", "действующего на основании") is not the party: the model
+        # labels him seller/buyer because his name follows the organisation's.
+        # The evidence quote alone does not carry the phrase, so look at the text.
+        if mode == "llm":
+            for person in result.persons:
+                if person.role in ("buyer", "seller") and _signs_for_organisation(folded, person.full_name):
+                    person.role = "representative"  # type: ignore[assignment]
         result.analysis_mode = mode  # type: ignore[assignment]
         result.model = model_name
         result.language = "ru"
@@ -385,6 +393,48 @@ def _field_llm_conf(llm: dict, key: str) -> float:
 
 def _evidence(value) -> str:
     return clean_text_value(str(value or ""))[:160]
+
+
+#: Phrases that introduce a person signing on behalf of an organisation.
+_SIGNATORY_MARKERS = (
+    "в лице",
+    "действующего на основании",
+    "действующей на основании",
+    "по доверенности",
+    "от имени",
+)
+
+
+def _signs_for_organisation(text: str, full_name: str) -> bool:
+    """True when the person is introduced as signing on behalf of an organisation.
+
+    The name must follow a signatory phrase directly ("в лице заместителя директора
+    Учреждения Очкивской О.С."). A phrase that belongs to the previous party is
+    separated by a conjunction ("... по доверенности, и Шульгина И.Ю."), which is
+    what stops the next person from being mislabelled as a representative.
+    """
+    surname = (full_name or "").split()[0] if full_name else ""
+    if len(surname) < 4 or not text:
+        return False
+    stem = surname[:-2].lower() if len(surname) > 6 else surname.lower()
+    lowered = text.lower()
+    start = 0
+    while True:
+        pos = lowered.find(stem, start)
+        if pos < 0:
+            return False
+        window = lowered[max(0, pos - 200):pos]
+        marker_end = -1
+        for marker in _SIGNATORY_MARKERS:
+            found = window.rfind(marker)
+            if found > marker_end:
+                marker_end = found + len(marker)
+        if marker_end >= 0:
+            between = window[marker_end:]
+            # "…по доверенности, и Шульгина" — the phrase belongs to the previous party.
+            if not re.search(r"\bи\b", between):
+                return True
+        start = pos + 1
 
 
 def _build_persons(

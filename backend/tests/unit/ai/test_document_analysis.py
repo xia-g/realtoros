@@ -326,3 +326,73 @@ class TestLLMParams:
             "enable_thinking": False,
             "timeout": 900.0,
         }
+
+
+class _AnswerProvider:
+    """Returns a fixed JSON answer and records nothing else."""
+
+    model_name = "qwen4-stub"
+    last_raw_answer = ""
+    last_raw_meta: dict = {}
+
+    def __init__(self, answer: dict) -> None:
+        self._answer = answer
+
+    async def chat_json(self, prompt: str, system: str, **kwargs) -> dict:  # noqa: ARG002
+        return self._answer
+
+
+class TestSignatoryRoles:
+    """A person signing for an organisation must not be recorded as the party."""
+
+    @pytest.mark.asyncio
+    async def test_signatory_in_lice_becomes_representative(self):
+        provider = _AnswerProvider(
+            {
+                "document_type": "act",
+                "persons": [
+                    {
+                        "role": "seller",
+                        "full_name": "Очкивская Ольга Сергеевна",
+                        "evidence": "заместителя директора Учреждения Очкивской Ольги Сергеевны",
+                    },
+                    {
+                        "role": "buyer",
+                        "full_name": "Шульгина Ирина Юрьевна",
+                        "evidence": "Шульгина Ирина Юрьевна, 15.07.1983 года рождения",
+                    },
+                ],
+                "organizations": [
+                    {
+                        "role": "seller",
+                        "name": "Комитет имущественных отношений Санкт-Петербурга",
+                        "evidence": "Комитет имущественных отношений — Санкт-Петербурга",
+                    }
+                ],
+                "confidence": {"document_type": 0.95},
+            }
+        )
+        act_text = (
+            "АКТ приема-передачи нежилого помещения. "
+            "Санкт-Петербургское государственное казенное учреждение «Имущество Санкт-Петербурга», "
+            "именуемое «Продавец», в лице заместителя директора Учреждения Очкивской Ольги Сергеевны, "
+            "действующего на основании доверенности, и Шульгина Ирина Юрьевна, 15.07.1983 года рождения."
+        )
+        result = await DocumentAnalyzer(provider=provider).analyze(act_text)
+        roles = {p.full_name: p.role for p in result.persons}
+        assert roles["Очкивская Ольга Сергеевна"] == "representative"
+        assert roles["Шульгина Ирина Юрьевна"] == "buyer"
+
+    @pytest.mark.asyncio
+    async def test_owner_keeps_party_role_without_signatory_phrasing(self):
+        provider = _AnswerProvider(
+            {
+                "document_type": "dkp",
+                "persons": [
+                    {"role": "seller", "full_name": "Соколов Иван Петрович", "evidence": "Соколов Иван Петрович"}
+                ],
+                "confidence": {"document_type": 0.95},
+            }
+        )
+        result = await DocumentAnalyzer(provider=provider).analyze("ДОГОВОР купли-продажи")
+        assert result.persons[0].role == "seller"

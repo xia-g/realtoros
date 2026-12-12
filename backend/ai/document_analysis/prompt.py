@@ -44,6 +44,11 @@ SYSTEM_PROMPT = """Ты — модуль структурирования док
     расходы по содержанию. Не объединяй разные обязанности в одну и не пропускай
     короткие пункты. Описание каждой — до 120 символов, без пересказа пунктов договора.
 
+12. role человека: buyer/seller — только если человек сам сторона сделки (физлицо).
+    Если он подписывает от имени организации («в лице», «действующего на основании»,
+    «по доверенности», «заместителя директора Учреждения») — role=representative,
+    а сторона-организация остаётся в organizations со своей ролью.
+
 Схема ответа (компактно, в одну строку, без отступов):
 {"schema_version":"doc-analysis/1.0","document_type":"dkp","title":"Договор купли-продажи нежилого помещения","number":"4471-СМ","date":"2026-05-26","place":"Санкт-Петербург","persons":[{"role":"buyer","full_name":"...","birth_date":"1983-07-15","inn":"...","snils":"...","passport_series":"4015","passport_number":"486003","passport_issued_by":"...","passport_issue_date":"2016-06-08","passport_department_code":"780-027","registration_address":"...","phone":"","email":"","evidence":"..."}],"organizations":[{"role":"seller","name":"...","inn":"...","ogrn":"...","kpp":"...","address":"...","bik":"","bank_account":"","evidence":"..."}],"properties":[{"address":"...","cadastral_number":"...","area_sqm":218.7,"purpose":"нежилое","property_type":"...","floor":"4","share":"","encumbrances":[],"evidence":"..."}],"amounts":[{"kind":"price","amount":18178000,"currency":"RUB","vat_included":true,"evidence":"..."}],"obligations":[{"party":"buyer","kind":"payment","description":"...","deadline_days":30,"deadline_date":null}],"key_dates":{"payment_deadline":null},"confidence":{"document_type":0.95},"warnings":[]}"""
 
