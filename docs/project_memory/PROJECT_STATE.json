@@ -7,12 +7,12 @@
     "project_name": "Real Estate OS",
     "repository": "/home/xiag/real-estate-os",
     "branch": "opus/p0-6-green-suites",
-    "current_head": "609d7d1",
+    "current_head": "bf4b334",
     "current_phase": "P0B deploy: сборка тестовой БД с нуля автоматизирована. `backend/scripts/bootstrap_test_db.py` поднимает пустую БД до тестового состояния одной командой (роль, 090–115, 098B, партиции, сид) и идемпотентен; runbook переписан для чужого хоста. Стадия post-OCR по-прежнему открыта: eval baseline и SFT/LoRA на GPU-хосте.",
     "overall_status": "active — helper проверен с нуля на двух новых БД и новой runtime-роли (RC 0, RESULT: OK, API /health/ready 200, login 200, clients/deals 200).",
-    "last_updated": "2026-12-11T22:19:23Z",
+    "last_updated": "2026-12-12T11:05:29Z",
     "current_architecture_baseline": "faabf30fe6fead08088f83ba971ba4d154b3e109",
-    "current_next_action": "Continue filling the fresh DB with correct data: attach the Акт to deal 2182-НШИ, add the deal participants (buyer/representative/КИО) as clients and parties, then re-run the set and record it as the working test fixture.",
+    "current_next_action": "Owner fills the first-run wizard at http://localhost:3000/setup (agency requisites + administrator). After that: load the real document set and re-check the post-OCR apply gaps (blk-post-ocr-apply-gaps-20261212).",
     "production_readiness_status": "blocked_on_owner_window",
     "principles_registry": "docs/principles/REGISTRY.md",
     "mcp_server": "real-estate-os/mcp/server/main.py",
@@ -87,7 +87,7 @@
         ]
       }
     },
-    "database": "fresh test DB realtoros_v2 on 127.0.0.1:5432 (canonical bootstrap + DDL 090–115 + seed via backend/scripts/bootstrap_test_db.py; 2 tenants, 3 clients, 3 deals, 3 demo properties). .env now points at it (DB_NAME=realtoros_v2), backup of the previous environment in .env.pre-v2, pre-zero dump of the old DB at /home/xiag/backups/realtoros/pre-zero-20261212-004312.dump. REALTOROS_ALLOWED_DSN_TARGETS lists the new name for the fail-closed accounting DSN guard.",
+    "database": "single clean database `realtoros` on 127.0.0.1:5432, built 2026-12-12 with backend/scripts/bootstrap_test_db.py (schema + DDL 090–115 + partitions, NO seed): 0 users, 0 organizations, platform tenant only. All other realtoros databases were dropped with owner authorisation (realtoros_v2, realtoros_zero, realtoros_legacy_20261210, realtoros_membership_r5_verify, realtoros_test_mig, p1_review_20261201); safety dumps in /home/xiag/backups/realtoros/pre-wipe-*.dump. .env is back on the canonical name and the operator DSN allowlist override was removed. alembic_version is absent: `alembic stamp` fails on a fresh DB with \"asyncio extension requires an async driver, the loaded 'psycopg2' is not async\" (env.py loads the sync DSN) - the runbook marks the stamp optional.",
     "alembic_head": "068_backfill_company_tax_regimes",
     "phase_03_commit": "3fe18e8158c951706c7c90370057223223fb4103",
     "backend_port": 8090,
@@ -356,6 +356,6 @@
     },
     "current_state_note": "Chain 098B→resolver→099→100→101→init→107→108 applied 14:32:02–14:32:03Z, every step OK; verify-only missing=[]; runtime checks under NOBYPASSRLS passed, all negative writes 42501; data unchanged (4149 tenants, 57 ledger entries, 0 posting legs, 0 schedules). Evidence ev-p0b-rollout-applied-20261207, ev-p0b-runtime-checks-target-20261207.",
     "next_action": "Dev host: pull b1866ee, set AI_QWEN_ENDPOINT/AI_QWEN_MODEL, run doc_analysis eval baseline, then SFT + LoRA",
-    "data_state": "Real document set loaded: property 78:07:0003009:1342 (COMMERCIAL, 218.7 m²) created via POST /api/v1/properties; ДКП 2182-НШИ analysed (llm, 0.928, 7 obligations) and applied → deal 8d872768-a380-4efc-8664-a99ce8bd204e, stage INITIATION, price 18 178 000; Акт analysed (llm, 0.911, 2 obligations) but not attached (review/price_unresolved). Deal parties and client rows from the document are still missing - see blk-post-ocr-apply-gaps-20261212."
+    "data_state": "Empty installation awaiting the owner's first-run wizard: GET /api/v1/setup/status reports initialized=false, users=0, organizations=0; POST /api/v1/setup/initialize provisions the agency and the first administrator. Frontend rebuilt and serving /setup (3000)."
   }
 }
