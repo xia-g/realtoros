@@ -62,3 +62,11 @@ build/
 
 # 098B FK-baseline artifacts are per-database and per-run (contain oids)
 ops/p0b/098B_fk_baseline.*.txt
+
+# Local environment backups and agent session transcripts must never be committed:
+# the .env*.bak files carry credentials, the session-*.md files are scratch logs.
+.env.bak
+.env.backup.*
+.env.pre-*
+.env.bak.*
+session-*.md
