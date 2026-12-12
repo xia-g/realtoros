@@ -21,7 +21,7 @@ number.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 from uuid import UUID
@@ -56,6 +56,8 @@ logger = logging.getLogger(__name__)
 MODE_KEY = "ai.post_ocr.apply.mode"
 MIN_CONFIDENCE_KEY = "ai.post_ocr.apply.min_confidence"
 ATTACH_MIN_SCORE_KEY = "ai.post_ocr.apply.attach_min_score"
+AUTO_CREATE_KEY = "ai.post_ocr.apply.auto_create_deal"
+AUTO_ATTACH_KEY = "ai.post_ocr.apply.auto_attach_deal"
 
 _STATE_SQL = text(
     """
@@ -132,6 +134,10 @@ class ApplyPolicy:
     mode: str = "apply"
     min_confidence: float = 0.85
     attach_min_score: float = 95.0
+    #: Operator switches: when off, the plan is returned as review and the panel
+    #: asks the user before a deal is created or a document attached.
+    auto_create: bool = False
+    auto_attach: bool = False
 
     @classmethod
     async def load(
@@ -154,6 +160,12 @@ class ApplyPolicy:
                 await get_setting(
                     session, ATTACH_MIN_SCORE_KEY, tenant_id=tenant_id, use_cache=use_cache
                 )
+            ),
+            auto_create=bool(
+                await get_setting(session, AUTO_CREATE_KEY, tenant_id=tenant_id, use_cache=use_cache)
+            ),
+            auto_attach=bool(
+                await get_setting(session, AUTO_ATTACH_KEY, tenant_id=tenant_id, use_cache=use_cache)
             ),
         )
 
@@ -212,8 +224,18 @@ class PostOcrApplyService:
                     property_id=property_id,
                     transaction_price=price,
                 )
+        # The plan is what the pipeline *could* do; the flags decide whether it may
+        # do it without a human. With them off the document stays in review and the
+        # panel offers the action to the user.
+        proposed_action = decision.action.value
+        if decision.action is ApplyAction.CREATE_DEAL and not policy.auto_create:
+            decision = replace(decision, action=ApplyAction.REVIEW, reasons=("auto_create_disabled",))
+        elif decision.action is ApplyAction.ATTACH_TO_DEAL and not policy.auto_attach:
+            decision = replace(decision, action=ApplyAction.REVIEW, reasons=("auto_attach_disabled",))
+
         result: dict[str, Any] = {
             "plan": decision.to_dict(),
+            "proposed_action": proposed_action,
             "applied": False,
             "status": _status_for_non_write(policy.mode, decision.action.value),
             "deal_id": None,

@@ -419,6 +419,20 @@ _SPECS: tuple[SettingSpec, ...] = (
         "Minimum resolution score for attaching to an existing deal (JSON number 0..100)",
     ),
     _spec(
+        "ai.post_ocr.apply.auto_create_deal",
+        "bool",
+        False,
+        "ai",
+        "Create a deal automatically after recognition; false = only propose it to the user",
+    ),
+    _spec(
+        "ai.post_ocr.apply.auto_attach_deal",
+        "bool",
+        False,
+        "ai",
+        "Attach a recognised document to a matched deal automatically; false = only propose it",
+    ),
+    _spec(
         "ai.bank_statement.enabled",
         "bool",
         True,

@@ -193,7 +193,7 @@ async def test_executor_creates_a_canonical_deal(canonical) -> None:
         user_id=USER,
         analysis=_analysis(),
         resolution={"decision": "create_new_deal", "score": 0},
-        policy=ApplyPolicy(),
+        policy=ApplyPolicy(auto_create=True),
         property_id="55555555-5555-4555-8555-555555555555",
         transaction_price=3_500_000,
     )
@@ -216,7 +216,7 @@ async def test_executor_attaches_to_the_matched_deal(canonical) -> None:
         user_id=USER,
         analysis=_analysis(),
         resolution={"decision": "auto_attach", "score": 98.0, "matched_deal_id": deal},
-        policy=ApplyPolicy(),
+        policy=ApplyPolicy(auto_attach=True),
     )
     assert result["applied"] is True
     assert result["status"] == "attached"
@@ -235,7 +235,7 @@ async def test_executor_skips_a_document_already_attached(canonical) -> None:
         user_id=USER,
         analysis=_analysis(),
         resolution=None,
-        policy=ApplyPolicy(),
+        policy=ApplyPolicy(auto_create=True),
         property_id="55555555-5555-4555-8555-555555555555",
         transaction_price=100,
     )
@@ -272,7 +272,7 @@ async def test_executor_reports_a_failed_write(canonical) -> None:
         user_id=USER,
         analysis=_analysis(),
         resolution=None,
-        policy=ApplyPolicy(),
+        policy=ApplyPolicy(auto_create=True),
         property_id="55555555-5555-4555-8555-555555555555",
         transaction_price=100,
     )
@@ -280,3 +280,47 @@ async def test_executor_reports_a_failed_write(canonical) -> None:
     assert result["status"] == "failed"
     assert "boom" in result["error"]
     session.rollback.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_auto_create_disabled_returns_the_plan_without_writing(canonical) -> None:
+    """With the flag off a recognised contract must not create a deal by itself."""
+    _StubDealService.calls.clear()
+    _StubDocumentService.promoted.clear()
+    result = await PostOcrApplyService(_FakeSession()).apply(
+        document_id="doc-auto-off",
+        tenant_id=TENANT,
+        user_id=USER,
+        analysis=_analysis(),
+        resolution={"decision": "create_new_deal", "score": 0},
+        policy=ApplyPolicy(auto_create=False),
+        property_id="55555555-5555-4555-8555-555555555555",
+        transaction_price=3_500_000,
+    )
+    assert result["applied"] is False
+    assert result["status"] == "review"
+    assert result["plan"]["action"] == "review"
+    assert result["proposed_action"] == "create_deal"
+    assert "auto_create_disabled" in result["plan"]["reasons"]
+    assert result["deal_id"] is None
+    assert _StubDealService.calls == []
+    assert _StubDocumentService.promoted == []
+
+
+@pytest.mark.asyncio
+async def test_auto_attach_disabled_returns_the_plan_without_writing(canonical) -> None:
+    _StubDealService.calls.clear()
+    _StubDocumentService.promoted.clear()
+    deal = "66666666-6666-4666-8666-666666666666"
+    result = await PostOcrApplyService(_FakeSession()).apply(
+        document_id="doc-auto-attach-off",
+        tenant_id=TENANT,
+        user_id=USER,
+        analysis=_analysis(),
+        resolution={"decision": "auto_attach", "score": 99.0, "matched_deal_id": deal},
+        policy=ApplyPolicy(auto_attach=False),
+    )
+    assert result["applied"] is False
+    assert result["proposed_action"] == "attach_to_deal"
+    assert "auto_attach_disabled" in result["plan"]["reasons"]
+    assert _StubDocumentService.promoted == []
