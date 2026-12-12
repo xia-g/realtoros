@@ -32,6 +32,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.ai.document_analysis.application import plan_application
 from backend.application.canonical_document_bridge import ensure_canonical_document
+from backend.application.deal_parties import (
+    extract_parties,
+    persist_deal_parties,
+    persist_extracted_data,
+)
 from backend.application.document_service import DocumentService
 from backend.core.settings import get_setting
 from backend.domains.deal.application.deal_service import (
@@ -216,6 +221,45 @@ class PostOcrApplyService:
                 {"deal": result["deal_id"], "document_id": str(document_id)},
             )
             result["applied"] = True
+
+            # Everything the document says, not only the deal link: persons and
+            # organisations become clients/counterparties, the sided ones become
+            # deal parties, the whole payload is kept on the extracted-data record.
+            try:
+                parties = extract_parties(analysis)
+                cadastral = ""
+                for prop in analysis.get("properties") or []:
+                    if isinstance(prop, dict) and prop.get("cadastral_number"):
+                        cadastral = str(prop["cadastral_number"]).strip()
+                        break
+                try:
+                    async with self._session.begin_nested():
+                        await persist_extracted_data(
+                            self._session,
+                            tenant_id=str(tenant_id),
+                            user_id=str(user_id),
+                            document_id=canonical_document_id,
+                            analysis=analysis,
+                            parties=parties,
+                            cadastral_number=cadastral,
+                            transaction_price=price if price else None,
+                            contract_date=analysis.get("date") or None,
+                        )
+                except Exception as exc:  # noqa: BLE001 — the extraction log must not block parties
+                    logger.warning("extracted-data write failed for %s: %s", document_id, exc)
+                async with self._session.begin_nested():
+                    result["parties"] = await persist_deal_parties(
+                        self._session,
+                        tenant_id=str(tenant_id),
+                        user_id=str(user_id),
+                        deal_id=str(result["deal_id"]),
+                        parties=parties,
+                    )
+            except Exception as exc:  # noqa: BLE001 — the deal is written; parties must not undo it
+                logger.warning("party persistence failed for %s: %s", document_id, exc)
+                await self._session.rollback()
+                await self._bind(tenant_id, user_id)
+                result["parties_error"] = f"{type(exc).__name__}: {exc}"
         except Exception as exc:  # noqa: BLE001 — the caller must still answer the poll
             logger.warning("post-OCR application failed for %s: %s", document_id, exc)
             await self._session.rollback()

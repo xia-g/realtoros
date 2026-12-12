@@ -669,10 +669,9 @@ async def get_upload_job(
             resolution = None
             try:
                 _ensure_accounting_binding_path()
-                from domain.deal_resolution.resolver import DealResolver
-                from domain.deal_resolution.candidate_finder import CandidateFinder
                 from domain.deal_resolution.fingerprint import DocumentFingerprint
                 from domain.property.property_identity import PropertyIdentity
+                from backend.application.deal_resolution_store import resolve_over_canonical_deals
                 from decimal import Decimal as _Dec
                 from datetime import date as _Date
 
@@ -684,19 +683,58 @@ async def get_upload_job(
 
                 cadastral = PropertyIdentity.extract_cadastral(raw_text)
                 buyer = company_names[0] if company_names else person_names[0] if person_names else ""
+                seller = ""
+
+                # Analysis carries the structured parties/price/property; prefer it
+                # over the regex fallbacks below, which only see the raw OCR text.
+                analysed = doc_analysis or {}
+                address = ""
+                for prop in analysed.get("properties") or []:
+                    if not isinstance(prop, dict):
+                        continue
+                    if not cadastral and prop.get("cadastral_number"):
+                        cadastral = str(prop["cadastral_number"]).strip()
+                    if prop.get("address"):
+                        address = str(prop["address"]).strip()
+                    if cadastral and address:
+                        break
+                for amount in analysed.get("amounts") or []:
+                    if isinstance(amount, dict) and amount.get("kind") == "price" and amount.get("amount"):
+                        try: amount_val = _Dec(str(amount["amount"]))
+                        except: pass
+                        break
+                for person in analysed.get("persons") or []:
+                    if not isinstance(person, dict):
+                        continue
+                    if person.get("role") == "buyer" and not buyer:
+                        buyer = str(person.get("full_name") or "")
+                    elif person.get("role") == "seller" and not seller:
+                        seller = str(person.get("full_name") or "")
+                for org in analysed.get("organizations") or []:
+                    if not isinstance(org, dict):
+                        continue
+                    if org.get("role") == "buyer" and not buyer:
+                        buyer = str(org.get("name") or "")
+                    elif org.get("role") == "seller" and not seller:
+                        seller = str(org.get("name") or "")
 
                 # Extract contract number and date from raw_text
                 contract_no = ""
                 contract_dt = None
+                if analysed.get("number"):
+                    contract_no = str(analysed["number"]).strip()
+                if analysed.get("date"):
+                    try: contract_dt = _Date.fromisoformat(str(analysed["date"]))
+                    except (TypeError, ValueError): contract_dt = None
                 import re as _re
                 for line in raw_text.split("\n"):
                     line_s = line.strip()
                     # № 4471-СМ or No 4471-С or номер 4471
                     m = _re.search(r"[№#НNn]\s*([\w\-]+)", line_s)
                     if m:
-                        contract_no = m.group(1)
+                        contract_no = contract_no or m.group(1)
                     m = _re.search(r"(\d{2})[./](\d{2})[./](\d{4})", line_s)
-                    if m:
+                    if m and contract_dt is None:
                         try: contract_dt = _Date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
                         except: pass
                     if contract_no and contract_dt:
@@ -704,77 +742,22 @@ async def get_upload_job(
 
                 doc_fp = DocumentFingerprint(
                     document_id=job_id, document_type=final_type, document_role=document_role,
-                    raw_text=raw_text, amount=amount_val, buyer=buyer,
+                    raw_text=raw_text, amount=amount_val, buyer=buyer, seller=seller,
                     contract_number=contract_no, contract_date=contract_dt,
                     counterparty_inn=counterparty_inn,
-                    property_identity=PropertyIdentity(cadastral_number=cadastral) if cadastral else None,
+                    property_identity=PropertyIdentity(
+                        cadastral_number=cadastral, normalized_address=address,
+                    ) if (cadastral or address) else None,
                 )
 
                 db_pool = await get_pool()
                 async with db_pool.acquire() as db_conn:
-                    _DEAL_COLUMNS = (
-                        "d.id, d.deal_type, d.status, d.lifecycle_stage, d.title, "
-                        "d.price::text, d.start_date AS contract_date"
+                    resolution = await resolve_over_canonical_deals(
+                        db_conn,
+                        tenant_id=str(tenant_id),
+                        user_id=str(user_id) if user_id else None,
+                        fingerprint=doc_fp,
                     )
-
-                    class LiveStore:
-                        """Real candidate lookups over the legacy public.deals schema.
-
-                        Every method filters by the fingerprint criterion it is
-                        named after — a query that returns "some deals" would let
-                        the resolver auto-attach a document to an unrelated deal.
-                        """
-
-                        def __init__(self, c): self._c = c
-
-                        async def find_by_cadastral(self, cad):
-                            if not cad: return []
-                            return [dict(r) for r in await self._c.fetch(
-                                f"SELECT {_DEAL_COLUMNS}, p.cadastral_number, p.address "
-                                "FROM public.deals d "
-                                "JOIN app.properties p ON p.property_id = d.property_id "
-                                "WHERE d.deleted_at IS NULL AND p.cadastral_number = $1 "
-                                "ORDER BY d.created_at DESC LIMIT 20", str(cad).strip())]
-
-                        async def find_by_address(self, addr):
-                            if not addr: return []
-                            # Compare punctuation/spacing-insensitively; both sides are
-                            # lowered and reduced to letters and digits.
-                            return [dict(r) for r in await self._c.fetch(
-                                f"SELECT {_DEAL_COLUMNS}, p.cadastral_number, p.address "
-                                "FROM public.deals d "
-                                "JOIN app.properties p ON p.property_id = d.property_id "
-                                "WHERE d.deleted_at IS NULL AND p.address IS NOT NULL "
-                                "AND regexp_replace(lower(p.address), '[^a-zа-я0-9]', '', 'g') "
-                                "  = regexp_replace(lower($1), '[^a-zа-я0-9]', '', 'g') "
-                                "ORDER BY d.created_at DESC LIMIT 20", str(addr))]
-
-                        async def find_by_parties(self, b, s, inn):
-                            # public.deals has no buyer/seller columns: party data lives
-                            # in the canonical app.deals model. Returning nothing is
-                            # correct — inventing candidates would cause false attaches.
-                            return []
-
-                        async def find_by_contract(self, cn):
-                            if not cn: return []
-                            return [dict(r) for r in await self._c.fetch(
-                                f"SELECT {_DEAL_COLUMNS} FROM public.deals d "
-                                "WHERE d.deleted_at IS NULL "
-                                "AND (d.title ILIKE $1 OR d.description ILIKE $1) "
-                                "ORDER BY d.created_at DESC LIMIT 5", f"%{cn}%")]
-
-                        async def find_by_date_range(self, dd, days=30):
-                            if not dd: return []
-                            return [dict(r) for r in await self._c.fetch(
-                                f"SELECT {_DEAL_COLUMNS} FROM public.deals d "
-                                "WHERE d.deleted_at IS NULL AND d.start_date IS NOT NULL "
-                                "AND d.start_date BETWEEN ($1::date - $2::int) "
-                                "                     AND ($1::date + $2::int) "
-                                "ORDER BY abs(d.start_date - $1::date) LIMIT 20", dd, int(days))]
-
-                    finder = CandidateFinder(LiveStore(db_conn))
-                    resolver = DealResolver(finder)
-                    resolution = await resolver.resolve(doc_fp)
             except Exception as e:
                 logger.warning("Deal resolution failed: %s", e)
 

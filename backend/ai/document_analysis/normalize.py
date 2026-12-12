@@ -365,25 +365,57 @@ def extract_anchors(text: str) -> dict:
 
 
 _TYPE_RULES: list[tuple[str, tuple[str, ...]]] = [
-    ("egrn", ("егрн", "единого государственного реестра недвижимости", "выписка из егрн")),
-    ("passport", ("паспорт гражданина", "серия", "код подразделения")),
-    ("power_of_attorney", ("доверенность", "уполномочива")),
+    ("dkp", ("договор купли-продажи", "купли-продажи")),
+    ("lease", ("договор аренды", "договор найма")),
     ("act", ("передаточный акт", "акт приема-передачи", "акт приёма-передачи")),
     ("receipt", ("расписка", "квитанция")),
     ("invoice", ("счет-фактура", "счёт-фактура", "упд", "счет на оплату")),
-    ("lease", ("договор аренды", "договор найма")),
-    ("dkp", ("договор купли-продажи", "купли-продажи")),
+    ("power_of_attorney", ("доверенность", "уполномочива")),
+    ("egrn", ("выписка из егрн", "егрн", "единого государственного реестра недвижимости")),
+    ("passport", ("паспорт гражданина", "код подразделения")),
     ("contract", ("договор",)),
 ]
 
+# Rules searched in the title zone (the beginning of the OCR text), in priority
+# order. An act starts with «К договору № … АКТ приёма-передачи», so the act
+# phrase must win over the reference to the parent contract; an ЕГРН extract
+# starts with «Выписка из …» and must win over deals mentioned further down.
+_TITLE_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("egrn", ("выписка из егрн", "выписка из единого государственного реестра")),
+    ("act", ("передаточный акт", "акт приема-передачи", "акт приёма-передачи")),
+    ("dkp", ("купли-продажи", "договор купли-продажи")),
+    ("lease", ("договор аренды", "договор найма")),
+    ("invoice", ("счет-фактура", "счёт-фактура", "универсальный передаточный документ")),
+    ("receipt", ("расписка", "квитанция")),
+    ("power_of_attorney", ("доверенность",)),
+]
 
-def _detect_type(text: str, anchors: dict) -> str:
-    head = text[:2500].lower()
+_TITLE_CHARS = 250
+
+
+def _best_type(text: str, *, min_hits: int = 1) -> str:
     best, best_hits = "unknown", 0
     for name, needles in _TYPE_RULES:
-        hits = sum(1 for n in needles if n in head)
+        hits = sum(1 for needle in needles if needle in text)
         if hits > best_hits:
             best, best_hits = name, hits
+    return best if best_hits >= min_hits else "unknown"
+
+
+def _detect_type(text: str, anchors: dict) -> str:
+    """Detect the document type, preferring the title over body references.
+
+    The body of a sale contract repeatedly mentions «выписка из ЕГРН» and the
+    passports of the parties, so plain keyword counting used to win for those
+    references and labelled a ДКП as an ЕГРН extract. The title zone decides
+    first; keyword counting over the body is only a fallback.
+    """
+    head = text[:2500].lower()
+    title = head[:_TITLE_CHARS]
+    for name, needles in _TITLE_RULES:
+        if any(needle in title for needle in needles):
+            return "egrn" if name == "passport" and anchors.get("cadastrals") else name
+    best = _best_type(head)
     if best == "passport" and anchors.get("cadastrals"):
         return "egrn"
     return best
