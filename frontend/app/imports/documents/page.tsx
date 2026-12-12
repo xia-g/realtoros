@@ -926,7 +926,308 @@ export default function DocumentsImportPage() {
             )}
           </div>
         </div>
+        {/* Полные данные, извлечённые из документа: показываем на шаге сделки и после создания */}
+        {(step === 'deal' || step === 'deal_created') && result?.analysis && (
+          <div className="mt-6">
+            <DocumentDataPanel job={result} />
+          </div>
+        )}
       </main>
+    </div>
+  )
+}
+
+// ── Полные данные, извлечённые из документа ───────────────────────────────
+// Показываем всё, что вернул анализ после OCR: реквизиты документа, стороны,
+// организации, объект, суммы, обязанности, ключевые даты, предупреждения и
+// итог применения (создана/привязана сделка). Сырой JSON — в раскрывающемся
+// блоке, чтобы можно было сверить спорное поле.
+
+const DOC_TYPE_LABELS: Record<string, string> = {
+  dkp: 'Договор купли-продажи',
+  act: 'Акт приёма-передачи',
+  egrn: 'Выписка ЕГРН',
+  bank_statement: 'Выписка по счёту',
+  power_of_attorney: 'Доверенность',
+  lease: 'Договор аренды',
+  contract: 'Договор',
+  unknown: 'Не определён',
+}
+
+const PERSON_ROLE_LABELS: Record<string, string> = {
+  buyer: 'Покупатель',
+  seller: 'Продавец',
+  representative: 'Представитель',
+  agent: 'Агент',
+  owner: 'Собственник',
+  tenant: 'Арендатор',
+  landlord: 'Арендодатель',
+  witness: 'Свидетель',
+  other: 'Другое',
+}
+
+const fmtMoney = (value: unknown) => {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n) || n === 0) return '—'
+  return n.toLocaleString('ru-RU') + ' ₽'
+}
+
+const orDash = (value: unknown) => {
+  const s = value === null || value === undefined ? '' : String(value).trim()
+  return s || '—'
+}
+
+function Field({ label, value, mono }: { label: string; value: unknown; mono?: boolean }) {
+  return (
+    <div className="bg-white rounded-lg border p-2">
+      <div className="text-[10px] uppercase tracking-wide text-gray-500">{label}</div>
+      <div className={['text-sm mt-0.5 break-words', mono ? 'font-mono text-xs' : ''].join(' ')}>{orDash(value)}</div>
+    </div>
+  )
+}
+
+function DocumentDataPanel({ job }: { job: any }) {
+  const a = job?.analysis
+  if (!a) {
+    return (
+      <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800">
+        Анализ документа не получен — доступны только результаты OCR.
+      </div>
+    )
+  }
+  const persons: any[] = a.persons || []
+  const orgs: any[] = a.organizations || []
+  const props: any[] = a.properties || []
+  const amounts: any[] = a.amounts || []
+  const obligations: any[] = a.obligations || []
+  const keyDates = Object.entries(a.key_dates || {}).filter(([, v]) => v)
+  const warnings: string[] = a.warnings || []
+  const app = job?.application || {}
+
+  return (
+    <div className="bg-white rounded-xl border p-5 space-y-5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-base font-semibold">Данные из документа</h3>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Режим анализа: {a.analysis_mode === 'llm' ? 'модель' : 'только якоря'} · роль: {orDash(job?.document_role)} · уверенность:{' '}
+            {a.overall_confidence != null ? Math.round(Number(a.overall_confidence) * 100) + '%' : '—'}
+          </p>
+        </div>
+        {a.routing?.review_state && (
+          <span className={['text-xs px-2 py-1 rounded-full',
+            a.routing.review_state === 'auto' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'].join(' ')}>
+            {a.routing.review_state === 'auto' ? 'проверка не требуется' : 'нужна ручная проверка'}
+          </span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        <Field label="Тип" value={DOC_TYPE_LABELS[a.document_type] || a.document_type} />
+        <Field label="Номер" value={a.number} mono />
+        <Field label="Дата" value={a.date} />
+        <Field label="Место" value={a.place} />
+      </div>
+
+      {a.title && <div className="text-sm text-gray-700">{a.title}</div>}
+
+      {persons.length > 0 && (
+        <section>
+          <h4 className="text-sm font-semibold mb-2">Стороны ({persons.length})</h4>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-gray-50 text-left">
+                  <th className="p-2 border">Роль</th>
+                  <th className="p-2 border">ФИО</th>
+                  <th className="p-2 border">ИНН</th>
+                  <th className="p-2 border">СНИЛС</th>
+                  <th className="p-2 border">Паспорт</th>
+                  <th className="p-2 border">Рождение</th>
+                  <th className="p-2 border">Адрес регистрации</th>
+                </tr>
+              </thead>
+              <tbody>
+                {persons.map((p, i) => (
+                  <tr key={i}>
+                    <td className="p-2 border">{PERSON_ROLE_LABELS[p.role] || orDash(p.role)}</td>
+                    <td className="p-2 border font-medium">{orDash(p.full_name)}</td>
+                    <td className="p-2 border font-mono">{orDash(p.inn)}</td>
+                    <td className="p-2 border font-mono">{orDash(p.snils)}</td>
+                    <td className="p-2 border font-mono">
+                      {p.passport_series || p.passport_number ? `${orDash(p.passport_series)} ${orDash(p.passport_number)}` : '—'}
+                      {p.passport_issued_by && <div className="text-[10px] text-gray-500">{p.passport_issued_by}</div>}
+                    </td>
+                    <td className="p-2 border">{orDash(p.birth_date)}</td>
+                    <td className="p-2 border">{orDash(p.registration_address)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {orgs.length > 0 && (
+        <section>
+          <h4 className="text-sm font-semibold mb-2">Организации ({orgs.length})</h4>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-gray-50 text-left">
+                  <th className="p-2 border">Роль</th>
+                  <th className="p-2 border">Название</th>
+                  <th className="p-2 border">ИНН</th>
+                  <th className="p-2 border">ОГРН</th>
+                  <th className="p-2 border">КПП</th>
+                  <th className="p-2 border">Адрес</th>
+                </tr>
+              </thead>
+              <tbody>
+                {orgs.map((o, i) => (
+                  <tr key={i}>
+                    <td className="p-2 border">{PERSON_ROLE_LABELS[o.role] || orDash(o.role)}</td>
+                    <td className="p-2 border font-medium">{orDash(o.name)}</td>
+                    <td className="p-2 border font-mono">{orDash(o.inn)}</td>
+                    <td className="p-2 border font-mono">{orDash(o.ogrn)}</td>
+                    <td className="p-2 border font-mono">{orDash(o.kpp)}</td>
+                    <td className="p-2 border">{orDash(o.address)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {props.length > 0 && (
+        <section>
+          <h4 className="text-sm font-semibold mb-2">Объект ({props.length})</h4>
+          <div className="space-y-2">
+            {props.map((p, i) => (
+              <div key={i} className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                <Field label="Адрес" value={p.address} />
+                <Field label="Кадастровый номер" value={p.cadastral_number} mono />
+                <Field label="Площадь, м²" value={p.area_sqm} />
+                <Field label="Назначение / тип" value={[p.purpose, p.property_type].filter(Boolean).join(' · ')} />
+                {p.floor && <Field label="Этаж" value={p.floor} />}
+                {Array.isArray(p.encumbrances) && p.encumbrances.length > 0 && (
+                  <div className="col-span-2 lg:col-span-3">
+                    <Field label="Обременения" value={p.encumbrances.join('; ')} />
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {amounts.length > 0 && (
+        <section>
+          <h4 className="text-sm font-semibold mb-2">Суммы ({amounts.length})</h4>
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="bg-gray-50 text-left">
+                <th className="p-2 border">Вид</th>
+                <th className="p-2 border">Сумма</th>
+                <th className="p-2 border">Валюта</th>
+                <th className="p-2 border">НДС</th>
+              </tr>
+            </thead>
+            <tbody>
+              {amounts.map((m, i) => (
+                <tr key={i}>
+                  <td className="p-2 border">{orDash(m.kind)}</td>
+                  <td className="p-2 border font-medium">{fmtMoney(m.amount)}</td>
+                  <td className="p-2 border">{orDash(m.currency)}</td>
+                  <td className="p-2 border">{m.vat_included ? 'включён' : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {obligations.length > 0 && (
+        <section>
+          <h4 className="text-sm font-semibold mb-2">Обязанности ({obligations.length})</h4>
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="bg-gray-50 text-left">
+                <th className="p-2 border">Сторона</th>
+                <th className="p-2 border">Вид</th>
+                <th className="p-2 border">Описание</th>
+                <th className="p-2 border">Срок</th>
+              </tr>
+            </thead>
+            <tbody>
+              {obligations.map((o, i) => (
+                <tr key={i}>
+                  <td className="p-2 border">{PERSON_ROLE_LABELS[o.party] || orDash(o.party)}</td>
+                  <td className="p-2 border">{orDash(o.kind)}</td>
+                  <td className="p-2 border">{orDash(o.description)}</td>
+                  <td className="p-2 border">
+                    {o.deadline_date || (o.deadline_days != null ? `${o.deadline_days} дн.` : '—')}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {keyDates.length > 0 && (
+        <section>
+          <h4 className="text-sm font-semibold mb-2">Ключевые даты</h4>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+            {keyDates.map(([k, v]) => <Field key={k} label={k} value={v} />)}
+          </div>
+        </section>
+      )}
+
+      {Array.isArray(job?.parties) && job.parties.length > 0 && (
+        <section>
+          <h4 className="text-sm font-semibold mb-2">Участники сделки из документа ({job.parties.length})</h4>
+          <div className="flex flex-wrap gap-1.5">
+            {job.parties.map((p: any, i: number) => (
+              <span key={i} className="text-xs bg-blue-50 text-blue-700 rounded px-2 py-1">
+                {PERSON_ROLE_LABELS[p.role] || p.role}: {p.name || p.full_name || p.inn || '—'}
+              </span>
+            ))}
+          </div>
+          {Array.isArray(job.party_warnings) && job.party_warnings.length > 0 && (
+            <p className="text-xs text-amber-700 mt-2">{job.party_warnings.join('; ')}</p>
+          )}
+        </section>
+      )}
+
+      {(app.status || app.deal_number || app.error) && (
+        <section className="rounded-lg border p-3 bg-gray-50">
+          <h4 className="text-sm font-semibold mb-1">Результат применения</h4>
+          <p className="text-xs text-gray-700">
+            {app.applied ? 'Применено автоматически' : 'Отправлено на проверку'} · действие: {orDash(app.plan?.action || app.status)}
+            {app.deal_number ? ` · сделка ${app.deal_number}` : ''}
+            {Array.isArray(app.plan?.reasons) && app.plan.reasons.length > 0 ? ` · причины: ${app.plan.reasons.join(', ')}` : ''}
+            {app.error ? ` · ошибка: ${app.error}` : ''}
+          </p>
+        </section>
+      )}
+
+      {warnings.length > 0 && (
+        <section className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <h4 className="text-sm font-semibold text-amber-900 mb-1">Предупреждения ({warnings.length})</h4>
+          <ul className="text-xs text-amber-800 list-disc pl-4 space-y-0.5">
+            {warnings.map((w, i) => <li key={i}>{w}</li>)}
+          </ul>
+        </section>
+      )}
+
+      <details className="text-xs">
+        <summary className="cursor-pointer text-gray-600">Сырой ответ анализа (JSON)</summary>
+        <pre className="mt-2 max-h-80 overflow-auto bg-gray-50 border rounded p-2 text-[10px] leading-relaxed">
+          {JSON.stringify({ analysis: a, parties: job?.parties, application: job?.application, resolution: job?.resolution }, null, 1)}
+        </pre>
+      </details>
     </div>
   )
 }
