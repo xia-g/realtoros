@@ -79,7 +79,7 @@ export default function DocumentsImportPage() {
 
   const fetchCompanies = async () => {
     try {
-      const r = await fetch(`${API_URL}/api/v1/companies`)
+      const r = await authFetch(`/api/v1/companies`)
       const data = await r.json()
       setCompanies(data.companies || [])
       if ((data.companies || []).length > 0) setCompanyId(data.companies[0].id)
@@ -209,7 +209,7 @@ export default function DocumentsImportPage() {
     // Fetch existing deals for this company
     let existingDeals: any[] = []
     try {
-      const r = await fetch(`${API_URL}/api/v1/deals?company_id=${companyId}`)
+      const r = await authFetch(`/api/v1/deals?company_id=${companyId}`)
       if (r.ok) {
         const data = await r.json()
         existingDeals = data.items || data.deals || []
@@ -337,7 +337,7 @@ export default function DocumentsImportPage() {
   const walkLifecycleTransitions = async (docId: string, states: string[]): Promise<void> => {
     for (const targetStatus of states) {
       try {
-        const resp = await fetch(`${API_URL}/api/v1/documents/${docId}/transition`, {
+        const resp = await authFetch(`/api/v1/documents/${docId}/transition`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ target_status: targetStatus }),
@@ -357,7 +357,7 @@ export default function DocumentsImportPage() {
    */
   const markDocumentReady = async (documentId: string): Promise<boolean> => {
     try {
-      const resp = await fetch(`${API_URL}/api/v1/documents/${documentId}/mark-ready`, {
+      const resp = await authFetch(`/api/v1/documents/${documentId}/mark-ready`, {
         method: 'POST',
       })
       if (resp.status === 409) {
@@ -383,7 +383,7 @@ export default function DocumentsImportPage() {
    */
   const startDocumentPipeline = async (documentId: string): Promise<any | null> => {
     try {
-      const resp = await fetch(`${API_URL}/api/v1/processing/pipelines/start/${documentId}`, {
+      const resp = await authFetch(`/api/v1/processing/pipelines/start/${documentId}`, {
         method: 'POST',
       })
       if (!resp.ok) {
@@ -408,10 +408,10 @@ export default function DocumentsImportPage() {
       const isBind = !!currentPendingDeal
       const docId = lifecycleDocIdRef.current || result?.document_id || result?.job_id || ''
       const url = isBind
-        ? `${API_URL}/api/v1/documents/${docId}/bind-to-deal/${currentPendingDeal}`
-        : `${API_URL}/api/v1/documents/${docId}/promote-to-deal`
+        ? `/api/v1/documents/${docId}/bind-to-deal/${currentPendingDeal}`
+        : `/api/v1/documents/${docId}/promote-to-deal`
 
-      const resp = await fetch(url, { method: 'POST' })
+      const resp = await authFetch(url, { method: 'POST' })
       if (!resp.ok) {
         const err = await resp.text()
         if (resp.status === 400 && err.includes('low')) {
@@ -1027,9 +1027,31 @@ function DocumentDataPanel({ job }: { job: any }) {
         <Field label="Номер" value={a.number} mono />
         <Field label="Дата" value={a.date} />
         <Field label="Место" value={a.place} />
+        {a.payment_deadline && <Field label="Срок оплаты" value={a.payment_deadline} />}
       </div>
 
+      <p className="text-xs text-gray-500">
+        Язык: {orDash(a.language)} · семейство: {orDash(a.document_family)} · схема: {orDash(a.schema_version)}
+      </p>
+
       {a.title && <div className="text-sm text-gray-700">{a.title}</div>}
+
+      <p className="text-xs text-gray-500">
+        Страниц: {a.page_count || '—'} · символов: {a.text_chars || '—'}
+        {a.model ? ` · модель: ${a.model}` : ''}
+        {a.latency_ms ? ` · ${(a.latency_ms / 1000).toFixed(1)} с` : ''}
+      </p>
+
+      {Array.isArray(a.routing?.steps) && a.routing.steps.length > 0 && (
+        <section>
+          <h4 className="text-sm font-semibold mb-1">Что делать дальше</h4>
+          <ul className="text-xs text-gray-700 list-disc pl-4 space-y-0.5">
+            {a.routing.steps.map((s: any, i: number) => (
+              <li key={i}>{s.action} → {s.target}{s.reason ? ` — ${s.reason}` : ''}{s.required === false ? ' (необязательно)' : ''}</li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {persons.length > 0 && (
         <section>
@@ -1045,6 +1067,8 @@ function DocumentDataPanel({ job }: { job: any }) {
                   <th className="p-2 border">Паспорт</th>
                   <th className="p-2 border">Рождение</th>
                   <th className="p-2 border">Адрес регистрации</th>
+                  <th className="p-2 border">Телефон</th>
+                  <th className="p-2 border">E-mail</th>
                 </tr>
               </thead>
               <tbody>
@@ -1057,9 +1081,17 @@ function DocumentDataPanel({ job }: { job: any }) {
                     <td className="p-2 border font-mono">
                       {p.passport_series || p.passport_number ? `${orDash(p.passport_series)} ${orDash(p.passport_number)}` : '—'}
                       {p.passport_issued_by && <div className="text-[10px] text-gray-500">{p.passport_issued_by}</div>}
+                      {(p.passport_issue_date || p.passport_department_code) && (
+                        <div className="text-[10px] text-gray-500">
+                          {[p.passport_issue_date && `выдан ${p.passport_issue_date}`,
+                            p.passport_department_code && `код ${p.passport_department_code}`].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
                     </td>
                     <td className="p-2 border">{orDash(p.birth_date)}</td>
                     <td className="p-2 border">{orDash(p.registration_address)}</td>
+                    <td className="p-2 border font-mono">{orDash(p.phone)}</td>
+                    <td className="p-2 border">{orDash(p.email)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1081,6 +1113,8 @@ function DocumentDataPanel({ job }: { job: any }) {
                   <th className="p-2 border">ОГРН</th>
                   <th className="p-2 border">КПП</th>
                   <th className="p-2 border">Адрес</th>
+                  <th className="p-2 border">БИК</th>
+                  <th className="p-2 border">Р/с</th>
                 </tr>
               </thead>
               <tbody>
@@ -1092,6 +1126,8 @@ function DocumentDataPanel({ job }: { job: any }) {
                     <td className="p-2 border font-mono">{orDash(o.ogrn)}</td>
                     <td className="p-2 border font-mono">{orDash(o.kpp)}</td>
                     <td className="p-2 border">{orDash(o.address)}</td>
+                    <td className="p-2 border font-mono">{orDash(o.bik)}</td>
+                    <td className="p-2 border font-mono">{orDash(o.bank_account)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1111,6 +1147,7 @@ function DocumentDataPanel({ job }: { job: any }) {
                 <Field label="Площадь, м²" value={p.area_sqm} />
                 <Field label="Назначение / тип" value={[p.purpose, p.property_type].filter(Boolean).join(' · ')} />
                 {p.floor && <Field label="Этаж" value={p.floor} />}
+                {p.share && <Field label="Доля" value={p.share} />}
                 {Array.isArray(p.encumbrances) && p.encumbrances.length > 0 && (
                   <div className="col-span-2 lg:col-span-3">
                     <Field label="Обременения" value={p.encumbrances.join('; ')} />
@@ -1220,6 +1257,20 @@ function DocumentDataPanel({ job }: { job: any }) {
             {warnings.map((w, i) => <li key={i}>{w}</li>)}
           </ul>
         </section>
+      )}
+
+      {a.field_confidence && Object.keys(a.field_confidence).length > 0 && (
+        <details className="text-xs text-gray-600">
+          <summary className="cursor-pointer font-semibold">Уверенность по полям ({Object.keys(a.field_confidence).length})</summary>
+          <ul className="mt-1 grid grid-cols-1 md:grid-cols-2 gap-x-4 list-none">
+            {Object.entries(a.field_confidence as Record<string, number>).map(([field, score]) => (
+              <li key={field} className="flex justify-between border-b border-dashed py-0.5">
+                <span className="font-mono">{field}</span>
+                <span className={score >= 0.85 ? 'text-emerald-700' : 'text-amber-700'}>{Math.round(Number(score) * 100)}%</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       <details className="text-xs">

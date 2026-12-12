@@ -236,7 +236,7 @@ class Settings(BaseSettings):
 
     # ── Security ───────────────────────────────────────
     SECRET_KEY: str = "change-me-in-production"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60     # 60 min (P0-C3 / W-3)
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 480    # fallback: security.session_ttl_hours (8h) wins
     JWT_ALGORITHM: str = "HS256"
 
     # ── Telegram ───────────────────────────────────────

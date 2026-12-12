@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from 'sonner'
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
+import { authFetch } from '@/lib/api-client'
 const OBLIGATION_TYPES: Record<string, string> = {
   vat_payable: 'НДС к уплате',
   vat_deduction: 'НДС к вычету',
@@ -62,10 +62,10 @@ export default function ObligationsPage() {
   const load = async () => {
     setLoading(true)
     try {
-      let url = `${API_URL}/api/v1/obligations?limit=100`
+      let url = `/api/v1/obligations?limit=100`
       if (filterType) url += `&obligation_type=${filterType}`
       if (filterStatus) url += `&status=${filterStatus}`
-      const r = await fetch(url, { headers })
+      const r = await authFetch(url, { headers })
       setObligations(await r.json())
     } catch { setObligations([]) }
     finally { setLoading(false) }
@@ -73,7 +73,7 @@ export default function ObligationsPage() {
 
   const fetchCompanies = async () => {
     try {
-      const r = await fetch(`${API_URL}/api/v1/companies`, { headers })
+      const r = await authFetch(`/api/v1/companies`, { headers })
       setCompanies(await r.json())
     } catch {}
   }
@@ -86,7 +86,7 @@ export default function ObligationsPage() {
       return
     }
     try {
-      const r = await fetch(`${API_URL}/api/v1/obligations`, {
+      const r = await authFetch(`/api/v1/obligations`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...form, amount: parseFloat(form.amount) }),
@@ -101,7 +101,7 @@ export default function ObligationsPage() {
 
   const markPaid = async (id: string) => {
     try {
-      const r = await fetch(`${API_URL}/api/v1/obligations/${id}`, {
+      const r = await authFetch(`/api/v1/obligations/${id}`, {
         method: 'PATCH',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'paid', paid_date: new Date().toISOString().split('T')[0] }),
@@ -114,7 +114,7 @@ export default function ObligationsPage() {
 
   const deleteObligation = async (id: string) => {
     try {
-      await fetch(`${API_URL}/api/v1/obligations/${id}`, { method: 'DELETE', headers })
+      await authFetch(`/api/v1/obligations/${id}`, { method: 'DELETE', headers })
       toast.success('Удалено')
       load()
     } catch {}

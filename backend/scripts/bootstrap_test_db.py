@@ -68,6 +68,7 @@ AFTER_PRIVILEGES = [
     "115_bank_statement_settings.sql",
     "116_audit_access_log.sql",
     "117_api_keys.sql",
+    "118_session_ttl.sql",
 ]
 
 ALEMBIC_REVISION = "001_canonical_schema_baseline"

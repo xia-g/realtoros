@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from 'sonner'
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
+import { authFetch } from '@/lib/api-client'
 
 const REGIME_LABELS: Record<string, string> = {
   usn_income: 'УСН Доходы 6%',
@@ -42,7 +42,7 @@ export default function TaxOptimizationPage() {
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
 
   useEffect(() => {
-    fetch(`${API_URL}/api/v1/companies`, { headers })
+    authFetch(`/api/v1/companies`, { headers })
       .then(r => r.json())
       .then(data => {
         setCompanies(data)
@@ -56,7 +56,7 @@ export default function TaxOptimizationPage() {
 
   const loadTips = async (cid: string) => {
     try {
-      const r = await fetch(`${API_URL}/api/v1/tax/optimize/tips?company_id=${cid}`, { headers })
+      const r = await authFetch(`/api/v1/tax/optimize/tips?company_id=${cid}`, { headers })
       setTips(await r.json())
     } catch {}
   }
@@ -66,7 +66,7 @@ export default function TaxOptimizationPage() {
     setOptimizing(true)
     setResult(null)
     try {
-      const r = await fetch(`${API_URL}/api/v1/tax/optimize/property`, {
+      const r = await authFetch(`/api/v1/tax/optimize/property`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({

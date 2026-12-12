@@ -75,7 +75,9 @@ class Settings(BaseSettings):
 
     # ── Security ──────────────────────────────────────────────────
     SECRET_KEY: str                          # REQUIRED: set in .env. No default.
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60    # P0-C3 / W-3: 60 min, not 24h
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 480   # fallback only: the effective TTL is
+    # public.system_settings 'security.session_ttl_hours' (default 8h). Owner
+    # decision 2026-12-12 replaced the earlier 60-minute P0-C3 / W-3 window.
     JWT_ALGORITHM: str = "HS256"
 
     # ── Telegram ──────────────────────────────────────────────────

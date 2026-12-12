@@ -57,9 +57,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
-  // A 60-minute access token (P0-C3) expires mid-session: the API layer already
-  // snapshotted the screen, here the session is dropped and the user is sent to
-  // /login with the screen to come back to.
+  // An access token can still expire mid-session (security.session_ttl_hours,
+  // default 8h now; the earlier P0-C3 window was 60 minutes): the API layer
+  // already snapshotted the screen, here the session is dropped and the user is
+  // sent to /login with the screen to come back to.
   useEffect(() => {
     const onExpired = (event: Event) => {
       const detail = (event as CustomEvent<{ returnTo?: string }>).detail

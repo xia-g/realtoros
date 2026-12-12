@@ -49,6 +49,25 @@ DSN = settings.DATABASE_SYNC_URL
 security_scheme = HTTPBearer(auto_error=False)
 
 
+async def _session_ttl_minutes(conn) -> int:
+    """Effective session lifetime in minutes.
+
+    ``security.session_ttl_hours`` is the operator-facing contract; the
+    environment value is only a fallback when the row is missing or unreadable.
+    """
+    try:
+        raw = await conn.fetchval(
+            "SELECT setting_value FROM public.system_settings "
+            "WHERE setting_key = 'security.session_ttl_hours'"
+        )
+        hours = int(str(raw).strip('"'))
+        if 1 <= hours <= 720:
+            return hours * 60
+    except Exception:  # settings unavailable: keep the configured fallback
+        pass
+    return settings.ACCESS_TOKEN_EXPIRE_MINUTES
+
+
 class LoginRequest(BaseModel):
     email: str
     password: str
@@ -129,7 +148,7 @@ async def login(body: LoginRequest):
             part for part in [row["first_name"], row["last_name"]] if part
         ).strip()
         now = datetime.now(timezone.utc)
-        exp = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        exp = now + timedelta(minutes=await _session_ttl_minutes(conn))
         payload = {
             "sub": str(row["id"]),
             "email": row["email"],

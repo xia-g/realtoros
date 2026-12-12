@@ -1,6 +1,6 @@
 'use client'
 import { useState } from 'react'; import { Sidebar } from '@/components/layout/sidebar'; import { toast } from 'sonner'
-import { api, endpoints } from '@lib/api-client'
+import { api, endpoints, authFetch } from '@lib/api-client'
 export default function ImportsPage() {
   const [file, setFile] = useState<File|null>(null); const [companyId, setCompanyId] = useState('00000000-0000-0000-0000-000000000001');
   const [importing, setImporting] = useState(false); const [result, setResult] = useState<any>(null)
@@ -8,10 +8,7 @@ export default function ImportsPage() {
     if (!file) return; setImporting(true)
     try {
       const fd = new FormData(); fd.append('file', file); fd.append('company_id', companyId)
-      // Use standard fetch for multipart
-      const token = JSON.parse(localStorage.getItem('realtor-auth')||'{}')?.state?.token
-      const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
-      const r = await fetch(`${API_URL}/upload/bank`, { method:'POST', headers: token?{Authorization:'Bearer '+token}:{}, body:fd })
+      const r = await authFetch('/upload/bank', { method: 'POST', body: fd })
       const data = await r.json()
       setResult(data); toast.success(data.events_created + ' events created')
     } catch(e:any) { toast.error(e.message) }

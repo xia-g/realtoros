@@ -24,7 +24,7 @@ FROM (
         ('limits.max_upload_size_mb', '50'::jsonb, 'Maximum size of an uploaded document in megabytes'),
         ('limits.page_size_default', '50'::jsonb, 'Default page size of list endpoints'),
         ('limits.page_size_max', '200'::jsonb, 'Maximum page size a client may request'),
-        ('security.session_ttl_hours', '24'::jsonb, 'Hours a user session stays valid'),
+        ('security.session_ttl_hours', '8'::jsonb, 'Hours a user session stays valid'),
         ('security.rate_limit_per_minute', '100'::jsonb, 'Default number of API requests allowed per minute'),
         ('accounting.reconciliation_date_window_days', '3'::jsonb, 'Days of tolerance when matching a bank operation to a posting by date'),
         ('regional.timezone', '"Europe/Moscow"'::jsonb, 'Default timezone of the organization'),

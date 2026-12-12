@@ -37,8 +37,7 @@ export function isTokenExpired(token: string, skewSeconds = 30): boolean {
   }
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = getAuthToken()
+async function request<T>(path: string, options?: RequestInit): Promise<T> {  const token = getAuthToken()
   const organizationId = getOrganizationId()
 
   if (token && isTokenExpired(token)) {
@@ -272,7 +271,10 @@ export async function authFetch(
   init: RequestInit = {},
   options: AuthOptions = {},
 ): Promise<Response> {
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers: authHeaders(options) })
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: { ...((init.headers as Record<string, string> | undefined) ?? {}), ...authHeaders(options) },
+  })
   if (res.status === 401 && typeof window !== 'undefined') {
     handleSessionExpired(window.location.pathname)
   }
