@@ -152,6 +152,9 @@ export const endpoints = {
 
   // Platform
   platformSettings: '/api/v1/platform/settings',
+  platformRegistry: '/api/v1/platform/settings/registry',
+  agentKeys: '/api/v1/settings/agent-keys',
+  agentKeyRevoke: (id: string) => `/api/v1/settings/agent-keys/${id}/revoke`,
   platformDomains: '/api/v1/platform/domains',
   platformHealth: '/api/v1/platform/health',
 

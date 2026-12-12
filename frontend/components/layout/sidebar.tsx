@@ -38,6 +38,7 @@ const navItems = [
   { section: 'imports-ocr', label: 'OCR очередь', href: '/imports/ocr', icon: '\u2316', group: 'Импорт' },
   { section: 'imports-history', label: 'История импорта', href: '/imports/history', icon: '\u23F0', group: 'Импорт' },
   { section: 'companies', label: 'Компании', href: '/companies', icon: '\u26B2', group: 'Настройки' },
+  { section: 'settings', label: 'Настройки', href: '/settings', icon: '\u2699', group: 'Настройки' },
   // ── Calendar ──
   { section: 'obligations', label: 'Обязательства', href: '/obligations', icon: '\uD83D\uDCC5', group: 'Календарь' },
 ]
