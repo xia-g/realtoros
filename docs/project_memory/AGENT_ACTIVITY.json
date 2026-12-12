@@ -993,9 +993,21 @@
           "docs/project_memory/ARCHITECTURE_DECISIONS.json"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-cert-ai-panel-20261212",
+        "task_id": "",
+        "activity_type": "operations",
+        "summary": "Replaced the expired ai.spcnn.ru certificate with a certbot-managed one and repointed the vhost. Root cause: /etc/letsencrypt/live/ai.spcnn.ru held plain files from 16 July (manual copy) with no renewal config, so certbot could not renew ('No certificate found with name ai.spcnn.ru'); certbot certonly --nginx created ai.spcnn.ru-0001 (valid to 2027-03-12, renewal config present) but nginx then failed to start because the vhost still referenced the removed live/ai.spcnn.ru path. Fixed by sed replacing live/ai.spcnn.ru/ with live/ai.spcnn.ru-0001/ in sites-available/ai.spcnn.ru.conf, nginx -t and start. Verified: TLS verify code 0, ai /setup 200, api /health 200, mail /admin 200, m/spcnn/cloud/o-p.pro up. Follow-up: api.spcnn.ru expires 2026-12-30 and, being unmanaged (no renewal config for api.spcnn.ru-0001), needs the same issue-and-repoint treatment.",
+        "timestamp": "2026-12-12T13:45:00Z",
+        "affected_artifacts": [
+          "/etc/nginx/sites-available/ai.spcnn.ru.conf",
+          "/etc/letsencrypt/live/ai.spcnn.ru-0001"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-12T13:15:26Z",
+    "last_updated": "2026-12-12T13:46:17Z",
     "updated_by": "hermes"
   }
 }

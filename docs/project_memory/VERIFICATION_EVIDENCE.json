@@ -1459,9 +1459,20 @@
         "verification_date": "2026-12-12T13:15:14Z",
         "verification_result": "not_verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-cert-ai-panel-20261212",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "runtime_verification",
+        "description": "ai.spcnn.ru stopped showing a certificate error: the expired manual certificate was replaced by a certbot-managed one and the vhost repointed at it.",
+        "source_path_or_reference": "",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-12T13:46:52Z",
+        "verification_result": "not_verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-12T13:15:14Z",
+    "last_updated": "2026-12-12T13:46:52Z",
     "updated_by": "hermes"
   }
 }
