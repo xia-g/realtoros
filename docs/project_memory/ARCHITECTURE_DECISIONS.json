@@ -1333,9 +1333,31 @@
         ],
         "created_at": "2026-12-11T22:40:05Z",
         "updated_at": "2026-12-11T22:40:05Z"
+      },
+      {
+        "decision_id": "dec-nginx-owns-443-20261212",
+        "title": "nginx terminates TLS for every spcnn domain; Stalwart listens only on 127.0.0.1:18080",
+        "context": "A Stalwart listener was moved to [::]:443, which made nginx fail to start (bind: Address already in use) and took down every hosted domain; the change lived in Stalwart's store, not in /etc/stalwart-v1/config.json (60 bytes, only points at the store).",
+        "decision": "nginx owns 80/443 and terminates TLS with Let's Encrypt certificates for mail.spcnn.ru, m.spcnn.ru, ai.spcnn.ru, api.spcnn.ru, spcnn.ru, cloud.spcnn.ru and o-p.pro; the mail server stays behind it on 127.0.0.1:18080 and its own 443 listener is deleted. Stalwart configuration is managed through the admin UI (/admin/), the JMAP API or stalwart-cli (NetworkListener objects; the port lives in the `bind` set, TLS in `useTls`), never by editing config.json.",
+        "rationale": "One TLS terminator keeps a single certificate store, one redirect from HTTP to HTTPS and one place to add a domain; a second public listener can only fight nginx for 443 and caused a full outage.",
+        "status": "approved",
+        "owner_approval": "",
+        "affected_packages": [],
+        "consequences": [
+          "Direct access to Stalwart admin is http://127.0.0.1:18080/admin/ (or an SSH tunnel); public access goes through https://mail.spcnn.ru/admin/.",
+          "stalwart-cli must target http://127.0.0.1:18080 or https://127.0.0.1 -k on this host: the server cannot reach its own public IP (hairpin NAT), so --url https://mail.spcnn.ru fails with 'error sending request'.",
+          "stalwart-cli 2.0.1 (github.com/stalwartlabs/cli) is installed in ~/.cargo/bin; delete uses --ids, update uses --field KEY=VALUE (bind is a JSON array of socket addresses)."
+        ],
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [
+          "ev-infra-443-20261212"
+        ],
+        "created_at": "2026-12-12T13:15:26Z",
+        "updated_at": "2026-12-12T13:15:26Z"
       }
     ],
-    "last_updated": "2026-12-11T22:40:05Z",
+    "last_updated": "2026-12-12T13:15:26Z",
     "updated_by": "hermes"
   }
 }

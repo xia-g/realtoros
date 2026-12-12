@@ -981,9 +981,21 @@
           "frontend/lib/api.ts"
         ],
         "result": "completed"
+      },
+      {
+        "activity_id": "act-infra-443-20261212",
+        "task_id": "",
+        "activity_type": "operations",
+        "summary": "Restored the 443 front door after a Stalwart listener was moved onto it. Diagnosed with ss/journalctl: nginx failed only on bind 0.0.0.0:443; Stalwart held [::]:443 plus 127.0.0.1:18080. Installed stalwart-cli 2.0.1 (official installer, ~/.cargo/bin, replaced 1.0.12), read the cached schema to learn that the port is not a field but part of the `bind` socket-address set, listed listeners (https [::]:443 id jcdn3rfeahab; http 127.0.0.1:18080 id jcdn3rfeahqb) and deleted the 443 one; restarted stalwart and started nginx. Verified every hosted domain through nginx (mail account/admin 200, m 200, ai /setup 200, spcnn 200, cloud 302, api /health 200, o-p.pro 200) and SMTP banner 220 mail.spcnn.ru Stalwart ESMTP. Also confirmed the first-run wizard answers on the clean database: ai.spcnn.ru/api/v1/setup/status -> initialized=false, users=0.",
+        "timestamp": "2026-12-12T13:15:00Z",
+        "affected_artifacts": [
+          "deploy/nginx/fix-443-stalwart.sh",
+          "docs/project_memory/ARCHITECTURE_DECISIONS.json"
+        ],
+        "result": "completed"
       }
     ],
-    "last_updated": "2026-12-11T22:39:48Z",
+    "last_updated": "2026-12-12T13:15:26Z",
     "updated_by": "hermes"
   }
 }

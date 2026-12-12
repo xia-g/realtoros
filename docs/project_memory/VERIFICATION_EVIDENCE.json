@@ -1448,9 +1448,20 @@
         "verification_date": "2026-12-11T22:39:57Z",
         "verification_result": "not_verified",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-infra-443-20261212",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "runtime_verification",
+        "description": "443 restored to nginx; Stalwart serves behind it on 127.0.0.1:18080. The Stalwart HTTPS listener on [::]:443 (id jcdn3rfeahab) was deleted with stalwart-cli 2.0.1, the service restarted and nginx started.",
+        "source_path_or_reference": "",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-12T13:15:14Z",
+        "verification_result": "not_verified",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-11T22:39:57Z",
+    "last_updated": "2026-12-12T13:15:14Z",
     "updated_by": "hermes"
   }
 }

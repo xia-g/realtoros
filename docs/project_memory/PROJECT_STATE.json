@@ -10,7 +10,7 @@
     "current_head": "bf4b334",
     "current_phase": "P0B deploy: сборка тестовой БД с нуля автоматизирована. `backend/scripts/bootstrap_test_db.py` поднимает пустую БД до тестового состояния одной командой (роль, 090–115, 098B, партиции, сид) и идемпотентен; runbook переписан для чужого хоста. Стадия post-OCR по-прежнему открыта: eval baseline и SFT/LoRA на GPU-хосте.",
     "overall_status": "active — helper проверен с нуля на двух новых БД и новой runtime-роли (RC 0, RESULT: OK, API /health/ready 200, login 200, clients/deals 200).",
-    "last_updated": "2026-12-12T11:05:29Z",
+    "last_updated": "2026-12-12T13:15:37Z",
     "current_architecture_baseline": "faabf30fe6fead08088f83ba971ba4d154b3e109",
     "current_next_action": "Owner fills the first-run wizard at http://localhost:3000/setup (agency requisites + administrator). After that: load the real document set and re-check the post-OCR apply gaps (blk-post-ocr-apply-gaps-20261212).",
     "production_readiness_status": "blocked_on_owner_window",
@@ -356,6 +356,7 @@
     },
     "current_state_note": "Chain 098B→resolver→099→100→101→init→107→108 applied 14:32:02–14:32:03Z, every step OK; verify-only missing=[]; runtime checks under NOBYPASSRLS passed, all negative writes 42501; data unchanged (4149 tenants, 57 ledger entries, 0 posting legs, 0 schedules). Evidence ev-p0b-rollout-applied-20261207, ev-p0b-runtime-checks-target-20261207.",
     "next_action": "Dev host: pull b1866ee, set AI_QWEN_ENDPOINT/AI_QWEN_MODEL, run doc_analysis eval baseline, then SFT + LoRA",
-    "data_state": "Empty installation awaiting the owner's first-run wizard: GET /api/v1/setup/status reports initialized=false, users=0, organizations=0; POST /api/v1/setup/initialize provisions the agency and the first administrator. Frontend rebuilt and serving /setup (3000)."
+    "data_state": "Empty installation awaiting the owner's first-run wizard: GET /api/v1/setup/status reports initialized=false, users=0, organizations=0; POST /api/v1/setup/initialize provisions the agency and the first administrator. Frontend rebuilt and serving /setup (3000).",
+    "infrastructure_notes": "2026-12-12: nginx owns 80/443 for all spcnn domains and terminates TLS; Stalwart runs behind it on 127.0.0.1:18080 (its own [::]:443 listener was deleted, id jcdn3rfeahab). stalwart-cli 2.0.1 lives in ~/.cargo/bin; on this host it must target http://127.0.0.1:18080 or https://127.0.0.1 -k because the server cannot reach its own public IP (hairpin NAT). Evidence ev-infra-443-20261212, decision dec-nginx-owns-443-20261212."
   }
 }
