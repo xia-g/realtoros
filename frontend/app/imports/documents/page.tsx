@@ -400,88 +400,59 @@ export default function DocumentsImportPage() {
 
   // ── NAVIGATION ──
 
+  // Создание сделки или привязка к существующей — по явной команде оператора.
+  //
+  // Кнопка раньше звала POST /documents/{id}/promote-to-deal, который после
+  // перехода на post-OCR-план отвечает 422 "deal_id is required": клик не делал
+  // ничего. Теперь решение оператора уходит в /upload/job/{id}/apply — тот же
+  // сервис, что и автоматическая стадия, но с разрешением на запись.
   const goToDeal = async () => {
     if (!result?.job_id) return
     setUploading(true)
     try {
-      const currentPendingDeal = pendingDealRef.current
-      const isBind = !!currentPendingDeal
-      const docId = lifecycleDocIdRef.current || result?.document_id || result?.job_id || ''
-      const url = isBind
-        ? `${API_URL}/api/v1/documents/${docId}/bind-to-deal/${currentPendingDeal}`
-        : `${API_URL}/api/v1/documents/${docId}/promote-to-deal`
+      const pending = pendingDealRef.current
+      const proposed = result?.application?.proposed_action
+      const action = pending ? 'attach_to_deal' : proposed === 'attach_to_deal' ? 'attach_to_deal' : 'create_deal'
+      const dealId = pending || result?.resolution?.matched_deal_id || null
 
-      const resp = await fetch(url, { method: 'POST' })
+      const resp = await fetch(`${API_URL}/api/v1/upload/job/${result.job_id}/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, deal_id: dealId }),
+      })
+      const data = await resp.json().catch(() => ({}))
+
       if (!resp.ok) {
-        const err = await resp.text()
-        if (resp.status === 400 && err.includes('low')) {
-          toast.error('Уверенность распознавания слишком низкая')
-          return
-        }
-        throw new Error(err)
+        const detail = typeof data?.detail === 'string' ? data.detail : data?.detail?.message || `HTTP ${resp.status}`
+        toast.error(detail)
+        return
       }
-      const deal = await resp.json()
-
-      if (deal.status === 'review_required') {
-        toast.warning(`Требуется подтверждение (уверенность: ${Math.round(deal.confidence * 100)}%)`)
+      if (!data.applied) {
+        toast.warning(`Сделка не создана: ${(data.plan?.reasons || [data.status]).join(', ')}`)
         return
       }
 
-      // ── Collect document ID for lifecycle operations ──
-      const lifecycleDocId = lifecycleDocIdRef.current || deal.document_id || ''
-
-      if (deal.status === 'existing' || deal.status === 'already_bound') {
-        toast.info(isBind ? 'Документ уже привязан к сделке' : 'Сделка уже существует')
-        setStep('deal_created')
-        setDealResult(deal)
-        // Call mark-ready to emit document.ready for the lifecycle
-        if (lifecycleDocId) markDocumentReady(lifecycleDocId).catch(() => {})
-        return
-      }
-
-      // Bind-to-deal succeeded
-      if (deal.status === 'bound') {
-        setStep('deal_created')
-        setDealResult(deal)
-        setPendingDeal(null)
-        pendingDealRef.current = null
-        // Call mark-ready to emit document.ready for the lifecycle
-        if (lifecycleDocId) markDocumentReady(lifecycleDocId).catch(() => {})
-        if (deal.requirement_matched) {
-          toast.success(`✅ Документ привязан к сделке: ${deal.requirement_label}`)
-        } else {
-          toast.info(`📎 Документ добавлен к сделке (требование не найдено)`)
-        }
-        return
-      }
-
-      // New deal created
+      const docId = lifecycleDocIdRef.current || ''
+      if (docId) markDocumentReady(docId).catch(() => {})
+      setDealResult({
+        deal_id: data.deal_id,
+        deal_number: data.deal_number,
+        deal_title: data.deal_number ? `Сделка ${data.deal_number}` : 'Сделка',
+        deal_stage: 'INITIATION',
+        status: action === 'attach_to_deal' ? 'bound' : 'created',
+        price: (analysis?.amounts || []).find((m: any) => m?.kind === 'price')?.amount || 0,
+        document_requirements: [],
+        confidence_level: 'auto_promote',
+      })
       setStep('deal_created')
-      setDealResult(deal)
       setPendingDeal(null)
-      // Call mark-ready to emit document.ready for the lifecycle
-      if (lifecycleDocId) markDocumentReady(lifecycleDocId).catch(() => {})
-      setAnalysis((prev: any) => ({
-        ...prev,
-        dealId: deal.deal_id,
-        dealType: deal.deal_type,
-        missingDocs: deal.document_requirements?.filter((r: any) => r.status !== 'verified') || [],
-        accountingIntent: deal.accounting_intent,
-      }))
-
-      if (isBind) {
-        if (deal.requirement_matched) {
-          toast.success(`✅ Документ привязан к сделке: ${deal.requirement_label}`)
-        } else {
-          toast.info(`📎 Документ добавлен к сделке (требование не найдено)`)
-        }
-      } else {
-        toast.success(deal.auto_promoted
-          ? `✅ Сделка создана: ${deal.deal_title?.slice(0, 50)}...`
-          : `✅ Сделка создана: ${deal.deal_title?.slice(0, 50)}...`)
-      }
+      pendingDealRef.current = null
+      setAnalysis((prev: any) => ({ ...prev, dealId: data.deal_id }))
+      toast.success(action === 'attach_to_deal'
+        ? 'Документ привязан к сделке'
+        : `Создана сделка${data.deal_number ? ` ${data.deal_number}` : ''}`)
     } catch (e: any) {
-      toast.error(e.message || 'Ошибка')
+      toast.error(e?.message || 'Ошибка применения решения')
     } finally {
       setUploading(false)
     }

@@ -354,6 +354,19 @@ class PropertyConfirmation(BaseModel):
     property_type: str | None = None
 
 
+class JobApplyRequest(BaseModel):
+    """What the operator decided to do with a recognised document.
+
+    The automatic stage honours ``ai.post_ocr.apply.auto_create_deal`` /
+    ``auto_attach_deal``; this endpoint is the human answering the same question,
+    so it is allowed to write even when both flags are off.
+    """
+
+    action: str = "create_deal"  # create_deal | attach_to_deal
+    deal_id: str | None = None  # required for attach_to_deal
+
+
+
 @router.post("/job/{job_id}/property")
 async def confirm_job_property(
     job_id: str,
@@ -421,6 +434,97 @@ async def confirm_job_property(
         "property": section,
         "promotable": bool(section),
     }
+
+
+@router.post("/job/{job_id}/apply")
+async def apply_upload_job(
+    job_id: str,
+    payload: JobApplyRequest,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
+    """Apply a recognised document on the operator's explicit command.
+
+    ``POST /documents/{id}/promote-to-deal`` predates the post-OCR plan and now
+    answers 422 ("deal_id is required"), so the panel's "Создать сделку" button had
+    nothing to call: the click did nothing. Here the operator's decision is fed to
+    the same :class:`PostOcrApplyService` the automatic stage uses, with the
+    auto-flags overridden for this one call.
+    """
+    from dataclasses import replace
+
+    from backend.application.post_ocr_apply_service import ApplyPolicy, PostOcrApplyService
+    from backend.database import async_session_factory
+    from backend.platform.database.tenant_binding import (
+        ActorContext,
+        bind_sqlalchemy_session,
+        clear_sqlalchemy_session,
+    )
+
+    action = (payload.action or "").strip().lower()
+    if action not in {"create_deal", "attach_to_deal"}:
+        raise HTTPException(status_code=422, detail="ACTION_MUST_BE_create_deal_OR_attach_to_deal")
+    if action == "attach_to_deal" and not payload.deal_id:
+        raise HTTPException(status_code=422, detail="DEAL_ID_REQUIRED")
+
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT metadata FROM public.document_intake "
+            "WHERE document_id = $1 AND organization_id = $2",
+            job_id,
+            str(tenant.organization_id),
+        )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    metadata = row["metadata"]
+    if isinstance(metadata, str):
+        metadata = json.loads(metadata or "{}")
+    metadata = metadata or {}
+    analysis = metadata.get("analysis")
+    if not isinstance(analysis, dict) or analysis.get("analysis_mode") != "llm":
+        raise HTTPException(status_code=409, detail="ANALYSIS_NOT_READY")
+
+    if action == "attach_to_deal":
+        resolution = {"decision": "auto_attach", "score": 100.0, "matched_deal_id": payload.deal_id}
+    else:
+        resolution = {"decision": "create_new_deal", "score": 0.0}
+
+    actor = ActorContext(
+        tenant_id=tenant.organization_id,
+        user_id=UUID(str(tenant.user_id)),
+        actor_type="USER",
+    )
+    async with async_session_factory() as session:
+        await bind_sqlalchemy_session(session, actor)
+        try:
+            policy = await ApplyPolicy.load(
+                session, tenant_id=tenant.organization_id, use_cache=False
+            )
+            policy = replace(
+                policy,
+                mode="apply",
+                auto_create=True,
+                auto_attach=True,
+            )
+            result = await PostOcrApplyService(session).apply(
+                document_id=job_id,
+                tenant_id=tenant.organization_id,
+                user_id=tenant.user_id,
+                analysis=analysis,
+                resolution=resolution,
+                policy=policy,
+            )
+            await session.commit()
+            return result
+        except HTTPException:
+            await session.rollback()
+            raise
+        except Exception as e:  # noqa: BLE001 — the panel needs the reason, not a traceback
+            await session.rollback()
+            logger.warning("manual post-OCR apply failed for %s: %s", job_id, e)
+            raise HTTPException(status_code=500, detail=f"APPLY_FAILED: {e}") from e
+        finally:
+            await clear_sqlalchemy_session(session)
 
 
 def _is_bank_statement(analysis) -> bool:
