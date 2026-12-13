@@ -1,4 +1,4 @@
--- 117_post_ocr_auto_apply_flags.sql — operator switches for the post-OCR write path.
+-- 119_post_ocr_auto_apply_flags.sql — operator switches for the post-OCR write path.
 --
 -- Until now `ai.post_ocr.apply.mode = apply` meant "create or attach by yourself",
 -- so simply uploading a contract produced a deal before a human ever looked at it.

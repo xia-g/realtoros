@@ -978,6 +978,143 @@ const PERSON_ROLE_LABELS: Record<string, string> = {
   other: 'Другое',
 }
 
+const OBLIGATION_KIND_LABELS: Record<string, string> = {
+  payment: 'Оплата',
+  deposit: 'Задаток (аванс)',
+  registration: 'Государственная регистрация',
+  handover: 'Передача по акту',
+  transfer: 'Передача по акту',
+  deregistration: 'Снятие с учёта',
+  utilities: 'Коммунальные платежи',
+  notary: 'Нотариальное удостоверение',
+  tax: 'Налог',
+  other: 'Прочее',
+}
+
+const KEY_DATE_LABELS: Record<string, string> = {
+  contract_date: 'Подписание договора',
+  signing_date: 'Подписание договора',
+  payment_deadline: 'Срок оплаты',
+  transfer_deadline: 'Срок передачи объекта',
+  registration_deadline: 'Срок регистрации права',
+  deregistration_deadline: 'Срок снятия с учёта',
+}
+
+const AMOUNT_KIND_LABELS: Record<string, string> = {
+  price: 'Цена договора',
+  total: 'Итого по договору',
+  deposit: 'Задаток (аванс)',
+  advance: 'Аванс',
+  remainder: 'Остаток к оплате',
+  rent: 'Арендная плата',
+  deposit_rent: 'Обеспечительный платёж',
+  penalty: 'Неустойка (штраф)',
+}
+
+const APPLY_ACTION_LABELS: Record<string, string> = {
+  create_deal: 'создание сделки',
+  attach_to_deal: 'прикрепление к существующей сделке',
+  review: 'отправлено на проверку человеком',
+  off: 'применение выключено настройкой',
+  dry_run: 'только план, без записи',
+  none: 'ничего не сделано',
+}
+
+const APPLY_REASON_LABELS: Record<string, string> = {
+  mode_off: 'применение выключено настройкой',
+  resolved_existing_deal: 'найдена существующая сделка',
+  no_deal_match: 'сделка не найдена',
+  low_confidence: 'низкая уверенность разбора',
+  property_unresolved: 'объект не найден в базе',
+  price_unresolved: 'цена не найдена в документе',
+  parties_missing: 'не найдены стороны сделки',
+  manual_review_required: 'документ требует проверки человеком',
+}
+
+const WARNING_LABELS: Record<string, string> = {
+  text_truncated_for_model: 'текст документа обрезан перед отправкой модели',
+  llm_timeout: 'модель не ответила вовремя — разбор по шаблонам',
+  llm_disabled: 'ИИ-этап выключен настройкой — разбор по шаблонам',
+  manual_review_required: 'документ требует проверки человеком',
+}
+
+const ROUTING_ACTION_LABELS: Record<string, string> = {
+  match_deal: 'Найти сделку',
+  create_deal: 'Создать сделку',
+  update_client: 'Привязать стороны к карточкам',
+  update_property: 'Обновить карточку объекта',
+  attach_document: 'Приложить документ',
+  attach_contract: 'Приложить договор',
+  create_accounting_schedule: 'Сформировать график платежей',
+  verify_ownership: 'Сверить правообладателя',
+  update_client_identity: 'Обновить паспортные данные',
+  verify_identity: 'Сверить личность',
+  verify_representative: 'Проверить полномочия',
+  close_deal_stage: 'Отметить передачу объекта',
+  record_payment: 'Учесть платёж',
+  create_accounting_posting: 'Сделать проводку',
+  match_counterparty: 'Определить контрагента',
+  manual_review: 'Проверить вручную',
+  record_analysis: 'Сохранить результат разбора',
+}
+
+const ROUTING_TARGET_LABELS: Record<string, string> = {
+  deal: 'сделка',
+  client: 'клиент',
+  property: 'объект',
+  accounting: 'бухгалтерия',
+  review: 'проверка человеком',
+  audit: 'аудит',
+}
+
+const REVIEW_STATE_LABELS: Record<string, string> = {
+  auto: 'можно применить автоматически',
+  manual: 'нужна проверка человеком',
+  blocked: 'применение заблокировано',
+}
+
+const FIELD_NAME_LABELS: Record<string, string> = {
+  number: 'Номер документа',
+  date: 'Дата документа',
+  title: 'Название',
+  place: 'Место',
+  type: 'Тип документа',
+  amounts: 'Суммы',
+  amount: 'Сумма',
+  persons: 'Физические лица',
+  organizations: 'Организации',
+  obligations: 'Обязанности',
+  key_dates: 'Ключевые даты',
+  property: 'Объект',
+  cadastral_number: 'Кадастровый номер',
+  address: 'Адрес',
+  area: 'Площадь',
+  inn: 'ИНН',
+  ogrn: 'ОГРН',
+  snils: 'СНИЛС',
+  passport: 'Паспорт',
+  full_name: 'ФИО',
+  phone: 'Телефон',
+  email: 'Электронная почта',
+  price: 'Цена',
+  currency: 'Валюта',
+  vat: 'НДС',
+  deadline_date: 'Срок',
+  deadline_days: 'Срок, дней',
+  confidence: 'Уверенность',
+  review_state: 'Решение о применении',
+}
+
+/** Код предупреждения с деталью — по-русски; незнакомый код показывается как есть. */
+const warningText = (raw: string) => {
+  const [code, ...rest] = String(raw).split(':')
+  const detail = rest.join(':').trim()
+  const label = WARNING_LABELS[code.trim()]
+  if (label) return detail ? `${label} (${detail})` : label
+  if (code.trim().startsWith('llm_unavailable')) return 'модель недоступна — разбор по шаблонам'
+  return raw
+}
+
 const fmtMoney = (value: unknown) => {
   const n = typeof value === 'number' ? value : Number(value)
   if (!Number.isFinite(n) || n === 0) return '—'
@@ -1013,6 +1150,16 @@ function DocumentDataPanel({ job }: { job: any }) {
   const amounts: any[] = a.amounts || []
   const obligations: any[] = a.obligations || []
   const keyDates = Object.entries(a.key_dates || {}).filter(([, v]) => v)
+  const our = a.our_participation as
+    | {
+        present?: boolean
+        side?: string
+        role?: string
+        summary?: string
+        participants?: Array<{ name?: string; role?: string; own_name?: string; matched_by?: string }>
+        counterparties?: Array<{ name?: string; role?: string }>
+      }
+    | undefined
   const warnings: string[] = a.warnings || []
   const app = job?.application || {}
 
@@ -1048,6 +1195,37 @@ function DocumentDataPanel({ job }: { job: any }) {
 
       {a.title && <div className="text-sm text-gray-700">{a.title}</div>}
 
+      {our && (
+        <section
+          className={[
+            'rounded-lg border p-3',
+            our.present ? 'bg-emerald-50 border-emerald-200' : 'bg-gray-50',
+          ].join(' ')}
+        >
+          <h4 className="text-sm font-semibold mb-1">Наше участие в документе</h4>
+          <p className="text-xs text-gray-700">{our.summary || (our.present ? 'Наш участник найден' : 'Наше участие не найдено')}</p>
+          {our.present && (
+            <div className="mt-1.5 space-y-1 text-xs text-gray-700">
+              {(our.participants || []).map((p, i) => (
+                <div key={i}>
+                  <span className="font-medium">{orDash(p.own_name || p.name)}</span>
+                  {p.role ? ` — ${PERSON_ROLE_LABELS[p.role] || p.role}` : ''}
+                  <span className="text-gray-500"> · в документе как «{orDash(p.name)}»</span>
+                </div>
+              ))}
+              {our.counterparties && our.counterparties.length > 0 && (
+                <div className="text-gray-600">
+                  Вторая сторона: {our.counterparties.map((c) => `${orDash(c.name)} (${PERSON_ROLE_LABELS[c.role || ''] || orDash(c.role)})`).join(', ')}
+                </div>
+              )}
+              <div className="text-[11px] text-gray-500">
+                Наши участники не создаются клиентами и не попадают в контрагенты — они связаны со сделкой как наша сторона.
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       <p className="text-xs text-gray-500">
         Страниц: {a.page_count || '—'} · символов: {a.text_chars || '—'}
         {a.model ? ` · модель: ${a.model}` : ''}
@@ -1057,9 +1235,15 @@ function DocumentDataPanel({ job }: { job: any }) {
       {Array.isArray(a.routing?.steps) && a.routing.steps.length > 0 && (
         <section>
           <h4 className="text-sm font-semibold mb-1">Что делать дальше</h4>
+          <p className="text-xs text-gray-600 mb-1">
+            Решение: {REVIEW_STATE_LABELS[a.routing.review_state] || orDash(a.routing.review_state)}
+          </p>
           <ul className="text-xs text-gray-700 list-disc pl-4 space-y-0.5">
             {a.routing.steps.map((s: any, i: number) => (
-              <li key={i}>{s.action} → {s.target}{s.reason ? ` — ${s.reason}` : ''}{s.required === false ? ' (необязательно)' : ''}</li>
+              <li key={i}>
+                {ROUTING_ACTION_LABELS[s.action] || s.action} → {ROUTING_TARGET_LABELS[s.target] || s.target}
+                {s.reason ? ` — ${s.reason}` : ''}{s.required === false ? ' (необязательно)' : ''}
+              </li>
             ))}
           </ul>
         </section>
@@ -1086,7 +1270,10 @@ function DocumentDataPanel({ job }: { job: any }) {
               <tbody>
                 {persons.map((p, i) => (
                   <tr key={i}>
-                    <td className="p-2 border">{PERSON_ROLE_LABELS[p.role] || orDash(p.role)}</td>
+                    <td className="p-2 border">
+                      {PERSON_ROLE_LABELS[p.role] || orDash(p.role)}
+                      {p.is_our && <span className="ml-1 text-[10px] bg-emerald-100 text-emerald-800 rounded px-1">наш участник</span>}
+                    </td>
                     <td className="p-2 border font-medium">{orDash(p.full_name)}</td>
                     <td className="p-2 border font-mono">{orDash(p.inn)}</td>
                     <td className="p-2 border font-mono">{orDash(p.snils)}</td>
@@ -1132,7 +1319,10 @@ function DocumentDataPanel({ job }: { job: any }) {
               <tbody>
                 {orgs.map((o, i) => (
                   <tr key={i}>
-                    <td className="p-2 border">{PERSON_ROLE_LABELS[o.role] || orDash(o.role)}</td>
+                    <td className="p-2 border">
+                      {PERSON_ROLE_LABELS[o.role] || orDash(o.role)}
+                      {o.is_our && <span className="ml-1 text-[10px] bg-emerald-100 text-emerald-800 rounded px-1">наш участник</span>}
+                    </td>
                     <td className="p-2 border font-medium">{orDash(o.name)}</td>
                     <td className="p-2 border font-mono">{orDash(o.inn)}</td>
                     <td className="p-2 border font-mono">{orDash(o.ogrn)}</td>
@@ -1186,7 +1376,7 @@ function DocumentDataPanel({ job }: { job: any }) {
             <tbody>
               {amounts.map((m, i) => (
                 <tr key={i}>
-                  <td className="p-2 border">{orDash(m.kind)}</td>
+                  <td className="p-2 border">{AMOUNT_KIND_LABELS[m.kind] || orDash(m.kind)}</td>
                   <td className="p-2 border font-medium">{fmtMoney(m.amount)}</td>
                   <td className="p-2 border">{orDash(m.currency)}</td>
                   <td className="p-2 border">{m.vat_included ? 'включён' : '—'}</td>
@@ -1206,6 +1396,7 @@ function DocumentDataPanel({ job }: { job: any }) {
                 <th className="p-2 border">Сторона</th>
                 <th className="p-2 border">Вид</th>
                 <th className="p-2 border">Описание</th>
+                <th className="p-2 border">Сумма</th>
                 <th className="p-2 border">Срок</th>
               </tr>
             </thead>
@@ -1213,10 +1404,11 @@ function DocumentDataPanel({ job }: { job: any }) {
               {obligations.map((o, i) => (
                 <tr key={i}>
                   <td className="p-2 border">{PERSON_ROLE_LABELS[o.party] || orDash(o.party)}</td>
-                  <td className="p-2 border">{orDash(o.kind)}</td>
+                  <td className="p-2 border">{OBLIGATION_KIND_LABELS[o.kind] || orDash(o.kind)}</td>
                   <td className="p-2 border">{orDash(o.description)}</td>
+                  <td className="p-2 border">{o.amount ? fmtMoney(o.amount) : '—'}</td>
                   <td className="p-2 border">
-                    {o.deadline_date || (o.deadline_days != null ? `${o.deadline_days} дн.` : '—')}
+                    {o.deadline_date || (o.deadline_days != null ? `через ${o.deadline_days} дн.` : '—')}
                   </td>
                 </tr>
               ))}
@@ -1229,7 +1421,7 @@ function DocumentDataPanel({ job }: { job: any }) {
         <section>
           <h4 className="text-sm font-semibold mb-2">Ключевые даты</h4>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-            {keyDates.map(([k, v]) => <Field key={k} label={k} value={v} />)}
+            {keyDates.map(([k, v]) => <Field key={k} label={KEY_DATE_LABELS[k] || k} value={v} />)}
           </div>
         </section>
       )}
@@ -1254,9 +1446,11 @@ function DocumentDataPanel({ job }: { job: any }) {
         <section className="rounded-lg border p-3 bg-gray-50">
           <h4 className="text-sm font-semibold mb-1">Результат применения</h4>
           <p className="text-xs text-gray-700">
-            {app.applied ? 'Применено автоматически' : 'Отправлено на проверку'} · действие: {orDash(app.plan?.action || app.status)}
+            {app.applied ? 'Применено автоматически' : 'Отправлено на проверку'} · действие: {APPLY_ACTION_LABELS[app.plan?.action] || APPLY_ACTION_LABELS[app.status] || orDash(app.plan?.action || app.status)}
             {app.deal_number ? ` · сделка ${app.deal_number}` : ''}
-            {Array.isArray(app.plan?.reasons) && app.plan.reasons.length > 0 ? ` · причины: ${app.plan.reasons.join(', ')}` : ''}
+            {Array.isArray(app.plan?.reasons) && app.plan.reasons.length > 0
+              ? ` · причины: ${app.plan.reasons.map((r: string) => APPLY_REASON_LABELS[r] || r).join(', ')}`
+              : ''}
             {app.error ? ` · ошибка: ${app.error}` : ''}
           </p>
         </section>
@@ -1266,7 +1460,7 @@ function DocumentDataPanel({ job }: { job: any }) {
         <section className="rounded-lg border border-amber-200 bg-amber-50 p-3">
           <h4 className="text-sm font-semibold text-amber-900 mb-1">Предупреждения ({warnings.length})</h4>
           <ul className="text-xs text-amber-800 list-disc pl-4 space-y-0.5">
-            {warnings.map((w, i) => <li key={i}>{w}</li>)}
+            {warnings.map((w, i) => <li key={i}>{warningText(w)}</li>)}
           </ul>
         </section>
       )}
@@ -1277,7 +1471,7 @@ function DocumentDataPanel({ job }: { job: any }) {
           <ul className="mt-1 grid grid-cols-1 md:grid-cols-2 gap-x-4 list-none">
             {Object.entries(a.field_confidence as Record<string, number>).map(([field, score]) => (
               <li key={field} className="flex justify-between border-b border-dashed py-0.5">
-                <span className="font-mono">{field}</span>
+                <span>{FIELD_NAME_LABELS[field.replace(/\[.*$/, '')] || field}</span>
                 <span className={score >= 0.85 ? 'text-emerald-700' : 'text-amber-700'}>{Math.round(Number(score) * 100)}%</span>
               </li>
             ))}

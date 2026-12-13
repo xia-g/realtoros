@@ -1,7 +1,7 @@
 """Bring an empty PostgreSQL database to the test state in one command.
 
 Replaces the hand-run sequence in ``docs/architecture/target-database/
-RUNBOOK_FRESH_DB.md``: canonical bootstrap, DDL 090–116 in the order the
+RUNBOOK_FRESH_DB.md``: canonical bootstrap, DDL 090–121 in the order the
 release chain expects, runtime privileges (twice), demo fixtures.
 
 Usage::
@@ -69,6 +69,9 @@ AFTER_PRIVILEGES = [
     "116_audit_access_log.sql",
     "117_api_keys.sql",
     "118_session_ttl.sql",
+    "119_post_ocr_auto_apply_flags.sql",
+    "120_documents_soft_delete_policy.sql",
+    "121_document_calendar_settings.sql",
 ]
 
 ALEMBIC_REVISION = "001_canonical_schema_baseline"

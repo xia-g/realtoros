@@ -41,6 +41,7 @@ from .normalize import (
     refold_lines,
     snils_valid,
 )
+from .obligations import extract_key_dates, extract_obligations
 from .prompt import SYSTEM_PROMPT, build_user_prompt, truncate_for_model
 from .routing import build_routing
 from .schema import (
@@ -282,6 +283,30 @@ class DocumentAnalyzer:
         )
         result.obligations = _build_obligations(llm.get("obligations") or [])
         result.key_dates = _build_key_dates(llm.get("key_dates") or {})
+        # Deadlines written in plain sentences («в течение 5 дней», «до 20.01.2027»):
+        # when the model named no duties, the pattern layer carries the whole
+        # calendar; when it did, its list is kept as-is so a duty is never
+        # counted twice under two kinds.
+        text = anchors.get("text") or ""
+        if not result.obligations:
+            for item in extract_obligations(
+                text,
+                base_date=result.date,
+                amounts=anchors.get("amounts") or {},
+            ):
+                result.obligations.append(
+                    Obligation(
+                        party="",
+                        kind=item["kind"],
+                        description=item["description"],
+                        amount=parse_amount(item["amount"]),
+                        deadline_days=item["deadline_days"],
+                        deadline_date=parse_date(item["deadline_date"]),
+                    )
+                )
+                confidence[f"obligations[{len(result.obligations) - 1}].deadline_date"] = 0.8
+        for name, value in extract_key_dates(text, base_date=result.date).items():
+            result.key_dates.setdefault(name, value)
 
         for key, value in (llm.get("confidence") or {}).items():
             if isinstance(value, (int, float)):
@@ -675,6 +700,7 @@ def _build_obligations(raw: list[dict]) -> list[Obligation]:
                 party=clean_text_value(item.get("party") or ""),
                 kind=clean_text_value(item.get("kind") or ""),
                 description=clean_text_value(item.get("description"))[:500],
+                amount=parse_amount(item.get("amount")),
                 deadline_days=int(deadline) if isinstance(deadline, (int, float, str)) and str(deadline).isdigit() else None,
                 deadline_date=parse_date(item.get("deadline_date")),
             )

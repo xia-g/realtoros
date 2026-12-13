@@ -735,6 +735,23 @@ async def get_upload_job(
             except Exception as e:
                 logger.warning("Document analysis stage failed: %s", e)
 
+            # Which side of the document is ours: computed from the tenant's own
+            # organisations and staff, shown in the panel even for review-only
+            # documents and used by the executor to keep us out of clients.
+            if doc_analysis is not None and "our_participation" not in doc_analysis:
+                try:
+                    from backend.application.tenant_identity import (
+                        detect_our_participation,
+                        load_tenant_identity,
+                    )
+                    from backend.database import async_session_factory
+
+                    async with async_session_factory() as identity_session:
+                        identity = await load_tenant_identity(identity_session, tenant.organization_id)
+                    doc_analysis["our_participation"] = detect_our_participation(doc_analysis, identity)
+                except Exception as e:
+                    logger.warning("our-participation lookup failed: %s", e)
+
             final_type = ocr_type
             final_confidence = ocr_conf
             semantic_type = ""

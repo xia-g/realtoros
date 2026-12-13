@@ -128,6 +128,7 @@ class Obligation(BaseModel):
     party: str = ""                      # seller | buyer | ...
     kind: str = ""                       # payment | transfer | registration | other
     description: str = ""
+    amount: Decimal | None = None
     deadline_days: int | None = None
     deadline_date: _date | None = None
 

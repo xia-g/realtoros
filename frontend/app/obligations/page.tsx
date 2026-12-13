@@ -15,7 +15,17 @@ const OBLIGATION_TYPES: Record<string, string> = {
   loan_payment: 'Платеж по кредиту',
   rent: 'Аренда',
   utility: 'Коммунальные',
+  utilities: 'Коммунальные',
   counterparty: 'Контрагенту',
+  payment: 'Оплата по договору',
+  deposit: 'Задаток (аванс)',
+  registration: 'Регистрация права',
+  handover: 'Передача по акту',
+  transfer: 'Передача по акту',
+  deregistration: 'Снятие с учёта',
+  notary: 'Нотариальное удостоверение',
+  tax: 'Налог',
+  deal_event: 'Событие календаря',
   other: 'Прочее',
 }
 const STATUS_MAP: Record<string, { label: string; color: string }> = {

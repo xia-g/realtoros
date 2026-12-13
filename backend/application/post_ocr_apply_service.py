@@ -37,7 +37,18 @@ from backend.application.deal_parties import (
     persist_deal_parties,
     persist_extracted_data,
 )
+from backend.application.document_obligations import (
+    CALENDAR_KEY,
+    OBLIGATIONS_KEY,
+    REMINDER_KEY,
+    write_document_entries,
+)
 from backend.application.document_service import DocumentService
+from backend.application.tenant_identity import (
+    TenantIdentity,
+    detect_our_participation,
+    load_tenant_identity,
+)
 from backend.core.settings import get_setting
 from backend.domains.deal.application.deal_service import (
     DealApplicationService as DealService,
@@ -138,6 +149,11 @@ class ApplyPolicy:
     #: asks the user before a deal is created or a document attached.
     auto_create: bool = False
     auto_attach: bool = False
+    #: Calendar switches: obligations of the contract and its key dates become
+    #: ``public.obligations`` entries; ``reminder_days`` is their lead time.
+    obligations_auto_create: bool = False
+    calendar_auto_create: bool = False
+    reminder_days: int = 3
 
     @classmethod
     async def load(
@@ -166,6 +182,15 @@ class ApplyPolicy:
             ),
             auto_attach=bool(
                 await get_setting(session, AUTO_ATTACH_KEY, tenant_id=tenant_id, use_cache=use_cache)
+            ),
+            obligations_auto_create=bool(
+                await get_setting(session, OBLIGATIONS_KEY, tenant_id=tenant_id, use_cache=use_cache)
+            ),
+            calendar_auto_create=bool(
+                await get_setting(session, CALENDAR_KEY, tenant_id=tenant_id, use_cache=use_cache)
+            ),
+            reminder_days=_reminder_days(
+                await get_setting(session, REMINDER_KEY, tenant_id=tenant_id, use_cache=use_cache)
             ),
         )
 
@@ -304,8 +329,12 @@ class PostOcrApplyService:
             # Everything the document says, not only the deal link: persons and
             # organisations become clients/counterparties, the sided ones become
             # deal parties, the whole payload is kept on the extracted-data record.
+            # Our own organisation and staff are never clients: they are matched
+            # against the tenant identity and linked as our participants.
             try:
                 parties = extract_parties(analysis)
+                identity = await self._load_identity(tenant_id)
+                result["our_participation"] = detect_our_participation(analysis, identity)
                 cadastral = ""
                 for prop in analysis.get("properties") or []:
                     if isinstance(prop, dict) and prop.get("cadastral_number"):
@@ -333,7 +362,21 @@ class PostOcrApplyService:
                         user_id=str(user_id),
                         deal_id=str(result["deal_id"]),
                         parties=parties,
+                        identity=identity,
                     )
+                if policy.obligations_auto_create or policy.calendar_auto_create:
+                    async with self._session.begin_nested():
+                        result["calendar"] = await write_document_entries(
+                            self._session,
+                            tenant_id=str(tenant_id),
+                            document_id=str(canonical_document_id),
+                            deal_id=str(result["deal_id"]),
+                            analysis=analysis,
+                            organization=identity.primary_organization,
+                            reminder_days=policy.reminder_days,
+                            with_obligations=policy.obligations_auto_create,
+                            with_calendar=policy.calendar_auto_create,
+                        )
             except Exception as exc:  # noqa: BLE001 — the deal is written; parties must not undo it
                 logger.warning("party persistence failed for %s: %s", document_id, exc)
                 await self._session.rollback()
@@ -345,6 +388,14 @@ class PostOcrApplyService:
             result["status"] = "failed"
             result["error"] = f"{type(exc).__name__}: {exc}"
         return result
+
+    async def _load_identity(self, tenant_id: str | UUID) -> TenantIdentity:
+        """Tenant organisations and staff; a broken lookup never blocks a deal."""
+        try:
+            return await load_tenant_identity(self._session, tenant_id)
+        except Exception as exc:  # noqa: BLE001 — identity is an enrichment
+            logger.warning("tenant identity lookup failed: %s", exc)
+            return TenantIdentity()
 
     async def _bind(self, tenant_id: str | UUID, user_id: str | UUID | None) -> None:
         """(Re)bind tenant + user: the binding is transaction-local and commits clear it."""
@@ -515,6 +566,15 @@ def _as_int(value: Any) -> int | None:
     except (TypeError, ValueError):
         return None
     return number if number > 0 else None
+
+
+def _reminder_days(value: Any) -> int:
+    """Setting value → 0..30 days; 0 is a valid lead time (announce on the day)."""
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return 3
+    return max(0, min(30, number))
 
 
 def _price_from(analysis: Mapping[str, Any]) -> Any:

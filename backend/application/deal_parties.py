@@ -311,12 +311,13 @@ _DEAL_PARTY_EXISTS = text(
 _INSERT_DEAL_PARTY = text(
     """
     INSERT INTO app.deal_parties (
-        deal_id, tenant_id, role, client_id, counterparty_id, share_percentage
+        deal_id, tenant_id, role, client_id, counterparty_id, share_percentage, user_id
     ) VALUES (
         CAST(:deal_id AS uuid), CAST(:tenant_id AS uuid), :role,
         CAST(:client_id AS uuid), CAST(:counterparty_id AS uuid),
-        CAST(:share_percentage AS numeric)
+        CAST(:share_percentage AS numeric), CAST(:user_id AS uuid)
     )
+    ON CONFLICT DO NOTHING
     """
 )
 
@@ -465,12 +466,53 @@ async def persist_deal_parties(
     user_id: str,
     deal_id: str,
     parties: list[ExtractedParty],
+    identity: Any | None = None,
 ) -> dict[str, Any]:
-    """Write every party: clients, counterparties and the sided deal parties."""
+    """Write every party: clients, counterparties and the sided deal parties.
+
+    A party that is the tenant itself (its organisation or its employee) is
+    never written as a client or a counterparty: it is linked to the deal as
+    our own participant, with ``user_id`` when the person is a known user.
+    """
     created_clients = updated_clients = created_counterparties = updated_counterparties = 0
     linked: list[dict[str, Any]] = []
+    own: list[dict[str, Any]] = []
 
     for party in parties:
+        match = None
+        if identity is not None and getattr(identity, "known", False):
+            match = identity.match(
+                name=party.name,
+                inn=party.inn,
+                ogrn=party.ogrn,
+                kind=party.kind,
+            )
+        if match is not None:
+            entity, basis = match
+            own.append(
+                {
+                    "name": party.name,
+                    "role": party.role,
+                    "own_name": entity.name,
+                    "matched_by": basis,
+                    "kind": entity.kind,
+                }
+            )
+            if not party.is_sided:
+                continue
+            link_params = {
+                "deal_id": deal_id,
+                "tenant_id": tenant_id,
+                "role": party.role,
+                "client_id": None,
+                "counterparty_id": None,
+                "share_percentage": None,
+                "user_id": entity.id if entity.kind == "person" else None,
+            }
+            await session.execute(_INSERT_DEAL_PARTY, link_params)
+            linked.append({"name": party.name, "role": party.role, "status": "own"})
+            continue
+
         if party.kind == "person":
             params = {
                 "tenant_id": tenant_id,
@@ -532,6 +574,7 @@ async def persist_deal_parties(
             "client_id": client_id,
             "counterparty_id": counterparty_id,
             "share_percentage": share_value,
+            "user_id": None,
         }
         if (await session.execute(_DEAL_PARTY_EXISTS, link_params)).first():
             linked.append({"name": party.name, "role": party.role, "status": "existing"})
@@ -545,4 +588,5 @@ async def persist_deal_parties(
         "counterparties_created": created_counterparties,
         "counterparties_updated": updated_counterparties,
         "deal_parties": linked,
+        "own_parties": own,
     }
