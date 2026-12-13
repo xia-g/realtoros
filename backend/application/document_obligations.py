@@ -30,6 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 OBLIGATIONS_KEY = "ai.post_ocr.obligations.auto_create"
 CALENDAR_KEY = "ai.post_ocr.calendar.auto_create"
 REMINDER_KEY = "ai.post_ocr.calendar.reminder_days"
+TAXES_AUTO_POST_KEY = "ai.post_ocr.taxes.auto_post"
+TAX_REMINDER_KEY = "ai.post_ocr.taxes.reminder_days"
 
 OBLIGATION_TITLES = {
     "payment": "Оплата по договору",

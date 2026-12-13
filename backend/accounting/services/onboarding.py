@@ -88,6 +88,21 @@ def validate_tax_configuration(regime_type: str, tax_settings: dict[str, Any]) -
     vat_rate = settings.get("vat_rate")
 
     if regime_type in ("usn_income", "usn_income_expense"):
+        # Ставка УСН фиксируется здесь, при инициализации: дальше её читают
+        # налоговые обязательства сделок. Явная ставка (региональная) важнее
+        # федеральной по умолчанию.
+        default_rate = Decimal("6") if regime_type == "usn_income" else Decimal("15")
+        usn_rate = settings.get("usn_rate")
+        if usn_rate is None:
+            settings["usn_rate"] = float(default_rate)
+        else:
+            try:
+                rate_dec = Decimal(str(usn_rate))
+            except Exception:
+                raise ValueError(f"Invalid УСН rate: {usn_rate}")
+            if not (Decimal("0") < rate_dec <= Decimal("20")):
+                raise ValueError(f"УСН rate out of range: {usn_rate}")
+            settings["usn_rate"] = float(rate_dec)
         if has_vat is False:
             if vat_rate is not None:
                 raise ValueError("Contradictory VAT configuration: has_vat=False but vat_rate is provided.")

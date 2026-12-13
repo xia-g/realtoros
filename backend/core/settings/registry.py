@@ -456,6 +456,23 @@ _SPECS: tuple[SettingSpec, ...] = (
         maximum=30,
     ),
     _spec(
+        "ai.post_ocr.taxes.auto_post",
+        "bool",
+        True,
+        "ai",
+        "Accrue the deal's УСН and НДС as obligations and ledger entries after post-OCR apply",
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.post_ocr.taxes.reminder_days",
+        "int",
+        7,
+        "ai",
+        "How many days before a tax payment due date it is announced",
+        minimum=0,
+        maximum=30,
+    ),
+    _spec(
         "ai.bank_statement.enabled",
         "bool",
         True,

@@ -54,6 +54,8 @@ FROM (
         ('ai.post_ocr.obligations.auto_create', 'false'::jsonb, 'Create the obligations of a recognised contract (payment, registration, handover…) in the calendar automatically'),
         ('ai.post_ocr.calendar.auto_create', 'false'::jsonb, 'Create the contract''s key dates (signing, payment, transfer, registration) as calendar events automatically'),
         ('ai.post_ocr.calendar.reminder_days', '3'::jsonb, 'How many days before the due date a calendar entry is announced (0..30)'),
+        ('ai.post_ocr.taxes.auto_post', 'true'::jsonb, 'Accrue the deal''s УСН and НДС as obligations and ledger entries after post-OCR apply'),
+        ('ai.post_ocr.taxes.reminder_days', '7'::jsonb, 'How many days before a tax payment due date it is announced (0..30)'),
         ('ai.bank_statement.enabled', 'true'::jsonb, 'Post ledger entries and deal links for an uploaded bank statement'),
         ('ai.bank_statement.draft_deals.enabled', 'true'::jsonb, 'Create a draft deal for a statement payment that matches no existing deal'),
         ('ai.business.enabled', 'true'::jsonb, 'Enable LLM calls for business tasks (chat, extraction, RAG)'),

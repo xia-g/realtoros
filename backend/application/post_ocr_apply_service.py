@@ -38,10 +38,13 @@ from backend.application.deal_parties import (
     persist_deal_parties,
     persist_extracted_data,
 )
+from backend.application.deal_tax_obligations import apply_deal_taxes
 from backend.application.document_obligations import (
     CALENDAR_KEY,
     OBLIGATIONS_KEY,
     REMINDER_KEY,
+    TAXES_AUTO_POST_KEY,
+    TAX_REMINDER_KEY,
     mark_execution_outcome,
     retire_completed_entries,
     write_document_entries,
@@ -157,6 +160,10 @@ class ApplyPolicy:
     obligations_auto_create: bool = False
     calendar_auto_create: bool = False
     reminder_days: int = 3
+    #: Tax switches: УСН/НДС of the deal become obligations and ledger entries;
+    #: ``tax_reminder_days`` is their lead time before the payment due date.
+    taxes_auto_post: bool = True
+    tax_reminder_days: int = 7
 
     @classmethod
     async def load(
@@ -194,6 +201,16 @@ class ApplyPolicy:
             ),
             reminder_days=_reminder_days(
                 await get_setting(session, REMINDER_KEY, tenant_id=tenant_id, use_cache=use_cache)
+            ),
+            taxes_auto_post=bool(
+                await get_setting(
+                    session, TAXES_AUTO_POST_KEY, tenant_id=tenant_id, use_cache=use_cache
+                )
+            ),
+            tax_reminder_days=_reminder_days(
+                await get_setting(
+                    session, TAX_REMINDER_KEY, tenant_id=tenant_id, use_cache=use_cache
+                )
             ),
         )
 
@@ -419,6 +436,27 @@ class PostOcrApplyService:
                             with_obligations=policy.obligations_auto_create,
                             with_calendar=policy.calendar_auto_create,
                         )
+
+                # Налоги сделки: УСН по ставке из налогового профиля и НДС
+                # платежами в бюджет — в обязательства, с проводкой в
+                # бухгалтерии. Не хватает данных — задача «догрузите документ».
+                if policy.taxes_auto_post:
+                    try:
+                        async with self._session.begin_nested():
+                            result["taxes"] = await apply_deal_taxes(
+                                self._session,
+                                tenant_id=str(tenant_id),
+                                user_id=user_id,
+                                deal_id=str(result["deal_id"]),
+                                document_id=str(canonical_document_id),
+                                organization_id=(identity.primary_organization or {}).get("id"),
+                                analysis=analysis,
+                                participation=result.get("our_participation"),
+                                price=price,
+                                reminder_days=policy.tax_reminder_days,
+                            )
+                    except Exception as exc:  # noqa: BLE001 — налоги не должны отменять сделку
+                        logger.warning("deal tax accrual failed for %s: %s", document_id, exc)
             except Exception as exc:  # noqa: BLE001 — the deal is written; parties must not undo it
                 logger.warning("party persistence failed for %s: %s", document_id, exc)
                 await self._session.rollback()

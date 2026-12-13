@@ -39,9 +39,18 @@ class TestTaxValidation:
         assert settings.get("has_vat") is False
         assert "vat_rate" not in settings
 
-    def test_usn_empty_settings_allowed(self):
-        settings = validate_tax_configuration("usn_income", {})
-        assert settings == {}
+    def test_usn_rate_is_fixed_at_initialisation(self):
+        """The УСН rate is pinned when the profile is created (default 6/15)."""
+        assert validate_tax_configuration("usn_income", {}) == {"usn_rate": 6.0}
+        assert validate_tax_configuration("usn_income_expense", {}) == {"usn_rate": 15.0}
+
+    def test_usn_explicit_regional_rate_wins(self):
+        settings = validate_tax_configuration("usn_income", {"usn_rate": 3})
+        assert settings["usn_rate"] == 3.0
+
+    def test_usn_rate_out_of_range_raises(self):
+        with pytest.raises(ValueError, match="УСН rate out of range"):
+            validate_tax_configuration("usn_income", {"usn_rate": 25})
 
     def test_usn_contradictory_false_with_rate_raises(self):
         with pytest.raises(ValueError, match="Contradictory VAT configuration"):

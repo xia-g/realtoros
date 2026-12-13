@@ -72,6 +72,7 @@ AFTER_PRIVILEGES = [
     "119_post_ocr_auto_apply_flags.sql",
     "120_documents_soft_delete_policy.sql",
     "121_document_calendar_settings.sql",
+    "122_deal_tax_settings.sql",
 ]
 
 ALEMBIC_REVISION = "001_canonical_schema_baseline"
