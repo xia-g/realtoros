@@ -118,7 +118,21 @@ class TestComputeCharges:
         )
         assert charges == []
 
-    def test_purchase_from_state_body_is_vat_agent(self):
+    def test_purchase_from_state_body_uses_document_vat(self):
+        charges = compute_tax_charges(
+            _profile(),
+            price=Decimal("18178000"),
+            side="BUYER",
+            event_date=date(2026, 5, 20),
+            state_seller=True,
+            document_vat=Decimal("3278000"),
+        )
+        assert len(charges) == 3
+        assert all(c.kind == "vat_agent" for c in charges)
+        assert sum(c.amount for c in charges) == Decimal("3278000.00")
+        assert charges[0].debit_account == "76"
+
+    def test_purchase_from_state_body_without_document_vat_uses_rate(self):
         charges = compute_tax_charges(
             _profile(has_vat=True, vat_rate=Decimal("20")),
             price=Decimal("1000000"),
@@ -127,9 +141,7 @@ class TestComputeCharges:
             state_seller=True,
         )
         assert len(charges) == 3
-        assert all(c.kind == "vat_agent" for c in charges)
-        assert sum(c.amount for c in charges) == Decimal("200000.00")
-        assert charges[0].debit_account == "76"
+        assert sum(c.amount for c in charges) == Decimal("166666.67")
 
     def test_zero_price_or_unknown_side_creates_nothing(self):
         assert (

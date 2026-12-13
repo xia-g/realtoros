@@ -164,9 +164,27 @@ def _expenses_from(analysis: Mapping[str, Any] | None) -> Decimal:
     return Decimal("0")
 
 
+def _vat_from_analysis(analysis: Mapping[str, Any] | None) -> Decimal | None:
+    """The НДС amount the document itself names (``amounts.kind = "vat"``)."""
+    for item in (analysis or {}).get("amounts") or []:
+        if not isinstance(item, Mapping) or str(item.get("kind")) != "vat":
+            continue
+        value = _to_decimal(item.get("amount"))
+        if value and value > 0:
+            return value
+    return None
+
+
 def _state_seller(analysis: Mapping[str, Any] | None, participation: Mapping[str, Any] | None) -> bool:
     """Buying from a state/municipal body makes the tenant a VAT agent."""
-    marks = ("муниципальн", "государственн", "администраци", "департамент", "комитет по управлению", "казн")
+    marks = (
+        "муниципальн",
+        "государственн",
+        "администраци",
+        "департамент",
+        "комитет",
+        "казн",
+    )
     data = analysis or {}
     for key in ("organizations", "persons"):
         for item in data.get(key) or []:
@@ -208,6 +226,7 @@ def compute_tax_charges(
     event_date: date,
     expenses: Decimal = Decimal("0"),
     state_seller: bool = False,
+    document_vat: Decimal | None = None,
 ) -> list[TaxCharge]:
     """Taxes the deal creates for the tenant, as concrete budget payments.
 
@@ -260,19 +279,24 @@ def compute_tax_charges(
                         basis=f"НДС {profile.vat_rate}% с продажи (в том числе в цене)",
                     )
                 )
-    elif side == "BUYER":
-        if profile.has_vat and profile.vat_rate and state_seller:
-            vat = _money(price * profile.vat_rate / Decimal("100"))
-            if vat > 0:
-                charges.extend(
-                    _vat_instalments(
-                        vat,
-                        event_date,
-                        kind="vat_agent",
-                        debit_account=VAT_AGENT_ACCOUNT_DEBIT,
-                        basis=f"НДС {profile.vat_rate}% как налоговый агент при покупке у госоргана",
-                    )
+    elif side == "BUYER" and state_seller:
+        # Налоговый агент (п. 3 ст. 161 НК): база — цена с НДС. Сумма из
+        # документа (amounts.kind = "vat") точнее ставки профиля: она уже
+        # посчитана сторонами по цене договора.
+        vat = _money(document_vat) if document_vat and document_vat > 0 else None
+        if vat is None and profile.vat_rate:
+            vat = _money(price * profile.vat_rate / (Decimal("100") + profile.vat_rate))
+        if vat and vat > 0:
+            rate_text = f"{profile.vat_rate}%" if profile.vat_rate else "по договору"
+            charges.extend(
+                _vat_instalments(
+                    vat,
+                    event_date,
+                    kind="vat_agent",
+                    debit_account=VAT_AGENT_ACCOUNT_DEBIT,
+                    basis=f"НДС {rate_text} как налоговый агент при покупке у госоргана (п. 3 ст. 161 НК)",
                 )
+            )
     return charges
 
 
@@ -473,6 +497,7 @@ async def apply_deal_taxes(
         event_date=event_date,
         expenses=_expenses_from(analysis),
         state_seller=state_seller,
+        document_vat=_vat_from_analysis(analysis),
     )
     if not charges:
         result["status"] = "no_charge"
