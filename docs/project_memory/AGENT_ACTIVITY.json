@@ -1101,9 +1101,18 @@
         "timestamp": "2026-12-13T11:50:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-deal-obligations-block-20261213",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Deal window now lists the obligations and calendar entries created from its documents, each linking to the record",
+        "timestamp": "2026-12-13T12:45:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-13T11:44:20Z",
+    "last_updated": "2026-12-13T13:05:18Z",
     "updated_by": "hermes"
   }
 }

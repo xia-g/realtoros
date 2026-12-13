@@ -1580,9 +1580,20 @@
         "verification_date": "2026-12-13T11:50:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-deal-obligations-block-20261213",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "live_verification",
+        "description": "Live check after restarting API and rebuilding the frontend: GET /deals/9b18abd3-.../overview returns obligations=11 (deal_event, transfer, registration, payment with due dates 2026-05-26 … 2026-08-24 and amounts), GET /obligations?deal_id=9b18abd3-... returns the same 11 rows; pages /deals/{id}/, /obligations/?deal_id=…, /obligations/?deal_id=…&highlight=030fdcb7-…, /documents/, /settings/ all serve 200 and the built deal chunk contains «Обязательства и календарь» and «все записи сделки». tsc --noEmit clean, next build ok (an earlier build failed on /obligations prerender because of useSearchParams and was fixed).",
+        "source_path_or_reference": "backend/api/deals.py; frontend/app/deals/[id]/page.tsx; frontend/app/obligations/page.tsx; commit 2f85475",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-13T12:45:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-13T11:44:20Z",
+    "last_updated": "2026-12-13T13:05:18Z",
     "updated_by": "hermes"
   }
 }
