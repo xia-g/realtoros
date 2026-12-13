@@ -263,6 +263,86 @@ async def list_deals(
     return _to_paginated_response(result)
 
 
+@router.get("/{deal_id}/overview")
+async def get_deal_overview(
+    deal_id: str,
+    service: DealApplicationService = Depends(get_deal_service),
+    session: AsyncSession = Depends(get_bound_deal_session),
+    tenant: TenantContext = Depends(get_active_tenant_context),
+) -> dict:
+    """A deal with everything the document brought in.
+
+    The canonical deal row carries a number, a stage and a price; the object, the
+    parties and the source documents live in neighbouring tables, so the workspace
+    showed an almost empty screen right after "Создать сделку". One call assembles
+    what the operator needs to verify the recognition.
+    """
+    from sqlalchemy import text as _text
+
+    tenant_id = str(require_tenant_id(tenant))
+    dto = await service.get_deal(deal_id, tenant_id)
+
+    property_row = (
+        await session.execute(
+            _text(
+                """
+                SELECT property_id, cadastral_number, address_raw, property_type,
+                       status, total_area, floor, floors_total
+                  FROM app.properties
+                 WHERE property_id = CAST(:pid AS uuid)
+                """
+            ),
+            {"pid": dto.property_id},
+        )
+    ).mappings().first() if dto.property_id else None
+
+    party_rows = (
+        await session.execute(
+            _text(
+                """
+                SELECT p.role,
+                       COALESCE(NULLIF(trim(concat_ws(' ', c.last_name, c.first_name, c.middle_name)), ''), cp.name) AS name,
+                       c.inn AS client_inn, cp.inn AS counterparty_inn,
+                       CAST(p.client_id AS text) AS client_id,
+                       CAST(p.counterparty_id AS text) AS counterparty_id,
+                       p.share_percentage
+                  FROM app.deal_parties p
+                  LEFT JOIN app.clients c ON c.client_id = p.client_id
+                  LEFT JOIN app.counterparties cp ON cp.counterparty_id = p.counterparty_id
+                 WHERE p.deal_id = CAST(:deal_id AS uuid)
+                 ORDER BY p.created_at
+                """
+            ),
+            {"deal_id": deal_id},
+        )
+    ).mappings().all()
+
+    document_rows = (
+        await session.execute(
+            _text(
+                """
+                SELECT CAST(document_id AS text) AS document_id, title, document_type,
+                       lifecycle_state, created_at
+                  FROM app.documents
+                 WHERE deal_id = CAST(:deal_id AS uuid) AND deleted_at IS NULL
+                 ORDER BY created_at
+                """
+            ),
+            {"deal_id": deal_id},
+        )
+    ).mappings().all()
+
+    return {
+        "deal": _to_deal_response(dto).model_dump(),
+        "property": dict(property_row) if property_row else None,
+        "parties": [dict(r) for r in party_rows],
+        "documents": [
+            {**dict(r), "created_at": r["created_at"].isoformat() if r["created_at"] else None}
+            for r in document_rows
+        ],
+    }
+
+
 @router.get("/{deal_id}", response_model=DealResponse)
 async def get_deal(
     deal_id: str,

@@ -10,6 +10,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { api, endpoints, getAuthToken, getOrganizationId } from '@lib/api-client'
 import { Sidebar } from '@/components/layout/sidebar'
@@ -31,6 +32,7 @@ const CAN_CREATE_DEAL = new Set(['ANALYZED', 'READY', 'ROUTED'])
 
 export default function DocumentsPage() {
   const qc = useQueryClient()
+  const router = useRouter()
   const [busyId, setBusyId] = useState<string | null>(null)
 
   const { data, isLoading, isError, error } = useQuery({
@@ -99,6 +101,9 @@ export default function DocumentsPage() {
       }
       refresh()
       qc.invalidateQueries({ queryKey: ['deals'] })
+      // Оператор только что создал сделку — открываем её рабочее место, чтобы
+      // сразу было видно, что перенеслось из документа.
+      if (res?.applied && res?.deal_id) router.push(`/deals/${res.deal_id}`)
     },
     onError: (e: any) => toast.error(e?.message || 'Не удалось создать сделку'),
     onSettled: () => setBusyId(null),
