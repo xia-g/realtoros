@@ -1536,9 +1536,20 @@
         "verification_date": "2026-12-13T09:20:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-deal-overview-20261213",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "live_verification",
+        "description": "GET /deals/{id}/overview verified on the deal created from the ДКП: returned property 78:07:0003009:1342 with address «Санкт-Петербург, наб. Петроградская, д. 18, корп. 3, литера В, пом. 20-Н», area 218.70, status DRAFT; three parties (buyer Шульгина И.Ю. with ИНН 780527855675, SELLER_AGENT Федюшова Е.Ю., seller counterparty) and the ДКП document; the deal page chunk was rebuilt and /deals/{id}/ serves 200. Database cleaned afterwards: companies=1, organizations=1, users=1, mapping=1, deals=0, documents=0, document_intake=0, clients=0, properties=0, system_settings=49; panel pages /, /deals/, /documents/, /settings/, /imports/documents/, /companies/ all 200. Backup: /home/xiag/backups/realtoros-before-cleanup2-20261213-1235.dump",
+        "source_path_or_reference": "backend/api/deals.py; frontend/app/deals/[id]/page.tsx; commit 6d4b4ac",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-13T09:40:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-13T09:14:34Z",
+    "last_updated": "2026-12-13T09:36:47Z",
     "updated_by": "hermes"
   }
 }

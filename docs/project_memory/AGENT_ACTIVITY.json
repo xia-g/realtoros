@@ -1065,9 +1065,18 @@
         "timestamp": "2026-12-13T09:20:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-deal-overview-20261213",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Deal workspace shows the recognised data, create-deal redirects to it, and the database was cleaned again keeping only the ИП",
+        "timestamp": "2026-12-13T09:40:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-13T09:14:34Z",
+    "last_updated": "2026-12-13T09:36:47Z",
     "updated_by": "hermes"
   }
 }
