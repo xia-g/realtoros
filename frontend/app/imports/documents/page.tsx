@@ -1136,6 +1136,9 @@ function Field({ label, value, mono }: { label: string; value: unknown; mono?: b
 }
 
 function DocumentDataPanel({ job }: { job: any }) {
+  const [signed, setSigned] = useState<boolean | null>(null)
+  const [transferred, setTransferred] = useState<boolean | null>(null)
+  const [savingExecution, setSavingExecution] = useState(false)
   const a = job?.analysis
   if (!a) {
     return (
@@ -1194,6 +1197,70 @@ function DocumentDataPanel({ job }: { job: any }) {
       </p>
 
       {a.title && <div className="text-sm text-gray-700">{a.title}</div>}
+
+      {/* Исполнение: подписанный ДКП и акт — это уже случившееся, а не будущие события */}
+      {a.execution && (
+        <section className="rounded-lg border p-3 bg-gray-50">
+          <h4 className="text-sm font-semibold mb-1">Исполнение документа</h4>
+          <p className="text-xs text-gray-700">
+            Договор подписан: {a.execution.contract_signed === true ? 'да' : a.execution.contract_signed === false ? 'нет' : 'не определено'}
+            {' · '}
+            Объект передан по акту: {a.execution.transfer_completed === true ? 'да' : a.execution.transfer_completed === false ? 'нет' : 'не определено'}
+          </p>
+          {a.execution.evidence && (
+            <p className="text-[11px] text-gray-500 mt-1 break-words">«{a.execution.evidence}»</p>
+          )}
+          {a.execution.needs_confirmation && (
+            <div className="mt-3 space-y-2">
+              <p className="text-xs text-amber-700">
+                По тексту документа подписи однозначно не определить — уточните, чтобы не создавать
+                события «Подписание договора» и «Передача объекта по акту».
+              </p>
+              <div className="flex flex-wrap gap-3 text-xs">
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={signed === true}
+                    onChange={(e) => setSigned(e.target.checked)} />
+                  Договор подписан
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={transferred === true}
+                    onChange={(e) => setTransferred(e.target.checked)} />
+                  Объект передан по акту
+                </label>
+                <button
+                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                  disabled={savingExecution || (signed === null && transferred === null)}
+                  onClick={async () => {
+                    setSavingExecution(true)
+                    try {
+                      const resp = await authFetch(`/api/v1/upload/job/${job?.job_id}/execution`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          contract_signed: signed,
+                          transfer_completed: transferred,
+                        }),
+                      })
+                      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+                      const data = await resp.json()
+                      toast.success(
+                        `Сохранено. Снято лишних записей календаря: ${data.removed_entries ?? 0}`,
+                      )
+                      window.location.reload()
+                    } catch (e: any) {
+                      toast.error(e?.message || 'Не удалось сохранить')
+                    } finally {
+                      setSavingExecution(false)
+                    }
+                  }}
+                >
+                  {savingExecution ? 'Сохраняю…' : 'Подтвердить'}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {our && (
         <section
