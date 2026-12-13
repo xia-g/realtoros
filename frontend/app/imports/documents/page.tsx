@@ -337,7 +337,7 @@ export default function DocumentsImportPage() {
   const walkLifecycleTransitions = async (docId: string, states: string[]): Promise<void> => {
     for (const targetStatus of states) {
       try {
-        const resp = await fetch(`${API_URL}/api/v1/documents/${docId}/transition`, {
+        const resp = await authFetch(`/api/v1/documents/${docId}/transition`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ target_status: targetStatus }),
@@ -357,7 +357,7 @@ export default function DocumentsImportPage() {
    */
   const markDocumentReady = async (documentId: string): Promise<boolean> => {
     try {
-      const resp = await fetch(`${API_URL}/api/v1/documents/${documentId}/mark-ready`, {
+      const resp = await authFetch(`/api/v1/documents/${documentId}/mark-ready`, {
         method: 'POST',
       })
       if (resp.status === 409) {
@@ -383,7 +383,7 @@ export default function DocumentsImportPage() {
    */
   const startDocumentPipeline = async (documentId: string): Promise<any | null> => {
     try {
-      const resp = await fetch(`${API_URL}/api/v1/processing/pipelines/start/${documentId}`, {
+      const resp = await authFetch(`/api/v1/processing/pipelines/start/${documentId}`, {
         method: 'POST',
       })
       if (!resp.ok) {
@@ -415,7 +415,7 @@ export default function DocumentsImportPage() {
       const action = pending ? 'attach_to_deal' : proposed === 'attach_to_deal' ? 'attach_to_deal' : 'create_deal'
       const dealId = pending || result?.resolution?.matched_deal_id || null
 
-      const resp = await fetch(`${API_URL}/api/v1/upload/job/${result.job_id}/apply`, {
+      const resp = await authFetch(`/api/v1/upload/job/${result.job_id}/apply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, deal_id: dealId }),

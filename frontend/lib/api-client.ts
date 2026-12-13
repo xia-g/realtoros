@@ -278,7 +278,10 @@ export async function authFetch(
   init: RequestInit = {},
   options: AuthOptions = {},
 ): Promise<Response> {
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers: authHeaders(options) })
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: { ...((init.headers as Record<string, string>) || {}), ...authHeaders(options) },
+  })
   if (res.status === 401 && typeof window !== 'undefined') {
     handleSessionExpired(window.location.pathname)
   }
