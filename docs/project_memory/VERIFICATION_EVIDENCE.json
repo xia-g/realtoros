@@ -1591,9 +1591,20 @@
         "verification_date": "2026-12-13T12:45:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-execution-facts-20261213",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "live_verification",
+        "description": "Live on the ДКП + акт: POST /upload/job/{act}/execution {contract_signed:true, transfer_completed:true} -> 200, removed_entries=2 («Передача объекта по акту», «Срок передачи объекта»), property_status=ACTIVE; the earlier confirmations removed «Подписание договора» (3 entries). Remaining obligations are the real future duties: регистрация 31.05, оплата 22.06 и 25.06, срок окончательного расчёта 22.06 и 25.06, уведомление КИО 24.08. Object 78:07:0003009:1342 moved DRAFT -> ACTIVE. 5 new unit tests (detect_execution, build_entries skip, is_already_done), 172 ai tests pass; panel rebuilt with «Исполнение документа», pages /imports/documents/, /deals/, /obligations/, /documents/, /settings/ serve 200.",
+        "source_path_or_reference": "backend/ai/document_analysis/execution.py; backend/api/routes/uploads.py; commit 4b469b9",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-13T14:30:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-13T13:05:18Z",
+    "last_updated": "2026-12-13T13:19:38Z",
     "updated_by": "hermes"
   }
 }

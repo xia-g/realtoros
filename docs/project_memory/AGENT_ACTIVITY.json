@@ -1110,9 +1110,18 @@
         "timestamp": "2026-12-13T12:45:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-execution-facts-20261213",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Signed ДКП and act no longer produce «Подписание договора» / «Передача объекта по акту» as pending events; the object leaves DRAFT when the transfer is proved",
+        "timestamp": "2026-12-13T14:30:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-13T13:05:18Z",
+    "last_updated": "2026-12-13T13:19:38Z",
     "updated_by": "hermes"
   }
 }
