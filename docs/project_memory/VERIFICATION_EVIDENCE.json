@@ -1525,9 +1525,20 @@
         "verification_date": "2026-12-13T08:40:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-documents-actions-20261213",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "live_verification",
+        "description": "Verified against the live installation after restarting the API: GET /documents/{id}/source returned 200 application/pdf with 294159 bytes and the original Russian file name in Content-Disposition; POST /documents/{id}/create-deal returned 200 applied=true status=created deal 2182-НШИ with buyer/seller parties recorded; DELETE /documents/{id} returned 200 and a second DELETE the same id returned 404, the document left GET /documents, and probe uploads were removed the same way (list left with the two real documents). Backend restarted before testing (stale process would mask the fix); tsc --noEmit clean; next build and frontend restart ok; /documents/ serves 200 and the built chunk contains the new actions. DDL 120 applied and verified (policy removed from app.documents only).",
+        "source_path_or_reference": "backend/api/routes/documents.py; backend/migrations/ddl/120_documents_soft_delete_policy.sql; frontend/app/documents/page.tsx; commit 04dc4ae",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-13T09:20:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-13T08:51:14Z",
+    "last_updated": "2026-12-13T09:14:34Z",
     "updated_by": "hermes"
   }
 }

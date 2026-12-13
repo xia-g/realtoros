@@ -1056,9 +1056,18 @@
         "timestamp": "2026-12-13T08:40:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-documents-actions-20261213",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Documents list gained a source download, deal creation from the recognised data and soft delete",
+        "timestamp": "2026-12-13T09:20:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-13T08:51:14Z",
+    "last_updated": "2026-12-13T09:14:34Z",
     "updated_by": "hermes"
   }
 }
