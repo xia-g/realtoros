@@ -1503,9 +1503,20 @@
         "verification_date": "2026-12-13T00:45:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-db-cleanup-keep-company-20261213",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "live_verification",
+        "description": "After the cleanup the installation is a clean first-run state with one organisation: SQL check reports companies=1, organizations=1, users=1, system_settings=49, deals=0, documents=0, document_intake=0, clients=0, properties=0; API returns 200 with items=0 for /deals, /documents, /clients, /properties, /settings/agent-keys; /setup/status reports initialized=true, users=1, organizations=1; panel pages /, /deals/, /settings/, /imports/documents/, /companies/ all serve 200",
+        "source_path_or_reference": "deploy/scripts/clean-db-keep-company.sql; /home/xiag/backups/realtoros-before-cleanup-20261213-0047.dump",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-13T01:10:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-12T21:43:42Z",
+    "last_updated": "2026-12-13T08:08:47Z",
     "updated_by": "hermes"
   }
 }

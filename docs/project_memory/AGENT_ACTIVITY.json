@@ -1038,9 +1038,18 @@
         "timestamp": "2026-12-13T00:45:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-db-cleanup-keep-company-20261213",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Working database cleaned at the owner's request: only the organisation (ИП Шульгина ИЮ), its user, requisites, settings and dictionaries remain",
+        "timestamp": "2026-12-13T01:10:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-12T21:43:42Z",
+    "last_updated": "2026-12-13T08:08:47Z",
     "updated_by": "hermes"
   }
 }
