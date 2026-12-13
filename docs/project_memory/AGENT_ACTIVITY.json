@@ -1074,9 +1074,18 @@
         "timestamp": "2026-12-13T09:40:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-import-auth-fix-20261213",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Создать сделку did nothing because the wizard's fetch had no bearer token (403 in 5 ms); the endpoint itself was working",
+        "timestamp": "2026-12-13T10:05:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-13T09:36:47Z",
+    "last_updated": "2026-12-13T09:57:52Z",
     "updated_by": "hermes"
   }
 }

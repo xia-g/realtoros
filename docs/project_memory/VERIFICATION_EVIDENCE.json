@@ -1547,9 +1547,20 @@
         "verification_date": "2026-12-13T09:40:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-import-auth-fix-20261213",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "live_verification",
+        "description": "Root cause proven from the API log (POST /api/v1/upload/job/{id}/apply status=403 duration_ms=5.42) and reproduced by request: without Authorization the endpoint answers 403 'Authentication required. Please provide a valid Bearer token.' in ~5 ms, with the bearer only it answers 200 and creates the deal (deal 5e1ce6d6 was created this way and then soft-deleted with its document unlinked). After the fix tsc --noEmit is clean, next build succeeds, the frontend was restarted and /imports/documents/ serves 200 with the new chunk. Lesson recorded in the realtoros-doc-analysis skill.",
+        "source_path_or_reference": "frontend/lib/api-client.ts; frontend/app/imports/documents/page.tsx; commit 2b25280",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-13T10:05:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-13T09:36:47Z",
+    "last_updated": "2026-12-13T09:57:52Z",
     "updated_by": "hermes"
   }
 }
