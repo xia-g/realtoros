@@ -177,6 +177,9 @@ def _vat_from_analysis(analysis: Mapping[str, Any] | None) -> Decimal | None:
 
 def _state_seller(analysis: Mapping[str, Any] | None, participation: Mapping[str, Any] | None) -> bool:
     """Buying from a state/municipal body makes the tenant a VAT agent."""
+    for note in (analysis or {}).get("tax_notes") or []:
+        if isinstance(note, Mapping) and str(note.get("kind")) == "vat_agent":
+            return True
     marks = (
         "муниципальн",
         "государственн",

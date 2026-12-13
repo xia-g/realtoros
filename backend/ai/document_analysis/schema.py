@@ -133,6 +133,18 @@ class Obligation(BaseModel):
     deadline_date: _date | None = None
 
 
+class TaxNote(BaseModel):
+    """A tax duty the document itself establishes (basis and quote)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    kind: str = ""                       # vat_agent | vat_seller | usn | other
+    payer: str = ""                      # buyer | seller | tenant
+    legal_basis: str = ""                # п. 3 ст. 161 НК РФ
+    amount: Decimal | None = None
+    quote: str = ""
+
+
 class NextStep(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -168,6 +180,7 @@ class AnalysisResult(BaseModel):
     properties: list[Property] = Field(default_factory=list)
     amounts: list[MoneyAmount] = Field(default_factory=list)
     obligations: list[Obligation] = Field(default_factory=list)
+    tax_notes: list[TaxNote] = Field(default_factory=list)
     key_dates: dict[str, _date] = Field(default_factory=dict)
 
     #: JSON-path → 0..1, e.g. ``"properties[0].cadastral_number": 0.98``.
@@ -201,6 +214,7 @@ class LLMPayload(BaseModel):
     properties: list[dict] = Field(default_factory=list)
     amounts: list[dict] = Field(default_factory=list)
     obligations: list[dict] = Field(default_factory=list)
+    tax_notes: list[dict] = Field(default_factory=list)
     key_dates: dict[str, str] = Field(default_factory=dict)
     confidence: dict[str, float] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)

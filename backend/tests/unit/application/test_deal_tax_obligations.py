@@ -10,6 +10,7 @@ import pytest
 from backend.application.deal_tax_obligations import (
     TaxProfile,
     compute_tax_charges,
+    _state_seller,
     usn_due_date,
     vat_due_dates,
 )
@@ -165,3 +166,17 @@ class TestComputeCharges:
             event_date=date(2026, 5, 20),
         )
         assert charges == []
+
+    def test_tax_note_marks_the_buyer_as_vat_agent(self):
+        charges = compute_tax_charges(
+            _profile(),
+            price=Decimal("18178000"),
+            side="BUYER",
+            event_date=date(2026, 5, 20),
+            state_seller=_state_seller(
+                {"tax_notes": [{"kind": "vat_agent", "payer": "buyer"}]}, None
+            ),
+            document_vat=Decimal("3278000"),
+        )
+        assert len(charges) == 3
+        assert all(c.kind == "vat_agent" for c in charges)

@@ -359,9 +359,60 @@ def extract_anchors(text: str) -> dict:
     if m:
         anchors["property_address"] = clean_text_value(m.group(1))
 
+    anchors["tax_notes"] = extract_tax_notes(folded)
+
     type_hint = _detect_type(folded, anchors)
     anchors["type_hint"] = type_hint
     return anchors
+
+
+_TAX_AGENT_RE = re.compile(
+    r"(?:пункт\w*\s+3\s+стать[иье]\s+161|п\.?\s*3\s*ст\.?\s*161|стать[иье]\s+161\s+Налогового\s+кодекса)",
+    re.IGNORECASE,
+)
+
+
+def extract_tax_notes(text: str) -> list[dict]:
+    """Tax duties the contract states outright, with the sentence as evidence.
+
+    НДС as a tax-agent duty is not a payment date or a party attribute, so the
+    model often drops it. The wording is formulaic («уплата НДС … пунктом 3
+    статьи 161 … осуществляется Покупателем»), so the pattern layer keeps it.
+    """
+    folded = refold_lines(text)
+    notes: list[dict] = []
+    seen: set[str] = set()
+    for match in _TAX_AGENT_RE.finditer(folded):
+        window = folded[max(0, match.start() - 250) : match.end() + 500]
+        quote = _tax_quote(window)
+        if not quote:
+            continue
+        key = quote[:80]
+        if key in seen:
+            continue
+        seen.add(key)
+        notes.append(
+            {
+                "kind": "vat_agent",
+                "payer": "buyer",
+                "legal_basis": "п. 3 ст. 161 НК РФ",
+                "quote": quote[:600],
+            }
+        )
+    return notes
+
+
+def _tax_quote(window: str) -> str:
+    sentences = re.split(r"(?<=[.;])\s+", window)
+    picked = [
+        sentence
+        for sentence in sentences
+        if re.search(r"НДС|добавленн", sentence, re.IGNORECASE)
+        and re.search(r"покупател", sentence, re.IGNORECASE)
+    ]
+    if not picked:
+        return ""
+    return clean_text_value(" ".join(picked))
 
 
 _TYPE_RULES: list[tuple[str, tuple[str, ...]]] = [

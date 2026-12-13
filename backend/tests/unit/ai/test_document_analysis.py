@@ -396,3 +396,46 @@ class TestSignatoryRoles:
         )
         result = await DocumentAnalyzer(provider=provider).analyze("ДОГОВОР купли-продажи")
         assert result.persons[0].role == "seller"
+
+
+class TestTaxNotes:
+    DKP = (
+        "2.1. Цена продажи Объекта составляет 18 178 000 рублей, в том числе налог на "
+        "добавленную стоимость (далее – НДС) составляет 3 278 000 рублей. "
+        "В случае, если Покупателем является юридическое лицо или индивидуальный "
+        "предприниматель, уплата НДС в соответствии с пунктом 3 статьи 161 Налогового "
+        "кодекса Российской Федерации осуществляется Покупателем."
+    )
+
+    def test_anchor_keeps_vat_agent_duty_with_quote(self):
+        anchors = extract_anchors(self.DKP)
+        notes = anchors["tax_notes"]
+        assert len(notes) == 1
+        note = notes[0]
+        assert note["kind"] == "vat_agent"
+        assert note["payer"] == "buyer"
+        assert note["legal_basis"] == "п. 3 ст. 161 НК РФ"
+        assert "Покупателем" in note["quote"]
+        assert "161" in note["quote"]
+
+    def test_plain_vat_without_agent_rule_is_not_a_note(self):
+        anchors = extract_anchors("Цена 1 200 000 рублей, в том числе НДС 200 000 рублей.")
+        assert anchors["tax_notes"] == []
+
+    @pytest.mark.asyncio
+    async def test_model_note_is_merged_with_anchor(self):
+        class Provider:
+            async def complete(self, **_):
+                return json.dumps(
+                    {
+                        "document_type": "dkp",
+                        "tax_notes": [
+                            {"kind": "vat_agent", "payer": "buyer", "legal_basis": "161 НК"}
+                        ],
+                        "confidence": {"document_type": 0.9},
+                    }
+                )
+
+        result = await DocumentAnalyzer(provider=Provider()).analyze(self.DKP)
+        assert len(result.tax_notes) == 1
+        assert result.tax_notes[0].legal_basis == "п. 3 ст. 161 НК РФ"

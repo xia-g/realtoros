@@ -991,6 +991,13 @@ const OBLIGATION_KIND_LABELS: Record<string, string> = {
   other: 'Прочее',
 }
 
+const TAX_KIND_LABELS: Record<string, string> = {
+  vat_agent: 'НДС налогового агента',
+  vat_seller: 'НДС продавца',
+  usn: 'УСН',
+  other: 'Иной налог',
+}
+
 const KEY_DATE_LABELS: Record<string, string> = {
   contract_date: 'Подписание договора',
   signing_date: 'Подписание договора',
@@ -1152,6 +1159,7 @@ function DocumentDataPanel({ job }: { job: any }) {
   const props: any[] = a.properties || []
   const amounts: any[] = a.amounts || []
   const obligations: any[] = a.obligations || []
+  const taxNotes: any[] = a.tax_notes || []
   const keyDates = Object.entries(a.key_dates || {}).filter(([, v]) => v)
   const our = a.our_participation as
     | {
@@ -1477,6 +1485,34 @@ function DocumentDataPanel({ job }: { job: any }) {
                   <td className="p-2 border">
                     {o.deadline_date || (o.deadline_days != null ? `через ${o.deadline_days} дн.` : '—')}
                   </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {taxNotes.length > 0 && (
+        <section>
+          <h4 className="text-sm font-semibold mb-2">Налоговые основания ({taxNotes.length})</h4>
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="bg-gray-50 text-left">
+                <th className="p-2 border">Налог</th>
+                <th className="p-2 border">Платит</th>
+                <th className="p-2 border">Основание</th>
+                <th className="p-2 border">Сумма</th>
+                <th className="p-2 border">Цитата из документа</th>
+              </tr>
+            </thead>
+            <tbody>
+              {taxNotes.map((t, i) => (
+                <tr key={i}>
+                  <td className="p-2 border">{TAX_KIND_LABELS[t.kind] || orDash(t.kind)}</td>
+                  <td className="p-2 border">{PERSON_ROLE_LABELS[t.payer] || orDash(t.payer)}</td>
+                  <td className="p-2 border">{orDash(t.legal_basis)}</td>
+                  <td className="p-2 border">{t.amount ? fmtMoney(t.amount) : '—'}</td>
+                  <td className="p-2 border text-gray-600">{orDash(t.quote)}</td>
                 </tr>
               ))}
             </tbody>

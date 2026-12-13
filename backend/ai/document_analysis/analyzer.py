@@ -53,6 +53,7 @@ from .schema import (
     Organization,
     Person,
     Property,
+    TaxNote,
 )
 
 logger = get_logger("integration")
@@ -282,6 +283,9 @@ class DocumentAnalyzer:
             llm_confidence=llm.get("confidence") or {},
         )
         result.obligations = _build_obligations(llm.get("obligations") or [])
+        result.tax_notes = _build_tax_notes(
+            llm.get("tax_notes") or [], anchors.get("tax_notes") or []
+        )
         result.key_dates = _build_key_dates(llm.get("key_dates") or {})
         # Deadlines written in plain sentences («в течение 5 дней», «до 20.01.2027»):
         # when the model named no duties, the pattern layer carries the whole
@@ -703,6 +707,33 @@ def _build_obligations(raw: list[dict]) -> list[Obligation]:
                 amount=parse_amount(item.get("amount")),
                 deadline_days=int(deadline) if isinstance(deadline, (int, float, str)) and str(deadline).isdigit() else None,
                 deadline_date=parse_date(item.get("deadline_date")),
+            )
+        )
+    return out
+
+
+def _build_tax_notes(raw_llm: list[dict], raw_anchors: list[dict]) -> list[TaxNote]:
+    """Anchor notes first (с цитатой из текста), then what the model adds."""
+    out: list[TaxNote] = []
+    seen: set[tuple[str, str]] = set()
+    for item in list(raw_anchors) + list(raw_llm):
+        if not isinstance(item, dict):
+            continue
+        kind = clean_text_value(item.get("kind") or "")
+        payer = clean_text_value(item.get("payer") or "")
+        if not kind:
+            continue
+        key = (kind, payer)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(
+            TaxNote(
+                kind=kind,
+                payer=payer,
+                legal_basis=clean_text_value(item.get("legal_basis") or "")[:200],
+                amount=parse_amount(item.get("amount")),
+                quote=clean_text_value(item.get("quote") or "")[:600],
             )
         )
     return out
