@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from 'sonner'
-import { ApiError, authFetch, uploadMultipart } from '@/lib/api-client'
+import { ApiError, api, authFetch, endpoints, uploadMultipart } from '@/lib/api-client'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 const OCR_NODE_URL = process.env.NEXT_PUBLIC_OCR_NODE_URL || ''
@@ -61,6 +61,9 @@ export default function DocumentsImportPage() {
   const [dealStep, setDealStep] = useState('')
   const [ocrJobId, setOcrJobId] = useState('')
   const [pendingDeal, setPendingDeal] = useState<string | null>(null)
+  // Сделка, к которой привяжем документ: оператор должен видеть её номер, а не
+  // безликую «текущую сделку».
+  const [pendingDealInfo, setPendingDealInfo] = useState<any>(null)
   const [error, setError] = useState<string | null>(null)
   const pendingDealRef = useRef<string | null>(null)
   const lifecycleDocIdRef = useRef<string | null>(null)
@@ -398,6 +401,28 @@ export default function DocumentsImportPage() {
     }
   }
 
+  // ── TARGET DEAL (когда документ добавляют в существующую сделку) ──
+  useEffect(() => {
+    let cancelled = false
+    if (!pendingDeal) {
+      setPendingDealInfo(null)
+      return
+    }
+    api
+      .get<any>(endpoints.deal(pendingDeal))
+      .then((deal) => {
+        if (!cancelled) setPendingDealInfo(deal)
+      })
+      .catch(() => {
+        if (!cancelled) setPendingDealInfo(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [pendingDeal])
+
+  const pendingDealLabel = pendingDealInfo?.deal_number || pendingDealInfo?.title || pendingDeal?.slice(0, 8)
+
   // ── NAVIGATION ──
 
   // Создание сделки или привязка к существующей — по явной команде оператора.
@@ -435,6 +460,7 @@ export default function DocumentsImportPage() {
       const docId = lifecycleDocIdRef.current || ''
       if (docId) markDocumentReady(docId).catch(() => {})
       setDealResult({
+        action,
         deal_id: data.deal_id,
         deal_number: data.deal_number,
         deal_title: data.deal_number ? `Сделка ${data.deal_number}` : 'Сделка',
@@ -693,8 +719,14 @@ export default function DocumentsImportPage() {
                         <div className="text-xs">
                           {pendingDeal ? (
                             <div>
-                              <p className="font-medium text-blue-800">📎 Контекст сделки: документ будет привязан к текущей сделке</p>
-                              <p className="text-gray-500 mt-0.5">Нажмите «Привязать к текущей сделке» для закрытия требования</p>
+                              <p className="font-medium text-blue-800">
+                                📎 Документ будет добавлен в сделку {pendingDealLabel}
+                              </p>
+                              <p className="text-gray-500 mt-0.5">
+                                {pendingDealInfo?.property_id
+                                  ? 'Сделка уже существует: новая не создаётся, документ только прикрепляется.'
+                                  : 'Сделка уже существует — документ будет прикреплён к ней.'}
+                              </p>
                             </div>
                           ) : result.resolution.decision === 'auto_attach' ? (
                             <p className="font-medium text-emerald-800">
@@ -729,7 +761,7 @@ export default function DocumentsImportPage() {
                     ) : (
                       <button onClick={goToDeal} disabled={uploading}
                         className="flex-1 px-4 py-2.5 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 disabled:opacity-50">
-                        {uploading ? 'Привязка...' : '🔗 Привязать к текущей сделке'}
+                        {uploading ? 'Привязка...' : `🔗 Добавить в сделку ${pendingDealLabel}`}
                       </button>
                     )}
                     <button onClick={() => { setFile(null); setStep('select') }}
@@ -748,9 +780,15 @@ export default function DocumentsImportPage() {
                   <div className="flex items-center gap-3 mb-4">
                     <span className="text-3xl">✅</span>
                     <div>
-                      <h2 className="text-lg font-semibold">Сделка создана</h2>
+                      <h2 className="text-lg font-semibold">
+                        {dealResult.action === 'attach_to_deal'
+                          ? `Документ привязан к сделке${dealResult.deal_number ? ` ${dealResult.deal_number}` : ''}`
+                          : 'Сделка создана'}
+                      </h2>
                       <p className="text-sm text-gray-600">
-                        {dealResult.deal_title?.slice(0, 80)}
+                        {dealResult.action === 'attach_to_deal'
+                          ? 'Сделка уже существовала — создана не была, документ добавлен к ней.'
+                          : dealResult.deal_title?.slice(0, 80)}
                       </p>
                     </div>
                   </div>
