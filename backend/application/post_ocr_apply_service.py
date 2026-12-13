@@ -31,6 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.ai.document_analysis.application import ApplyAction, plan_application
+from backend.ai.document_analysis.execution import detect_execution
 from backend.application.canonical_document_bridge import ensure_canonical_document
 from backend.application.deal_parties import (
     extract_parties,
@@ -42,6 +43,7 @@ from backend.application.document_obligations import (
     OBLIGATIONS_KEY,
     REMINDER_KEY,
     mark_execution_outcome,
+    retire_completed_entries,
     write_document_entries,
 )
 from backend.application.document_service import DocumentService
@@ -215,7 +217,7 @@ class PostOcrApplyService:
         transaction_price: Any = None,
         deal_number: str | None = None,
     ) -> dict[str, Any]:
-        analysis = analysis or {}
+        analysis = dict(analysis or {})
         await self._bind(tenant_id, user_id)
         price = _as_decimal(transaction_price if transaction_price is not None else _price_from(analysis))
         property_id = property_id or await self._property_from_analysis(tenant_id, analysis)
@@ -335,7 +337,8 @@ class PostOcrApplyService:
             try:
                 parties = extract_parties(analysis)
                 identity = await self._load_identity(tenant_id)
-                result["our_participation"] = detect_our_participation(analysis, identity)
+                await self._ensure_execution(document_id, analysis, identity)
+                result["our_participation"] = analysis.get("our_participation") or detect_our_participation(analysis, identity)
                 cadastral = ""
                 for prop in analysis.get("properties") or []:
                     if isinstance(prop, dict) and prop.get("cadastral_number"):
@@ -367,17 +370,41 @@ class PostOcrApplyService:
                     )
                 # Подписанный акт означает, что объект уже перешёл: отражаем это на
                 # самом объекте, чтобы он не висел DRAFT после сделки.
+                # Привязка транзакции сбрасывается коммитом promote_to_deal, а
+                # RLS-политика без неё не видит ни сделки, ни объекта.
+                await self._bind(tenant_id, user_id)
+                prop = next(
+                    (p for p in analysis.get("properties") or [] if isinstance(p, dict)),
+                    {},
+                )
                 try:
                     async with self._session.begin_nested():
                         outcome = await mark_execution_outcome(
                             self._session,
                             deal_id=str(result["deal_id"]),
                             analysis=analysis,
+                            property_type=_property_type(prop),
+                            total_area=_positive_decimal(prop.get("area_sqm")),
                         )
                     if outcome:
                         result.update(outcome)
                 except Exception as exc:  # noqa: BLE001 — статус объекта не должен ронять сделку
                     logger.warning("execution outcome failed for %s: %s", document_id, exc)
+                # Записи, созданные по договору до подписания, стали фактом:
+                # снимаем их, иначе «Передача объекта по акту» висит в календаре
+                # уже принятой сделки.
+                try:
+                    async with self._session.begin_nested():
+                        retired = await retire_completed_entries(
+                            self._session,
+                            deal_id=str(result["deal_id"]),
+                            document_id=str(canonical_document_id),
+                            execution=analysis.get("execution"),
+                        )
+                    if retired.get("removed"):
+                        result["retired_entries"] = retired
+                except Exception as exc:  # noqa: BLE001 — ретрай не должен ронять сделку
+                    logger.warning("entry retirement failed for %s: %s", document_id, exc)
 
                 if policy.obligations_auto_create or policy.calendar_auto_create:
                     async with self._session.begin_nested():
@@ -411,6 +438,38 @@ class PostOcrApplyService:
         except Exception as exc:  # noqa: BLE001 — identity is an enrichment
             logger.warning("tenant identity lookup failed: %s", exc)
             return TenantIdentity()
+
+    async def _ensure_execution(
+        self, document_id: str, analysis: dict[str, Any], identity: TenantIdentity
+    ) -> None:
+        """Fill the execution block for analyses stored before signature detection.
+
+        The poll path computes it on read; an analysis persisted by an older build
+        has no ``execution``, so the apply would create duties the papers already
+        executed and would leave the object DRAFT.
+        """
+        if not analysis.get("our_participation"):
+            analysis["our_participation"] = detect_our_participation(analysis, identity)
+        if analysis.get("execution"):
+            return
+        try:
+            async with self._session.begin_nested():
+                value = (
+                    await self._session.execute(
+                        text(
+                            "SELECT extracted_text FROM accounting.document_intake "
+                            "WHERE id = CAST(:document_id AS uuid)"
+                        ),
+                        {"document_id": str(document_id)},
+                    )
+                ).scalar()
+        except Exception as exc:  # noqa: BLE001 — the text is an enrichment
+            logger.warning("intake text lookup failed for %s: %s", document_id, exc)
+            return
+        raw = str(value or "")
+        if not raw.strip():
+            return
+        analysis["execution"] = detect_execution(raw, analysis)
 
     async def _bind(self, tenant_id: str | UUID, user_id: str | UUID | None) -> None:
         """(Re)bind tenant + user: the binding is transaction-local and commits clear it."""

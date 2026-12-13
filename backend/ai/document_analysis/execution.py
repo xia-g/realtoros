@@ -110,7 +110,17 @@ def detect_execution(text: str, analysis: Mapping[str, Any] | None) -> dict[str,
 
 #: Calendar titles that describe a moment already in the past once the papers are signed.
 _CONTRACT_SIGNED_TITLES = re.compile(r"подписан", re.IGNORECASE)
-_TRANSFER_TITLES = re.compile(r"передач|передаче|передан|акт", re.IGNORECASE)
+#: «Принять объект», «Приём-передача» — the duty an act of acceptance discharges.
+_TRANSFER_TITLES = re.compile(
+    r"передач|передаче|передан|акт|принят|приним|приём|прием", re.IGNORECASE
+)
+#: Types that can carry a handover/acceptance duty. The analysis often names the
+#: duty in ``description`` only, which lands as ``other`` — skipping it by type
+#: alone would keep «Принять объект» on the calendar of an already executed deal.
+_TRANSFER_TYPES = ("transfer", "handover", "deal_event", "other")
+#: «Оплата по акту сверки» is a payment, not a handover: the word «акт» alone
+#: must not retire it.
+_PAYMENT_TITLES = re.compile(r"оплат|платеж|платёж|взнос|расч[её]т", re.IGNORECASE)
 
 
 def is_already_done(entry_type: str, title: str, execution: Mapping[str, Any] | None) -> bool:
@@ -121,6 +131,10 @@ def is_already_done(entry_type: str, title: str, execution: Mapping[str, Any] | 
     if execution.get("contract_signed") and _CONTRACT_SIGNED_TITLES.search(title):
         return True
     if execution.get("transfer_completed"):
-        if entry_type in ("transfer", "handover", "deal_event") and _TRANSFER_TITLES.search(title):
+        if (
+            entry_type in _TRANSFER_TYPES
+            and _TRANSFER_TITLES.search(title)
+            and not _PAYMENT_TITLES.search(title)
+        ):
             return True
     return False

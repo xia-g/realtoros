@@ -69,3 +69,14 @@ def test_already_done_only_for_confirmed_signature():
     assert is_already_done("deal_event", "Подписание договора", {"contract_signed": None}) is False
     assert is_already_done("transfer", "Передача объекта по акту", {"transfer_completed": True}) is True
     assert is_already_done("transfer", "Передача объекта по акту", {"transfer_completed": False}) is False
+
+
+def test_acceptance_named_only_in_the_description_is_retired():
+    """The analysis often puts «Принять объект» into ``description`` (kind other)."""
+    execution = {"contract_signed": True, "transfer_completed": True}
+    assert is_already_done("other", "Принять объект по акту", execution) is True
+    assert is_already_done("other", "Приём-передача объекта", execution) is True
+    assert is_already_done("other", "Осмотр объекта и приёмка", execution) is True
+    # Долг об оплате не снимается словом «акт» в заголовке.
+    assert is_already_done("payment", "Оплата по акту сверки", execution) is False
+    assert is_already_done("other", "Подготовить акт сверки расчётов", execution) is False

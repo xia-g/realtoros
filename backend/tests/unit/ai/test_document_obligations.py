@@ -83,3 +83,23 @@ def test_calendar_events_are_a_separate_switch():
 def test_entries_are_sorted_by_due_date():
     entries = build_entries(ANALYSIS, with_obligations=True, with_calendar=True)
     assert [e["due_date"] for e in entries] == sorted(e["due_date"] for e in entries)
+
+
+EXECUTED_ANALYSIS = {
+    "date": "2026-05-26",
+    "execution": {"contract_signed": True, "transfer_completed": True, "source": "act"},
+    "obligations": [
+        {"kind": "other", "description": "Принять объект по акту", "deadline_date": "2026-06-10"},
+        {"kind": "handover", "description": "Передача объекта", "deadline_date": "2026-06-10"},
+        {"kind": "payment", "description": "Окончательный расчёт", "deadline_date": "2026-06-15"},
+        {"kind": "registration", "description": "Регистрация", "deadline_date": "2026-06-20"},
+    ],
+    "key_dates": {"contract_date": "2026-05-26", "transfer_deadline": "2026-06-10"},
+}
+
+
+def test_signed_act_leaves_no_acceptance_duty_on_the_calendar():
+    entries = build_entries(EXECUTED_ANALYSIS, with_obligations=True, with_calendar=True)
+    kinds = {e["obligation_type"] for e in entries}
+    assert kinds == {"payment", "registration"}
+    assert all("Принять" not in e["title"] for e in entries)

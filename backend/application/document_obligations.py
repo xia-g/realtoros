@@ -297,17 +297,71 @@ async def write_document_entries(
 
 _PROPERTY_STATUS_BY_SIDE = {"SELLER": "SOLD", "BUYER": "ACTIVE"}
 
+_PENDING_ENTRIES = text(
+    """
+    SELECT o.id::text AS id, o.obligation_type, o.title
+      FROM public.obligations o
+     WHERE o.status = 'pending'
+       AND (
+            (CAST(:deal_id AS uuid) IS NOT NULL AND o.linked_entity_id = CAST(:deal_id AS uuid))
+         OR (CAST(:deal_id AS uuid) IS NOT NULL AND o.document_id IN (
+                SELECT d.document_id FROM app.documents d
+                 WHERE d.deal_id = CAST(:deal_id AS uuid)))
+         OR (CAST(:deal_id AS uuid) IS NULL AND o.document_id = CAST(:document_id AS uuid))
+       )
+    """
+)
+_DELETE_ENTRIES = text(
+    "DELETE FROM public.obligations WHERE id = CAST(:id AS uuid) AND status = 'pending'"
+)
+
+
+async def retire_completed_entries(
+    session: AsyncSession,
+    *,
+    deal_id: str | None,
+    document_id: str | None,
+    execution: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Drop pending calendar entries the deal has already executed.
+
+    A contract applied before the papers proved signed leaves «Подписание
+    договора» / «Передача объекта по акту» pending. Once the act is attached,
+    those are facts, not duties: the same ``is_already_done`` rule that keeps
+    ``build_entries`` from creating them removes the stale rows.
+    """
+    if not execution or not (deal_id or document_id):
+        return {"removed": 0, "titles": []}
+    rows = (
+        await session.execute(
+            _PENDING_ENTRIES, {"deal_id": deal_id or None, "document_id": document_id or None}
+        )
+    ).mappings().all()
+    removed: list[str] = []
+    for row in rows:
+        if not is_already_done(str(row["obligation_type"]), str(row["title"] or ""), execution):
+            continue
+        await session.execute(_DELETE_ENTRIES, {"id": row["id"]})
+        removed.append(row["title"])
+    return {"removed": len(removed), "titles": removed}
+
 
 async def mark_execution_outcome(
     session: AsyncSession,
     *,
     deal_id: str | None,
     analysis: Mapping[str, Any] | None,
+    property_type: str | None = None,
+    total_area: Any = None,
 ) -> dict[str, Any]:
     """Объект уже передан подписанным актом — статус объекта это отражает.
 
     Покупатель получает ACTIVE (объект у нас), продавец — SOLD (объект ушёл).
     Без подписанного акта статус не трогаем: DRAFT остаётся до подтверждения.
+
+    ACTIVE требует известных типа и площади (``ck_properties_type_known_when_active``,
+    ``ck_properties_area``). Недостающее берём из документа; если и документ его не
+    называет, объект остаётся DRAFT с явной причиной, а не падает на constraint.
     """
     if not deal_id:
         return {}
@@ -324,17 +378,50 @@ async def mark_execution_outcome(
             text(
                 """
                 UPDATE app.properties p
-                   SET status = CAST(:status AS varchar), updated_at = now()
+                   SET property_type = CASE
+                           WHEN p.property_type::text = 'UNKNOWN'
+                           THEN CAST(:property_type AS varchar)
+                           ELSE p.property_type
+                       END,
+                       total_area = COALESCE(p.total_area, CAST(:total_area AS numeric)),
+                       status = CAST(:status AS varchar),
+                       updated_at = now()
                   FROM app.deals d
                  WHERE d.deal_id = CAST(:deal_id AS uuid)
                    AND p.property_id = d.property_id
                    AND p.status::text = 'DRAFT'
+                   AND (
+                        p.property_type::text <> 'UNKNOWN'
+                        OR CAST(:property_type AS varchar) IS NOT NULL
+                   )
+                   AND COALESCE(p.total_area, CAST(:total_area AS numeric)) IS NOT NULL
                 RETURNING p.property_id::text AS property_id
                 """
             ),
-            {"deal_id": deal_id, "status": status},
+            {
+                "deal_id": deal_id,
+                "status": status,
+                "property_type": (property_type or "").strip() or None,
+                "total_area": str(total_area) if total_area is not None else None,
+            },
         )
     ).mappings().first()
-    if row is None:
+    if row is not None:
+        return {"property_status": status, "property_id": row["property_id"]}
+    blocked = (
+        await session.execute(
+            text(
+                """
+                SELECT p.property_type::text AS property_type, p.total_area::text AS total_area
+                  FROM app.properties p
+                  JOIN app.deals d ON d.property_id = p.property_id
+                 WHERE d.deal_id = CAST(:deal_id AS uuid)
+                """
+            ),
+            {"deal_id": deal_id},
+        )
+    ).mappings().first()
+    if blocked is None:
         return {}
-    return {"property_status": status, "property_id": row["property_id"]}
+    reason = "PROPERTY_TYPE_UNKNOWN" if (blocked["property_type"] or "UNKNOWN") == "UNKNOWN" else "PROPERTY_AREA_UNKNOWN"
+    return {"property_status": "DRAFT", "property_reason": reason}

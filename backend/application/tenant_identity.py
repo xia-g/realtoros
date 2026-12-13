@@ -72,7 +72,18 @@ _SIDES = {
     "seller_agent": "SELLER",
     "buyer_representative": "BUYER",
     "seller_representative": "SELLER",
+    # The analysis prompts name roles in the language of the document.
+    "покупатель": "BUYER",
+    "продавец": "SELLER",
+    "приобретатель": "BUYER",
+    "собственник": "",
 }
+#: Russian role words arrive with cases («Покупателя», «Продавцу»).
+_SIDE_PREFIXES = (
+    ("покупат", "BUYER"),
+    ("приобретат", "BUYER"),
+    ("продав", "SELLER"),
+)
 
 
 def name_tokens(value: str | None) -> list[str]:
@@ -225,13 +236,16 @@ async def load_tenant_identity(session: AsyncSession, tenant_id: str | UUID) -> 
 
 
 def _side_of(role: str) -> str:
-    role_l = str(role or "").strip().lower()
+    role_l = str(role or "").strip().lower().strip("«»\"' ")
     if role_l in _SIDES:
         return _SIDES[role_l]
     if role_l.startswith("seller"):
         return "SELLER"
     if role_l.startswith("buyer"):
         return "BUYER"
+    for prefix, side in _SIDE_PREFIXES:
+        if role_l.startswith(prefix):
+            return side
     return ""
 
 
