@@ -173,6 +173,57 @@ async def _ocr_node_poll(job_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _parties_from_document(analysis, classifier_parties=None) -> dict[str, Any]:
+    """Участники из самого документа, а не только из справочников.
+
+    Раньше ``parties`` собирались PartyClassifier'ом по master data: на пустой базе
+    он не находил никого и отдавал «Не удалось определить участников сделки», хотя
+    в документе стороны прямо названы. Теперь список строится из анализа, а
+    справочник лишь помечает, что участник уже заведён.
+
+    status: ``own`` — наша сторона, ``found`` — уже есть в клиентах/контрагентах,
+    ``new`` — будет заведён при применении.
+    """
+    analysis = analysis or {}
+    known_names = set()
+    for party in classifier_parties or []:
+        identity = party.get("identity") or {}
+        name = str(identity.get("name") or "").strip().lower()
+        if name:
+            known_names.add(name)
+
+    out: list[dict[str, Any]] = []
+    for kind, key in (("person", "persons"), ("organization", "organizations")):
+        for item in analysis.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("full_name") or item.get("name") or "").strip()
+            if not name:
+                continue
+            is_our = bool(item.get("is_our"))
+            if is_our:
+                status = "own"
+            elif name.lower() in known_names:
+                status = "found"
+            else:
+                status = "new"
+            out.append(
+                {
+                    "name": name,
+                    "role": str(item.get("role") or "").strip(),
+                    "kind": kind,
+                    "inn": str(item.get("inn") or "").strip(),
+                    "status": status,
+                    "is_our": is_our,
+                }
+            )
+
+    warnings: list[str] = []
+    if not out:
+        warnings.append("В документе не найдено ни одного участника")
+    return {"parties": out, "party_warnings": warnings}
+
+
 async def _party_classify(
     company_names: list[str],
     person_names: list[str],
@@ -795,6 +846,14 @@ async def get_upload_job(
                 person_names=person_names,
                 counterparty_inn=counterparty_inn,
             )
+            # Стороны документа важнее справочников: если в анализе есть участники,
+            # показываем их (наш/новый), а «не удалось определить» оставляем только
+            # для документа, где участников действительно нет.
+            if doc_analysis:
+                party_result = {
+                    **party_result,
+                    **_parties_from_document(doc_analysis, party_result.get("parties")),
+                }
 
             # Deal Resolution — match to existing deals
             resolution = None
