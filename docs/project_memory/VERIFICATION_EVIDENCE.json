@@ -1558,9 +1558,20 @@
         "verification_date": "2026-12-13T10:05:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-canonical-doc-dedupe-20261213",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "live_verification",
+        "description": "After restoring the bridge ДКП and soft-deleting the two upload duplicates, GET /deals/8129ebef-.../overview returns deal 2182-НШИ with price 18178000, property 78:07:0003009:1342 (Санкт-Петербург, наб. Петроградская, д. 18, корп. 3, литера В, пом. 20-Н), parties [BUYER Шульгина И.Ю., SELLER_AGENT Очкивская О.С., SELLER Комитет имущественных отношений] and documents [dkp ANALYZED, act ANALYZED]; GET /documents lists exactly the two remaining documents. Bridge dedupe implemented (checksum/storage_path) and 45 related unit tests pass; API restarted before the check.",
+        "source_path_or_reference": "backend/application/canonical_document_bridge.py; commit 9a0327f",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-13T10:35:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-13T09:57:52Z",
+    "last_updated": "2026-12-13T10:29:09Z",
     "updated_by": "hermes"
   }
 }
