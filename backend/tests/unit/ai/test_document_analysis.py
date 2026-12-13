@@ -439,3 +439,22 @@ class TestTaxNotes:
         result = await DocumentAnalyzer(provider=Provider()).analyze(self.DKP)
         assert len(result.tax_notes) == 1
         assert result.tax_notes[0].legal_basis == "п. 3 ст. 161 НК РФ"
+
+
+class TestTaxPromptContract:
+    """The prompt must ask for every tax kind, not just agent VAT."""
+
+    def test_prompt_lists_every_tax_kind(self):
+        from backend.ai.document_analysis.prompt import SYSTEM_PROMPT, TAX_NOTE_KINDS
+
+        for kind in TAX_NOTE_KINDS:
+            assert kind in SYSTEM_PROMPT
+        assert "{tax_kinds}" not in SYSTEM_PROMPT
+
+    def test_prompt_demands_all_tax_mentions(self):
+        from backend.ai.document_analysis.prompt import SYSTEM_PROMPT
+
+        rule = SYSTEM_PROMPT.split("11a.")[1].split("12.")[0]
+        assert "ВСЕ налоговые правила" in rule
+        assert "quote" in rule
+        assert "tax_notes не выводи" in rule

@@ -138,7 +138,10 @@ class TaxNote(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    kind: str = ""                       # vat_agent | vat_seller | usn | other
+    kind: str = ""                       # vat_agent | vat_seller | vat_exempt |
+                                         # vat_zero | usn | ndfl | profit_tax |
+                                         # property_tax | land_tax | transport_tax |
+                                         # duty | other
     payer: str = ""                      # buyer | seller | tenant
     legal_basis: str = ""                # п. 3 ст. 161 НК РФ
     amount: Decimal | None = None

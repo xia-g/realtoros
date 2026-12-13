@@ -11,7 +11,23 @@ from __future__ import annotations
 
 import json
 
-SYSTEM_PROMPT = """Ты — модуль структурирования документов по недвижимости (Россия).
+# Vocabulary the prompt hands to the model and the panel turns into labels.
+TAX_NOTE_KINDS: tuple[str, ...] = (
+    "vat_agent",
+    "vat_seller",
+    "vat_exempt",
+    "vat_zero",
+    "usn",
+    "ndfl",
+    "profit_tax",
+    "property_tax",
+    "land_tax",
+    "transport_tax",
+    "duty",
+    "other",
+)
+
+_SYSTEM_PROMPT_TEMPLATE = """Ты — модуль структурирования документов по недвижимости (Россия).
 На вход подаётся текст, распознанный Tesseract. Твоя задача — вернуть ТОЛЬКО JSON
 по схеме, без пояснений и markdown.
 
@@ -48,11 +64,21 @@ SYSTEM_PROMPT = """Ты — модуль структурирования док
     key_dates — даты самого договора: contract_date, payment_deadline,
     transfer_deadline, registration_deadline (что названо в тексте).
 
-11a. tax_notes — налоговые обязанности, которые прямо устанавливает текст:
-    НДС как налоговый агент (kind=vat_agent, payer=buyer, legal_basis=«п. 3 ст. 161 НК РФ»),
-    НДС продавца (vat_seller), иное (other). Обязательно quote — дословная фраза
-    договора, где сказано, кто и на каком основании платит налог. Если налог
-    назван только суммой без правила — tax_notes не заполняй.
+11a. tax_notes — ВСЕ налоговые правила и обязанности, которые прямо устанавливает текст.
+    Отдельная запись на каждый налог и каждого плательщика, ничего не объединяй и не
+    пропускай, даже если налог упомянут одной фразой. kind — один из: {tax_kinds}.
+    vat_agent — НДС платит покупатель/арендатор как налоговый агент (п. 3 ст. 161 НК РФ),
+    vat_seller — НДС продавца/исполнителя (в цене или сверх цены), vat_exempt — операция
+    не облагается НДС (ст. 149 НК, «НДС не облагается»), vat_zero — ставка 0 %,
+    usn — УСН, ndfl — НДФЛ (свой или удержанный агентом), profit_tax — налог на прибыль,
+    property_tax — налог на имущество, land_tax — земельный налог, transport_tax —
+    транспортный налог, duty — госпошлина, other — любой другой названный налог или сбор.
+    payer — buyer, seller, landlord, tenant, other: кто платит по тексту.
+    legal_basis — статья и пункт НК РФ либо пункт договора; туда же ставка и порядок
+    уплаты, если они названы («22 %», «тремя равными платежами до 28-го числа»).
+    amount — сумма налога, если она названа числом. Обязательно quote — дословная фраза
+    (до 200 символов), где сказано, кто и на каком основании платит налог. Если в тексте
+    нет ни одного упоминания налогов — tax_notes не выводи.
 
 12. role человека: buyer/seller — только если человек сам сторона сделки (физлицо).
     Если он подписывает от имени организации («в лице», «действующего на основании»,
@@ -61,6 +87,8 @@ SYSTEM_PROMPT = """Ты — модуль структурирования док
 
 Схема ответа (компактно, в одну строку, без отступов):
 {"schema_version":"doc-analysis/1.0","document_type":"dkp","title":"Договор купли-продажи нежилого помещения","number":"4471-СМ","date":"2026-05-26","place":"Санкт-Петербург","persons":[{"role":"buyer","full_name":"...","birth_date":"1983-07-15","inn":"...","snils":"...","passport_series":"4015","passport_number":"486003","passport_issued_by":"...","passport_issue_date":"2016-06-08","passport_department_code":"780-027","registration_address":"...","phone":"","email":"","evidence":"..."}],"organizations":[{"role":"seller","name":"...","inn":"...","ogrn":"...","kpp":"...","address":"...","bik":"","bank_account":"","evidence":"..."}],"properties":[{"address":"...","cadastral_number":"...","area_sqm":218.7,"purpose":"нежилое","property_type":"...","floor":"4","share":"","encumbrances":[],"evidence":"..."}],"amounts":[{"kind":"price","amount":18178000,"currency":"RUB","vat_included":true,"evidence":"..."}],"obligations":[{"party":"buyer","kind":"payment","description":"...","amount":1500000,"deadline_days":30,"deadline_date":null}],"tax_notes":[{"kind":"vat_agent","payer":"buyer","legal_basis":"п. 3 ст. 161 НК РФ","amount":3278000,"quote":"..."}],"key_dates":{"payment_deadline":null},"confidence":{"document_type":0.95},"warnings":[]}"""
+
+SYSTEM_PROMPT = _SYSTEM_PROMPT_TEMPLATE.replace("{tax_kinds}", ", ".join(TAX_NOTE_KINDS))
 
 
 def build_user_prompt(

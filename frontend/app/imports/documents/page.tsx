@@ -994,7 +994,15 @@ const OBLIGATION_KIND_LABELS: Record<string, string> = {
 const TAX_KIND_LABELS: Record<string, string> = {
   vat_agent: 'НДС налогового агента',
   vat_seller: 'НДС продавца',
+  vat_exempt: 'НДС не облагается',
+  vat_zero: 'НДС 0 %',
   usn: 'УСН',
+  ndfl: 'НДФЛ',
+  profit_tax: 'Налог на прибыль',
+  property_tax: 'Налог на имущество',
+  land_tax: 'Земельный налог',
+  transport_tax: 'Транспортный налог',
+  duty: 'Госпошлина',
   other: 'Иной налог',
 }
 
