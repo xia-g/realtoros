@@ -23,6 +23,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
 from sqlalchemy import text
+
+from backend.ai.document_analysis.execution import is_already_done
 from sqlalchemy.ext.asyncio import AsyncSession
 
 OBLIGATIONS_KEY = "ai.post_ocr.obligations.auto_create"
@@ -129,12 +131,14 @@ def build_entries(
     reminder_days: int = 3,
     with_obligations: bool = True,
     with_calendar: bool = False,
+    execution: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Obligations and key dates that can become calendar entries.
 
     Pure function: every entry carries its own due date or is dropped.
     """
     analysis = analysis or {}
+    execution = execution if execution is not None else analysis.get("execution")
     base = _contract_date(analysis)
     entries: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
@@ -158,6 +162,9 @@ def build_entries(
             if due is None:
                 continue
             title = OBLIGATION_TITLES.get(kind) or str(item.get("description") or "Обязанность")[:300]
+            if is_already_done(kind, title, execution):
+                # Сделка/акт уже подписаны: это не будущая обязанность, а факт.
+                continue
             key = (kind, title, due.isoformat())
             if key in seen:
                 continue
@@ -180,6 +187,8 @@ def build_entries(
             if due is None:
                 continue
             title = KEY_DATE_TITLES.get(name) or str(name)[:300]
+            if is_already_done("deal_event", title, execution):
+                continue
             key = ("deal_event", title, due.isoformat())
             if key in seen:
                 continue
@@ -285,3 +294,47 @@ async def write_document_entries(
         )
         result["created"] += 1
     return result
+
+_PROPERTY_STATUS_BY_SIDE = {"SELLER": "SOLD", "BUYER": "ACTIVE"}
+
+
+async def mark_execution_outcome(
+    session: AsyncSession,
+    *,
+    deal_id: str | None,
+    analysis: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Объект уже передан подписанным актом — статус объекта это отражает.
+
+    Покупатель получает ACTIVE (объект у нас), продавец — SOLD (объект ушёл).
+    Без подписанного акта статус не трогаем: DRAFT остаётся до подтверждения.
+    """
+    if not deal_id:
+        return {}
+    analysis = analysis or {}
+    execution = analysis.get("execution") or {}
+    if not execution.get("transfer_completed"):
+        return {}
+    side = str((analysis.get("our_participation") or {}).get("side") or "").upper()
+    status = _PROPERTY_STATUS_BY_SIDE.get(side)
+    if not status:
+        return {}
+    row = (
+        await session.execute(
+            text(
+                """
+                UPDATE app.properties p
+                   SET status = CAST(:status AS varchar), updated_at = now()
+                  FROM app.deals d
+                 WHERE d.deal_id = CAST(:deal_id AS uuid)
+                   AND p.property_id = d.property_id
+                   AND p.status::text = 'DRAFT'
+                RETURNING p.property_id::text AS property_id
+                """
+            ),
+            {"deal_id": deal_id, "status": status},
+        )
+    ).mappings().first()
+    if row is None:
+        return {}
+    return {"property_status": status, "property_id": row["property_id"]}

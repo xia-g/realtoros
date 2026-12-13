@@ -1,0 +1,71 @@
+"""Подписанный ДКП и акт — это факт, а не будущие события календаря."""
+
+from __future__ import annotations
+
+from backend.ai.document_analysis.execution import detect_execution, is_already_done
+from backend.application.document_obligations import build_entries
+
+ACT_TEXT = (
+    "АКТ приема-передачи нежилого помещения к договору № 2182-НШИ. "
+    "Настоящий акт подписан сторонами электронной подписью. "
+    "Передача объекта состоялась, претензий стороны не имеют."
+)
+
+DKP_TEXT = (
+    "ДОГОВОР купли-продажи нежилого помещения. Продавец передает, покупатель принимает объект. "
+    "Договор подписан усиленной квалифицированной электронной подписью."
+)
+
+
+def test_act_proves_transfer_and_signature():
+    execution = detect_execution(ACT_TEXT, {"document_type": "act"})
+    assert execution["transfer_completed"] is True
+    assert execution["contract_signed"] is True
+    assert execution["needs_confirmation"] is False
+    assert execution["evidence"]
+
+
+def test_contract_without_signature_block_asks_the_operator():
+    execution = detect_execution("Договор купли-продажи помещения", {"document_type": "dkp"})
+    assert execution["contract_signed"] is None
+    assert execution["needs_confirmation"] is True
+
+
+def test_signed_contract_skips_the_signing_event():
+    analysis = {
+        "document_type": "dkp",
+        "date": "2026-05-26",
+        "key_dates": {"signing": "2026-05-26", "final_payment": "2026-06-25"},
+        "obligations": [
+            {"kind": "payment", "description": "Оплатить остаток", "deadline_days": 30}
+        ],
+        "execution": detect_execution(DKP_TEXT, {"document_type": "dkp"}),
+    }
+    entries = build_entries(analysis, with_obligations=True, with_calendar=True)
+    titles = [e["title"] for e in entries]
+    assert not any("подписан" in t.lower() for t in titles), titles
+    assert any("оплат" in t.lower() for t in titles), titles
+
+
+def test_signed_act_skips_the_transfer_entries():
+    analysis = {
+        "document_type": "act",
+        "date": "2026-05-26",
+        "key_dates": {"transfer": "2026-05-31"},
+        "obligations": [
+            {"kind": "transfer", "description": "Передать объект по акту", "deadline_days": 5},
+            {"kind": "registration", "description": "Подать на регистрацию", "deadline_days": 10},
+        ],
+        "execution": detect_execution(ACT_TEXT, {"document_type": "act"}),
+    }
+    entries = build_entries(analysis, with_obligations=True, with_calendar=True)
+    titles = [e["title"] for e in entries]
+    assert not any("передач" in t.lower() for t in titles), titles
+    assert any("регистрац" in t.lower() for t in titles), titles
+
+
+def test_already_done_only_for_confirmed_signature():
+    assert is_already_done("deal_event", "Подписание договора", {"contract_signed": True}) is True
+    assert is_already_done("deal_event", "Подписание договора", {"contract_signed": None}) is False
+    assert is_already_done("transfer", "Передача объекта по акту", {"transfer_completed": True}) is True
+    assert is_already_done("transfer", "Передача объекта по акту", {"transfer_completed": False}) is False

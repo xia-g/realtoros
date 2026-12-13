@@ -41,6 +41,7 @@ from backend.application.document_obligations import (
     CALENDAR_KEY,
     OBLIGATIONS_KEY,
     REMINDER_KEY,
+    mark_execution_outcome,
     write_document_entries,
 )
 from backend.application.document_service import DocumentService
@@ -364,6 +365,20 @@ class PostOcrApplyService:
                         parties=parties,
                         identity=identity,
                     )
+                # Подписанный акт означает, что объект уже перешёл: отражаем это на
+                # самом объекте, чтобы он не висел DRAFT после сделки.
+                try:
+                    async with self._session.begin_nested():
+                        outcome = await mark_execution_outcome(
+                            self._session,
+                            deal_id=str(result["deal_id"]),
+                            analysis=analysis,
+                        )
+                    if outcome:
+                        result.update(outcome)
+                except Exception as exc:  # noqa: BLE001 — статус объекта не должен ронять сделку
+                    logger.warning("execution outcome failed for %s: %s", document_id, exc)
+
                 if policy.obligations_auto_create or policy.calendar_auto_create:
                     async with self._session.begin_nested():
                         result["calendar"] = await write_document_entries(

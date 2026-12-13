@@ -573,6 +573,173 @@ async def apply_manual_decision(
             await clear_sqlalchemy_session(session)
 
 
+class JobExecutionRequest(BaseModel):
+    """Ответ оператора на вопрос «подписано ли и передан ли объект».
+
+    Нужен там, где текст документа не даёт доказательства: скан без блока подписей.
+    Ответ сохраняется в analysis.execution, после чего снимаются устаревшие записи
+    календаря и обновляется статус объекта.
+    """
+
+    contract_signed: bool | None = None
+    transfer_completed: bool | None = None
+
+
+@router.post("/job/{job_id}/execution")
+async def confirm_job_execution(
+    job_id: str,
+    payload: JobExecutionRequest,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
+    """Сохранить решение оператора о подписании и передаче объекта."""
+    from backend.ai.document_analysis.execution import is_already_done
+
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT metadata FROM public.document_intake "
+            "WHERE document_id = $1 AND organization_id = $2",
+            job_id,
+            str(tenant.organization_id),
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        metadata = row["metadata"]
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata or "{}")
+        metadata = dict(metadata or {})
+        analysis = metadata.get("analysis")
+        if not isinstance(analysis, dict):
+            raise HTTPException(status_code=409, detail="ANALYSIS_NOT_READY")
+
+        execution = dict(analysis.get("execution") or {})
+        if payload.contract_signed is not None:
+            execution["contract_signed"] = bool(payload.contract_signed)
+        if payload.transfer_completed is not None:
+            execution["transfer_completed"] = bool(payload.transfer_completed)
+        execution["source"] = "operator"
+        execution["needs_confirmation"] = (
+            execution.get("contract_signed") is None
+            or execution.get("transfer_completed") is None
+        )
+        analysis["execution"] = execution
+        metadata["analysis"] = analysis
+        await conn.execute(
+            "UPDATE public.document_intake SET metadata = $3::jsonb, updated_at = now() "
+            "WHERE document_id = $1 AND organization_id = $2",
+            job_id,
+            str(tenant.organization_id),
+            json.dumps(metadata),
+        )
+
+        async with conn.transaction():
+            # app.documents / app.properties закрыты RLS: пул контекст не ставит, и без
+            # этого deal_id «не находится», а обновление объекта молча делает 0 строк.
+            await conn.execute(
+                "SELECT set_config('app.current_tenant_id', $1, true),"
+                "       set_config('app.current_user_id', $2, true),"
+                "       set_config('app.current_actor_type', 'USER', true)",
+                str(tenant.organization_id),
+                str(tenant.user_id),
+            )
+
+            # Обязанности и объект привязаны к каноническому документу, а не к заданию
+            # распознавания: переводим идентификатор, иначе фильтр не находит ничего.
+            canonical_id = await conn.fetchval(
+                "SELECT CAST(canonical_document_id AS text) FROM accounting.document_intake "
+                "WHERE id = CAST($1 AS uuid)",
+                job_id,
+            )
+            doc_ref = canonical_id or job_id
+
+            # Подписанный акт говорит о сделке целиком: обязанности «передать объект»
+            # и «подписать договор» живут в документах этой же сделки, поэтому снимаем
+            # устаревшее по всей сделке, а не только по своему файлу.
+            deal_id = await conn.fetchval(
+                "SELECT CAST(deal_id AS text) FROM app.documents WHERE document_id = CAST($1 AS uuid)",
+                doc_ref,
+            )
+            if deal_id:
+                rows = await conn.fetch(
+                    """
+                    SELECT o.id::text AS id, o.obligation_type, o.title
+                      FROM public.obligations o
+                     WHERE o.status = 'pending'
+                       AND (o.linked_entity_id = CAST($1 AS uuid)
+                            OR o.document_id IN (SELECT document_id FROM app.documents
+                                                  WHERE deal_id = CAST($1 AS uuid)))
+                    """,
+                    deal_id,
+                )
+            else:
+                rows = await conn.fetch(
+                    """
+                    SELECT o.id::text AS id, o.obligation_type, o.title
+                      FROM public.obligations o
+                     WHERE o.status = 'pending' AND o.document_id = CAST($1 AS uuid)
+                    """,
+                    doc_ref,
+                )
+            removed = [
+                r["id"] for r in rows if is_already_done(r["obligation_type"], r["title"], execution)
+            ]
+            if removed:
+                await conn.execute(
+                    "DELETE FROM public.obligations WHERE id = ANY(CAST($1 AS uuid[]))",
+                    removed,
+                )
+
+            # Подтверждённая передача меняет статус самого объекта: у нас он ACTIVE,
+            # у продавца — SOLD. DRAFT остаётся только до подтверждения.
+            property_status = None
+            if execution.get("transfer_completed"):
+                side = str((analysis.get("our_participation") or {}).get("side") or "").upper()
+                if not side and deal_id:
+                    side = str(
+                        (
+                            await conn.fetchval(
+                                """
+                                SELECT metadata -> 'analysis' -> 'our_participation' ->> 'side'
+                                  FROM public.document_intake
+                                 WHERE document_id IN (
+                                       SELECT CAST(i.id AS text) FROM accounting.document_intake i
+                                        WHERE i.canonical_document_id IN (
+                                              SELECT document_id FROM app.documents
+                                               WHERE deal_id = CAST($1 AS uuid)))
+                                LIMIT 1
+                                """,
+                                deal_id,
+                            )
+                            or ""
+                        )
+                    ).upper()
+                target = {"BUYER": "ACTIVE", "SELLER": "SOLD"}.get(side)
+                if target:
+                    updated = await conn.fetchrow(
+                        """
+                        UPDATE app.properties p
+                           SET status = CAST($2 AS varchar), updated_at = now()
+                          FROM app.deals d
+                         WHERE d.deal_id = CAST($1 AS uuid)
+                           AND p.property_id = d.property_id
+                           AND p.status::text = 'DRAFT'
+                        RETURNING p.property_id::text AS property_id
+                        """,
+                        deal_id or doc_ref,
+                        target,
+                    )
+                    if updated:
+                        property_status = target
+
+
+    return {
+        "job_id": job_id,
+        "execution": execution,
+        "removed_entries": len(removed),
+        "property_status": property_status,
+    }
+
+
 @router.post("/job/{job_id}/apply")
 async def apply_upload_job(
     job_id: str,
@@ -789,6 +956,14 @@ async def get_upload_job(
             # Which side of the document is ours: computed from the tenant's own
             # organisations and staff, shown in the panel even for review-only
             # documents and used by the executor to keep us out of clients.
+            if doc_analysis is not None and "execution" not in doc_analysis:
+                try:
+                    from backend.ai.document_analysis.execution import detect_execution
+
+                    doc_analysis["execution"] = detect_execution(raw_text, doc_analysis)
+                except Exception as e:  # noqa: BLE001 — never fail intake over this
+                    logger.warning("execution detection failed: %s", e)
+
             if doc_analysis is not None and "our_participation" not in doc_analysis:
                 try:
                     from backend.application.tenant_identity import (
