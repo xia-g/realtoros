@@ -436,19 +436,19 @@ async def confirm_job_property(
     }
 
 
-@router.post("/job/{job_id}/apply")
-async def apply_upload_job(
+async def apply_manual_decision(
+    *,
     job_id: str,
-    payload: JobApplyRequest,
-    tenant: AccountingTenant = Depends(get_accounting_tenant),
-):
-    """Apply a recognised document on the operator's explicit command.
+    tenant,
+    action: str,
+    deal_id: str | None = None,
+) -> dict:
+    """Apply a recognised document on an explicit human decision.
 
-    ``POST /documents/{id}/promote-to-deal`` predates the post-OCR plan and now
-    answers 422 ("deal_id is required"), so the panel's "Создать сделку" button had
-    nothing to call: the click did nothing. Here the operator's decision is fed to
-    the same :class:`PostOcrApplyService` the automatic stage uses, with the
-    auto-flags overridden for this one call.
+    Shared by ``POST /upload/job/{id}/apply`` (import wizard) and
+    ``POST /documents/{id}/create-deal`` (documents list): the operator's answer
+    overrides ``ai.post_ocr.apply.auto_create_deal`` / ``auto_attach_deal`` for
+    this one call, because those flags only forbid *automatic* writes.
     """
     from dataclasses import replace
 
@@ -460,10 +460,10 @@ async def apply_upload_job(
         clear_sqlalchemy_session,
     )
 
-    action = (payload.action or "").strip().lower()
+    action = (action or "").strip().lower()
     if action not in {"create_deal", "attach_to_deal"}:
         raise HTTPException(status_code=422, detail="ACTION_MUST_BE_create_deal_OR_attach_to_deal")
-    if action == "attach_to_deal" and not payload.deal_id:
+    if action == "attach_to_deal" and not deal_id:
         raise HTTPException(status_code=422, detail="DEAL_ID_REQUIRED")
 
     pool = await get_pool()
@@ -485,7 +485,7 @@ async def apply_upload_job(
         raise HTTPException(status_code=409, detail="ANALYSIS_NOT_READY")
 
     if action == "attach_to_deal":
-        resolution = {"decision": "auto_attach", "score": 100.0, "matched_deal_id": payload.deal_id}
+        resolution = {"decision": "auto_attach", "score": 100.0, "matched_deal_id": deal_id}
     else:
         resolution = {"decision": "create_new_deal", "score": 0.0}
 
@@ -500,12 +500,7 @@ async def apply_upload_job(
             policy = await ApplyPolicy.load(
                 session, tenant_id=tenant.organization_id, use_cache=False
             )
-            policy = replace(
-                policy,
-                mode="apply",
-                auto_create=True,
-                auto_attach=True,
-            )
+            policy = replace(policy, mode="apply", auto_create=True, auto_attach=True)
             result = await PostOcrApplyService(session).apply(
                 document_id=job_id,
                 tenant_id=tenant.organization_id,
@@ -525,6 +520,21 @@ async def apply_upload_job(
             raise HTTPException(status_code=500, detail=f"APPLY_FAILED: {e}") from e
         finally:
             await clear_sqlalchemy_session(session)
+
+
+@router.post("/job/{job_id}/apply")
+async def apply_upload_job(
+    job_id: str,
+    payload: JobApplyRequest,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
+    """Apply a recognised document on the operator's explicit command."""
+    return await apply_manual_decision(
+        job_id=job_id,
+        tenant=tenant,
+        action=payload.action,
+        deal_id=payload.deal_id,
+    )
 
 
 def _is_bank_statement(analysis) -> bool:
