@@ -1514,9 +1514,20 @@
         "verification_date": "2026-12-13T01:10:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-manual-apply-endpoint-20261213",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "live_verification",
+        "description": "Manual apply verified twice on the uploaded ДКП (analysis_mode llm, confidence 0.928): GET /upload/job/{id} returns plan review with auto_create_disabled, then POST /upload/job/{id}/apply {action: create_deal} returns 200 with applied=true, status=created, deal_number=2182-НШИ and created parties (buyer Шульгина И.Ю., seller Федюшова Е.Ю., 2 clients and 2 counterparties). Both verification deals were soft-deleted and their documents unlinked afterwards (active deals=0, linked documents=0) so the panel button can be exercised from scratch. tsc --noEmit clean, next build and frontend restart ok, /imports/documents/ serves 200",
+        "source_path_or_reference": "backend/api/routes/uploads.py; frontend/app/imports/documents/page.tsx; commit 5b90e9c",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-13T08:40:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-13T08:08:47Z",
+    "last_updated": "2026-12-13T08:51:14Z",
     "updated_by": "hermes"
   }
 }

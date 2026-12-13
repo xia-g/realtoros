@@ -1047,9 +1047,18 @@
         "timestamp": "2026-12-13T01:10:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-manual-apply-endpoint-20261213",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Fixed the dead Создать сделку button: new POST /upload/job/{id}/apply carries the operator's decision into PostOcrApplyService; the old /documents/{id}/promote-to-deal answered 422",
+        "timestamp": "2026-12-13T08:40:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-13T08:08:47Z",
+    "last_updated": "2026-12-13T08:51:14Z",
     "updated_by": "hermes"
   }
 }
