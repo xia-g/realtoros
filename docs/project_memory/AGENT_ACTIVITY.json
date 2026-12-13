@@ -1092,9 +1092,18 @@
         "timestamp": "2026-12-13T10:35:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-parties-from-document-20261213",
+        "task_id": "",
+        "activity_type": "",
+        "summary": "Job response now lists the parties named in the document (own/new) instead of warning «не удалось определить участников»; database cleaned again to the ИП",
+        "timestamp": "2026-12-13T11:50:00Z",
+        "affected_artifacts": [],
+        "result": ""
       }
     ],
-    "last_updated": "2026-12-13T10:29:09Z",
+    "last_updated": "2026-12-13T11:44:20Z",
     "updated_by": "hermes"
   }
 }

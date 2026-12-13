@@ -1569,9 +1569,20 @@
         "verification_date": "2026-12-13T10:35:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-parties-from-document-20261213",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "evidence_type": "live_verification",
+        "description": "GET /upload/job/{id} after the fix (analysis re-run, stored analysis cleared first): parties = [Шульгина И.Ю. own is_our=true, Федюшова Е.Ю. representative new, Комитет имущественных отношений seller new, СГКУ «Имущество Санкт-Петербурга» other new], party_warnings = [], analysis.our_participation = {present: true, side: BUYER, matched_by: inn, own_name: ИП Шульгина Ирина Юрьевна}. Cleanup afterwards: companies=1 (ИП Шульгина Ирина Юрьевна, ИНН 780527855675), organizations=1, users=1, deals=0, documents=0, document_intake=0, clients=0, properties=0, obligations=0, system_settings=52; panel pages /, /documents/, /deals/, /obligations/, /settings/, /imports/documents/ all 200. 167 unit tests pass.",
+        "source_path_or_reference": "backend/api/routes/uploads.py; commit 528965f; backup /home/xiag/backups/realtoros-before-cleanup3-1443.dump",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-13T11:50:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-13T10:29:09Z",
+    "last_updated": "2026-12-13T11:44:20Z",
     "updated_by": "hermes"
   }
 }
