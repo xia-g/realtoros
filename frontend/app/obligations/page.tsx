@@ -67,6 +67,18 @@ export default function ObligationsPage() {
     : null
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
 
+  // Ссылки из карточки сделки: ?deal_id=… показывает только её обязанности,
+  // ?highlight=… прокручивает к конкретной записи и подсвечивает её.
+  // Читаем через window, а не useSearchParams: хука требует Suspense-границу,
+  // иначе next build падает на пререндере /obligations.
+  const [dealId, setDealId] = useState('')
+  const [highlightId, setHighlightId] = useState('')
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    setDealId(params.get('deal_id') || '')
+    setHighlightId(params.get('highlight') || '')
+  }, [])
+
   useEffect(() => { load(); fetchCompanies() }, [])
 
   const load = async () => {
@@ -75,6 +87,7 @@ export default function ObligationsPage() {
       let url = `/api/v1/obligations?limit=100`
       if (filterType) url += `&obligation_type=${filterType}`
       if (filterStatus) url += `&status=${filterStatus}`
+      if (dealId) url += `&deal_id=${dealId}`
       const r = await authFetch(url, { headers })
       setObligations(await r.json())
     } catch { setObligations([]) }
@@ -88,7 +101,15 @@ export default function ObligationsPage() {
     } catch {}
   }
 
-  useEffect(() => { load() }, [filterType, filterStatus])
+  useEffect(() => { load() }, [filterType, filterStatus, dealId])
+
+  useEffect(() => {
+    if (!highlightId || obligations.length === 0) return
+    const el = document.getElementById('ob-' + highlightId)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [highlightId, obligations])
 
   const createObligation = async () => {
     if (!form.company_id || !form.title || !form.amount || !form.due_date) {
@@ -255,7 +276,14 @@ export default function ObligationsPage() {
                     const st = o.status === 'pending' && o.due_date < new Date().toISOString().split('T')[0]
                       ? STATUS_MAP.overdue : STATUS_MAP[o.status] || STATUS_MAP.pending
                     return (
-                      <div key={o.id} className="bg-white rounded-xl border p-4 flex items-center gap-4">
+                      <div
+                        key={o.id}
+                        id={'ob-' + o.id}
+                        className={
+                          'bg-white rounded-xl border p-4 flex items-center gap-4 ' +
+                          (highlightId === o.id ? 'ring-2 ring-blue-500 border-blue-300' : '')
+                        }
+                      >
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
                             <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${st.color}`}>{st.label}</span>

@@ -37,6 +37,7 @@ async def list_obligations(
     company_id: str | None = None,
     status: str | None = None,
     obligation_type: str | None = None,
+    deal_id: str | None = None,
     limit: int = 50,
 ):
     """List obligations with optional filters."""
@@ -57,6 +58,15 @@ async def list_obligations(
         if obligation_type:
             where.append(f"obligation_type = ${idx}")
             params.append(obligation_type)
+            idx += 1
+        # Обязанности одной сделки: карточка сделки ссылается сюда, поэтому фильтр
+        # нужен и по прямой привязке (linked_entity), и по документам сделки.
+        if deal_id:
+            where.append(
+                f"(linked_entity_type = 'deal' AND linked_entity_id = ${idx}::uuid"
+                f" OR document_id IN (SELECT document_id FROM app.documents WHERE deal_id = ${idx}::uuid))"
+            )
+            params.append(deal_id)
             idx += 1
 
         query = f"""

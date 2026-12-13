@@ -30,6 +30,17 @@ const ROLE_LABELS: Record<string, string> = {
   seller: 'Продавец',
 }
 
+const OBLIGATION_TYPE_LABELS: Record<string, string> = {
+  payment: 'Оплата по договору',
+  deposit: 'Задаток',
+  registration: 'Регистрация права',
+  transfer: 'Передача по акту',
+  handover: 'Передача по акту',
+  deal_event: 'Событие календаря',
+  other: 'Прочее',
+  tax: 'Налог',
+}
+
 const money = (value: unknown) => {
   const n = Number(value)
   if (!Number.isFinite(n) || n <= 0) return '—'
@@ -74,6 +85,7 @@ export default function DealWorkspacePage() {
   const property = overview?.property
   const parties: any[] = overview?.parties || []
   const documents: any[] = overview?.documents || []
+  const obligations: any[] = overview?.obligations || []
 
   const downloadSource = async (docId: string, title?: string) => {
     setBusyDoc(docId)
@@ -160,6 +172,46 @@ export default function DealWorkspacePage() {
               <span key={i} className="text-xs bg-blue-50 text-blue-700 rounded px-2 py-1">
                 {ROLE_LABELS[p.role] || p.role}: {orDash(p.name)}
               </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-2">
+          <h3 className="font-semibold">Обязательства и календарь ({obligations.length})</h3>
+          <a className="text-xs text-blue-600 underline" href={`/obligations?deal_id=${id}`}>
+            все записи сделки →
+          </a>
+        </div>
+        {obligations.length === 0 ? (
+          <p className="text-sm text-gray-500">
+            По документам сделки не создано ни одной записи: включите «Автосоздание обязанностей» и
+            «Автосоздание событий календаря» в настройках распознавания и перераспознайте документ.
+          </p>
+        ) : (
+          <div className="grid gap-2">
+            {obligations.map((o) => (
+              <a
+                key={o.id}
+                href={`/obligations?deal_id=${id}&highlight=${o.id}`}
+                className="flex items-center justify-between gap-3 p-2 border rounded-lg hover:bg-gray-50"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium truncate">{o.title}</p>
+                  <p className="text-xs text-gray-500">
+                    {OBLIGATION_TYPE_LABELS[o.obligation_type] || o.obligation_type}
+                    {o.document_id ? ' · документ сделки' : ''}
+                    {o.reminder_days ? ` · напомнить за ${o.reminder_days} дн.` : ''}
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-sm tabular-nums">{money(o.amount)}</p>
+                  <p className="text-xs text-gray-500">
+                    {o.due_date ? new Date(o.due_date + 'T00:00:00').toLocaleDateString('ru-RU') : 'без срока'}
+                  </p>
+                </div>
+              </a>
             ))}
           </div>
         )}

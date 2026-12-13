@@ -332,6 +332,24 @@ async def get_deal_overview(
         )
     ).mappings().all()
 
+    obligation_rows = (
+        await session.execute(
+            _text(
+                """
+                SELECT o.id::text AS id, o.obligation_type, o.title, o.description,
+                       o.amount, o.due_date, o.status, o.reminder_days,
+                       CAST(o.document_id AS text) AS document_id
+                  FROM public.obligations o
+                 WHERE (o.linked_entity_type = 'deal' AND o.linked_entity_id = CAST(:deal_id AS uuid))
+                    OR (o.document_id IN (SELECT document_id FROM app.documents
+                                           WHERE deal_id = CAST(:deal_id AS uuid)))
+                 ORDER BY o.due_date NULLS LAST, o.created_at
+                """
+            ),
+            {"deal_id": deal_id},
+        )
+    ).mappings().all()
+
     return {
         "deal": _to_deal_response(dto).model_dump(),
         "property": dict(property_row) if property_row else None,
@@ -339,6 +357,14 @@ async def get_deal_overview(
         "documents": [
             {**dict(r), "created_at": r["created_at"].isoformat() if r["created_at"] else None}
             for r in document_rows
+        ],
+        "obligations": [
+            {
+                **dict(r),
+                "amount": float(r["amount"]) if r["amount"] is not None else None,
+                "due_date": r["due_date"].isoformat() if r["due_date"] else None,
+            }
+            for r in obligation_rows
         ],
     }
 
