@@ -451,6 +451,9 @@ export default function DocumentsImportPage() {
       toast.success(action === 'attach_to_deal'
         ? 'Документ привязан к сделке'
         : `Создана сделка${data.deal_number ? ` ${data.deal_number}` : ''}`)
+      // Открываем рабочее место сделки — так же, как это делает список документов:
+      // оператор сразу видит объект, цену, участников и исходник.
+      if (data.deal_id) router.push(`/deals/${data.deal_id}`)
     } catch (e: any) {
       toast.error(e?.message || 'Ошибка применения решения')
     } finally {
