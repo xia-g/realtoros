@@ -45,7 +45,7 @@ DEFAULT_SETTINGS = {
     "timezone": {"value": "Europe/Moscow", "category": "regional", "description": "Default timezone"},
     "locale": {"value": "ru", "category": "regional", "description": "Default locale"},
     "max_upload_size_mb": {"value": "50", "category": "limits", "description": "Max file upload size"},
-    "session_ttl_hours": {"value": "24", "category": "security", "description": "Session TTL"},
+    "session_ttl_hours": {"value": "8", "category": "security", "description": "Session TTL"},
     "rate_limit_default": {"value": "100", "category": "security", "description": "Default rate limit per minute"},
     "partition_retention_months": {"value": "12", "category": "data", "description": "Partition retention period"},
 }

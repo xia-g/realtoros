@@ -37,8 +37,7 @@ export function isTokenExpired(token: string, skewSeconds = 30): boolean {
   }
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = getAuthToken()
+async function request<T>(path: string, options?: RequestInit): Promise<T> {  const token = getAuthToken()
   const organizationId = getOrganizationId()
 
   if (token && isTokenExpired(token)) {
@@ -156,8 +155,9 @@ export const endpoints = {
   // Platform
   platformSettings: '/api/v1/platform/settings',
   platformRegistry: '/api/v1/platform/settings/registry',
-  agentKeys: '/api/v1/settings/agent-keys',
-  agentKeyRevoke: (id: string) => `/api/v1/settings/agent-keys/${id}/revoke`,
+  // Платформенные API-ключи (X-API-Key auth для агентов и интеграций).
+  apiKeys: '/api/v1/api-keys',
+  apiKey: (id: string) => `/api/v1/api-keys/${id}`,
   platformDomains: '/api/v1/platform/domains',
   platformHealth: '/api/v1/platform/health',
 
@@ -280,7 +280,7 @@ export async function authFetch(
 ): Promise<Response> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
-    headers: { ...((init.headers as Record<string, string>) || {}), ...authHeaders(options) },
+    headers: { ...((init.headers as Record<string, string> | undefined) ?? {}), ...authHeaders(options) },
   })
   if (res.status === 401 && typeof window !== 'undefined') {
     handleSessionExpired(window.location.pathname)

@@ -41,7 +41,6 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         started = time.perf_counter()
-        actor_type, actor_user_id, tenant_id, token_valid = _actor(request)
         status_code: int | None = None
         try:
             response = await call_next(request)
@@ -55,6 +54,19 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
             route = request.scope.get("route")
             template = getattr(route, "path", None) or path
             ctx = get_request_context()
+            # The API-key middleware runs inside this one and records the key's
+            # identity in the request state; prefer it over the raw header.
+            api_key = (request.scope.get("state") or {}).get("api_key")
+            if api_key:
+                actor_type = "SERVICE"
+                actor_ref = api_key.get("key_name")
+                actor_user_id = api_key.get("user_id")
+                tenant_id = api_key.get("tenant_id")
+                token_state = "api_key"
+            else:
+                actor_type, actor_user_id, tenant_id, token_valid = _actor(request)
+                actor_ref = None
+                token_state = "valid" if token_valid else ("invalid" if _has_bearer(request) else "absent")
             outcome = "ok"
             if status_code is not None and status_code >= 500:
                 outcome = "error"
@@ -65,6 +77,7 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
                 event_type="api.request",
                 actor_type=actor_type,
                 actor_user_id=actor_user_id,
+                actor_ref=actor_ref,
                 tenant_id=tenant_id,
                 http_method=request.method,
                 path=template,
@@ -78,7 +91,7 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
                 detail={
                     "raw_path": path,
                     "query": str(request.url.query)[:512] or None,
-                    "token": "valid" if token_valid else ("invalid" if _has_bearer(request) else "absent"),
+                    "token": token_state,
                 },
             )
 

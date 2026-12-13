@@ -1,6 +1,6 @@
 ---
-title: P0-C3 — 60-minute access token, session expiry without form loss
-status: IMPLEMENTED, NOT APPLIED TO SHARED ENV
+title: P0-C3 — 60-minute access token, session expiry without form loss (superseded)
+status: SUPERSEDED by the 2026-12-12 session TTL decision (8h via security.session_ttl_hours)
 date: 2026-12-02
 last_verified: 2026-12-03
 owner_decision: W-3

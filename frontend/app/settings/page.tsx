@@ -27,11 +27,12 @@ type Values = Record<string, unknown>
 
 type AgentKey = {
   key_id: string
-  label: string
-  token_prefix: string
+  name: string
+  key_prefix: string
+  user_id: string
   scopes: string[]
-  is_active: boolean
   created_at: string | null
+  expires_at: string | null
   last_used_at: string | null
   revoked_at: string | null
 }
@@ -144,9 +145,9 @@ export default function SettingsPage() {
     queryKey: ['companies'],
     queryFn: () => api.get(endpoints.companies),
   })
-  const { data: keys, isLoading: keysLoading } = useQuery<{ items: AgentKey[]; known_scopes: string[] }>({
+  const { data: keys, isLoading: keysLoading } = useQuery<{ items: AgentKey[] }>({
     queryKey: ['agent-keys'],
-    queryFn: () => api.get(endpoints.agentKeys),
+    queryFn: () => api.get(endpoints.apiKeys),
   })
 
   const specs: Spec[] = Array.isArray(registry?.items) ? registry.items : []
@@ -186,9 +187,9 @@ export default function SettingsPage() {
 
   const createKey = useMutation({
     mutationFn: () =>
-      api.post(endpoints.agentKeys, { label: newKeyLabel.trim(), scopes: newKeyScopes }),
+      api.post(endpoints.apiKeys, { name: newKeyLabel.trim(), scopes: newKeyScopes }),
     onSuccess: (data: any) => {
-      setIssuedToken(data?.token || '')
+      setIssuedToken(data?.key || '')
       setNewKeyLabel('')
       setNewKeyScopes([])
       qc.invalidateQueries({ queryKey: ['agent-keys'] })
@@ -198,7 +199,7 @@ export default function SettingsPage() {
   })
 
   const revokeKey = useMutation({
-    mutationFn: (id: string) => api.post(endpoints.agentKeyRevoke(id), {}),
+    mutationFn: (id: string) => api.delete(endpoints.apiKey(id)),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['agent-keys'] })
       toast.success('Ключ отозван')
@@ -296,7 +297,7 @@ export default function SettingsPage() {
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {(keys?.known_scopes || ['deals:read', 'documents:read', 'projects:read', 'admin']).map((scope) => (
+                  {['deals:read', 'deals:write', 'documents:read', 'documents:write', 'projects:read', 'admin'].map((scope) => (
                     <button
                       key={scope}
                       onClick={() => toggleScope(scope)}
@@ -338,6 +339,7 @@ export default function SettingsPage() {
                       <th className="px-4 py-2">Ключ</th>
                       <th className="px-4 py-2">Права</th>
                       <th className="px-4 py-2">Создан</th>
+                      <th className="px-4 py-2">Истекает</th>
                       <th className="px-4 py-2">Использован</th>
                       <th className="px-4 py-2"></th>
                     </tr>
@@ -345,27 +347,28 @@ export default function SettingsPage() {
                   <tbody>
                     {keysLoading && (
                       <tr>
-                        <td className="px-4 py-3 text-gray-500" colSpan={6}>
+                        <td className="px-4 py-3 text-gray-500" colSpan={7}>
                           Загружаю…
                         </td>
                       </tr>
                     )}
                     {!keysLoading && (keys?.items || []).length === 0 && (
                       <tr>
-                        <td className="px-4 py-3 text-gray-500" colSpan={6}>
+                        <td className="px-4 py-3 text-gray-500" colSpan={7}>
                           Ключей ещё нет.
                         </td>
                       </tr>
                     )}
                     {(keys?.items || []).map((k) => (
                       <tr key={k.key_id} className="border-t">
-                        <td className="px-4 py-2">{k.label}</td>
-                        <td className="px-4 py-2 font-mono text-xs">{k.token_prefix}…</td>
+                        <td className="px-4 py-2">{k.name}</td>
+                        <td className="px-4 py-2 font-mono text-xs">{k.key_prefix}…</td>
                         <td className="px-4 py-2 text-xs text-gray-600">{k.scopes.join(', ') || '—'}</td>
                         <td className="px-4 py-2 text-xs text-gray-600">{k.created_at?.slice(0, 10) || '—'}</td>
+                        <td className="px-4 py-2 text-xs text-gray-600">{k.expires_at?.slice(0, 10) || 'бессрочно'}</td>
                         <td className="px-4 py-2 text-xs text-gray-600">{k.last_used_at?.slice(0, 16) || '—'}</td>
                         <td className="px-4 py-2 text-right">
-                          {k.is_active ? (
+                          {!k.revoked_at ? (
                             <button
                               className="text-xs text-red-600 underline"
                               onClick={() => revokeKey.mutate(k.key_id)}

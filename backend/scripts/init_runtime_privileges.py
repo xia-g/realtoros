@@ -114,6 +114,10 @@ NARROW_TABLE_PRIVS: dict[tuple[str, str], tuple[str, ...]] = {
     # Intake rows are written by the upload worker and updated by resolve; the
     # retention job owns DELETE. Never DELETE from the runtime.
     ("accounting", "document_intake"): ("SELECT", "INSERT", "UPDATE"),
+    # Agent API keys (117): the runtime reads/creates/revokes through the
+    # tenant-bound session; pre-auth resolution goes through the definer
+    # function. Revocation is an UPDATE, so DELETE is never granted.
+    ("public", "api_keys"): ("SELECT", "INSERT", "UPDATE"),
 }
 
 #: Never granted to the runtime role, on any table.

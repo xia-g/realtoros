@@ -233,7 +233,7 @@ _SPECS: tuple[SettingSpec, ...] = (
     _spec(
         "security.session_ttl_hours",
         "int",
-        24,
+        8,
         "security",
         "Hours a user session stays valid",
         minimum=1,
