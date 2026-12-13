@@ -59,6 +59,22 @@ _INSERT_VERSION = text(
     """
 )
 
+_SELECT_EXISTING_BY_FILE = text(
+    """
+    SELECT CAST(d.document_id AS text) AS document_id
+      FROM app.documents d
+      JOIN app.document_versions v ON v.document_id = d.document_id
+     WHERE d.tenant_id = CAST(:tenant_id AS uuid)
+       AND d.deleted_at IS NULL
+       AND (
+            (v.sha256_hash <> '' AND v.sha256_hash = :sha)
+            OR v.storage_path = :path
+       )
+     ORDER BY d.created_at
+     LIMIT 1
+    """
+)
+
 _UPDATE_LINK = text(
     """
     UPDATE accounting.document_intake
@@ -99,6 +115,31 @@ async def ensure_canonical_document(
     if not storage_path:
         logger.info("intake %s has no stored file; canonical link skipped", document_id)
         return None
+
+    # The import wizard uploads the file to /documents/upload before OCR, which
+    # already creates a canonical document; the bridge used to add a second one for
+    # the same bytes, so every import produced two cards and detaching one looked
+    # like «документ пропал из сделки». Reuse the existing row when the file is the
+    # same (checksum, or the same object key).
+    existing = (
+        await session.execute(
+            _SELECT_EXISTING_BY_FILE,
+            {
+                "tenant_id": str(tenant_id),
+                "sha": row["checksum"] or row["file_hash"] or "",
+                "path": str(storage_path),
+            },
+        )
+    ).mappings().first()
+    if existing:
+        await session.execute(
+            _UPDATE_LINK,
+            {"canonical_document_id": existing["document_id"], "document_id": str(document_id)},
+        )
+        logger.info(
+            "intake %s reuses canonical document %s (same file)", document_id, existing["document_id"]
+        )
+        return str(existing["document_id"])
 
     canonical_id = str(uuid4())
     await session.execute(
