@@ -415,6 +415,9 @@ class JobApplyRequest(BaseModel):
 
     action: str = "create_deal"  # create_deal | attach_to_deal
     deal_id: str | None = None  # required for attach_to_deal
+    # The operator's signature answer travels with the decision: an unsigned
+    # contract produces a DRAFT deal (migration 114), not a claimed one.
+    contract_signed: bool | None = None
 
 
 
@@ -493,6 +496,7 @@ async def apply_manual_decision(
     tenant,
     action: str,
     deal_id: str | None = None,
+    contract_signed: bool | None = None,
 ) -> dict:
     """Apply a recognised document on an explicit human decision.
 
@@ -559,6 +563,7 @@ async def apply_manual_decision(
                 analysis=analysis,
                 resolution=resolution,
                 policy=policy,
+                as_draft=action == "create_deal" and contract_signed is False,
             )
             await session.commit()
             return result
@@ -752,6 +757,7 @@ async def apply_upload_job(
         tenant=tenant,
         action=payload.action,
         deal_id=payload.deal_id,
+        contract_signed=payload.contract_signed,
     )
 
 

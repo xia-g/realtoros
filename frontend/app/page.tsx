@@ -33,6 +33,7 @@ type Overview = {
 }
 
 const STAGE_LABELS: Record<string, string> = {
+  DRAFT: 'Черновик',
   INITIATION: 'Инициация',
   VERIFICATION: 'Проверка',
   MORTGAGE: 'Ипотека',

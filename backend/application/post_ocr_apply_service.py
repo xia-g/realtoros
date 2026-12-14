@@ -24,7 +24,7 @@ import logging
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -233,6 +233,7 @@ class PostOcrApplyService:
         property_id: str | None = None,
         transaction_price: Any = None,
         deal_number: str | None = None,
+        as_draft: bool = False,
     ) -> dict[str, Any]:
         analysis = dict(analysis or {})
         await self._bind(tenant_id, user_id)
@@ -285,6 +286,7 @@ class PostOcrApplyService:
             "status": _status_for_non_write(policy.mode, decision.action.value),
             "deal_id": None,
             "deal_number": None,
+            "deal_stage": None,
             "error": None,
         }
 
@@ -318,6 +320,7 @@ class PostOcrApplyService:
                     property_id=str(property_id),
                     price=price,
                     deal_number=deal_number or str(analysis.get("number") or "") or _auto_number(document_id),
+                    draft=as_draft,
                 )
                 # The unit of work committed; its transaction-local binding is gone.
                 await self._bind(tenant_id, user_id)
@@ -327,7 +330,10 @@ class PostOcrApplyService:
                     document_id=canonical_document_id,
                     deal_id=deal_id,
                 )
-                result.update(status="created", deal_id=deal_id, deal_number=number)
+                result.update(
+                    status="created", deal_id=deal_id, deal_number=number,
+                    deal_stage="DRAFT" if as_draft else "INITIATION",
+                )
             else:
                 deal_id = str(decision.deal_id)
                 await DocumentService(self._session).promote_to_deal(
@@ -530,6 +536,7 @@ class PostOcrApplyService:
         property_id: str,
         price: Decimal,
         deal_number: str,
+        draft: bool = False,
     ) -> tuple[str, str]:
         existing = (
             await self._session.execute(
@@ -539,6 +546,45 @@ class PostOcrApplyService:
         ).mappings().first()
         if existing:
             return str(existing["deal_id"]), str(existing["deal_number"])
+
+        if draft:
+            # Unsigned document: the deal is a draft (migration 114), it keeps the
+            # property and the price but no lifecycle event is claimed.
+            deal_id = str(uuid4())
+            await self._session.execute(
+                text(
+                    """
+                    INSERT INTO app.deals (
+                        deal_id, tenant_id, deal_number, deal_stage, property_id,
+                        lead_agent_id, transaction_price, deposit_amount, version,
+                        created_by, updated_by
+                    ) VALUES (
+                        CAST(:deal_id AS uuid), CAST(:tenant_id AS uuid), :number, 'DRAFT',
+                        CAST(:property_id AS uuid), CAST(:user AS uuid), :price, :deposit, 1,
+                        CAST(:user AS uuid), CAST(:user AS uuid)
+                    )
+                    ON CONFLICT (tenant_id, deal_number) WHERE deleted_at IS NULL DO NOTHING
+                    """
+                ),
+                {
+                    "deal_id": deal_id,
+                    "tenant_id": str(tenant_id),
+                    "number": deal_number[:64],
+                    "property_id": str(property_id),
+                    "price": price,
+                    "deposit": Decimal("0"),
+                    "user": str(user_id),
+                },
+            )
+            row = (
+                await self._session.execute(
+                    _DEAL_BY_NUMBER_SQL,
+                    {"tenant_id": str(tenant_id), "deal_number": deal_number},
+                )
+            ).mappings().first()
+            if row:
+                return str(row["deal_id"]), str(row["deal_number"])
+            return deal_id, deal_number
 
         tenant_uuid = UUID(str(tenant_id))
         user_uuid = UUID(str(user_id))

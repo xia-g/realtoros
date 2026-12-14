@@ -65,6 +65,11 @@ export default function DocumentsImportPage() {
   // безликую «текущую сделку».
   const [pendingDealInfo, setPendingDealInfo] = useState<any>(null)
   const [error, setError] = useState<string | null>(null)
+  // Ответ оператора «документ подписан?»: галочка в панели данных и вопрос при
+  // создании сделки заполняют одно и то же состояние.
+  const [signature, setSignature] = useState<boolean | null>(null)
+  const [transferred, setTransferred] = useState<boolean | null>(null)
+  const [askSignature, setAskSignature] = useState<'create_deal' | null>(null)
   const pendingDealRef = useRef<string | null>(null)
   const lifecycleDocIdRef = useRef<string | null>(null)
 
@@ -431,19 +436,37 @@ export default function DocumentsImportPage() {
   // перехода на post-OCR-план отвечает 422 "deal_id is required": клик не делал
   // ничего. Теперь решение оператора уходит в /upload/job/{id}/apply — тот же
   // сервис, что и автоматическая стадия, но с разрешением на запись.
-  const goToDeal = async () => {
+  const goToDeal = async (signedOverride?: boolean | null) => {
     if (!result?.job_id) return
+    const pending = pendingDealRef.current
+    const proposed = result?.application?.proposed_action
+    const action = pending ? 'attach_to_deal' : proposed === 'attach_to_deal' ? 'attach_to_deal' : 'create_deal'
+    const dealId = pending || result?.resolution?.matched_deal_id || null
+    const signed = signedOverride ?? signature ?? (result?.analysis?.execution?.contract_signed ?? null)
+
+    // Галочка «подписан» не отдельная кнопка: ответ спрашивается здесь, в момент
+    // создания сделки. Нет ответа — спрашиваем; «не подписан» — сделка-черновик.
+    if (action === 'create_deal' && (signed === null || signed === undefined)) {
+      setAskSignature('create_deal')
+      return
+    }
+    setAskSignature(null)
     setUploading(true)
     try {
-      const pending = pendingDealRef.current
-      const proposed = result?.application?.proposed_action
-      const action = pending ? 'attach_to_deal' : proposed === 'attach_to_deal' ? 'attach_to_deal' : 'create_deal'
-      const dealId = pending || result?.resolution?.matched_deal_id || null
+      if (typeof signed === 'boolean') {
+        // Экран исполнения — часть ответа: подписанный акт снимает обязанности
+        // «передать объект» и «подписать договор», неподписанный их оставляет.
+        await authFetch(`/api/v1/upload/job/${result.job_id}/execution`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contract_signed: signed, transfer_completed: transferred }),
+        }).catch(() => {})
+      }
 
       const resp = await authFetch(`/api/v1/upload/job/${result.job_id}/apply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, deal_id: dealId }),
+        body: JSON.stringify({ action, deal_id: dealId, contract_signed: signed }),
       })
       const data = await resp.json().catch(() => ({}))
 
@@ -459,12 +482,13 @@ export default function DocumentsImportPage() {
 
       const docId = lifecycleDocIdRef.current || ''
       if (docId) markDocumentReady(docId).catch(() => {})
+      const draft = data.deal_stage === 'DRAFT'
       setDealResult({
         action,
         deal_id: data.deal_id,
         deal_number: data.deal_number,
         deal_title: data.deal_number ? `Сделка ${data.deal_number}` : 'Сделка',
-        deal_stage: 'INITIATION',
+        deal_stage: data.deal_stage || 'INITIATION',
         status: action === 'attach_to_deal' ? 'bound' : 'created',
         price: (analysis?.amounts || []).find((m: any) => m?.kind === 'price')?.amount || 0,
         document_requirements: [],
@@ -476,7 +500,7 @@ export default function DocumentsImportPage() {
       setAnalysis((prev: any) => ({ ...prev, dealId: data.deal_id }))
       toast.success(action === 'attach_to_deal'
         ? 'Документ привязан к сделке'
-        : `Создана сделка${data.deal_number ? ` ${data.deal_number}` : ''}`)
+        : `${draft ? 'Создан черновик сделки' : 'Создана сделка'}${data.deal_number ? ` ${data.deal_number}` : ''}`)
       // Открываем рабочее место сделки — так же, как это делает список документов:
       // оператор сразу видит объект, цену, участников и исходник.
       if (data.deal_id) router.push(`/deals/${data.deal_id}`)
@@ -754,12 +778,12 @@ export default function DocumentsImportPage() {
                   {/* Action buttons */}
                   <div className="flex gap-3 mt-4">
                     {(!pendingDeal) ? (
-                      <button onClick={goToDeal} disabled={uploading}
+                      <button onClick={() => goToDeal()} disabled={uploading}
                         className="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50">
                         {uploading ? 'Создание...' : '📋 Создать сделку'}
                       </button>
                     ) : (
-                      <button onClick={goToDeal} disabled={uploading}
+                      <button onClick={() => goToDeal()} disabled={uploading}
                         className="flex-1 px-4 py-2.5 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 disabled:opacity-50">
                         {uploading ? 'Привязка...' : `🔗 Добавить в сделку ${pendingDealLabel}`}
                       </button>
@@ -941,10 +965,50 @@ export default function DocumentsImportPage() {
         {/* Полные данные, извлечённые из документа: показываем на шаге сделки и после создания */}
         {(step === 'deal' || step === 'deal_created') && result?.analysis && (
           <div className="mt-6">
-            <DocumentDataPanel job={result} />
+            <DocumentDataPanel
+              job={result}
+              signature={signature}
+              transferred={transferred}
+              onSignature={setSignature}
+              onTransferred={setTransferred}
+            />
           </div>
         )}
       </main>
+
+      {/* Ответ на вопрос о подписи: спрашиваем только когда его нет, и только
+          в момент создания сделки. «Не подписан» — сделка создаётся черновиком. */}
+      {askSignature && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+            <h3 className="text-base font-semibold">Документ подписан?</h3>
+            <p className="mt-1 text-xs text-gray-600">
+              Подписанный документ создаёт сделку с событиями «Подписание договора» и «Передача объекта».
+              Неподписанный — черновик сделки, который можно дополнить позже.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                className="rounded-lg border px-3 py-1.5 text-sm"
+                onClick={() => setAskSignature(null)}
+              >
+                Отмена
+              </button>
+              <button
+                className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm text-amber-800"
+                onClick={() => { setSignature(false); goToDeal(false) }}
+              >
+                Не подписан — создать черновик
+              </button>
+              <button
+                className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white"
+                onClick={() => { setSignature(true); goToDeal(true) }}
+              >
+                Подписан
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -1150,10 +1214,22 @@ function Field({ label, value, mono }: { label: string; value: unknown; mono?: b
   )
 }
 
-function DocumentDataPanel({ job }: { job: any }) {
-  const [signed, setSigned] = useState<boolean | null>(null)
-  const [transferred, setTransferred] = useState<boolean | null>(null)
-  const [savingExecution, setSavingExecution] = useState(false)
+function DocumentDataPanel({
+  job,
+  signature,
+  transferred,
+  onSignature,
+  onTransferred,
+}: {
+  job: any
+  signature: boolean | null
+  transferred: boolean | null
+  onSignature: (value: boolean) => void
+  onTransferred: (value: boolean) => void
+}) {
+  const signed = signature
+  const setSigned = onSignature
+  const setTransferred = onTransferred
   const a = job?.analysis
   if (!a) {
     return (
@@ -1219,62 +1295,32 @@ function DocumentDataPanel({ job }: { job: any }) {
         <section className="rounded-lg border p-3 bg-gray-50">
           <h4 className="text-sm font-semibold mb-1">Исполнение документа</h4>
           <p className="text-xs text-gray-700">
-            Договор подписан: {a.execution.contract_signed === true ? 'да' : a.execution.contract_signed === false ? 'нет' : 'не определено'}
+            Договор подписан: {signed === true ? 'да' : signed === false ? 'нет' : (a.execution.contract_signed === true ? 'да' : a.execution.contract_signed === false ? 'нет' : 'не определено')}
             {' · '}
-            Объект передан по акту: {a.execution.transfer_completed === true ? 'да' : a.execution.transfer_completed === false ? 'нет' : 'не определено'}
+            Объект передан по акту: {transferred === true ? 'да' : transferred === false ? 'нет' : (a.execution.transfer_completed === true ? 'да' : a.execution.transfer_completed === false ? 'нет' : 'не определено')}
           </p>
           {a.execution.evidence && (
             <p className="text-[11px] text-gray-500 mt-1 break-words">«{a.execution.evidence}»</p>
           )}
-          {a.execution.needs_confirmation && (
-            <div className="mt-3 space-y-2">
-              <p className="text-xs text-amber-700">
-                По тексту документа подписи однозначно не определить — уточните, чтобы не создавать
-                события «Подписание договора» и «Передача объекта по акту».
-              </p>
-              <div className="flex flex-wrap gap-3 text-xs">
-                <label className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={signed === true}
-                    onChange={(e) => setSigned(e.target.checked)} />
-                  Договор подписан
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={transferred === true}
-                    onChange={(e) => setTransferred(e.target.checked)} />
-                  Объект передан по акту
-                </label>
-                <button
-                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-                  disabled={savingExecution || (signed === null && transferred === null)}
-                  onClick={async () => {
-                    setSavingExecution(true)
-                    try {
-                      const resp = await authFetch(`/api/v1/upload/job/${job?.job_id}/execution`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          contract_signed: signed,
-                          transfer_completed: transferred,
-                        }),
-                      })
-                      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-                      const data = await resp.json()
-                      toast.success(
-                        `Сохранено. Снято лишних записей календаря: ${data.removed_entries ?? 0}`,
-                      )
-                      window.location.reload()
-                    } catch (e: any) {
-                      toast.error(e?.message || 'Не удалось сохранить')
-                    } finally {
-                      setSavingExecution(false)
-                    }
-                  }}
-                >
-                  {savingExecution ? 'Сохраняю…' : 'Подтвердить'}
-                </button>
-              </div>
+          <div className="mt-3 space-y-2">
+            <p className="text-xs text-amber-700">
+              {a.execution.needs_confirmation
+                ? 'По тексту документа подписи однозначно не определить — отметьте галочкой. Ответ учитывается при нажатии «Создать сделку»: без подписи сделка создаётся черновиком.'
+                : 'Галочки учитываются при нажатии «Создать сделку».'}
+            </p>
+            <div className="flex flex-wrap gap-3 text-xs">
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={signed === true}
+                  onChange={(e) => setSigned(e.target.checked)} />
+                Договор подписан
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={transferred === true}
+                  onChange={(e) => setTransferred(e.target.checked)} />
+                Объект передан по акту
+              </label>
             </div>
-          )}
+          </div>
         </section>
       )}
 
