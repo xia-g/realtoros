@@ -69,6 +69,8 @@ export default function DocumentsImportPage() {
   // создании сделки заполняют одно и то же состояние.
   const [signature, setSignature] = useState<boolean | null>(null)
   const [transferred, setTransferred] = useState<boolean | null>(null)
+  // Всплывающее окно «Документ подписан?» при нажатии «Создать сделку» без отметки
+  const [askSignature, setAskSignature] = useState<'create_deal' | null>(null)
   const pendingDealRef = useRef<string | null>(null)
   const lifecycleDocIdRef = useRef<string | null>(null)
 
@@ -444,17 +446,10 @@ export default function DocumentsImportPage() {
     let signed = signature ?? (result?.analysis?.execution?.contract_signed ?? null)
 
     // Галочка «подписан» не отдельная кнопка: ответ спрашивается здесь, в момент
-    // создания сделки. Нет ответа — спрашиваем встроенным.confirm(); «не подписан»
-    // — сделка-черновик.
+    // создания сделки. Нет ответа — показываем всплывающее окно с двумя вариантами.
     if (action === 'create_deal' && signed === null) {
-      const confirmed = window.confirm(
-        'Документ подписан?\n\n' +
-        '«ОК» — сделка будет действующей (объект переходит из черновика в активный, ' +
-        'события подписания и передачи не создаются).\n' +
-        '«Отмена» — сделка создаётся черновиком (DRAFT), который можно дополнить позже.'
-      )
-      setSignature(confirmed)
-      signed = confirmed
+      setAskSignature('create_deal')
+      return
     }
 
     setUploading(true)
@@ -1005,6 +1000,34 @@ export default function DocumentsImportPage() {
           </div>
         )}
       </main>
+
+      {askSignature && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl border border-gray-200">
+            <div className="flex items-start gap-2">
+              <span className="text-yellow-500">⚠️</span>
+              <h3 className="text-base font-semibold">Документ подписан?</h3>
+            </div>
+            <p className="mt-2 text-sm text-gray-600">
+              Отметьте, подписан ли документ. Это влияет на статус сделки.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                className="flex-1 min-w-[120px] rounded-lg border px-4 py-2 text-sm text-gray-700 bg-gray-50"
+                onClick={() => { setAskSignature(null); setSignature(false); goToDeal() }}
+              >
+                Не подписан — черновик
+              </button>
+              <button
+                className="flex-1 min-w-[120px] rounded-lg bg-blue-600 px-4 py-2 text-sm text-white font-medium"
+                onClick={() => { setAskSignature(null); setSignature(true); goToDeal() }}
+              >
+                Подписан
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
