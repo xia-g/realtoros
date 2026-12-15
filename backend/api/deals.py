@@ -17,6 +17,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import AsyncGenerator, Optional
 from uuid import UUID
@@ -301,7 +302,13 @@ async def get_deal_overview(
             _text(
                 """
                 SELECT p.role,
-                       COALESCE(NULLIF(trim(concat_ws(' ', c.last_name, c.first_name, c.middle_name)), ''), cp.name) AS name,
+                       COALESCE(
+                           NULLIF(trim(concat_ws(' ', c.last_name, c.first_name, c.middle_name)), ''),
+                           cp.name,
+                           d.doc_name,
+                           CASE WHEN p.client_id IS NULL AND p.counterparty_id IS NULL
+                                THEN 'Наша сторона' END
+                       ) AS name,
                        c.inn AS client_inn, cp.inn AS counterparty_inn,
                        CAST(p.client_id AS text) AS client_id,
                        CAST(p.counterparty_id AS text) AS counterparty_id,
@@ -309,6 +316,19 @@ async def get_deal_overview(
                   FROM app.deal_parties p
                   LEFT JOIN app.clients c ON c.client_id = p.client_id
                   LEFT JOIN app.counterparties cp ON cp.counterparty_id = p.counterparty_id
+                  LEFT JOIN LATERAL (
+                      SELECT CASE p.role
+                                 WHEN 'BUYER' THEN e.buyer_name
+                                 WHEN 'SELLER' THEN e.seller_name
+                             END AS doc_name
+                        FROM app.extracted_data_records e
+                        JOIN app.documents d ON d.document_id = e.document_id
+                       WHERE d.deal_id = p.deal_id
+                         AND d.deleted_at IS NULL
+                         AND e.deleted_at IS NULL
+                       ORDER BY e.created_at DESC
+                       LIMIT 1
+                  ) d ON TRUE
                  WHERE p.deal_id = CAST(:deal_id AS uuid)
                  ORDER BY p.created_at
                 """
@@ -350,10 +370,57 @@ async def get_deal_overview(
         )
     ).mappings().all()
 
+    tax_note_rows = (
+        await session.execute(
+            _text(
+                """
+                SELECT pdi.metadata -> 'analysis' AS analysis
+                  FROM accounting.document_intake di
+                  JOIN public.document_intake pdi ON pdi.document_id = CAST(di.id AS text)
+                 WHERE di.canonical_document_id IN (
+                           SELECT document_id FROM app.documents
+                            WHERE deal_id = CAST(:deal_id AS uuid) AND deleted_at IS NULL)
+                   AND pdi.metadata ? 'analysis'
+                 ORDER BY di.created_at DESC
+                """
+            ),
+            {"deal_id": deal_id},
+        )
+    ).scalars().all()
+
+    tax_notes: list[dict] = []
+    seen_notes: set[tuple[str, str]] = set()
+    for raw_analysis in tax_note_rows:
+        analysis = raw_analysis
+        if isinstance(analysis, str):
+            try:
+                analysis = json.loads(analysis)
+            except ValueError:
+                continue
+        if not isinstance(analysis, dict):
+            continue
+        document_vat = None
+        for item in analysis.get("amounts") or []:
+            if isinstance(item, dict) and str(item.get("kind")) == "vat":
+                document_vat = item.get("amount")
+                break
+        for note in analysis.get("tax_notes") or []:
+            if not isinstance(note, dict):
+                continue
+            key = (str(note.get("kind") or ""), str(note.get("payer") or ""))
+            if key in seen_notes:
+                continue
+            seen_notes.add(key)
+            note = dict(note)
+            if note.get("amount") in (None, 0) and note.get("kind") == "vat_agent" and document_vat:
+                note["amount"] = document_vat
+            tax_notes.append(note)
+
     return {
         "deal": _to_deal_response(dto).model_dump(),
         "property": dict(property_row) if property_row else None,
         "parties": [dict(r) for r in party_rows],
+        "tax_notes": tax_notes,
         "documents": [
             {**dict(r), "created_at": r["created_at"].isoformat() if r["created_at"] else None}
             for r in document_rows

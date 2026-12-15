@@ -113,7 +113,8 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
     // Возобновление wizard по ?job=<job_id>: карточка документа ведёт сюда,
     // когда распознавание уже шло (документ в статусе черновика).
     const jobParam = params.get('job')
-    if (jobParam) resumeJob(jobParam)
+    const docParam = params.get('doc')
+    if (jobParam) resumeJob(jobParam, docParam)
   }, [])
 
   const fetchCompanies = async () => {
@@ -201,7 +202,7 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
   // Возобновление wizard для уже загруженного документа: OCR мог завершиться
   // раньше, чем оператор дошёл до сделки. Тот же пост-OCR путь, что в doUpload,
   // но без загрузки файла — результат читается из /upload/job/{id}.
-  const resumeJob = async (jobId: string) => {
+  const resumeJob = async (jobId: string, docId?: string | null) => {
     setOcrJobId(jobId)
     setStep('ocr')
     try {
@@ -210,10 +211,16 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
       applyDetectedExecution(ocrResult)
       setStep('analyze')
 
-      const lifecycleDocId = await ensureLifecycleRecord()
-      lifecycleDocIdRef.current = lifecycleDocId
-      await walkLifecycleTransitions(lifecycleDocId, ['VALIDATED', 'ACCEPTED'])
-      await startDocumentPipeline(lifecycleDocId)
+      // Документ уже заведён при загрузке: запись не пересоздаём и переходы
+      // не повторяем, иначе мастеру снова понадобился бы файл.
+      if (docId) {
+        lifecycleDocIdRef.current = docId
+      } else {
+        const lifecycleDocId = await ensureLifecycleRecord()
+        lifecycleDocIdRef.current = lifecycleDocId
+        await walkLifecycleTransitions(lifecycleDocId, ['VALIDATED', 'ACCEPTED'])
+        await startDocumentPipeline(lifecycleDocId)
+      }
 
       const dealAnalysis = await analyzeDocument(
         ocrResult.classification || 'unknown',

@@ -199,7 +199,7 @@ export default function DocumentsPage() {
                   <div className="flex items-center gap-2 shrink-0">
                     {doc.recognition_job_id && (
                       <Link
-                        href={`/imports/documents?job=${doc.recognition_job_id}`}
+                        href={`/imports/documents?job=${doc.recognition_job_id}&doc=${doc.document_id}`}
                         className="px-3 py-1.5 text-xs rounded-lg border border-brand-600 text-brand-600 hover:bg-brand-50"
                         title="Открыть мастер обработки этого документа"
                       >

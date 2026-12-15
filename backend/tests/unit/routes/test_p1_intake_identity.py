@@ -291,7 +291,7 @@ class TestPollingFieldRules:
         start = src.find("SET classification=$2")
         assert start > 0, "OCR completion UPDATE not found"
         block = src[start:start + 400]
-        for field in ("classification=$2", "confidence=$3", "status=$6"):
+        for field in ("classification=$2", "confidence=$3", "status=$7"):
             assert field in block, field
         # Identity is never written, but the tenant is now a mandatory WHERE guard.
         set_clause = block.split("SET", 1)[1].split("WHERE", 1)[0]

@@ -800,6 +800,7 @@ async def _apply_post_ocr_result(
     analysis,
     resolution,
     text: str = "",
+    dry_run: bool = False,
 ) -> dict | None:
     """Run the post-OCR application plan (create a deal / attach the document).
 
@@ -868,6 +869,13 @@ async def _apply_post_ocr_result(
                 policy = await ApplyPolicy.load(
                     session, tenant_id=tenant.organization_id, use_cache=False
                 )
+                if dry_run:
+                    # Polling only describes what the operator may do: the plan is
+                    # returned, nothing is written. A deal appears when the button
+                    # is pressed and the signature question is answered.
+                    from dataclasses import replace as _replace
+
+                    policy = _replace(policy, mode="dry_run")
                 service = PostOcrApplyService(session)
                 result = await service.apply(
                     document_id=document_id,
@@ -907,6 +915,7 @@ async def get_upload_job(
             company_id,
         )
         persisted_analysis = None
+        stored_ocr = None
         if owned:
             # Polling must not re-run the LLM stage: once a full (llm) analysis is
             # stored for this document, reuse it. The GET used to recompute the
@@ -924,17 +933,47 @@ async def get_upload_job(
                     candidate = None
                 if isinstance(candidate, dict) and candidate.get("analysis_mode") == "llm":
                     persisted_analysis = candidate
+            raw_ocr = await conn.fetchval(
+                "SELECT metadata -> 'ocr_result' FROM public.document_intake "
+                "WHERE document_id = $1 AND metadata ? 'ocr_result'",
+                str(job_id),
+            )
+            if raw_ocr:
+                try:
+                    candidate_ocr = json.loads(raw_ocr) if isinstance(raw_ocr, str) else raw_ocr
+                except ValueError:
+                    candidate_ocr = None
+                if isinstance(candidate_ocr, dict):
+                    stored_ocr = candidate_ocr
     if not owned:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    # Быстрый non-blocking check OCR Node
+    # Быстрый non-blocking check OCR Node. Документ, у которого уже сохранены и
+    # OCR-результат, и полный LLM-анализ, отдаётся из хранилища: мастер
+    # переоткрывают из списка документов, когда job в OCR-ноде давно отсутствует.
     import httpx
     try:
         async with httpx.AsyncClient(timeout=5, proxy=None, trust_env=False) as client:
-            resp = await client.get(f"{OCR_NODE_URL}/jobs/{job_id}")
-            if resp.status_code != 200:
-                return {"job_id": job_id, "status": "unknown", "error": f"OCR Node returned {resp.status_code}"}
-            data = resp.json()
+            from_storage = bool(persisted_analysis and stored_ocr)
+            data = None
+            if not from_storage:
+                try:
+                    resp = await client.get(f"{OCR_NODE_URL}/jobs/{job_id}")
+                except httpx.ConnectError:
+                    resp = None
+                if resp is not None:
+                    if resp.status_code != 200:
+                        return {"job_id": job_id, "status": "unknown", "error": f"OCR Node returned {resp.status_code}"}
+                    data = resp.json()
+            if data is None:
+                if not from_storage:
+                    return {"job_id": job_id, "status": "error", "error": "OCR Node недоступен"}
+                data = {
+                    "status": stored_ocr.get("status") or "completed",
+                    "original_filename": stored_ocr.get("original_filename", ""),
+                    "normalized_document": stored_ocr.get("normalized_document") or {},
+                }
+                logger.info("upload job served from storage: job=%s", job_id[:8])
             status = data.get("status", "")
 
             # If still processing — return pending immediately
@@ -1421,15 +1460,15 @@ async def get_upload_job(
                 async with conn.transaction():
                     await conn.execute(
                         """UPDATE accounting.document_intake
-                           SET classification=$2, confidence=$3, status=$6,
+                           SET classification=$2, confidence=$3, status=$7,
                                extracted_fields=$4::jsonb, final_type=$5
-                           WHERE id = $1 AND company_id = $7""",
+                           WHERE id = $1 AND company_id = $6""",
                         job_id,
                         final_type, round(final_confidence, 2),
                         json.dumps(ocr_result.get("entities", {})),
                         ocr_type,
-                        ACCOUNTING_STATUS_COMPLETED,
                         company_id,
+                        ACCOUNTING_STATUS_COMPLETED,
                     )
                     # Lifecycle linkage: public.document_intake is what promote
                     # resolves (identity: document_id == accounting.id). Identity and
@@ -1448,7 +1487,8 @@ async def get_upload_job(
                                   0, COALESCE(a.file_size, 0),
                                   COALESCE(a.file_hash, ''), COALESCE(a.file_name, ''),
                                   jsonb_build_object('source', 'ocr_poll')
-                                    || jsonb_build_object('analysis', COALESCE(CAST($5 AS jsonb), 'null'::jsonb)),
+                                    || jsonb_build_object('analysis', COALESCE(CAST($5 AS jsonb), 'null'::jsonb))
+                                    || jsonb_build_object('ocr_result', COALESCE(CAST($6 AS jsonb), 'null'::jsonb)),
                                   COALESCE(CAST($4 AS jsonb), '{}'::jsonb),
                                   now(), now()
                            FROM accounting.document_intake a
@@ -1466,6 +1506,13 @@ async def get_upload_job(
                         str(tenant.organization_id),
                         json.dumps(ocr_profile) if ocr_profile else None,
                         json.dumps(doc_analysis) if doc_analysis else None,
+                        json.dumps(
+                            {
+                                "status": status,
+                                "original_filename": data.get("original_filename", ""),
+                                "normalized_document": data.get("normalized_document") or {},
+                            }
+                        ),
                     )
 
             application = await _apply_post_ocr_result(
@@ -1474,6 +1521,7 @@ async def get_upload_job(
                 analysis=doc_analysis,
                 resolution=resolution.to_dict() if resolution else None,
                 text=raw_text,
+                dry_run=True,
             )
 
             return {

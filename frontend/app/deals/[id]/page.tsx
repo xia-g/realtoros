@@ -43,6 +43,27 @@ const OBLIGATION_TYPE_LABELS: Record<string, string> = {
   vat_payable: 'НДС к уплате',
 }
 
+const TAX_KIND_LABELS: Record<string, string> = {
+  vat_agent: 'НДС (налоговый агент)',
+  vat_seller: 'НДС продавца',
+  vat_exempt: 'НДС не облагается',
+  vat_zero: 'НДС 0%',
+  usn: 'УСН',
+  ndfl: 'НДФЛ',
+  profit_tax: 'Налог на прибыль',
+  property_tax: 'Налог на имущество',
+  land_tax: 'Земельный налог',
+  transport_tax: 'Транспортный налог',
+  duty: 'Госпошлина',
+  other: 'Прочее',
+}
+
+const TAX_PAYER_LABELS: Record<string, string> = {
+  buyer: 'покупатель',
+  seller: 'продавец',
+  tenant: 'арендатор',
+}
+
 const money = (value: unknown) => {
   const n = Number(value)
   if (!Number.isFinite(n) || n <= 0) return '—'
@@ -88,6 +109,7 @@ export default function DealWorkspacePage() {
   const parties: any[] = overview?.parties || []
   const documents: any[] = overview?.documents || []
   const obligations: any[] = overview?.obligations || []
+  const taxNotes: any[] = overview?.tax_notes || []
   const TAX_TYPES = new Set(['tax_usn', 'vat_payable', 'tax'])
   const taxes = obligations.filter((o) => TAX_TYPES.has(o.obligation_type))
 
@@ -183,12 +205,30 @@ export default function DealWorkspacePage() {
 
       <div>
         <h3 className="font-semibold mb-2">Налоги сделки</h3>
+        {taxNotes.length > 0 && (
+          <div className="grid gap-2 mb-3">
+            {taxNotes.map((n, i) => (
+              <div key={i} className="p-2 border rounded-lg bg-amber-50/40">
+                <p className="text-sm font-medium">
+                  {TAX_KIND_LABELS[n.kind] || n.kind || 'Налог'}
+                  {n.amount ? ` · ${money(n.amount)}` : ''}
+                </p>
+                <p className="text-xs text-gray-600">
+                  Плательщик: {TAX_PAYER_LABELS[n.payer] || orDash(n.payer)}
+                  {n.legal_basis ? ` · основание: ${n.legal_basis}` : ''}
+                </p>
+                {n.quote && (
+                  <p className="text-xs text-gray-500 mt-1 line-clamp-3">«{n.quote}»</p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         {taxes.length === 0 ? (
           <p className="text-sm text-gray-500">
-            Налоги по сделке не начислены. Они появляются после разбора договора, когда у агентства
-            заполнен налоговый режим (app.tax_regimes) и включён «НДС/УСН сделки» в настройках
-            распознавания. НДС как налоговый агент начисляется, если продавцом в документе выступает
-            госорган (п. 3 ст. 161 НК).
+            {taxNotes.length > 0
+              ? 'Начисления в календарь не созданы: у агентства не заполнен налоговый режим (app.tax_regimes) или выключен «НДС/УСН сделки» в настройках распознавания.'
+              : 'Налоги по сделке не начислены. Они появляются после разбора договора, когда у агентства заполнен налоговый режим (app.tax_regimes) и включён «НДС/УСН сделки» в настройках распознавания. НДС как налоговый агент начисляется, если продавцом в документе выступает госорган (п. 3 ст. 161 НК).'}
           </p>
         ) : (
           <div className="grid gap-2">

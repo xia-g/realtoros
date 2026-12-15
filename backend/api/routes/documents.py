@@ -211,6 +211,7 @@ async def list_documents(
     offset: int = Query(0, ge=0),
     tenant: TenantContext = Depends(get_active_tenant_context),
     service: DocumentService = Depends(get_document_service),
+    session: AsyncSession = Depends(get_bound_document_session),
 ) -> DocumentListResponseModel:
     """List the caller's tenant documents (newest first)."""
     result = await service.list_documents(
@@ -220,6 +221,16 @@ async def list_documents(
         limit=limit,
         offset=offset,
     )
+    # Карточка документа ведёт обратно в мастер пост-OCR: отдаём job рядом со
+    # списком, иначе ссылка «Открыть мастер» не рендерится.
+    docs = result.get("items") or result.get("documents") or []
+    job_ids = await _intake_job_ids(
+        session,
+        [d["document_id"] for d in docs if d.get("document_id")],
+        tenant.organization_id,
+    )
+    for doc in docs:
+        doc["recognition_job_id"] = job_ids.get(str(doc.get("document_id")))
     return DocumentListResponseModel(**result)
 
 
@@ -356,6 +367,28 @@ __all__ = ["router", "get_bound_document_session", "get_document_service"]
 
 
 # ── Operator actions on a recognised document ──────────────────────────
+
+
+async def _intake_job_ids(
+    session: AsyncSession, document_ids: list[str], tenant_id: UUID
+) -> dict[str, str]:
+    """Batch variant of :func:`_intake_job_id` for the documents list."""
+    if not document_ids:
+        return {}
+    rows = (
+        await session.execute(
+            text(
+                """
+                SELECT CAST(canonical_document_id AS text) AS document_id,
+                       CAST(id AS text) AS job_id
+                  FROM accounting.document_intake
+                 WHERE canonical_document_id = ANY(CAST(:ids AS uuid[]))
+                """
+            ),
+            {"ids": document_ids},
+        )
+    ).mappings().all()
+    return {row["document_id"]: row["job_id"] for row in rows}
 
 
 async def _intake_job_id(session: AsyncSession, document_id: str, tenant_id: UUID) -> str | None:
