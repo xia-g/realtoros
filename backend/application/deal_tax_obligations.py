@@ -366,37 +366,42 @@ async def load_tax_profile(
             await session.execute(
                 text(
                     """
-                    SELECT regime_type::text AS regime_type, settings_json
-                      FROM accounting.tax_regime
-                     WHERE company_id = CAST(:company_id AS uuid)
+                    SELECT regime_type::text AS regime_type, rate_override
+                      FROM app.tax_regimes
+                     WHERE organization_id = CAST(:organization_id AS uuid)
                        AND is_active
                        AND valid_from <= :on_date
                        AND (valid_to IS NULL OR valid_to > :on_date)
+                       AND deleted_at IS NULL
                      ORDER BY valid_from DESC
                      LIMIT 1
                     """
                 ),
-                {"company_id": company["id"], "on_date": on_date},
+                {"organization_id": str(organization_id), "on_date": on_date},
             )
         ).mappings().first()
-    except Exception as exc:  # noqa: BLE001 — accounting schema may not be deployed yet
-        logger.warning("accounting.tax_regime unavailable: %s", exc)
+    except Exception as exc:  # noqa: BLE001 — реестр режимов может быть не развёрнут
+        logger.warning("app.tax_regimes unavailable: %s", exc)
         row = None
 
     settings: Mapping[str, Any] = {}
     regime_type = _COMPANY_REGIME.get(str(company["tax_regime"] or "").lower(), "usn_income")
     if row:
-        regime_type = str(row["regime_type"] or regime_type)
-        raw = row["settings_json"]
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except (json.JSONDecodeError, TypeError):
-                raw = {}
-        settings = raw if isinstance(raw, Mapping) else {}
+        # app.tax_regimes хранит режим в верхнем регистре (ck_tax_regimes_type).
+        raw_regime = str(row["regime_type"] or "").lower()
+        regime_type = _COMPANY_REGIME.get(raw_regime, raw_regime or regime_type)
+        rate = row["rate_override"]
+        # rate_override — единая ставка режима: для усн-режимов это ставка УСН,
+        # для режимов с НДС (osno / vat) — ставка НДС.
+        if regime_type in ("osno", "vat") and rate is not None:
+            settings = {"has_vat": True, "vat_rate": float(rate)}
+        elif rate is not None:
+            settings = {"usn_rate": float(rate)}
 
-    has_vat = bool(settings.get("has_vat"))
-    vat_rate = _valid_vat_rate(settings.get("vat_rate")) if has_vat else None
+    has_vat = bool(settings.get("has_vat")) or regime_type == "osno"
+    vat_rate = _valid_vat_rate(settings.get("vat_rate")) or (
+        Decimal("20") if has_vat and regime_type == "osno" else None
+    )
     return TaxProfile(
         company_id=company["id"],
         regime_type=regime_type,

@@ -39,6 +39,8 @@ const OBLIGATION_TYPE_LABELS: Record<string, string> = {
   deal_event: 'Событие календаря',
   other: 'Прочее',
   tax: 'Налог',
+  tax_usn: 'УСН',
+  vat_payable: 'НДС к уплате',
 }
 
 const money = (value: unknown) => {
@@ -86,6 +88,8 @@ export default function DealWorkspacePage() {
   const parties: any[] = overview?.parties || []
   const documents: any[] = overview?.documents || []
   const obligations: any[] = overview?.obligations || []
+  const TAX_TYPES = new Set(['tax_usn', 'vat_payable', 'tax'])
+  const taxes = obligations.filter((o) => TAX_TYPES.has(o.obligation_type))
 
   const downloadSource = async (docId: string, title?: string) => {
     setBusyDoc(docId)
@@ -172,6 +176,48 @@ export default function DealWorkspacePage() {
               <span key={i} className="text-xs bg-blue-50 text-blue-700 rounded px-2 py-1">
                 {ROLE_LABELS[p.role] || p.role}: {orDash(p.name)}
               </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div>
+        <h3 className="font-semibold mb-2">Налоги сделки</h3>
+        {taxes.length === 0 ? (
+          <p className="text-sm text-gray-500">
+            Налоги по сделке не начислены. Они появляются после разбора договора, когда у агентства
+            заполнен налоговый режим (app.tax_regimes) и включён «НДС/УСН сделки» в настройках
+            распознавания. НДС как налоговый агент начисляется, если продавцом в документе выступает
+            госорган (п. 3 ст. 161 НК).
+          </p>
+        ) : (
+          <div className="grid gap-2">
+            {taxes.map((o) => (
+              <a
+                key={o.id}
+                href={`/obligations?deal_id=${id}&highlight=${o.id}`}
+                className="flex items-center justify-between gap-3 p-2 border rounded-lg hover:bg-gray-50"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium truncate">
+                    {OBLIGATION_TYPE_LABELS[o.obligation_type] || o.obligation_type}
+                    {o.title ? ` · ${o.title}` : ''}
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    {o.status || '—'}
+                    {o.reminder_days ? ` · напомнить за ${o.reminder_days} дн.` : ''}
+                  </p>
+                  {o.description && (
+                    <p className="text-xs text-gray-400 line-clamp-2">{o.description}</p>
+                  )}
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-sm font-semibold tabular-nums">{money(o.amount)}</p>
+                  <p className="text-xs text-gray-500">
+                    {o.due_date ? new Date(o.due_date + 'T00:00:00').toLocaleDateString('ru-RU') : 'без срока'}
+                  </p>
+                </div>
+              </a>
             ))}
           </div>
         )}

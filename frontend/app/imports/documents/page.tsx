@@ -84,6 +84,10 @@ export default function DocumentsImportPage() {
       setPendingDeal(dealParam)
       pendingDealRef.current = dealParam
     }
+    // Возобновление wizard по ?job=<job_id>: карточка документа ведёт сюда,
+    // когда распознавание уже шло (документ в статусе черновика).
+    const jobParam = params.get('job')
+    if (jobParam) resumeJob(jobParam)
   }, [])
 
   const fetchCompanies = async () => {
@@ -159,6 +163,39 @@ export default function DocumentsImportPage() {
       // Step 4: Show deal context
       setStep('deal')
       toast.success(`📄 Распознан: ${ocrResult.classification}`)
+    } catch (e: any) {
+      const msg = describeUploadError(e)
+      setError(msg)
+      setStep('select')
+      toast.error(msg)
+    }
+  }
+
+  // Возобновление wizard для уже загруженного документа: OCR мог завершиться
+  // раньше, чем оператор дошёл до сделки. Тот же пост-OCR путь, что в doUpload,
+  // но без загрузки файла — результат читается из /upload/job/{id}.
+  const resumeJob = async (jobId: string) => {
+    setOcrJobId(jobId)
+    setStep('ocr')
+    try {
+      const ocrResult = await pollJob(jobId, 1)
+      setResult(ocrResult)
+      setStep('analyze')
+
+      const lifecycleDocId = await ensureLifecycleRecord()
+      lifecycleDocIdRef.current = lifecycleDocId
+      await walkLifecycleTransitions(lifecycleDocId, ['VALIDATED', 'ACCEPTED'])
+      await startDocumentPipeline(lifecycleDocId)
+
+      const dealAnalysis = await analyzeDocument(
+        ocrResult.classification || 'unknown',
+        ocrResult.extracted_fields?.amounts || [],
+        ocrResult.extracted_fields?.inn || '',
+        ocrResult.extracted_fields?.counterparty || '',
+        ocrResult.extracted_fields?.dates || [],
+      )
+      setAnalysis(dealAnalysis)
+      setStep('deal')
     } catch (e: any) {
       const msg = describeUploadError(e)
       setError(msg)
@@ -437,13 +474,15 @@ export default function DocumentsImportPage() {
   // перехода на post-OCR-план отвечает 422 "deal_id is required": клик не делал
   // ничего. Теперь решение оператора уходит в /upload/job/{id}/apply — тот же
   // сервис, что и автоматическая стадия, но с разрешением на запись.
-  const goToDeal = async () => {
+  // signedOverride — ответ из всплывающего окна: setState не успевает до чтения
+  // из замыкания, поэтому значение передаётся параметром.
+  const goToDeal = async (signedOverride?: boolean) => {
     if (!result?.job_id) return
     const pending = pendingDealRef.current
     const proposed = result?.application?.proposed_action
     const action = pending ? 'attach_to_deal' : proposed === 'attach_to_deal' ? 'attach_to_deal' : 'create_deal'
     const dealId = pending || result?.resolution?.matched_deal_id || null
-    let signed = signature ?? (result?.analysis?.execution?.contract_signed ?? null)
+    let signed = signedOverride ?? signature ?? (result?.analysis?.execution?.contract_signed ?? null)
 
     // Галочка «подписан» не отдельная кнопка: ответ спрашивается здесь, в момент
     // создания сделки. Нет ответа — показываем всплывающее окно с двумя вариантами.
@@ -1014,13 +1053,13 @@ export default function DocumentsImportPage() {
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button
                 className="flex-1 min-w-[120px] rounded-lg border px-4 py-2 text-sm text-gray-700 bg-gray-50"
-                onClick={() => { setAskSignature(null); setSignature(false); goToDeal() }}
+                onClick={() => { setAskSignature(null); setSignature(false); goToDeal(false) }}
               >
                 Не подписан — черновик
               </button>
               <button
                 className="flex-1 min-w-[120px] rounded-lg bg-blue-600 px-4 py-2 text-sm text-white font-medium"
-                onClick={() => { setAskSignature(null); setSignature(true); goToDeal() }}
+                onClick={() => { setAskSignature(null); setSignature(true); goToDeal(true) }}
               >
                 Подписан
               </button>

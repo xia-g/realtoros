@@ -83,6 +83,7 @@ class DocumentResponseModel(BaseModel):
     version: int = 1
     created_at: str | None = None
     updated_at: str | None = None
+    recognition_job_id: str | None = None
     file: DocumentFileModel = Field(default_factory=DocumentFileModel)
 
 
@@ -227,12 +228,14 @@ async def get_document(
     document_id: str,
     tenant: TenantContext = Depends(get_active_tenant_context),
     service: DocumentService = Depends(get_document_service),
+    session: AsyncSession = Depends(get_bound_document_session),
 ) -> DocumentResponseModel:
     """Get one document by id. Cross-tenant ids resolve as 404."""
     result = await service.get_document(
         tenant_id=tenant.organization_id, document_id=document_id
     )
-    return DocumentResponseModel(**result)
+    job_id = await _intake_job_id(session, document_id, tenant.organization_id)
+    return DocumentResponseModel(**result, recognition_job_id=job_id)
 
 
 @router.get("/{document_id}/status", response_model=DocumentStatusModel)

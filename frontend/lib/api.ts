@@ -170,6 +170,7 @@ export interface DocumentResponse {
   version: number
   created_at: string | null
   updated_at: string | null
+  recognition_job_id?: string | null
   file: DocumentFileResponse
 }
 
