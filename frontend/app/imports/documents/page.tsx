@@ -4,6 +4,8 @@ import { useRouter } from 'next/navigation'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from 'sonner'
 import { ApiError, api, authFetch, endpoints, uploadMultipart } from '@/lib/api-client'
+import { label } from '@/lib/i18n'
+import { DOCUMENT_TYPE, PARTY_ROLE } from '@/lib/i18n/codes'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 const OCR_NODE_URL = process.env.NEXT_PUBLIC_OCR_NODE_URL || ''
@@ -190,7 +192,7 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
 
       // Step 4: Show deal context
       setStep('deal')
-      toast.success(`📄 Распознан: ${ocrResult.classification}`)
+      toast.success(`📄 Распознан: ${label(DOCUMENT_TYPE, ocrResult.classification)}`)
     } catch (e: any) {
       const msg = describeUploadError(e)
       setError(msg)
@@ -786,15 +788,15 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                   <div className="mt-4">
                     <h3 className="text-sm font-semibold text-gray-700 mb-2">Этап сделки:</h3>
                     <div className="flex flex-wrap gap-1.5">
-                      {analysis.stages.map((stage: string) => (
-                        <button key={stage}
-                          onClick={() => setDealStep(stage)}
+                      {analysis.stages.map((stageName: string) => (
+                        <button key={stageName}
+                          onClick={() => setDealStep(stageName)}
                           className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
-                            (dealStep || analysis.suggestedStage) === stage
+                            (dealStep || analysis.suggestedStage) === stageName
                               ? 'bg-blue-600 text-white border-blue-600'
                               : 'bg-white text-gray-600 border-gray-200 hover:border-blue-300'
                           }`}>
-                          {stage}
+                          {stageName}
                         </button>
                       ))}
                     </div>
@@ -1114,28 +1116,11 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
 // итог применения (создана/привязана сделка). Сырой JSON — в раскрывающемся
 // блоке, чтобы можно было сверить спорное поле.
 
-const DOC_TYPE_LABELS: Record<string, string> = {
-  dkp: 'Договор купли-продажи',
-  act: 'Акт приёма-передачи',
-  egrn: 'Выписка ЕГРН',
-  bank_statement: 'Выписка по счёту',
-  power_of_attorney: 'Доверенность',
-  lease: 'Договор аренды',
-  contract: 'Договор',
-  unknown: 'Не определён',
-}
+// Подписи — из общего словаря (lib/i18n/codes.ts): страница и карточка сделки
+// больше не расходятся.
+const DOC_TYPE_LABELS: Record<string, string> = DOCUMENT_TYPE
 
-const PERSON_ROLE_LABELS: Record<string, string> = {
-  buyer: 'Покупатель',
-  seller: 'Продавец',
-  representative: 'Представитель',
-  agent: 'Агент',
-  owner: 'Собственник',
-  tenant: 'Арендатор',
-  landlord: 'Арендодатель',
-  witness: 'Свидетель',
-  other: 'Другое',
-}
+const PERSON_ROLE_LABELS: Record<string, string> = PARTY_ROLE
 
 const OBLIGATION_KIND_LABELS: Record<string, string> = {
   payment: 'Оплата',

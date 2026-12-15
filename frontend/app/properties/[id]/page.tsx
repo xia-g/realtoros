@@ -12,6 +12,8 @@ import {
 import type { PropertyResponse, PropertyUpdateRequest } from '@/types/api'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from '@/components/ui/toast'
+import { label } from '@/lib/i18n'
+import { PROPERTY_STATUS } from '@/lib/i18n/codes'
 
 export default function PropertyDetailPage() {
   const params = useParams()
@@ -124,7 +126,7 @@ function Card({ property }: { property: PropertyResponse }) {
         </div>
         <div>
           <dt className="text-xs font-semibold text-muted-foreground">Статус</dt>
-          <dd>{property.status}</dd>
+          <dd>{label(PROPERTY_STATUS, property.status)}</dd>
         </div>
         <div>
           <dt className="text-xs font-semibold text-muted-foreground">Кадастровый номер</dt>

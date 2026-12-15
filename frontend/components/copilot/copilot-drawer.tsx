@@ -2,6 +2,8 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@lib/api-client'
+import { label } from '@/lib/i18n'
+import { DOCUMENT_LIFECYCLE } from '@/lib/i18n/codes'
 
 interface CopilotDrawerProps {
   dealId?: string
@@ -58,7 +60,7 @@ export function CopilotDrawer({ dealId }: CopilotDrawerProps) {
 
     const list = (rows: Requirement[]) =>
       rows
-        .map((r) => `• ${r.label ?? r.title ?? r.name ?? r.document_role ?? r.package_id} (${r.status})`)
+        .map((r) => `• ${r.label ?? r.title ?? r.name ?? r.document_role ?? r.package_id} (${label(DOCUMENT_LIFECYCLE, r.status)})`)
         .join('\n')
 
     if (/не хватает|нет|отсутств|недоста/i.test(question)) {

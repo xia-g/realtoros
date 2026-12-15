@@ -12,6 +12,7 @@ import {
 import type { ClientResponse } from '@/types/api'
 import { useAuthStore } from '@/store/auth'
 import { Sidebar } from '@/components/layout/sidebar'
+import { RU } from '@/lib/i18n'
 import { toast } from '@/components/ui/toast'
 
 export default function ClientsPage() {
@@ -115,7 +116,7 @@ export default function ClientsPage() {
               <tr>
                 <th className="text-left p-3 font-medium text-slate-700">Имя</th>
                 <th className="text-left p-3 font-medium text-slate-700">Телефон</th>
-                <th className="text-left p-3 font-medium text-slate-700">Email</th>
+                <th className="text-left p-3 font-medium text-slate-700">{RU.clients.email}</th>
                 <th className="text-left p-3 font-medium text-slate-700">Статус</th>
                 <th className="text-left p-3 font-medium text-slate-700">Действия</th>
               </tr>

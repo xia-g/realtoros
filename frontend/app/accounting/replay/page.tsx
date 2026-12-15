@@ -21,7 +21,7 @@ export default function ReplayPage() {
       <div className="bg-white rounded-xl border p-6 mb-6">
         <label className="block text-sm font-medium mb-2">Event ID</label>
         <div className="flex gap-2">
-          <input value={eventId} onChange={e=>setEventId(e.target.value)} placeholder="UUID..." className="flex-1 border rounded-lg px-3 py-2 text-sm" />
+          <input value={eventId} onChange={e=>setEventId(e.target.value)} placeholder="UUID документа" className="flex-1 border rounded-lg px-3 py-2 text-sm" />
           <button onClick={runReplay} disabled={running} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm disabled:opacity-50">{running ? 'Выполняется...' : 'Запустить пересчёт'}</button>
         </div>
       </div>

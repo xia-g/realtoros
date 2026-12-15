@@ -16,7 +16,7 @@ export default function OCRPage() {
       {['invoice','receipt','contract','act','payment_order','other'].map(c=>(<div key={c} className="p-4 bg-white rounded-xl border"><p className="text-lg font-bold text-center">{c}</p></div>))}
     </div>
     <div className="bg-white rounded-xl border p-6">
-      <textarea value={text} onChange={e=>setText(e.target.value)} rows={4} className="w-full border rounded-lg p-2 text-sm mb-4" placeholder="OCR text or filename..." />
+      <textarea value={text} onChange={e=>setText(e.target.value)} rows={4} className="w-full border rounded-lg p-2 text-sm mb-4" placeholder="Текст OCR или имя файла…" />
       <button onClick={classify} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm">Классифицировать</button>
     </div>
     {result && <div className="bg-white rounded-xl border p-6 mt-4"><pre className="text-xs">{JSON.stringify(result,null,2)}</pre></div>}

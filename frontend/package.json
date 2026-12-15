@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "lint:i18n": "python3 scripts/latin-ui-strings.py ."
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",

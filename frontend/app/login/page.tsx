@@ -8,6 +8,7 @@ import { login, session, setupStatus } from '@/lib/api'
 import { useAuthStore } from '@/store/auth'
 import { loginSchema } from '@/schemas/auth'
 import { safeReturnTo } from '@/lib/form-draft'
+import { RU } from '@/lib/i18n'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -107,7 +108,7 @@ export default function LoginPage() {
               {...form.register('email')}
               id="login-email"
               type="email"
-              placeholder="email@example.com"
+              placeholder={RU.clients.email}
               className="w-full px-3 py-2 border rounded-lg"
               disabled={isLoading}
             />

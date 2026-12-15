@@ -16,6 +16,7 @@ import {
 import { loginSchema } from '@/schemas/auth'
 import { clientCreateSchema } from '@/schemas/clients'
 import { propertyCreateSchema } from '@/schemas/properties'
+import type { DealStage, DocumentLifecycle } from '@/lib/i18n/codes'
 
 // ── Auth ──────────────────────────────────────────────────────────────
 
@@ -110,7 +111,7 @@ export function authHeaders(tenant?: TenantContext) {
 export interface DealResponse {
   id: string
   deal_number: string
-  deal_stage: string
+  deal_stage: DealStage
   status: string
   lifecycle_stage?: string | null
   property_id: string | null
@@ -165,7 +166,7 @@ export interface DocumentResponse {
   client_id: string | null
   document_type: string
   title: string
-  lifecycle_state: string
+  lifecycle_state: DocumentLifecycle
   is_confidential: boolean
   version: number
   created_at: string | null
@@ -191,8 +192,8 @@ export interface PromoteToDealResponse {
 
 export interface DocumentStatusResponse {
   document_id: string
-  lifecycle_state: string
-  allowed_transitions: string[]
+  lifecycle_state: DocumentLifecycle
+  allowed_transitions: DocumentLifecycle[]
   is_terminal: boolean
 }
 

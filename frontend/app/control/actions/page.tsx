@@ -1,5 +1,7 @@
 'use client'
 import { useQuery } from '@tanstack/react-query'; import { api, endpoints } from '@lib/api-client'; import { Sidebar } from '@/components/layout/sidebar'
+import { label } from '@/lib/i18n'
+import { ACTION_RUN_STATUS } from '@/lib/i18n/codes'
 export default function ControlДействиеsPage() {
   const {data}=useQuery({queryKey:['ctrl-actions'],queryFn:()=>api.get<any>(endpoints.controlActions+'?limit=100')})
   const items=(data as any)?.items||[]
@@ -19,7 +21,7 @@ export default function ControlДействиеsPage() {
         <td className="p-2"><span className="px-1.5 py-0.5 rounded text-[10px] bg-gray-100">{a.target_system}</span></td>
         <td className="p-2 font-mono">{a.actor_id?.slice(0,8)||'system'}</td>
         <td className="p-2 text-muted-foreground">{a.actor_role}</td>
-        <td className="p-2"><span className={['px-1.5 py-0.5 rounded text-[10px]',color(a.status)].join(' ')}>{a.status}</span></td>
+        <td className="p-2"><span className={['px-1.5 py-0.5 rounded text-[10px]',color(a.status)].join(' ')}>{label(ACTION_RUN_STATUS, a.status)}</span></td>
         <td className="p-2 font-mono text-[10px] text-muted-foreground">{a.state_before_hash?.slice(0,8)}→{a.state_after_hash?.slice(0,8)}</td>
         <td className="p-2 text-muted-foreground">{a.created_at?.slice(0,16).replace('T',' ')}</td>
       </tr>))}</tbody></table>

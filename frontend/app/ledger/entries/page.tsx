@@ -2,6 +2,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { api, endpoints } from '@lib/api-client'
 import { Sidebar } from '@/components/layout/sidebar'
+import { RU, label } from '@/lib/i18n'
+import { POSTING_SIDE } from '@/lib/i18n/codes'
 import { useState } from 'react'
 export default function LedgerПроводкиPage() {
   const [entryId, setEntryId] = useState('')
@@ -18,12 +20,12 @@ export default function LedgerПроводкиPage() {
       </div>
       <div className="grid grid-cols-2 gap-6">
         <div className="bg-white rounded-xl border overflow-hidden">
-          <table className="w-full text-sm"><thead><tr className="border-b bg-gray-50"><th className="text-left p-2 font-medium">ID</th><th className="text-left p-2 font-medium">Date</th><th className="text-left p-2 font-medium">Reversal</th><th className="text-left p-2 font-medium">Hash</th></tr></thead>
+          <table className="w-full text-sm"><thead><tr className="border-b bg-gray-50"><th className="text-left p-2 font-medium">{RU.common.number}</th><th className="text-left p-2 font-medium">{RU.common.date}</th><th className="text-left p-2 font-medium">Сторно</th><th className="text-left p-2 font-medium">{RU.common.hash}</th></tr></thead>
           <tbody>{items.map((e:any) => (
             <tr key={e.id} onClick={()=>setEntryId(e.id)} className={['border-b hover:bg-gray-50 cursor-pointer', entryId===e.id?'bg-blue-50':''].join(' ')}>
               <td className="p-2 font-mono text-xs">{e.id?.slice(0,8)}</td>
               <td className="p-2 text-xs">{e.entry_date?.slice(0,10)}</td>
-              <td className="p-2">{e.is_reversal ? <span className="text-red-600 text-xs">YES</span> : <span className="text-xs text-muted-foreground">—</span>}</td>
+              <td className="p-2">{e.is_reversal ? <span className="text-red-600 text-xs">{RU.common.yes}</span> : <span className="text-xs text-muted-foreground">—</span>}</td>
               <td className="p-2 font-mono text-[10px] text-muted-foreground">{e.posting_hash?.slice(0,12)}</td>
             </tr>
           ))}</tbody></table>

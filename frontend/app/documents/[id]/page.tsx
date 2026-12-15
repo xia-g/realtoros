@@ -10,6 +10,8 @@ import {
   listDeals,
   promoteDocumentToDeal,
 } from '@/lib/api'
+import { label } from '@/lib/i18n'
+import { DOCUMENT_LIFECYCLE } from '@/lib/i18n/codes'
 
 const STATE_STYLES: Record<string, string> = {
   UPLOADED: 'bg-gray-100 text-gray-700',
@@ -124,7 +126,7 @@ export default function DocumentDetailPage() {
                   (STATE_STYLES[state] || 'bg-gray-100 text-gray-500')
                 }
               >
-                {state}
+                {label(DOCUMENT_LIFECYCLE, state)}
               </span>
             </div>
             <p className="text-sm text-gray-500 mt-1">

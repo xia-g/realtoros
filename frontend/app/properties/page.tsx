@@ -11,6 +11,8 @@ import {
 import type { PropertyResponse } from '@/types/api'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from '@/components/ui/toast'
+import { RU, label } from '@/lib/i18n'
+import { PROPERTY_STATUS, PROPERTY_TYPE } from '@/lib/i18n/codes'
 
 export default function PropertiesPage() {
   const router = useRouter()
@@ -123,8 +125,12 @@ export default function PropertiesPage() {
                         {p.address_raw || '—'}
                       </Link>
                     </td>
-                    <td className="p-3">{p.property_type}</td>
-                    <td className="p-3">{p.status}</td>
+                    <td className="p-3" title={p.property_type || undefined}>
+                      {p.property_type ? label(PROPERTY_TYPE, p.property_type) : RU.common.none}
+                    </td>
+                    <td className="p-3" title={p.status || undefined}>
+                      {label(PROPERTY_STATUS, p.status)}
+                    </td>
                     <td className="text-right p-3">
                       {p.total_area != null ? `${p.total_area} м²` : '—'}
                     </td>

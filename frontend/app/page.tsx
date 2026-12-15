@@ -7,6 +7,8 @@ import { api, endpoints, ApiError } from '@lib/api-client'
 import { formatCurrency } from '@lib/utils'
 import { useAuthStore } from '@/store/auth'
 import { Sidebar } from '@/components/layout/sidebar'
+import { RU, label } from '@/lib/i18n'
+import { DEAL_STAGE } from '@/lib/i18n/codes'
 
 type StageRow = { stage: string; count: number; amount: number }
 
@@ -30,18 +32,6 @@ type Overview = {
     reason: string
     deal_value_from_app_deals: number
   }
-}
-
-const STAGE_LABELS: Record<string, string> = {
-  DRAFT: 'Черновик',
-  INITIATION: 'Инициация',
-  VERIFICATION: 'Проверка',
-  MORTGAGE: 'Ипотека',
-  REGISTRATION: 'Регистрация',
-  CLOSING: 'Закрытие',
-  COMPLETED: 'Завершена',
-  CANCELLED: 'Отменена',
-  ARCHIVED: 'В архиве',
 }
 
 function Kpi({
@@ -232,7 +222,7 @@ export default function DashboardPage() {
                         return (
                           <tr key={row.stage} className="border-b last:border-0">
                             <td className="p-2 md:p-3">
-                              <div>{STAGE_LABELS[row.stage] || row.stage}</div>
+                              <div title={row.stage}>{label(DEAL_STAGE, row.stage)}</div>
                               <div className="sm:hidden text-xs text-gray-600">
                                 {formatCurrency(row.amount)}
                               </div>

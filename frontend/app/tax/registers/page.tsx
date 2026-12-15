@@ -1,5 +1,7 @@
 'use client'
 import { useQuery } from '@tanstack/react-query'; import { api, endpoints } from '@lib/api-client'; import { Sidebar } from '@/components/layout/sidebar'
+import { RU, label } from '@/lib/i18n'
+import { TAX_REGISTER_TYPE } from '@/lib/i18n/codes'
 import { useState } from 'react'
 export default function TaxРегистрыPage() {
   const [selId, setSelId] = useState('')
@@ -16,10 +18,10 @@ export default function TaxРегистрыPage() {
     </div>
     <div className="grid grid-cols-2 gap-6">
       <div className="bg-white rounded-xl border overflow-hidden">
-        <table className="w-full text-sm"><thead><tr className="border-b bg-gray-50"><th className="text-left p-2 font-medium">Type</th><th className="text-left p-2 font-medium">Вер.</th><th className="text-left p-2 font-medium">Записи</th><th className="text-right p-2 font-medium">Сумма</th><th className="text-left p-2 font-medium">Текущие</th></tr></thead>
+        <table className="w-full text-sm"><thead><tr className="border-b bg-gray-50"><th className="text-left p-2 font-medium">{RU.common.type}</th><th className="text-left p-2 font-medium">Вер.</th><th className="text-left p-2 font-medium">Записи</th><th className="text-right p-2 font-medium">Сумма</th><th className="text-left p-2 font-medium">Текущие</th></tr></thead>
         <tbody>{items.map((r:any) => (
           <tr key={r.id} onClick={()=>setSelId(r.id)} className={['border-b hover:bg-gray-50 cursor-pointer',selId===r.id?'bg-blue-50':''].join(' ')}>
-            <td className="p-2"><span className="px-2 py-0.5 rounded bg-purple-50 text-purple-700 text-xs">{r.register_type}</span></td>
+            <td className="p-2"><span className="px-2 py-0.5 rounded bg-purple-50 text-purple-700 text-xs">{label(TAX_REGISTER_TYPE, r.register_type)}</span></td>
             <td className="p-2 text-xs font-mono">v{r.register_version}</td>
             <td className="p-2 text-xs">{r.entry_count}</td>
             <td className="p-2 text-xs font-mono text-right">{Number(r.total_amount||0).toLocaleString()}</td>

@@ -1,6 +1,8 @@
 'use client'
 import { useQuery } from '@tanstack/react-query'; import { api, endpoints } from '@lib/api-client'; import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from 'sonner'; import { useState } from 'react'
+import { RU, label } from '@/lib/i18n'
+import { RECONCILIATION_STATUS } from '@/lib/i18n/codes'
 export default function ReconЗапускиPage() {
   const [rid,setRid]=useState('')
   const {data,refetch}=useQuery({queryKey:['recon-runs'],queryFn:()=>api.get<any>(endpoints.reconciliationRuns+'?limit=50')})
@@ -16,10 +18,10 @@ export default function ReconЗапускиPage() {
     </div>
     <div className="grid grid-cols-2 gap-6">
       <div className="bg-white rounded-xl border overflow-hidden">
-        <table className="w-full text-sm"><thead><tr className="border-b bg-gray-50"><th className="text-left p-2 font-medium">Run</th><th className="text-left p-2 font-medium">Status</th><th className="text-left p-2 font-medium">Matches</th><th className="text-left p-2 font-medium">Gaps</th><th className="text-left p-2 font-medium">Hash</th></tr></thead>
+        <table className="w-full text-sm"><thead><tr className="border-b bg-gray-50"><th className="text-left p-2 font-medium">{RU.common.period}</th><th className="text-left p-2 font-medium">{RU.common.status}</th><th className="text-left p-2 font-medium">Совпало</th><th className="text-left p-2 font-medium">Расхождения</th><th className="text-left p-2 font-medium">{RU.common.hash}</th></tr></thead>
         <tbody>{items.map((r:any)=>(<tr key={r.id} onClick={()=>setRid(r.id)} className={['border-b hover:bg-gray-50 cursor-pointer text-xs',rid===r.id?'bg-blue-50':''].join(' ')}>
           <td className="p-2 font-mono">{r.id?.slice(0,8)}</td>
-          <td className="p-2"><span className={['px-1.5 py-0.5 rounded text-[10px]',r.status==='matched_full'?'bg-green-50 text-green-700':'bg-yellow-50'].join(' ')}>{r.status}</span></td>
+          <td className="p-2"><span className={['px-1.5 py-0.5 rounded text-[10px]',r.status==='matched_full'?'bg-green-50 text-green-700':'bg-yellow-50'].join(' ')}>{label(RECONCILIATION_STATUS, r.status)}</span></td>
           <td className="p-2 font-mono">{r.matches_count}</td>
           <td className="p-2 font-mono text-red-600">{r.gaps_count}</td>
           <td className="p-2 text-[10px] font-mono text-muted-foreground">{r.run_hash?.slice(0,12)}</td>

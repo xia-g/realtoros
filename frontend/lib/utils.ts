@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
+import { num } from '@/lib/i18n'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -14,11 +15,9 @@ export function formatDate(date: string | Date): string {
 }
 
 export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('ru-RU', {
-    style: 'decimal',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(amount) + ' ₽'
+  // Единое форматирование чисел — lib/i18n (Intl ru-RU), чтобы суммы не
+  // выглядели по-разному на разных экранах.
+  return num(amount, 0) + ' ₽'
 }
 
 export function formatScore(score: number): string {

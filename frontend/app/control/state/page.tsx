@@ -1,5 +1,7 @@
 'use client'
 import { useQuery } from '@tanstack/react-query'; import { api, endpoints } from '@lib/api-client'; import { Sidebar } from '@/components/layout/sidebar'
+import { label } from '@/lib/i18n'
+import { CONTROL_STATE } from '@/lib/i18n/codes'
 export default function SystemStatePage() {
   const {data}=useQuery({queryKey:['ctrl-state'],queryFn:()=>api.get<any>(endpoints.controlState)})
   const items=(data as any)?.items||[]
@@ -11,7 +13,7 @@ export default function SystemStatePage() {
         const st=items.find((s:any)=>s.subsystem===sys);
         return (<div key={sys} className="bg-white rounded-xl border p-4">
           <h3 className="font-semibold capitalize mb-2">{sys}</h3>
-          {st?<div><span className={['px-2 py-1 rounded text-xs font-medium',color(st.status)].join(' ')}>{st.status}</span><p className="text-xs text-muted-foreground mt-2 font-mono">hash: {st.state_hash?.slice(0,16)}...</p></div>
+          {st?<div><span className={['px-2 py-1 rounded text-xs font-medium',color(st.status)].join(' ')}>{label(CONTROL_STATE, st.status)}</span><p className="text-xs text-muted-foreground mt-2 font-mono">hash: {st.state_hash?.slice(0,16)}...</p></div>
           :<span className="text-xs text-muted-foreground">Не отслеживается</span>}
         </div>)
       })}

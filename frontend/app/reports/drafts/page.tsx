@@ -1,6 +1,8 @@
 'use client'
 import { useQuery } from '@tanstack/react-query'; import { api, endpoints } from '@lib/api-client'; import { Sidebar } from '@/components/layout/sidebar'
 import { useState } from 'react'
+import { label } from '@/lib/i18n'
+import { REPORT_STATUS } from '@/lib/i18n/codes'
 export default function ReportsPage() {
   const [rid,setRid]=useState('')
   const {data}=useQuery({queryKey:['reports'],queryFn:()=>api.get<any>(endpoints.reports+'?limit=50')})
@@ -20,7 +22,7 @@ export default function ReportsPage() {
         <table className="w-full text-sm"><thead><tr className="border-b bg-gray-50"><th className="text-left p-2 font-medium">ID</th><th className="text-left p-2 font-medium">Status</th><th className="text-left p-2 font-medium">Доход</th><th className="text-left p-2 font-medium">Налог</th><th className="text-left p-2 font-medium">Hash</th></tr></thead>
         <tbody>{items.map((r:any)=>(<tr key={r.id} onClick={()=>setRid(r.id)} className={['border-b hover:bg-gray-50 cursor-pointer text-xs',rid===r.id?'bg-blue-50':''].join(' ')}>
           <td className="p-2 font-mono">{r.id?.slice(0,8)}</td>
-          <td className="p-2"><span className={['px-1.5 py-0.5 rounded text-[10px]',statusColor(r.status)].join(' ')}>{r.status}</span></td>
+          <td className="p-2"><span className={['px-1.5 py-0.5 rounded text-[10px]',statusColor(r.status)].join(' ')}>{label(REPORT_STATUS, r.status)}</span></td>
           <td className="p-2 font-mono">{Number(r.total_income||0).toLocaleString()}</td>
           <td className="p-2 font-mono">{Number(r.total_tax||0).toLocaleString()}</td>
           <td className="p-2 text-[10px] font-mono text-muted-foreground">{r.report_hash?.slice(0,12)}</td>
