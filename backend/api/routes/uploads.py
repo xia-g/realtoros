@@ -418,6 +418,7 @@ class JobApplyRequest(BaseModel):
     # The operator's signature answer travels with the decision: an unsigned
     # contract produces a DRAFT deal (migration 114), not a claimed one.
     contract_signed: bool | None = None
+    transfer_completed: bool | None = None
 
 
 
@@ -497,6 +498,7 @@ async def apply_manual_decision(
     action: str,
     deal_id: str | None = None,
     contract_signed: bool | None = None,
+    transfer_completed: bool | None = None,
 ) -> dict:
     """Apply a recognised document on an explicit human decision.
 
@@ -529,15 +531,39 @@ async def apply_manual_decision(
             job_id,
             str(tenant.organization_id),
         )
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    metadata = row["metadata"]
-    if isinstance(metadata, str):
-        metadata = json.loads(metadata or "{}")
-    metadata = metadata or {}
-    analysis = metadata.get("analysis")
-    if not isinstance(analysis, dict) or analysis.get("analysis_mode") != "llm":
-        raise HTTPException(status_code=409, detail="ANALYSIS_NOT_READY")
+        if row is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        metadata = row["metadata"]
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata or "{}")
+        metadata = metadata or {}
+        analysis = metadata.get("analysis")
+        if not isinstance(analysis, dict) or analysis.get("analysis_mode") != "llm":
+            raise HTTPException(status_code=409, detail="ANALYSIS_NOT_READY")
+
+        # Сохраняем решение оператора о подписи/передаче в метаданные документа,
+        # чтобы оно могло использоваться при subsequent действиях (снятие обязательств,
+        # статус объекта, повторное применение).
+        if contract_signed is not None or transfer_completed is not None:
+            execution = dict(analysis.get("execution") or {})
+            if contract_signed is not None:
+                execution["contract_signed"] = bool(contract_signed)
+            if transfer_completed is not None:
+                execution["transfer_completed"] = bool(transfer_completed)
+            execution["source"] = "operator"
+            execution["needs_confirmation"] = (
+                execution.get("contract_signed") is None
+                or execution.get("transfer_completed") is None
+            )
+            analysis["execution"] = execution
+            metadata["analysis"] = analysis
+            await conn.execute(
+                "UPDATE public.document_intake SET metadata = $3::jsonb, updated_at = now() "
+                "WHERE document_id = $1 AND organization_id = $2",
+                job_id,
+                str(tenant.organization_id),
+                json.dumps(metadata),
+            )
 
     if action == "attach_to_deal":
         resolution = {"decision": "auto_attach", "score": 100.0, "matched_deal_id": deal_id}
@@ -758,6 +784,7 @@ async def apply_upload_job(
         action=payload.action,
         deal_id=payload.deal_id,
         contract_signed=payload.contract_signed,
+        transfer_completed=payload.transfer_completed,
     )
 
 
