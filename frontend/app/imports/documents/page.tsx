@@ -69,6 +69,15 @@ export default function DocumentsImportPage() {
   // создании сделки заполняют одно и то же состояние.
   const [signature, setSignature] = useState<boolean | null>(null)
   const [transferred, setTransferred] = useState<boolean | null>(null)
+
+  // Доказанная из текста подпись (ЭЦП, собственноручные подписи) сразу
+  // проставляет галочку: оператор видит это и может снять, если не так.
+  const applyDetectedExecution = (r: any) => {
+    const ex = r?.analysis?.execution
+    if (!ex) return
+    if (typeof ex.contract_signed === 'boolean') setSignature(ex.contract_signed)
+    if (typeof ex.transfer_completed === 'boolean') setTransferred(ex.transfer_completed)
+  }
   // Всплывающее окно «Документ подписан?» при нажатии «Создать сделку» без отметки
   const [askSignature, setAskSignature] = useState<'create_deal' | null>(null)
 
@@ -150,6 +159,7 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
       setOcrJobId(jobId)
       const ocrResult = await pollJob(jobId)
       setResult(ocrResult)
+      applyDetectedExecution(ocrResult)
 
       // Step 3: Integrate with document lifecycle (Epic 3)
       setStep('analyze')
@@ -197,6 +207,7 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
     try {
       const ocrResult = await pollJob(jobId, 1)
       setResult(ocrResult)
+      applyDetectedExecution(ocrResult)
       setStep('analyze')
 
       const lifecycleDocId = await ensureLifecycleRecord()
