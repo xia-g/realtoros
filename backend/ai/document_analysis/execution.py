@@ -15,29 +15,23 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
-#: Phrases that prove the document was signed, including the electronic form.
-_SIGNED_MARKERS = (
-    "электронной подписью",
-    "электронная подпись",
-    "электронной цифровой подписью",
-    "электронной подписи",
-    "простой электронной подписью",
-    "усиленной квалифицированной",
-    "укэп",
-    "эцп",
-    "уэп",
-    # Только устойчивые словосочетания: одиночное «подписан» встречается в
-    # любом договоре («договор подписан сторонами» — будущий факт) и ложно
-    # помечало документ подписанным ещё до ответа оператора.
-    "подписан сторонами и заверен",
-    "скреплены подписями и печатями",
-    # Собственноручные (рукописные) подписи: раздел реквизитов сторон.
-    "подписи сторон",
-    "подпись продавца",
-    "подпись покупателя",
-    "подпись арендодателя",
-    "подпись арендатора",
-    "м.п.",
+#: Proof of an electronic signature. Between «подписан» and «подписью» the
+#: contracts put qualifiers («подписан квалифицированными электронными подписями»,
+#: «подписан усиленной квалифицированной электронной подписью»), so the pattern
+#: allows them — but NOT «сторонами»: «договор подписан сторонами» is a template's
+#: future fact, which is why the bare word «подписан» proves nothing.
+_SIGNED_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"подписан\w*\s+(?:простой\s+|усиленной\s+квалифицированной\s+|"
+        r"квалифицированн\w+\s+)?(?:электронн\w+\s+)?(?:цифровой\s+)?подпис\w+"
+    ),
+    re.compile(r"(?:эцп|укэп|уэп)"),
+    re.compile(r"электронной\s+(?:цифровой\s+)?подписью"),
+    # Рукописные реквизиты: раздел подписей сторон («Подпись продавца», «подписи сторон»).
+    re.compile(r"подпис[ьи]?\s+(?:сторон|продавца|покупателя|арендодателя|арендатора)"),
+    re.compile(r"скреплен\w*\s+подписями\s+и\s+печатями"),
+    re.compile(r"подписан\w*\s+сторонами\s+и\s+заверен"),
+    re.compile(r"м\.\s?п\."),
 )
 
 #: Phrases that prove the object has been handed over.
@@ -56,36 +50,50 @@ _TRANSFER_MARKERS = (
     "фактически передан",
 )
 
+_TRANSFER_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile("|".join(re.escape(marker) for marker in _TRANSFER_MARKERS)),
+)
+
 #: Types of documents that can serve as proof of execution.
 _ACT_TYPES = ("act", "acceptance_act", "transfer_act")
 _CONTRACT_TYPES = ("dkp", "contract", "supply_contract", "lease")
 
 
-def _found(text: str, markers: tuple[str, ...]) -> str:
-    lowered = (text or "").lower()
-    for marker in markers:
-        if marker in lowered:
-            return marker
-    return ""
+def _normalize(text: str) -> str:
+    """OCR выдаёт перевод строки после каждого слова.
+
+    «договор\\nподписан\\nквалифицированными\\nэлектронными\\nподписями» — без
+    нормализации ни один многословный маркер не совпадает, и подписанный ДКП
+    выглядит неподписанным. Пустая строка приводит все пробелы к одиночным.
+    """
+    return " ".join((text or "").split())
 
 
-def _quote(text: str, marker: str, width: int = 120) -> str:
+def _first(text: str, patterns: tuple[re.Pattern[str], ...]) -> tuple[str, int]:
+    """Первое совпадение: (что нашли, позиция) или ("", -1)."""
     lowered = text.lower()
-    pos = lowered.find(marker)
-    if pos < 0:
+    for pattern in patterns:
+        match = pattern.search(lowered)
+        if match:
+            return match.group(0), match.start()
+    return "", -1
+
+
+def _quote_at(text: str, position: int, width: int = 160) -> str:
+    if position < 0:
         return ""
-    start = max(0, pos - width // 2)
-    return " ".join(text[start:pos + width].split())
+    start = max(0, position - width // 4)
+    return " ".join(text[start:position + width].split())
 
 
 def detect_execution(text: str, analysis: Mapping[str, Any] | None) -> dict[str, Any]:
     """``contract_signed`` / ``transfer_completed`` as True, False or None (unknown)."""
     analysis = analysis or {}
     doc_type = str(analysis.get("document_type") or "").strip().lower()
-    text = text or ""
+    text = _normalize(text)
 
-    signed_marker = _found(text, _SIGNED_MARKERS)
-    transfer_marker = _found(text, _TRANSFER_MARKERS)
+    signed_marker, signed_pos = _first(text, _SIGNED_PATTERNS)
+    transfer_marker, transfer_pos = _first(text, _TRANSFER_PATTERNS)
 
     # A signature block in the file is proof for a contract; an act that says the
     # object was handed over proofes the handover.
@@ -104,7 +112,16 @@ def detect_execution(text: str, analysis: Mapping[str, Any] | None) -> dict[str,
         contract_signed = True if signed_marker else None
         transfer_completed = True if transfer_marker else None
 
-    evidence = _quote(text, transfer_marker) if transfer_marker else _quote(text, signed_marker)
+    # Оператору нужна цитата того доказательства, которым принято решение:
+    # для акта — про передачу объекта, для договора — про подпись.
+    if transfer_completed and transfer_pos >= 0:
+        evidence = _quote_at(text, transfer_pos)
+    elif signed_pos >= 0:
+        evidence = _quote_at(text, signed_pos)
+    elif transfer_pos >= 0:
+        evidence = _quote_at(text, transfer_pos)
+    else:
+        evidence = ""
 
     return {
         "contract_signed": contract_signed,

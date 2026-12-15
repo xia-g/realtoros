@@ -103,3 +103,49 @@ def test_ecp_markers_still_prove_signature():
     out = detect_execution("Договор подписан электронной подписью.", {"document_type": "dkp"})
     assert out["contract_signed"] is True
     assert out["source"] == "text"
+
+
+# ── OCR приходит с переводом строки после каждого слова ───────────────────────
+# Наш ДКП 2182-НШИ в базе лежит именно так; без нормализации пробелов ни один
+# многословный маркер не совпадал, и подписанный договор выглядел неподписанным.
+
+DKP_OCR_TAIL = (
+    "27.\nдоговор\nподписан\nквалифицированными\nэлектронными\nподписями:\n"
+    "от\nпродавца:\nначальник\nотдела\nподготовки\nторгов\n"
+)
+
+
+def test_ocr_newlines_still_prove_the_signature():
+    out = detect_execution(DKP_OCR_TAIL, {"document_type": "dkp"})
+    assert out["contract_signed"] is True
+    assert out["source"] == "text"
+    assert "подписями" in out["evidence"]
+    # Договор подписан, но передачу объекта он не доказывает — её подтверждает акт.
+    assert out["transfer_completed"] is None
+
+
+def test_qualified_electronic_signature_wording_is_recognized():
+    text = "Договор подписан квалифицированными электронными подписями: от продавца Иванов И.И."
+    assert detect_execution(text, {"document_type": "dkp"})["contract_signed"] is True
+
+
+def test_amendments_clause_does_not_prove_the_signature():
+    # «изменения действительны, если совершены в электронной форме и подписаны
+    # сторонами с использованием квалифицированной электронной подписи» — условие
+    # о будущих изменениях, а не доказательство подписи.
+    text = (
+        "8.3.\nизменения\nдействительны,\nесли\nони\nсовершены\nв\nэлектронной\nформе\n"
+        "и\nподписаны\nсторонами\nс\nиспользованием\nквалифицированной\nэлектронной\nподписи."
+    )
+    out = detect_execution(text, {"document_type": "dkp"})
+    assert out["contract_signed"] is None
+    assert out["needs_confirmation"] is True
+    assert out["source"] == "none"
+
+
+def test_transfer_phrases_survive_ocr_newlines():
+    text = "Акт\nприема-передачи\nк\nдоговору.\nобъект\nпередан,\nпретензий\nне\nимеет."
+    out = detect_execution(text, {"document_type": "act"})
+    assert out["transfer_completed"] is True
+    assert out["contract_signed"] is True
+    assert out["evidence"]
