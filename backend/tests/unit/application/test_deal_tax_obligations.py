@@ -180,3 +180,18 @@ class TestComputeCharges:
         )
         assert len(charges) == 3
         assert all(c.kind == "vat_agent" for c in charges)
+
+
+def test_usn_buyer_from_state_body_still_owes_agent_vat():
+    # УСН не освобождает от агентского НДС (п. 3 ст. 161 НК): без суммы
+    # в документе считаем 20/120 от цены.
+    charges = compute_tax_charges(
+        _profile(),
+        price=Decimal("1000000"),
+        side="BUYER",
+        event_date=date(2026, 5, 20),
+        state_seller=True,
+    )
+    assert len(charges) == 3
+    assert sum(c.amount for c in charges) == Decimal("166666.67")
+    assert all(c.kind == "vat_agent" for c in charges)

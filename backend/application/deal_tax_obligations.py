@@ -287,10 +287,14 @@ def compute_tax_charges(
         # документа (amounts.kind = "vat") точнее ставки профиля: она уже
         # посчитана сторонами по цене договора.
         vat = _money(document_vat) if document_vat and document_vat > 0 else None
-        if vat is None and profile.vat_rate:
-            vat = _money(price * profile.vat_rate / (Decimal("100") + profile.vat_rate))
+        if vat is None:
+            # Агентский НДС не зависит от нашего режима: ставка 20/120 от цены
+            # с НДС действует и на УСН (п. 3 ст. 161 НК), профиль нужен только
+            # если ставка когда-нибудь изменится.
+            rate = profile.vat_rate or Decimal("20")
+            vat = _money(price * rate / (Decimal("100") + rate))
         if vat and vat > 0:
-            rate_text = f"{profile.vat_rate}%" if profile.vat_rate else "по договору"
+            rate_text = f"{profile.vat_rate}%" if profile.vat_rate else "20/120"
             charges.extend(
                 _vat_instalments(
                     vat,
