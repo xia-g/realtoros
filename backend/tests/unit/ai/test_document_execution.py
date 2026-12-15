@@ -80,3 +80,19 @@ def test_acceptance_named_only_in_the_description_is_retired():
     # Долг об оплате не снимается словом «акт» в заголовке.
     assert is_already_done("payment", "Оплата по акту сверки", execution) is False
     assert is_already_done("other", "Подготовить акт сверки расчётов", execution) is False
+
+
+def test_template_phrase_does_not_prove_signature():
+    # «договор подписан сторонами» — будущий факт в шаблоне, не доказательство;
+    # одиночное «подписан» тоже не доказательство. Подпись считается доказанной
+    # только маркерами ЭЦП.
+    text = "3. Договор вступает в силу с момента подписания. Подписи сторон ниже."
+    out = detect_execution(text, {"document_type": "dkp"})
+    assert out["contract_signed"] is None
+    assert out["needs_confirmation"] is True
+    assert out["source"] == "none"
+
+def test_ecp_markers_still_prove_signature():
+    out = detect_execution("Договор подписан электронной подписью.", {"document_type": "dkp"})
+    assert out["contract_signed"] is True
+    assert out["source"] == "text"

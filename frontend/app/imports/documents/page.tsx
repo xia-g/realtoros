@@ -71,6 +71,23 @@ export default function DocumentsImportPage() {
   const [transferred, setTransferred] = useState<boolean | null>(null)
   // Всплывающее окно «Документ подписан?» при нажатии «Создать сделку» без отметки
   const [askSignature, setAskSignature] = useState<'create_deal' | null>(null)
+
+// Русификация значений бэкенда: тип сделки и стадия приходят кодами
+// (APARTMENT, DRAFT, ...) и без словаря печатались как есть.
+const DEAL_TYPE_LABELS: Record<string, string> = {
+  APARTMENT: 'Квартира',
+  ROOM: 'Комната',
+  HOUSE: 'Дом',
+  COMMERCIAL: 'Коммерческая недвижимость',
+  LAND: 'Земельный участок',
+  PARKING: 'Парковка',
+  OTHER: 'Прочее',
+}
+const DEAL_STAGE_LABELS: Record<string, string> = {
+  DRAFT: 'Черновик',
+  INITIATION: 'Инициация',
+  DEAL_CANDIDATE: 'Кандидат в сделки',
+}
   const pendingDealRef = useRef<string | null>(null)
   const lifecycleDocIdRef = useRef<string | null>(null)
 
@@ -890,7 +907,7 @@ export default function DocumentsImportPage() {
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
                     <div className="bg-white p-3 rounded-lg">
                       <span className="text-xs text-gray-500">Тип сделки</span>
-                      <p className="font-semibold mt-0.5">{dealResult.deal_type}</p>
+                      <p className="font-semibold mt-0.5">{DEAL_TYPE_LABELS[dealResult.deal_type] || dealResult.deal_type}</p>
                     </div>
                     <div className="bg-white p-3 rounded-lg">
                       <span className="text-xs text-gray-500">Учётное назначение</span>
@@ -904,7 +921,9 @@ export default function DocumentsImportPage() {
                     )}
                     <div className="bg-white p-3 rounded-lg">
                       <span className="text-xs text-gray-500">Статус</span>
-                      <p className="font-semibold mt-0.5 text-green-600">{dealResult.deal_stage || 'DEAL_CANDIDATE'}</p>
+                      <p className={`font-semibold mt-0.5 ${dealResult.deal_stage === 'DRAFT' ? 'text-gray-500' : 'text-green-600'}`}>
+                        {DEAL_STAGE_LABELS[dealResult.deal_stage] || dealResult.deal_stage || 'Кандидат в сделки'}
+                      </p>
                     </div>
                   </div>
 
