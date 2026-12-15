@@ -12,6 +12,8 @@ import { api, endpoints } from '@lib/api-client'
 import { Sidebar } from '@/components/layout/sidebar'
 import { settingLabel } from '@lib/settings-labels'
 import { toast } from 'sonner'
+import { RU, date, dateTime, label } from '@/lib/i18n'
+import { AGENT_SCOPE, TAX_REGIME } from '@/lib/i18n/codes'
 
 type Spec = {
   key: string
@@ -57,14 +59,12 @@ const TAB_PREFIXES: Record<TabId, string[]> = {
   other: [],
 }
 
-const REGIME_LABELS: Record<string, string> = {
-  USN_INCOME: 'УСН «Доходы»',
-  USN_INCOME_MINUS_EXPENSES: 'УСН «Доходы минус расходы»',
-  OSN: 'ОСНО',
-  PATENT: 'Патент',
-  NPD: 'НПД',
-  SELF_EMPLOYED: 'Самозанятый',
-}
+// Подписи режимов — из общего словаря: локальная копия не знала
+// канонических кодов БД (USN_INCOME_EXPENSE, OSNO, NPD_SELF_EMPLOYED).
+const REGIME_LABELS: Record<string, string> = TAX_REGIME
+
+const scopeList = (scopes?: string[] | null): string =>
+  (scopes ?? []).map((s) => label(AGENT_SCOPE, s)).join(', ') || '—'
 
 const formatValue = (value: unknown): string => {
   if (value === null || value === undefined || value === '') return '—'
@@ -302,7 +302,7 @@ export default function SettingsPage() {
                 <div className="flex flex-wrap gap-2">
                   {['deals:read', 'deals:write', 'documents:read', 'documents:write', 'projects:read', 'admin'].map((scope) => (
                     <button
-                      key={scope}
+                      key={label(AGENT_SCOPE, scope)}
                       onClick={() => toggleScope(scope)}
                       className={[
                         'text-xs rounded-full px-3 py-1 border',
@@ -311,7 +311,7 @@ export default function SettingsPage() {
                           : 'bg-white border-gray-300 text-gray-600',
                       ].join(' ')}
                     >
-                      {scope}
+                      {label(AGENT_SCOPE, scope)}
                     </button>
                   ))}
                 </div>
@@ -366,10 +366,10 @@ export default function SettingsPage() {
                       <tr key={k.key_id} className="border-t">
                         <td className="px-4 py-2">{k.name}</td>
                         <td className="px-4 py-2 font-mono text-xs">{k.key_prefix}…</td>
-                        <td className="px-4 py-2 text-xs text-gray-600">{k.scopes.join(', ') || '—'}</td>
-                        <td className="px-4 py-2 text-xs text-gray-600">{k.created_at?.slice(0, 10) || '—'}</td>
-                        <td className="px-4 py-2 text-xs text-gray-600">{k.expires_at?.slice(0, 10) || 'бессрочно'}</td>
-                        <td className="px-4 py-2 text-xs text-gray-600">{k.last_used_at?.slice(0, 16) || '—'}</td>
+                        <td className="px-4 py-2 text-xs text-gray-600">{scopeList(k.scopes)}</td>
+                        <td className="px-4 py-2 text-xs text-gray-600">{k.created_at ? date(k.created_at) : '—'}</td>
+                        <td className="px-4 py-2 text-xs text-gray-600">{k.expires_at ? date(k.expires_at) : 'бессрочно'}</td>
+                        <td className="px-4 py-2 text-xs text-gray-600">{k.last_used_at ? dateTime(k.last_used_at) : '—'}</td>
                         <td className="px-4 py-2 text-right">
                           {!k.revoked_at ? (
                             <button

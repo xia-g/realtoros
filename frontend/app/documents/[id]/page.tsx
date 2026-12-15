@@ -174,7 +174,7 @@ export default function DocumentDetailPage() {
               <Field label="Клиент" value={doc.client_id || '—'} />
               <Field
                 label="Доступные переходы"
-                value={status?.allowed_transitions?.join(', ') || '—'}
+                value={status?.allowed_transitions?.map((s) => label(DOCUMENT_LIFECYCLE, s)).join(', ') || '—'}
               />
             </dl>
           </section>

@@ -165,7 +165,7 @@ export default function DashboardPage() {
                 href="/operations"
               />
               <Kpi
-                label="Нарушения SLA"
+                label="Нарушения сроков"
                 value={String(data.sla.breached)}
                 hint={data.sla.overdue > 0 ? `просрочено сроков: ${data.sla.overdue}` : 'в норме'}
                 tone={data.sla.breached > 0 ? 'warn' : 'plain'}

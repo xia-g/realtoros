@@ -56,6 +56,16 @@ ALLOW = {
     "kpp",
     "email",
     "e-mail",
+    # Отраслевые аббревиатуры, которые в русском тексте остаются латиницей.
+    "mcp",
+    "llm",
+    "sla",
+    "crm",
+    "api-ключ",
+    "api-ключи",
+    "api-ключей",
+    "post-ocr",
+    "workflow",
 }
 
 TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9\-_.]*")
@@ -68,7 +78,21 @@ def allowed(candidate: str) -> bool:
 
 
 def latin_only(candidate: str) -> bool:
+    """True — только латиница; False — есть кириллица.
+
+    Смешанные строки («Нарушения SLA») проверяются отдельно: кириллица в них есть,
+    но латинское слово всё равно надо перевести или внести в ALLOW.
+    """
     return bool(LAT.search(candidate)) and not CYR.search(candidate)
+
+
+def mixed_with_latin_word(candidate: str) -> bool:
+    """True, если в строке с кириллицей есть неразрешённое латинское слово."""
+    if not (LAT.search(candidate) and CYR.search(candidate)):
+        return False
+    # «API-ключи» токенизируется как «API-» — отбрасываем хвостовые дефисы
+    tokens = [t.strip("-_. ") for t in TOKEN.findall(candidate) if len(t) > 1]
+    return any(t.lower() not in ALLOW for t in tokens if t)
 
 
 def source_files(root: str):
@@ -95,7 +119,7 @@ def main() -> int:
         rel = os.path.relpath(path, ROOT)
         for match in JSX_TEXT.finditer(body):
             value = match.group(1).strip()
-            if latin_only(value) and not allowed(value):
+            if (latin_only(value) or mixed_with_latin_word(value)) and not allowed(value):
                 per_file[rel] += 1
                 samples["text"].append((rel, value[:70]))
         for match in PROP_LIT.finditer(body):
@@ -103,7 +127,7 @@ def main() -> int:
             # списки классов Tailwind попали в `text=`/`label=` по ошибке
             if re.search(r"\b(text|font|bg|px|py|rounded|border)-", value):
                 continue
-            if latin_only(value) and not allowed(value):
+            if (latin_only(value) or mixed_with_latin_word(value)) and not allowed(value):
                 per_file[rel] += 1
                 samples["prop"].append((rel, value[:70]))
         for match in RAW_CODE.finditer(body):

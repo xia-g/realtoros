@@ -7,6 +7,15 @@
 export type SettingLabel = { title: string; hint: string }
 
 export const SETTING_LABELS: Record<string, SettingLabel> = {
+  'ai.post_ocr.taxes.auto_post': {
+    title: 'Автоматически проводить налоги',
+    hint: 'Начислять налоги по документу без подтверждения оператора',
+  },
+  'ai.post_ocr.taxes.reminder_days': {
+    title: 'Напоминание об уплате налога',
+    hint: 'За сколько дней до срока напоминать об уплате налога',
+  },
+
   'retention.outbox_partition_months': {
     title: 'Хранение партиций очереди событий',
     hint: 'Сколько месяцев хранятся старые партиции outbox_events до удаления',

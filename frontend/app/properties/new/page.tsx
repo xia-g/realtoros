@@ -9,6 +9,8 @@ import { propertyCreateSchema } from '@/schemas/properties'
 import { z } from 'zod'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from '@/components/ui/toast'
+import { label } from '@/lib/i18n'
+import { PROPERTY_STATUS } from '@/lib/i18n/codes'
 
 export default function NewPropertyPage() {
   const router = useRouter()
@@ -86,7 +88,7 @@ export default function NewPropertyPage() {
               <label className="block text-sm font-medium mb-1">Статус</label>
               <input
                 {...form.register('status')}
-                placeholder="Например, ACTIVE"
+                placeholder={`Например: ${label(PROPERTY_STATUS, 'ACTIVE')}`}
                 className="w-full px-3 py-2 border rounded-lg"
                 required
               />

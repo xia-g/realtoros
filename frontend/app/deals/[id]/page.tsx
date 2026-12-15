@@ -14,61 +14,21 @@ import { api, endpoints, getAuthToken, getOrganizationId } from '@lib/api-client
 import { Sidebar } from '@/components/layout/sidebar'
 import { DealHeader } from '@/components/deal/deal-header'
 import { CopilotDrawer } from '@/components/copilot/copilot-drawer'
+import { RU, label, money as fmtMoney } from '@/lib/i18n'
+import { DEAL_STAGE, DOCUMENT_LIFECYCLE, DOCUMENT_TYPE, OBLIGATION_TYPE, PARTY_ROLE, PROPERTY_STATUS, PROPERTY_TYPE, TAX_KIND, TAX_PAYER } from '@/lib/i18n/codes'
 
-const TABS = ['Обзор', 'Участники', 'Документы', 'Workflow', 'Условия',
-  'Риски', 'Таймлайн', 'Операции', 'AI Copilot', 'Аудит']
+const TABS = ['Обзор', 'Участники', 'Документы', 'Ход работы', 'Условия',
+  'Риски', 'Таймлайн', 'Операции', 'ИИ-помощник', 'Аудит']
 
-const ROLE_LABELS: Record<string, string> = {
-  BUYER: 'Покупатель',
-  SELLER: 'Продавец',
-  BUYER_AGENT: 'Агент покупателя',
-  SELLER_AGENT: 'Агент продавца',
-  TENANT: 'Арендатор',
-  LANDLORD: 'Арендодатель',
-  representative: 'Представитель',
-  buyer: 'Покупатель',
-  seller: 'Продавец',
-}
+const ROLE_LABELS: Record<string, string> = PARTY_ROLE
 
-const OBLIGATION_TYPE_LABELS: Record<string, string> = {
-  payment: 'Оплата по договору',
-  deposit: 'Задаток',
-  registration: 'Регистрация права',
-  transfer: 'Передача по акту',
-  handover: 'Передача по акту',
-  deal_event: 'Событие календаря',
-  other: 'Прочее',
-  tax: 'Налог',
-  tax_usn: 'УСН',
-  vat_payable: 'НДС к уплате',
-}
+const OBLIGATION_TYPE_LABELS: Record<string, string> = OBLIGATION_TYPE
 
-const TAX_KIND_LABELS: Record<string, string> = {
-  vat_agent: 'НДС (налоговый агент)',
-  vat_seller: 'НДС продавца',
-  vat_exempt: 'НДС не облагается',
-  vat_zero: 'НДС 0%',
-  usn: 'УСН',
-  ndfl: 'НДФЛ',
-  profit_tax: 'Налог на прибыль',
-  property_tax: 'Налог на имущество',
-  land_tax: 'Земельный налог',
-  transport_tax: 'Транспортный налог',
-  duty: 'Госпошлина',
-  other: 'Прочее',
-}
+const TAX_KIND_LABELS: Record<string, string> = TAX_KIND
 
-const TAX_PAYER_LABELS: Record<string, string> = {
-  buyer: 'покупатель',
-  seller: 'продавец',
-  tenant: 'арендатор',
-}
+const TAX_PAYER_LABELS: Record<string, string> = TAX_PAYER
 
-const money = (value: unknown) => {
-  const n = Number(value)
-  if (!Number.isFinite(n) || n <= 0) return '—'
-  return n.toLocaleString('ru-RU') + ' ₽'
-}
+const money = (value: unknown) => fmtMoney(value as number | string | null)
 
 const orDash = (value: unknown) => {
   const s = value === null || value === undefined ? '' : String(value).trim()
@@ -155,7 +115,7 @@ export default function DealWorkspacePage() {
   }
 
   if (isLoading && !deal) {
-    return <div className="flex h-screen items-center justify-center">Loading...</div>
+    return <div className="flex h-screen items-center justify-center">{RU.common.loading}</div>
   }
 
   const card = (label: string, value: React.ReactNode) => (
@@ -169,7 +129,7 @@ export default function DealWorkspacePage() {
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3">
         {card('Номер сделки', orDash(d?.deal_number || d?.title))}
-        {card('Стадия', orDash(d?.deal_stage || d?.status))}
+        {card(RU.common.stage, label(DEAL_STAGE, d?.deal_stage || d?.status))}
         {card('Цена сделки', money(d?.price ?? (d as any)?.transaction_price))}
         {card('Документов-источников', documents.length)}
       </div>
@@ -181,7 +141,7 @@ export default function DealWorkspacePage() {
             {card('Адрес', orDash(property.address_raw))}
             {card('Кадастровый номер', orDash(property.cadastral_number))}
             {card('Площадь, м²', orDash(property.total_area))}
-            {card('Тип / статус', [property.property_type, property.status].filter(Boolean).join(' · ') || '—')}
+            {card('Тип / статус', [label(PROPERTY_TYPE, property.property_type), label(PROPERTY_STATUS, property.status)].filter((v) => v && v !== '—').join(' · ') || '—')}
           </div>
         ) : (
           <p className="text-sm text-gray-500">Объект не привязан к сделке.</p>
@@ -314,7 +274,7 @@ export default function DealWorkspacePage() {
                 <div className="min-w-0">
                   <p className="text-sm font-medium truncate">{orDash(doc.title)}</p>
                   <p className="text-xs text-gray-500">
-                    {orDash(doc.document_type)} · {orDash(doc.lifecycle_state)}
+                    {label(DOCUMENT_TYPE, doc.document_type)} · {label(DOCUMENT_LIFECYCLE, doc.lifecycle_state)}
                   </p>
                 </div>
                 <button
@@ -372,7 +332,7 @@ export default function DealWorkspacePage() {
               <div className="min-w-0">
                 <p className="text-sm font-medium truncate">{orDash(doc.title)}</p>
                 <p className="text-xs text-gray-500">
-                  {orDash(doc.document_type)} · {orDash(doc.lifecycle_state)}
+                  {label(DOCUMENT_TYPE, doc.document_type)} · {label(DOCUMENT_LIFECYCLE, doc.lifecycle_state)}
                 </p>
               </div>
               <button

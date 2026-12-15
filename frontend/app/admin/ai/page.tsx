@@ -17,7 +17,7 @@ type Spec = {
 type Values = Record<string, unknown>
 
 const TASKS = [
-  { id: 'post_ocr', title: 'Post-OCR анализ документов', hint: 'Стадия после OCR: тип документа, сущности, маршрутизация' },
+  { id: 'post_ocr', title: 'Анализ документов после OCR', hint: 'Стадия после OCR: тип документа, сущности, маршрутизация' },
   { id: 'business', title: 'Бизнес-задачи', hint: 'Чат, классификация, извлечение, RAG, суммаризация' },
 ] as const
 

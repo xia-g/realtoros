@@ -91,6 +91,7 @@ export const DOCUMENT_TYPE: Record<string, string> = {
   power_of_attorney: 'Доверенность',
   lease: 'Договор аренды',
   contract: 'Договор',
+  other: 'Другое',
   unknown: 'Не определён',
 }
 
@@ -552,4 +553,16 @@ export const ACTION_RUN_STATUS: Record<string, string> = {
   running: 'Выполняется',
   completed: 'Выполнено',
   failed: 'Ошибка',
+}
+
+// ── Доступы агентов (API-ключи) ──────────────────────────────────────────────
+
+/** Область доступа ключа агента: код → «что можно делать». */
+export const AGENT_SCOPE: Record<string, string> = {
+  'deals:read': 'Сделки: чтение',
+  'deals:write': 'Сделки: изменение',
+  'documents:read': 'Документы: чтение',
+  'documents:write': 'Документы: изменение',
+  'projects:read': 'Проекты: чтение',
+  admin: 'Администратор',
 }
