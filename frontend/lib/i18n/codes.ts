@@ -280,6 +280,12 @@ export const TAX_REGIME: Record<string, string> = {
   osno: 'ОСНО',
   psn: 'Патент (ПСН)',
   npd_self_employed: 'НПД (самозанятый)',
+  // Второй словарь режимов: так их пишут карточка компании и визард установки
+  // (`legal_form`/`tax_regime` в public.companies и setup-запросе).
+  USN_INCOME_MINUS_EXPENSES: 'УСН «Доходы минус расходы»',
+  OSN: 'ОСНО',
+  NPD: 'НПД (самозанятый)',
+  SELF_EMPLOYED: 'Самозанятый',
   'usn_income+psn': 'УСН «Доходы» + Патент',
   'usn_income_expense+psn': 'УСН «Доходы минус расходы» + Патент',
 }

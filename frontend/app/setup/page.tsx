@@ -9,17 +9,13 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { setupInitialize, setupStatus, session, type SetupRequest, type SetupStatus } from '@/lib/api'
 import { useAuthStore } from '@/store/auth'
+import { label as codeLabel } from '@/lib/i18n'
+import { LEGAL_FORM, TAX_REGIME } from '@/lib/i18n/codes'
 
 const LEGAL_FORMS = ['IP', 'LLC', 'AGENCY', 'SELF_EMPLOYED'] as const
 
-const TAX_LABELS: Record<string, string> = {
-  USN_INCOME: 'УСН «Доходы»',
-  USN_INCOME_MINUS_EXPENSES: 'УСН «Доходы минус расходы»',
-  OSN: 'ОСНО',
-  PATENT: 'Патент',
-  NPD: 'НПД (самозанятый)',
-  SELF_EMPLOYED: 'Самозанятый',
-}
+// Подписи режимов и форм — из общего словаря (lib/i18n/codes.ts).
+const TAX_LABELS: Record<string, string> = TAX_REGIME
 
 const emptyForm: SetupRequest = {
   organization: {
@@ -126,7 +122,7 @@ export default function SetupPage() {
               >
                 {LEGAL_FORMS.map((key) => (
                   <option key={key} value={key}>
-                    {status?.legal_forms?.[key] ?? key}
+                    {status?.legal_forms?.[key] ?? codeLabel(LEGAL_FORM, key)}
                   </option>
                 ))}
               </select>
