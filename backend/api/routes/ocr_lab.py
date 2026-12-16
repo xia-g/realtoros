@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from backend.ai.document_analysis import DocumentAnalyzer
 from backend.ai.document_analysis.prompt import SYSTEM_PROMPT, build_user_prompt
 from backend.ai.task_config import load_task_ai_config
-from backend.api.tenant_accounting import AccountingTenant, get_accounting_tenant
+from backend.api.dependencies import TenantContext, get_active_tenant_context
 from backend.core.logging import get_logger
 
 logger = get_logger("ai")
@@ -304,7 +304,7 @@ async def ocr_lab_recognize(
     use_llm: bool = Form(False),
     prompt: str = Form(""),
     document_type_hint: str = Form(""),
-    tenant: AccountingTenant = Depends(get_accounting_tenant),
+    tenant: TenantContext = Depends(get_active_tenant_context),
 ) -> OcrLabResponse:
     """Recognise one document without touching the database.
 
@@ -385,7 +385,7 @@ async def ocr_lab_recognize(
 
 @router.get("/prompt", response_model=OcrLabPromptResponse)
 async def ocr_lab_prompt(
-    tenant: AccountingTenant = Depends(get_accounting_tenant),
+    tenant: TenantContext = Depends(get_active_tenant_context),
 ) -> OcrLabPromptResponse:
     """Return the typical post-OCR prompt (editable, ``{{text}}`` marker)."""
     return OcrLabPromptResponse(prompt=_typical_prompt())
