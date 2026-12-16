@@ -84,6 +84,48 @@ _UPDATE_LINK = text(
 )
 
 
+#: The import wizard creates the card at upload time, when the type is still
+#: unknown ("other"). The analysis knows the real type later, so a placeholder is
+#: replaced with what the document actually is — otherwise an ЕГРН extract stays
+#: «Другое» forever and looks like a contract in the deal.
+_REFRESH_IDENTITY = text(
+    """
+    UPDATE app.documents
+       SET document_type = :document_type,
+           title = COALESCE(NULLIF(:title, ''), title),
+           updated_at = now(),
+           updated_by = CAST(:user_id AS uuid)
+     WHERE document_id = CAST(:canonical_document_id AS uuid)
+       AND (document_type IS NULL OR document_type IN ('other', 'unknown'))
+    """
+)
+
+
+async def _refresh_identity(
+    session: AsyncSession,
+    *,
+    canonical_id: str,
+    document_type: str | None,
+    title: str | None,
+    user_id: str | UUID,
+) -> None:
+    """Best-effort: replace a placeholder type with the analysed one."""
+    if not document_type or document_type in ("other", "unknown"):
+        return
+    try:
+        await session.execute(
+            _REFRESH_IDENTITY,
+            {
+                "canonical_document_id": canonical_id,
+                "document_type": document_type[:64],
+                "title": (title or "")[:500],
+                "user_id": str(user_id),
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 — never fail the apply over a label
+        logger.warning("canonical type refresh failed for %s: %s", canonical_id, exc)
+
+
 async def ensure_canonical_document(
     session: AsyncSession,
     *,
@@ -109,6 +151,13 @@ async def ensure_canonical_document(
     if row is None:
         return None
     if row["canonical_document_id"]:
+        await _refresh_identity(
+            session,
+            canonical_id=str(row["canonical_document_id"]),
+            document_type=document_type or row["final_type"],
+            title=title,
+            user_id=user_id,
+        )
         return str(row["canonical_document_id"])
 
     storage_path = row["storage_uri"]
@@ -135,6 +184,13 @@ async def ensure_canonical_document(
         await session.execute(
             _UPDATE_LINK,
             {"canonical_document_id": existing["document_id"], "document_id": str(document_id)},
+        )
+        await _refresh_identity(
+            session,
+            canonical_id=str(existing["document_id"]),
+            document_type=document_type or row["final_type"],
+            title=title,
+            user_id=user_id,
         )
         logger.info(
             "intake %s reuses canonical document %s (same file)", document_id, existing["document_id"]

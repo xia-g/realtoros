@@ -93,6 +93,20 @@ export const DOCUMENT_TYPE: Record<string, string> = {
   contract: 'Договор',
   other: 'Другое',
   unknown: 'Не определён',
+  // Классы семантического классификатора (services/accounting_binding):
+  // их значения попадают в панель как classification документа.
+  property_doc: 'Выписка ЕГРН',
+  egrn_extract: 'Выписка ЕГРН',
+  invoice: 'Счёт-фактура',
+  payment_order: 'Платёжное поручение',
+  municipal_contract: 'Муниципальный контракт',
+  receipt: 'Квитанция',
+  passport: 'Паспорт',
+  tax_document: 'Налоговый документ',
+  communication: 'Письмо',
+  commercial_offer: 'Коммерческое предложение',
+  bank_document: 'Банковский документ',
+  unknown_doc: 'Не определён',
 }
 
 /** Состояние элемента пакета документов по сделке. */
