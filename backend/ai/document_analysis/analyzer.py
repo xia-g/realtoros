@@ -161,6 +161,7 @@ class DocumentAnalyzer:
         ocr_entities: dict | None = None,
         page_count: int = 0,
         doc_type_hint: str = "",
+        prompt_override: str | None = None,
     ) -> AnalysisResult:
         started = time.monotonic()
         folded = refold_lines(text or "")
@@ -179,13 +180,20 @@ class DocumentAnalyzer:
             if truncated:
                 warnings.append("text_truncated_for_model")
             try:
-                prompt = build_user_prompt(
-                    prepared,
-                    anchors=anchors,
-                    filename=filename,
-                    doc_type_hint=doc_type_hint,
-                    page_count=page_count,
-                )
+                if prompt_override is not None:
+                    # OCR sandbox (``backend.api.routes.ocr_lab``) supplies the
+                    # whole user message: use it verbatim instead of the standard
+                    # template. ``SYSTEM_PROMPT`` is still sent as the system
+                    # message, so the override only replaces the user turn.
+                    prompt = prompt_override
+                else:
+                    prompt = build_user_prompt(
+                        prepared,
+                        anchors=anchors,
+                        filename=filename,
+                        doc_type_hint=doc_type_hint,
+                        page_count=page_count,
+                    )
                 llm_payload = await asyncio.wait_for(
                     self.provider.chat_json(
                         prompt,
@@ -569,6 +577,13 @@ def _build_organizations(
     return orgs
 
 
+def _clean_attributes(raw: object) -> dict:
+    """attributes из ответа модели: только годные пары ключ→значение."""
+    from backend.core.property_attributes import clean_attributes
+
+    return clean_attributes(raw)
+
+
 def _build_properties(
     raw: list[dict],
     anchors: dict,
@@ -588,6 +603,7 @@ def _build_properties(
             floor=clean_text_value(str(item.get("floor") or "")),
             share=clean_text_value(str(item.get("share") or "")),
             encumbrances=[clean_text_value(x) for x in (item.get("encumbrances") or []) if x],
+            attributes=_clean_attributes(item.get("attributes")),
             evidence=_evidence(item.get("evidence")),
         )
         prefix = f"properties[{i}]"

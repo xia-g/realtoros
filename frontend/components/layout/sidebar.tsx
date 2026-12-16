@@ -50,6 +50,7 @@ const navItems: NavItem[] = [
   { section: 'imports-documents', label: RU.nav.importsDocuments, href: '/imports/documents', icon: '\u25A3', group: G.imports },
   { section: 'imports-ocr', label: RU.nav.importsOcr, href: '/imports/ocr', icon: '\u2316', group: G.imports },
   { section: 'imports-history', label: RU.nav.importsHistory, href: '/imports/history', icon: '\u23F0', group: G.imports },
+  { section: 'ocr-lab', label: RU.nav.ocrLab, href: '/ocr', icon: '\u25A4', group: G.imports },
   { section: 'companies', label: RU.nav.companies, href: '/companies', icon: '\u26B2', group: G.settings },
   { section: 'settings', label: RU.nav.settings, href: '/settings', icon: '\u2699', group: G.settings },
   // ── Календарь ──

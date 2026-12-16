@@ -22,6 +22,7 @@ from backend.api.routes.auth import router as auth_router
 from backend.api.routes.setup import router as setup_router
 from backend.api.routes.companies import router as companies_router
 from backend.api.routes.uploads import router as uploads_router
+from backend.api.routes.ocr_lab import router as ocr_lab_router
 from backend.api.routes.obligations import router as obligations_router
 from backend.api.routes.processing import router as processing_router
 from backend.api.routes.promote_to_deal import requirements_router, timeline_router
@@ -70,6 +71,9 @@ api_router.include_router(auth_router, prefix="/auth", tags=["Auth"])
 api_router.include_router(setup_router, prefix="/setup", tags=["Setup"])
 api_router.include_router(companies_router, prefix="", tags=["Companies"])
 api_router.include_router(uploads_router, prefix="", tags=["Uploads"])
+# OCR sandbox: recognise a document with explicit OCR params and an optional
+# LLM analysis, without an organization binding (writes nothing to the DB).
+api_router.include_router(ocr_lab_router, prefix="", tags=["OCR Lab"])
 api_router.include_router(obligations_router, prefix="", tags=["Obligations"])
 api_router.include_router(processing_router, prefix="", tags=["Processing"])
 # P0.6-M5: document→deal promote/bind are served by the canonical documents

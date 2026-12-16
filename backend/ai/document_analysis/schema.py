@@ -109,6 +109,10 @@ class Property(BaseModel):
     floor: str = ""
     share: str = ""
     encumbrances: list[str] = Field(default_factory=list)
+    #: Характеристики, для которых нет отдельного поля: кадастровая стоимость,
+    #: обременения, реквизиты права, для транспорта — VIN и ПТС. Допустимые ключи —
+    #: backend/core/property_attributes.py; неизвестные сохраняются как есть.
+    attributes: dict = Field(default_factory=dict)
     evidence: str = ""
 
 

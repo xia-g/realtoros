@@ -125,6 +125,7 @@ export const RU = {
     importsDocuments: 'Документы',
     importsOcr: 'Очередь OCR',
     importsHistory: 'История импорта',
+    ocrLab: 'OCR-песочница',
     companies: 'Компании',
     settings: 'Настройки',
     obligations: 'Обязательства',
