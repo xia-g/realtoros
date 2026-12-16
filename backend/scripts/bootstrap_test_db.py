@@ -73,6 +73,7 @@ AFTER_PRIVILEGES = [
     "120_documents_soft_delete_policy.sql",
     "121_document_calendar_settings.sql",
     "122_deal_tax_settings.sql",
+    "123_property_attributes.sql",
 ]
 
 ALEMBIC_REVISION = "001_canonical_schema_baseline"

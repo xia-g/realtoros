@@ -20,6 +20,7 @@ number.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, replace
@@ -33,6 +34,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.ai.document_analysis.application import ApplyAction, plan_application
+from backend.core.property_attributes import PROPERTY_ATTRIBUTES, clean_attributes
 from backend.ai.document_analysis.execution import detect_execution
 from backend.application.canonical_document_bridge import ensure_canonical_document
 from backend.application.deal_parties import (
@@ -183,6 +185,26 @@ _INSERT_RIGHT_SQL = text(
          WHERE property_id = CAST(:property_id AS uuid)
            AND lower(owner_name) = lower(CAST(:owner_name AS text))
      )
+    """
+)
+
+#: Характеристики объекта ложатся в jsonb-мешок (миграция 123). До её применения
+#: колонки нет — тогда значения уходят в отчёт, а не теряются.
+_MERGE_ATTRIBUTES_SQL = text(
+    """
+    UPDATE app.properties
+       SET attributes = COALESCE(attributes, '{}'::jsonb) || CAST(:attributes AS jsonb),
+           updated_at = now(),
+           updated_by = CAST(:user_id AS uuid)
+     WHERE property_id = CAST(:property_id AS uuid)
+    """
+)
+
+_ATTRIBUTES_COLUMN_SQL = text(
+    """
+    SELECT 1
+      FROM information_schema.columns
+     WHERE table_schema = 'app' AND table_name = 'properties' AND column_name = 'attributes'
     """
 )
 
@@ -866,6 +888,8 @@ class PostOcrApplyService:
             added += 1
         result["rights_added"] = added
 
+        # Характеристики, которым не нужна отдельная колонка.
+        attributes: dict[str, object] = dict(clean_attributes(prop.get("attributes")))
         cadastral_value = next(
             (
                 amount.get("amount")
@@ -874,18 +898,47 @@ class PostOcrApplyService:
             ),
             None,
         )
-        if cadastral_value:
-            result["extracted"]["cadastral_value"] = str(cadastral_value)
-        if registration_date:
-            result["extracted"]["registration_date"] = registration_date.isoformat()
-        encumbrances = list(prop.get("encumbrances") or [])
+        if cadastral_value is not None:
+            attributes.setdefault("cadastral_value", str(cadastral_value))
+        if prop.get("purpose"):
+            attributes.setdefault("purpose", str(prop["purpose"]))
+        if prop.get("share"):
+            attributes.setdefault("share", str(prop["share"]))
+        if prop.get("floors_total"):
+            attributes.setdefault("floors_total", prop["floors_total"])
+        if prop.get("build_year"):
+            attributes.setdefault("build_year", prop["build_year"])
+        encumbrances = [str(item) for item in prop.get("encumbrances") or [] if str(item)]
         if encumbrances:
-            result["extracted"]["encumbrances"] = encumbrances
-        if cadastral_value or encumbrances:
-            result["warnings"] = [
-                "Кадастровая стоимость и обременения извлечены, но в карточке объекта "
-                "для них нет полей — они показаны в отчёте применения"
-            ]
+            attributes.setdefault("encumbrances", encumbrances)
+        if registration_date:
+            attributes.setdefault("right_registration_date", registration_date.isoformat())
+
+        column_present = (
+            await self._session.execute(_ATTRIBUTES_COLUMN_SQL)
+        ).first() is not None
+        if attributes and column_present:
+            await self._session.execute(
+                _MERGE_ATTRIBUTES_SQL,
+                {
+                    "property_id": property_id,
+                    "user_id": str(user_id),
+                    "attributes": json.dumps(attributes, ensure_ascii=False),
+                },
+            )
+            result["attributes_saved"] = sorted(attributes)
+            unknown = [key for key in attributes if key not in PROPERTY_ATTRIBUTES]
+            if unknown:
+                result["warnings"].append(
+                    "Характеристики без описания в реестре: " + ", ".join(sorted(unknown))
+                )
+        elif attributes:
+            # Миграция 123 ещё не применена — не теряем данные, отдаём в отчёт.
+            result["extracted"].update(attributes)
+            result["warnings"].append(
+                "Колонки app.properties.attributes ещё нет (миграция 123) — "
+                "характеристики показаны в отчёте применения"
+            )
 
         result.update(applied=True, status="property_updated")
         return result

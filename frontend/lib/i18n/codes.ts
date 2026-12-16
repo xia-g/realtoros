@@ -148,6 +148,8 @@ export type PropertyType =
   | 'LAND'
   | 'COMMERCIAL'
   | 'PARKING'
+  | 'VEHICLE'
+  | 'EQUIPMENT'
   | 'UNKNOWN'
 
 export const PROPERTY_TYPE: Record<PropertyType, string> = {
@@ -157,6 +159,8 @@ export const PROPERTY_TYPE: Record<PropertyType, string> = {
   LAND: 'Земельный участок',
   COMMERCIAL: 'Коммерческое помещение',
   PARKING: 'Машиноместо',
+  VEHICLE: 'Транспортное средство',
+  EQUIPMENT: 'Оборудование',
   UNKNOWN: 'Не определён',
 }
 
@@ -585,4 +589,44 @@ export const AGENT_SCOPE: Record<string, string> = {
   'documents:write': 'Документы: изменение',
   'projects:read': 'Проекты: чтение',
   admin: 'Администратор',
+}
+
+// ── Характеристики объекта (app.properties.attributes) ───────────────────────
+// Зеркало реестра backend/core/property_attributes.py: панель не может брать
+// подписи из бэкенда, поэтому список продублирован. Новый атрибут = строка здесь
+// и строка в реестре.
+
+export type AttributeKind = 'money' | 'number' | 'text' | 'date' | 'list' | 'code'
+
+export const PROPERTY_ATTRIBUTES: Record<string, { label: string; kind: AttributeKind }> = {
+  living_area: { label: 'Жилая площадь, м²', kind: 'number' },
+  kitchen_area: { label: 'Площадь кухни, м²', kind: 'number' },
+  floors_total: { label: 'Этажей в доме', kind: 'number' },
+  build_year: { label: 'Год постройки', kind: 'number' },
+  ceiling_height: { label: 'Высота потолков, м', kind: 'number' },
+  purpose: { label: 'Назначение', kind: 'text' },
+  land_category: { label: 'Категория земель', kind: 'text' },
+  permitted_use: { label: 'Вид разрешённого использования', kind: 'text' },
+  cadastral_value: { label: 'Кадастровая стоимость', kind: 'money' },
+  cadastral_value_date: { label: 'Дата оценки кадастровой стоимости', kind: 'date' },
+  share: { label: 'Доля в праве', kind: 'text' },
+  right_registration_number: { label: 'Номер регистрации права', kind: 'text' },
+  right_registration_date: { label: 'Дата регистрации права', kind: 'date' },
+  right_kind: { label: 'Вид права', kind: 'text' },
+  encumbrances: { label: 'Обременения', kind: 'list' },
+  cadastral_quarter: { label: 'Кадастровый квартал', kind: 'code' },
+  previous_cadastral_numbers: { label: 'Ранее присвоенные номера', kind: 'list' },
+  vin: { label: 'VIN', kind: 'code' },
+  vehicle_make_model: { label: 'Марка и модель', kind: 'text' },
+  year_of_manufacture: { label: 'Год выпуска', kind: 'number' },
+  engine_number: { label: 'Номер двигателя', kind: 'code' },
+  body_number: { label: 'Номер кузова', kind: 'code' },
+  chassis_number: { label: 'Номер шасси', kind: 'code' },
+  pts_series_number: { label: 'ПТС (серия и номер)', kind: 'text' },
+  mileage_km: { label: 'Пробег, км', kind: 'number' },
+  color: { label: 'Цвет', kind: 'text' },
+  serial_number: { label: 'Серийный номер', kind: 'code' },
+  manufacturer: { label: 'Производитель', kind: 'text' },
+  model: { label: 'Модель', kind: 'text' },
+  commissioning_year: { label: 'Год ввода в эксплуатацию', kind: 'number' },
 }

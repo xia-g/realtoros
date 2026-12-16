@@ -12,8 +12,8 @@ import {
 import type { PropertyResponse, PropertyUpdateRequest } from '@/types/api'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from '@/components/ui/toast'
-import { label } from '@/lib/i18n'
-import { PROPERTY_STATUS } from '@/lib/i18n/codes'
+import { date, label, money, num } from '@/lib/i18n'
+import { PROPERTY_ATTRIBUTES, PROPERTY_STATUS, PROPERTY_TYPE } from '@/lib/i18n/codes'
 
 export default function PropertyDetailPage() {
   const params = useParams()
@@ -122,7 +122,7 @@ function Card({ property }: { property: PropertyResponse }) {
         </div>
         <div>
           <dt className="text-xs font-semibold text-muted-foreground">Тип</dt>
-          <dd>{property.property_type}</dd>
+          <dd>{label(PROPERTY_TYPE, property.property_type)}</dd>
         </div>
         <div>
           <dt className="text-xs font-semibold text-muted-foreground">Статус</dt>
@@ -161,6 +161,34 @@ function Card({ property }: { property: PropertyResponse }) {
           <dd>{property.created_at || '—'}</dd>
         </div>
       </dl>
+
+      {/* Характеристики из документов: кадастровая стоимость, обременения,
+          реквизиты права, для транспорта — VIN и ПТС. */}
+      {Object.keys(property.attributes || {}).length > 0 && (
+        <div className="mt-6 pt-5 border-t">
+          <h3 className="text-sm font-semibold mb-3">Характеристики из документов</h3>
+          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {Object.entries(property.attributes as Record<string, unknown>).map(([key, value]) => {
+              const meta = PROPERTY_ATTRIBUTES[key]
+              const shown =
+                meta?.kind === 'money' ? money(Number(value))
+                : meta?.kind === 'date' ? date(String(value))
+                : meta?.kind === 'number' ? num(Number(value))
+                : Array.isArray(value) ? value.map(String).join('; ')
+                : String(value ?? '—')
+              return (
+                <div key={key}>
+                  <dt className="text-xs font-semibold text-muted-foreground">
+                    {meta?.label ?? key}
+                    {!meta && <span className="ml-1 font-normal">(нет описания)</span>}
+                  </dt>
+                  <dd className={meta?.kind === 'code' ? 'font-mono text-xs' : ''}>{shown}</dd>
+                </div>
+              )
+            })}
+          </dl>
+        </div>
+      )}
     </div>
   )
 }

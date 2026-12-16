@@ -8,6 +8,7 @@ atomically with the business write.
 
 from __future__ import annotations
 
+import json
 from uuid import UUID, uuid4
 from datetime import datetime, timezone
 
@@ -50,6 +51,8 @@ class PropertyResponse(BaseModel):
     area_living: float | None = None
     floor: int | None = None
     floors_total: int | None = None
+    #: Характеристики, не вынесенные в колонки (jsonb, миграция 123).
+    attributes: dict | None = None
     created_by: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
@@ -89,6 +92,21 @@ def _build_actor_context(
     )
 
 
+def _attributes(row) -> dict:
+    """jsonb-характеристики: asyncpg отдаёт их строкой, не словарём."""
+    if "attributes" not in row.keys():
+        return {}
+    raw = row["attributes"]
+    if raw in (None, ""):
+        return {}
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return {}
+    return dict(raw)
+
+
 def _prop(r) -> PropertyResponse:
     return PropertyResponse(
         id=str(r["property_id"]),
@@ -97,7 +115,10 @@ def _prop(r) -> PropertyResponse:
         cadastral_number=r.get("cadastral_number"),
         address_raw=r.get("address_raw"),
         total_area=float(r["total_area"]) if r.get("total_area") is not None else None,
-        area_living=float(r["area_living"]) if r.get("area_living") is not None else None,
+        # Колонка называется living_area; area_living не существовало, и жилая
+        # площадь всегда показывалась прочерком.
+        area_living=float(r["living_area"]) if r.get("living_area") is not None else None,
+        attributes=_attributes(r),
         floor=r.get("floor"),
         floors_total=r.get("floors_total"),
         created_by=str(r["created_by"]) if r.get("created_by") else None,

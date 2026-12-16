@@ -64,6 +64,7 @@ ALLOW = {
     "api-ключ",
     "api-ключи",
     "api-ключей",
+    "vin",
     "post-ocr",
     "workflow",
 }

@@ -60,6 +60,8 @@ export interface PropertyResponse {
   area_living: number | null
   floor: number | null
   floors_total: number | null
+  //: Характеристики из документов (jsonb app.properties.attributes).
+  attributes?: Record<string, unknown> | null
   created_by: string | null
   created_at: string | null
   updated_at: string | null

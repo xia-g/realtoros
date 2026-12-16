@@ -36,6 +36,13 @@ _SYSTEM_PROMPT_TEMPLATE = """Ты — модуль структурирован�
 2. Исправляй только очевидные ошибки OCR (латинские символы в кириллице, разорванные
    слова, лишние пробелы). Числа, ИНН, ОГРН, кадастровые номера, серии паспортов
    меняй только при явном искажении распознавания; сомнительное — в warnings.
+3a. В properties[].attributes клади то, что документ говорит об объекте, но для
+   чего нет отдельного поля: кадастровая стоимость (cadastral_value), обременения,
+   назначение, этажность дома, год постройки, долю в праве, номер и дату
+   регистрации права, категорию земель; для транспорта — vin, engine_number,
+   pts_series_number, mileage_km, color; для оборудования — serial_number,
+   manufacturer. Ключи — латиницей в snake_case, значения — как в документе.
+   Нет данных — пустой объект {}, не выдумывай.
 3. У каждого человека/организации/объекта/суммы указывай evidence — короткую точную
    цитату из текста (до 60 символов), откуда взято значение.
 4. Роли сторон: seller, buyer, landlord, tenant, representative, other.
@@ -86,7 +93,7 @@ _SYSTEM_PROMPT_TEMPLATE = """Ты — модуль структурирован�
     а сторона-организация остаётся в organizations со своей ролью.
 
 Схема ответа (компактно, в одну строку, без отступов):
-{"schema_version":"doc-analysis/1.0","document_type":"dkp","title":"Договор купли-продажи нежилого помещения","number":"4471-СМ","date":"2026-05-26","place":"Санкт-Петербург","persons":[{"role":"buyer","full_name":"...","birth_date":"1983-07-15","inn":"...","snils":"...","passport_series":"4015","passport_number":"486003","passport_issued_by":"...","passport_issue_date":"2016-06-08","passport_department_code":"780-027","registration_address":"...","phone":"","email":"","evidence":"..."}],"organizations":[{"role":"seller","name":"...","inn":"...","ogrn":"...","kpp":"...","address":"...","bik":"","bank_account":"","evidence":"..."}],"properties":[{"address":"...","cadastral_number":"...","area_sqm":218.7,"purpose":"нежилое","property_type":"...","floor":"4","share":"","encumbrances":[],"evidence":"..."}],"amounts":[{"kind":"price","amount":18178000,"currency":"RUB","vat_included":true,"evidence":"..."}],"obligations":[{"party":"buyer","kind":"payment","description":"...","amount":1500000,"deadline_days":30,"deadline_date":null}],"tax_notes":[{"kind":"vat_agent","payer":"buyer","legal_basis":"п. 3 ст. 161 НК РФ","amount":3278000,"quote":"..."}],"key_dates":{"payment_deadline":null},"confidence":{"document_type":0.95},"warnings":[]}"""
+{"schema_version":"doc-analysis/1.0","document_type":"dkp","title":"Договор купли-продажи нежилого помещения","number":"4471-СМ","date":"2026-05-26","place":"Санкт-Петербург","persons":[{"role":"buyer","full_name":"...","birth_date":"1983-07-15","inn":"...","snils":"...","passport_series":"4015","passport_number":"486003","passport_issued_by":"...","passport_issue_date":"2016-06-08","passport_department_code":"780-027","registration_address":"...","phone":"","email":"","evidence":"..."}],"organizations":[{"role":"seller","name":"...","inn":"...","ogrn":"...","kpp":"...","address":"...","bik":"","bank_account":"","evidence":"..."}],"properties":[{"address":"...","cadastral_number":"...","area_sqm":218.7,"purpose":"нежилое","property_type":"...","floor":"4","share":"","encumbrances":[],"attributes":{"floors_total":5,"build_year":1971,"cadastral_value":11348566.62,"right_registration_date":"2026-07-02"},"evidence":"..."}],"amounts":[{"kind":"price","amount":18178000,"currency":"RUB","vat_included":true,"evidence":"..."}],"obligations":[{"party":"buyer","kind":"payment","description":"...","amount":1500000,"deadline_days":30,"deadline_date":null}],"tax_notes":[{"kind":"vat_agent","payer":"buyer","legal_basis":"п. 3 ст. 161 НК РФ","amount":3278000,"quote":"..."}],"key_dates":{"payment_deadline":null},"confidence":{"document_type":0.95},"warnings":[]}"""
 
 SYSTEM_PROMPT = _SYSTEM_PROMPT_TEMPLATE.replace("{tax_kinds}", ", ".join(TAX_NOTE_KINDS))
 
