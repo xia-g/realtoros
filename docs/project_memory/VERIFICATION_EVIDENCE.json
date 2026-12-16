@@ -1602,9 +1602,20 @@
         "verification_date": "2026-12-13T14:30:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "ev-egrn-attributes-ocr-20261216",
+        "task_id": "post-ocr-egrn-apply-20261216",
+        "evidence_type": "live_api_verification",
+        "description": "EGRN extract applied through POST /api/v1/upload/job/22db37ce-82c9-4290-96ff-f4e1d3e19328/apply: status=property_updated, rights_added=1 (Шульгина 1/1 2026-07-02; the учреждение that ordered the extract rejected), attributes_saved=[purpose, cadastral_value, right_registration_date], address untouched. GET /api/v1/properties with the owner API key returns property_type COMMERCIAL, area 218.7, cadastral 78:07:0003009:1342 and the attributes object. OCR lab: OCR-only 200 in 3.4 s (confidence 0.59), with LLM 200 in 2m20s (document_type=dkp, confidence 0.93, cadastral and area correct, 7 obligations). backend/tests/unit/ai 236 passed; tsc --noEmit clean; lint:i18n 0 findings; /ocr 200.",
+        "source_path_or_reference": "commits c22a21d, 30e6456, b233671, 7fc9af4",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-16T16:45:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-13T13:19:38Z",
+    "last_updated": "2026-12-16T16:47:13Z",
     "updated_by": "hermes"
   }
 }

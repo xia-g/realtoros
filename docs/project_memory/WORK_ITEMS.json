@@ -4344,9 +4344,59 @@
           "Текущая скорость локальной LLM — ограничитель объёма промпта: ~143 с теплый / ~330 с холодный разбор ДКП"
         ],
         "next_action": "Не начинать до ускорения локальной LLM. Триггер старта: появление в проекте замеров с новой скоростью (realtoros-llm-tuning / ocr-qwen4-dev-acceptance-finetune). Первый шаг — снять базовый замер времени и токенов на текущем промпте, затем расширять поля по списку и сверять заполненность на ДКП 2182-НШИ."
+      },
+      {
+        "task_id": "post-ocr-egrn-apply-20261216",
+        "title": "Post-OCR: apply ЕГРН extracts to the property card and add an OCR sandbox",
+        "description": "An ЕГРН extract was analysed but never applied (routing said update_property, apply only knew create_deal). Make the extract update the object card and its registered rights; add flexible object attributes so new characteristics and object classes need no migration; add a sandbox page to recognise documents outside the organization.",
+        "phase": "post-ocr",
+        "architecture_package": "",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "hermes",
+        "created_at": "2026-12-16T16:45:00Z",
+        "updated_at": "2026-12-16T16:45:00Z",
+        "acceptance_criteria": [
+          "Applying an ЕГРН extract updates the property card without creating a deal",
+          "Only parties the extract calls правообладатель are recorded as rights holders",
+          "New object characteristics and object types need no migration",
+          "Documents not tied to an organization can be recognised with parameters, LLM toggle and editable prompt",
+          "Results can be saved as .txt/.json/.md or as an organization document"
+        ],
+        "implementation_summary": "apply() branches to _apply_property_extract for egrn/update_property; migration 123 adds app.properties.attributes jsonb (GIN) and VEHICLE/EQUIPMENT types; registry backend/core/property_attributes.py; prompt and schema carry properties[].attributes; /api/v1/ocr/lab + /ocr page added.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "ev-egrn-attributes-ocr-20261216"
+        ],
+        "modified_files": [
+          "backend/application/post_ocr_apply_service.py",
+          "backend/migrations/ddl/123_property_attributes.sql",
+          "backend/core/property_attributes.py",
+          "backend/ai/document_analysis/schema.py",
+          "backend/ai/document_analysis/prompt.py",
+          "backend/ai/document_analysis/analyzer.py",
+          "backend/api/properties.py",
+          "backend/api/routes/ocr_lab.py",
+          "backend/api/router.py",
+          "frontend/app/imports/documents/page.tsx",
+          "frontend/app/properties/[id]/page.tsx",
+          "frontend/app/ocr/page.tsx",
+          "frontend/lib/i18n/codes.ts",
+          "frontend/lib/i18n/ru.ts",
+          "frontend/components/layout/sidebar.tsx",
+          "backend/tests/unit/ai/test_post_ocr_application.py",
+          "backend/tests/unit/ai/test_property_attributes.py",
+          "backend/tests/unit/ai/test_ocr_lab.py"
+        ],
+        "unresolved_issues": [
+          "The OCR lab default prompt no longer carries attributes: the model fills typed fields (type, cadastral number, area, floor) but not the extra characteristics; attribute extraction still needs the post-OCR prompt work scheduled in the todo",
+          "The model returned no attributes for the ДКП in three runs; the ЕГРН path fills them from amounts and property fields"
+        ],
+        "next_action": "After the local LLM gets faster, extend the post-OCR prompt to full extraction (whole object, all parties and representatives, requisites, amounts/VAT/taxes, obligations with deadlines, signatories and signature type)"
       }
     ],
-    "last_updated": "2026-12-15T20:02:33Z",
+    "last_updated": "2026-12-16T16:46:53Z",
     "updated_by": "hermes"
   }
 }

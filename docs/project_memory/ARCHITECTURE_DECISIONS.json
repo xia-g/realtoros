@@ -1355,9 +1355,27 @@
         ],
         "created_at": "2026-12-12T13:15:26Z",
         "updated_at": "2026-12-12T13:15:26Z"
+      },
+      {
+        "decision_id": "arch-property-attributes-001",
+        "title": "Hybrid property attributes: typed columns for filters, jsonb for the rest",
+        "context": "ЕГРН extracts state the cadastral value and encumbrances, acts state the object condition, and a vehicle has no cadastral number at all (VIN, engine number, ПТС). A column per field trails that reality by a migration and still misses the next document type.",
+        "decision": "Keep typed columns for what is filtered and sorted (address, cadastral number, area, floor, type, status) and store everything else in app.properties.attributes jsonb (migration 123, GIN index) under the registry backend/core/property_attributes.py. The post-OCR prompt and the analysis schema carry properties[].attributes so no extracted value is dropped for lack of a column. property_type extended with VEHICLE and EQUIPMENT.",
+        "rationale": "A new characteristic or a whole new object class needs no migration, while typing survives exactly where it is used. Unknown keys are kept and reported instead of discarded.",
+        "status": "approved",
+        "owner_approval": "explicit: user authorised the migration («миграцию применяй», 2026-12-16)",
+        "affected_packages": [],
+        "consequences": [],
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [
+          "ev-egrn-attributes-ocr-20261216"
+        ],
+        "created_at": "2026-12-16T16:45:00Z",
+        "updated_at": "2026-12-16T16:47:29Z"
       }
     ],
-    "last_updated": "2026-12-12T13:15:26Z",
+    "last_updated": "2026-12-16T16:47:29Z",
     "updated_by": "hermes"
   }
 }

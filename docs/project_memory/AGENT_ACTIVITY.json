@@ -1119,9 +1119,56 @@
         "timestamp": "2026-12-13T14:30:00Z",
         "affected_artifacts": [],
         "result": ""
+      },
+      {
+        "activity_id": "act-egrn-apply-20261216",
+        "task_id": "",
+        "activity_type": "implementation",
+        "summary": "An EGRN extract now updates the property card instead of being analysed and dropped: apply() branches to _apply_property_extract, writes type/area/floor, fills the address only when the card is empty (OCR gives «литера. В»), and writes rights only for the parties the extract calls правообладатель (zone after the label, oblique case handled), so the учреждение that ordered the extract is not recorded as an owner. Verified on intake 22db37ce: property_updated, 1 right (Шульгина 1/1 2026-07-02), cadastral value and registration date reported.",
+        "timestamp": "2026-12-16T18:30:00Z",
+        "affected_artifacts": [
+          "backend/application/post_ocr_apply_service.py",
+          "frontend/app/imports/documents/page.tsx",
+          "backend/tests/unit/ai/test_post_ocr_application.py"
+        ],
+        "result": "success"
+      },
+      {
+        "activity_id": "act-property-attributes-20261216",
+        "task_id": "",
+        "activity_type": "implementation",
+        "summary": "Flexible object attributes: app.properties.attributes jsonb + GIN index (migration 123, applied on the working DB after a dump, owner authorised), registry backend/core/property_attributes.py, post-OCR prompt and analysis schema carry properties[].attributes, the applier writes them, the property card renders them, property_type extended with VEHICLE and EQUIPMENT. Also fixed the card reading area_living while the column is living_area.",
+        "timestamp": "2026-12-16T19:10:00Z",
+        "affected_artifacts": [
+          "backend/migrations/ddl/123_property_attributes.sql",
+          "backend/core/property_attributes.py",
+          "backend/application/post_ocr_apply_service.py",
+          "backend/ai/document_analysis/schema.py",
+          "backend/ai/document_analysis/prompt.py",
+          "backend/api/properties.py",
+          "frontend/lib/i18n/codes.ts",
+          "frontend/app/properties/[id]/page.tsx"
+        ],
+        "result": "success"
+      },
+      {
+        "activity_id": "act-ocr-sandbox-20261216",
+        "task_id": "",
+        "activity_type": "implementation",
+        "summary": "OCR sandbox for documents not tied to an organization: POST /api/v1/ocr/lab and GET /api/v1/ocr/lab/prompt (authentication only, no DB writes, analyzer prompt_override, full pipeline prompt rather than a trimmed one), and /ocr page with OCR parameters, LLM toggle, editable prompt, templates, text/JSON tabs and saving as .txt/.json/.md or as an organization document.",
+        "timestamp": "2026-12-16T19:25:00Z",
+        "affected_artifacts": [
+          "backend/api/routes/ocr_lab.py",
+          "backend/api/router.py",
+          "backend/ai/document_analysis/analyzer.py",
+          "frontend/app/ocr/page.tsx",
+          "frontend/components/layout/sidebar.tsx",
+          "frontend/lib/i18n/ru.ts"
+        ],
+        "result": "success"
       }
     ],
-    "last_updated": "2026-12-13T13:19:38Z",
+    "last_updated": "2026-12-16T16:45:49Z",
     "updated_by": "hermes"
   }
 }
