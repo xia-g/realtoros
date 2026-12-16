@@ -324,3 +324,39 @@ async def test_auto_attach_disabled_returns_the_plan_without_writing(canonical) 
     assert result["proposed_action"] == "attach_to_deal"
     assert "auto_attach_disabled" in result["plan"]["reasons"]
     assert _StubDocumentService.promoted == []
+
+
+class TestPropertyTypeVocabulary:
+    """Тип объекта из ДКП → код `app.properties.property_type`.
+
+    «Нежилое помещение» содержит подстроку «жилое помещение»: подстрочное
+    сопоставление записывало нежилой объект как квартиру (наш ДКП 2182-НШИ).
+    """
+
+    @pytest.mark.parametrize(
+        ("prop", "expected"),
+        [
+            ({"property_type": "нежилое помещение", "purpose": "нежилое"}, "COMMERCIAL"),
+            ({"property_type": "жилое помещение", "purpose": "жилое"}, "APARTMENT"),
+            ({"property_type": "квартира"}, "APARTMENT"),
+            ({"property_type": "апартаменты"}, "APARTMENT"),
+            ({"property_type": "комната"}, "ROOM"),
+            ({"property_type": "жилой дом"}, "HOUSE"),
+            ({"property_type": "жилой дом с участком"}, "HOUSE"),
+            ({"property_type": "земельный участок"}, "LAND"),
+            ({"property_type": "машиноместо"}, "PARKING"),
+            ({"property_type": "машино-место"}, "PARKING"),
+            ({"property_type": "коммерческое помещение"}, "COMMERCIAL"),
+            ({"property_type": "нежилое здание"}, "COMMERCIAL"),
+            ({"property_type": "нежилое строение"}, "COMMERCIAL"),
+            ({"property_type": "офис"}, "COMMERCIAL"),
+            ({"property_type": "склад"}, "COMMERCIAL"),
+            ({}, "UNKNOWN"),
+            ({"property_type": "иное"}, "UNKNOWN"),
+        ],
+    )
+    def test_type_is_mapped_by_words(self, prop, expected):
+        assert apply_module._property_type(prop) == expected
+
+    def test_yo_is_normalised(self):
+        assert apply_module._property_type({"property_type": "НЕЖИЛОЕ ПоМеЩеНиЕ"}) == "COMMERCIAL"

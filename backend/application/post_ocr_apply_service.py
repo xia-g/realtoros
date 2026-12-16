@@ -21,6 +21,7 @@ number.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
@@ -134,13 +135,20 @@ _INSERT_PROPERTY_SQL = text(
 )
 
 #: Analysis ``property_type`` / ``purpose`` vocabulary → ``app.properties.property_type``.
-_PROPERTY_TYPE_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("apartment", "квартира", "жилое помещение"), "APARTMENT"),
-    (("room", "комната"), "ROOM"),
-    (("house", "дом", "ижс", "жилой дом"), "HOUSE"),
-    (("land", "участок", "земельный"), "LAND"),
-    (("parking", "машино", "гараж"), "PARKING"),
-    (("commercial", "нежилое", "офис", "склад", "помещение"), "COMMERCIAL"),
+#:
+#: Сопоставление по границам слов, а не по подстрокам: «нежилое помещение» содержит
+#: «жилое помещение», и подстрочный поиск записывал нежилой объект как квартиру.
+#: «Помещение» без уточнения — последнее правило, после жилого.
+_PROPERTY_TYPE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("PARKING", re.compile(r"машино[\s-]?мест\w*|паркинг\w*|парковочн\w*|гараж\w*")),
+    # Дом раньше участка: «жилой дом с участком» — это дом, а не земля.
+    ("HOUSE", re.compile(r"жилой\s+дом\w*|\bдом\w*|коттедж\w*|\bижс\b")),
+    ("LAND", re.compile(r"земельн\w*|\bземл[яеи]\b|\bучаст\w*|\bижс\b")),
+    ("ROOM", re.compile(r"\bкомнат\w*")),
+    ("APARTMENT", re.compile(r"\bквартир\w*|апартамент\w*|\bжил\w+\s+помещени\w*")),
+    ("COMMERCIAL", re.compile(
+        r"нежил\w*|офис\w*|склад\w*|торгов\w*|коммерческ\w*|производственн\w*|\bпомещени\w*"
+    )),
 )
 
 
@@ -707,8 +715,9 @@ def _property_type(prop: Mapping[str, Any]) -> str:
         str(prop.get(key) or "").strip().lower()
         for key in ("property_type", "purpose", "category")
     ).strip()
-    for needles, code in _PROPERTY_TYPE_MAP:
-        if any(needle in raw for needle in needles):
+    raw = raw.replace("ё", "е")
+    for code, pattern in _PROPERTY_TYPE_RULES:
+        if pattern.search(raw):
             return code
     return "UNKNOWN"
 
