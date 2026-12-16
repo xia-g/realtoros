@@ -360,3 +360,49 @@ class TestPropertyTypeVocabulary:
 
     def test_yo_is_normalised(self):
         assert apply_module._property_type({"property_type": "НЕЖИЛОЕ ПоМеЩеНиЕ"}) == "COMMERCIAL"
+
+
+class TestPropertyExtract:
+    """Выписка ЕГРН уточняет карточку объекта, а не создаёт сделку."""
+
+    def test_egrn_is_a_property_extract(self):
+        assert apply_module._is_property_extract({"document_type": "egrn"}) is True
+        assert apply_module._is_property_extract(
+            {"document_type": "unknown", "routing": {"intent": "update_property"}}
+        ) is True
+
+    def test_contract_and_act_are_not(self):
+        assert apply_module._is_property_extract({"document_type": "dkp"}) is False
+        assert apply_module._is_property_extract({"document_type": "act"}) is False
+
+    def test_rightsholder_is_taken_from_the_extract_zone(self):
+        # В выписке рядом стоят «Получатель выписки» и «представитель
+        # правообладателя» — они не собственники.
+        text = (
+            "Получатель выписки: САНКТ-ПЕТЕРБУРГСКОЕ ГОСУДАРСТВЕННОЕ КАЗЕННОЕ УЧРЕЖДЕНИЕ "
+            "\"ИМУЩЕСТВО САНКТ-ПЕТЕРБУРГА\" (представитель правообладателя). "
+            "Правообладатель: от имени заявителя Шульгиной Ирины Юрьевны"
+        )
+        owners = apply_module._rightsholders(
+            text,
+            [
+                "Шульгина Ирина Юрьевна",
+                "САНКТ-ПЕТЕРБУРГСКОЕ ГОСУДАРСТВЕННОЕ КАЗЕННОЕ УЧРЕЖДЕНИЕ \"ИМУЩЕСТВО САНКТ-ПЕТЕРБУРГА\"",
+            ],
+        )
+        assert owners == ["Шульгина Ирина Юрьевна"]
+
+    def test_no_rightsholder_section_yields_nothing(self):
+        assert apply_module._rightsholders("Договор купли-продажи", ["Шульгина Ирина Юрьевна"]) == []
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [("1/2", (1, 2)), ("", (None, None)), ("0/2", (None, None)), ("мусор", (None, None))],
+    )
+    def test_share_is_parsed(self, raw, expected):
+        assert apply_module._parse_share(raw) == expected
+
+    def test_addresses_compare_without_punctuation(self):
+        assert apply_module._address_key("д. 18, корп. 3, литера. В") == apply_module._address_key(
+            "Д. 18 корп 3 ЛИТЕРА В"
+        )

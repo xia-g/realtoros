@@ -4,12 +4,20 @@ import { useRouter } from 'next/navigation'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from 'sonner'
 import { ApiError, api, authFetch, endpoints, uploadMultipart } from '@/lib/api-client'
-import { label } from '@/lib/i18n'
+import { label, money } from '@/lib/i18n'
 import { DOCUMENT_TYPE, PARTY_ROLE } from '@/lib/i18n/codes'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 const OCR_NODE_URL = process.env.NEXT_PUBLIC_OCR_NODE_URL || ''
 const SUPPORTED = ['PDF', 'JPG', 'JPEG', 'PNG', 'ZIP', 'DOC', 'DOCX', 'XLS', 'XLSX', 'XML', 'TXT']
+
+// Подписи полей карточки объекта — для сводки «что обновила выписка».
+const PROPERTY_FIELD_LABELS: Record<string, string> = {
+  property_type: 'Тип объекта',
+  total_area: 'Площадь, м²',
+  floor: 'Этаж',
+  address_raw: 'Адрес',
+}
 
 type Step = 'select' | 'upload' | 'ocr' | 'analyze' | 'deal' | 'deal_created' | 'done'
 
@@ -82,6 +90,9 @@ export default function DocumentsImportPage() {
   }
   // Всплывающее окно «Документ подписан?» при нажатии «Создать сделку» без отметки
   const [askSignature, setAskSignature] = useState<'create_deal' | null>(null)
+  // Результат применения выписки/справки об объекте: сделки нет, показываем,
+  // что именно обновилось в карточке.
+  const [extractResult, setExtractResult] = useState<any>(null)
 
 // Русификация значений бэкенда: тип сделки и стадия приходят кодами
 // (APARTMENT, DRAFT, ...) и без словаря печатались как есть.
@@ -523,7 +534,8 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
 
     // Галочка «подписан» не отдельная кнопка: ответ спрашивается здесь, в момент
     // создания сделки. Нет ответа — показываем всплывающее окно с двумя вариантами.
-    if (action === 'create_deal' && signed === null) {
+    const isExtract = analysis?.document_type === 'egrn'
+    if (action === 'create_deal' && signed === null && !isExtract) {
       setAskSignature('create_deal')
       return
     }
@@ -548,6 +560,12 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
       if (!resp.ok) {
         const detail = typeof data?.detail === 'string' ? data.detail : data?.detail?.message || `HTTP ${resp.status}`
         toast.error(detail)
+        return
+      }
+      // Выписка ЕГРН не создаёт сделку: она уточняет карточку объекта и права.
+      if (data.status === 'property_updated') {
+        setExtractResult(data)
+        toast.success('Объект обновлён по документу')
         return
       }
       if (!data.applied) {
@@ -850,8 +868,39 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                     </div>
                   )}
 
+                  {/* Выписка об объекте: что изменилось в карточке */}
+                  {extractResult && (
+                    <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
+                      <p className="font-medium text-emerald-900">Объект обновлён по документу</p>
+                      <ul className="mt-1 space-y-0.5 text-xs text-emerald-900">
+                        {Object.entries(extractResult.property_updates || {}).map(([field, change]: any) => (
+                          <li key={field}>
+                            {PROPERTY_FIELD_LABELS[field] || field}: {String(change?.from ?? '—')}
+                            {' → '}
+                            {String(change?.to ?? '—')}
+                          </li>
+                        ))}
+                        {extractResult.rights_added > 0 && (
+                          <li>Добавлено правообладателей: {extractResult.rights_added}</li>
+                        )}
+                        {extractResult.extracted?.registration_date && (
+                          <li>Дата регистрации права: {extractResult.extracted.registration_date}</li>
+                        )}
+                        {extractResult.extracted?.cadastral_value && (
+                          <li>Кадастровая стоимость: {money(Number(extractResult.extracted.cadastral_value))}</li>
+                        )}
+                        {extractResult.extracted?.encumbrances?.length > 0 && (
+                          <li>Обременения: {extractResult.extracted.encumbrances.join('; ')}</li>
+                        )}
+                      </ul>
+                      {(extractResult.warnings || []).map((w: string) => (
+                        <p key={w} className="mt-1 text-[11px] text-amber-700">{w}</p>
+                      ))}
+                    </div>
+                  )}
+
                   {/* Исполнение документа — галочки учитываются при нажатии «Создать сделку» */}
-                  {!pendingDeal && (
+                  {!pendingDeal && analysis?.document_type !== 'egrn' && (
                     <div className="mb-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
                       <div className="text-[10px] uppercase tracking-wide text-gray-500 mb-1">
                         Документ подписан?
@@ -887,7 +936,11 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                     {(!pendingDeal) ? (
                       <button onClick={() => goToDeal()} disabled={uploading}
                         className="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50">
-                        {uploading ? 'Создание...' : '📋 Создать сделку'}
+                        {uploading
+                          ? 'Применяю...'
+                          : analysis?.document_type === 'egrn'
+                            ? '🏠 Применить к объекту'
+                            : '📋 Создать сделку'}
                       </button>
                     ) : (
                       <button onClick={() => goToDeal()} disabled={uploading}

@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, replace
+from datetime import date as _date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 from uuid import UUID, uuid4
@@ -131,6 +132,66 @@ _INSERT_PROPERTY_SQL = text(
         :build_year, CAST(:user_id AS uuid), CAST(:user_id AS uuid)
     )
     RETURNING property_id::text
+    """
+)
+
+#: Документы, которые не создают сделку, а уточняют карточку объекта.
+#: Выписка ЕГРН описывает сам объект и зарегистрированные права; сделки в ней нет.
+_PROPERTY_EXTRACT_TYPES = ("egrn", "egrn_extract")
+_PROPERTY_EXTRACT_INTENTS = ("update_property",)
+
+
+def _is_property_extract(analysis: Mapping[str, Any]) -> bool:
+    """True, если документ — выписка/справка об объекте, а не сделка."""
+    doc_type = str(analysis.get("document_type") or "").strip().lower()
+    if doc_type in _PROPERTY_EXTRACT_TYPES:
+        return True
+    routing = analysis.get("routing") or {}
+    return str(routing.get("intent") or "").strip().lower() in _PROPERTY_EXTRACT_INTENTS
+
+
+#: Обновление карточки объекта тем, что сказано в документе.
+#: `COALESCE(:x, column)` — незаполненное в документе поле остаётся как было.
+_UPDATE_PROPERTY_SQL = text(
+    """
+    UPDATE app.properties
+       SET total_area = COALESCE(:total_area, total_area),
+           floor = COALESCE(:floor, floor),
+           property_type = COALESCE(:property_type, property_type),
+           address_raw = COALESCE(:address, address_raw),
+           updated_at = now(),
+           updated_by = CAST(:user_id AS uuid)
+     WHERE property_id = CAST(:property_id AS uuid)
+    """
+)
+
+#: Правообладатель из выписки. Повтор не вставляем: у одного объекта один владелец.
+_INSERT_RIGHT_SQL = text(
+    """
+    INSERT INTO app.property_rights (
+        right_id, property_id, tenant_id, owner_name,
+        share_numerator, share_denominator, registration_number, registration_date
+    )
+    SELECT gen_random_uuid(), CAST(:property_id AS uuid), CAST(:tenant_id AS uuid),
+           CAST(:owner_name AS varchar),
+           COALESCE(CAST(:share_numerator AS integer), 1),
+           COALESCE(CAST(:share_denominator AS integer), 1),
+           COALESCE(CAST(:registration_number AS varchar), ''),
+           CAST(:registration_date AS date)
+     WHERE NOT EXISTS (
+        SELECT 1 FROM app.property_rights
+         WHERE property_id = CAST(:property_id AS uuid)
+           AND lower(owner_name) = lower(CAST(:owner_name AS text))
+     )
+    """
+)
+
+#: Текущее состояние карточки — что показать оператору до/после.
+_PROPERTY_STATE_SQL = text(
+    """
+    SELECT property_type, total_area, floor, address_raw
+      FROM app.properties
+     WHERE property_id = CAST(:property_id AS uuid)
     """
 )
 
@@ -245,6 +306,31 @@ class PostOcrApplyService:
     ) -> dict[str, Any]:
         analysis = dict(analysis or {})
         await self._bind(tenant_id, user_id)
+
+        # Выписка ЕГРН описывает объект и права, а не сделку: её применение —
+        # обновление карточки объекта, а не создание сделки. Договор в выписке
+        # упоминается только как основание права, поэтому ветка идёт первой.
+        if _is_property_extract(analysis):
+            if policy.mode != "apply" or not user_id:
+                return {
+                    "plan": {
+                        "action": "update_property",
+                        "mode": policy.mode,
+                        "document_type": analysis.get("document_type"),
+                        "reasons": ["apply_disabled" if policy.mode != "apply" else "no_user"],
+                    },
+                    "proposed_action": "update_property",
+                    "applied": False,
+                    "status": "review",
+                    "deal_id": None,
+                    "deal_number": None,
+                    "deal_stage": None,
+                    "error": None,
+                }
+            return await self._apply_property_extract(
+                tenant_id=tenant_id, user_id=user_id, analysis=analysis, document_id=document_id
+            )
+
         price = _as_decimal(transaction_price if transaction_price is not None else _price_from(analysis))
         property_id = property_id or await self._property_from_analysis(tenant_id, analysis)
 
@@ -621,6 +707,189 @@ class PostOcrApplyService:
                 return str(existing["deal_id"]), str(existing["deal_number"])
             raise
 
+    async def _intake_text(self, document_id: str | UUID) -> str:
+        row = (
+            await self._session.execute(_INTAKE_TEXT_SQL, {"document_id": str(document_id)})
+        ).first()
+        return str(row[0] or "") if row else ""
+
+    async def _apply_property_extract(
+        self,
+        *,
+        tenant_id: str | UUID,
+        user_id: str | UUID,
+        analysis: Mapping[str, Any],
+        document_id: str | UUID,
+    ) -> dict[str, Any]:
+        """Применить выписку/справку об объекте: карточка + зарегистрированные права.
+
+        Берём максимум того, что документ действительно утверждает: кадастровый
+        номер и адрес (ими объект и находится), тип, площадь, этаж, дату
+        регистрации права, правообладателей. Чего в карточке нет (кадастровая
+        стоимость, обременения) — возвращаем в отчёте, а не теряем.
+        """
+        prop = next(
+            (item for item in analysis.get("properties") or [] if isinstance(item, Mapping)),
+            None,
+        )
+        result: dict[str, Any] = {
+            "plan": {
+                "action": "update_property",
+                "mode": "apply",
+                "document_type": analysis.get("document_type"),
+                "reasons": [],
+            },
+            "proposed_action": "update_property",
+            "applied": False,
+            "status": "review",
+            "deal_id": None,
+            "deal_number": None,
+            "deal_stage": None,
+            "error": None,
+            "property_id": None,
+            "property_updates": {},
+            "rights_added": 0,
+            "extracted": {},
+            "warnings": [],
+        }
+        if not prop:
+            result["error"] = "PROPERTY_NOT_DESCRIBED"
+            result["warnings"] = ["В документе не описан объект недвижимости"]
+            return result
+
+        property_id = await self._property_from_analysis(
+            tenant_id, analysis, user_id=user_id, create=True
+        )
+        if not property_id:
+            result["error"] = "PROPERTY_UNRESOLVED"
+            result["warnings"] = ["Не удалось определить объект: нет кадастрового номера и адреса"]
+            return result
+        result["property_id"] = property_id
+
+        before = (
+            await self._session.execute(_PROPERTY_STATE_SQL, {"property_id": property_id})
+        ).mappings().first() or {}
+
+        area = _positive_decimal(prop.get("area_sqm"))
+        floor = _as_int(prop.get("floor"))
+        mapped_type = _property_type(prop)
+        # Адрес из OCR содержит опечатки («литера. В»), поэтому заполняем только
+        # пустое поле, а расхождение показываем оператору вместо перезаписи.
+        address = str(prop.get("address") or "").strip() or None
+        current_address = str(before.get("address_raw") or "").strip()
+        if current_address:
+            if address and _address_key(address) != _address_key(current_address):
+                result["warnings"].append(
+                    f"Адрес в документе отличается от карточки: «{address}» — оставлен адрес карточки"
+                )
+            address = None
+
+        await self._session.execute(
+            _UPDATE_PROPERTY_SQL,
+            {
+                "property_id": property_id,
+                "user_id": str(user_id),
+                "total_area": area,
+                "floor": floor,
+                "property_type": None if mapped_type == "UNKNOWN" else mapped_type,
+                "address": address,
+            },
+        )
+        after = (
+            await self._session.execute(_PROPERTY_STATE_SQL, {"property_id": property_id})
+        ).mappings().first() or {}
+        result["property_updates"] = {
+            field: {"from": _jsonable(before.get(field)), "to": _jsonable(after.get(field))}
+            for field in ("property_type", "total_area", "floor", "address_raw")
+            if _jsonable(before.get(field)) != _jsonable(after.get(field))
+        }
+
+        # Права: только те, кого документ называет правообладателем. Получатель
+        # выписки и представитель собственника в права не попадают.
+        registration_date = _as_date((analysis.get("key_dates") or {}).get("registration_date"))
+        share_numerator, share_denominator = _parse_share(prop.get("share"))
+        raw_text = await self._intake_text(document_id)
+        candidates: list[str] = []
+        for person in analysis.get("persons") or []:
+            name = str(person.get("full_name") or "").strip()
+            if name:
+                candidates.append(name)
+        for organization in analysis.get("organizations") or []:
+            name = str(organization.get("name") or "").strip()
+            if name:
+                candidates.append(name)
+        owners = _rightsholders(raw_text, candidates)
+        if candidates and not owners:
+            result["warnings"].append(
+                "В документе не найден раздел «Правообладатель» — правообладатели "
+                "показаны в отчёте, но в права не записаны"
+            )
+            result["extracted"]["owners_unconfirmed"] = candidates
+
+        existing = {
+            str(row[0]).lower()
+            for row in (
+                await self._session.execute(
+                    text(
+                        "SELECT owner_name FROM app.property_rights "
+                        "WHERE property_id = CAST(:property_id AS uuid)"
+                    ),
+                    {"property_id": property_id},
+                )
+            ).all()
+        }
+        added = 0
+        if owners and not registration_date:
+            result["warnings"].append(
+                "Дата государственной регистрации права в документе не найдена — "
+                "правообладатели показаны в отчёте, но в права не записаны"
+            )
+            result["extracted"]["owners"] = owners
+        for name in (dict.fromkeys(owners) if registration_date else ()):
+            if name.lower() in existing:
+                continue
+            await self._session.execute(
+                _INSERT_RIGHT_SQL,
+                {
+                    "property_id": property_id,
+                    "tenant_id": str(tenant_id),
+                    "owner_name": name[:255],
+                    "share_numerator": share_numerator,
+                    "share_denominator": share_denominator,
+                    "registration_number": str(
+                        (analysis.get("key_dates") or {}).get("registration_number") or ""
+                    ),
+                    "registration_date": registration_date,
+                },
+            )
+            existing.add(name.lower())
+            added += 1
+        result["rights_added"] = added
+
+        cadastral_value = next(
+            (
+                amount.get("amount")
+                for amount in analysis.get("amounts") or []
+                if str(amount.get("kind") or "") == "cadastral_value"
+            ),
+            None,
+        )
+        if cadastral_value:
+            result["extracted"]["cadastral_value"] = str(cadastral_value)
+        if registration_date:
+            result["extracted"]["registration_date"] = registration_date.isoformat()
+        encumbrances = list(prop.get("encumbrances") or [])
+        if encumbrances:
+            result["extracted"]["encumbrances"] = encumbrances
+        if cadastral_value or encumbrances:
+            result["warnings"] = [
+                "Кадастровая стоимость и обременения извлечены, но в карточке объекта "
+                "для них нет полей — они показаны в отчёте применения"
+            ]
+
+        result.update(applied=True, status="property_updated")
+        return result
+
     async def _property_from_analysis(
         self,
         tenant_id: str | UUID,
@@ -720,6 +989,85 @@ def _property_type(prop: Mapping[str, Any]) -> str:
         if pattern.search(raw):
             return code
     return "UNKNOWN"
+
+
+_INTAKE_TEXT_SQL = text(
+    """
+    SELECT COALESCE(
+        metadata->'ocr_result'->'normalized_document'->>'raw_text', ''
+    ) AS raw_text
+      FROM public.document_intake
+     WHERE document_id::text = :document_id
+    """
+)
+
+#: Слова, которые вводят зону правообладателя в выписке.
+_RIGHTSHOLDER_LABEL = re.compile(r"правообладател\w*\s*:", re.IGNORECASE)
+
+
+def _rightsholders(raw_text: str, candidates: list[str]) -> list[str]:
+    """Кого документ называет правообладателем.
+
+    В выписке рядом стоят «Получатель выписки» и «(представитель правообладателя)»,
+    и они не собственники. Поэтому берём только имена, встречающиеся в зоне после
+    метки «Правообладатель:», и сравниваем по основе фамилии/названия — в тексте
+    они стоят в косвенном падеже («Шульгиной Ирины Юрьевны»).
+    """
+    text = " ".join((raw_text or "").split())
+    if not text or not candidates:
+        return []
+    labels = list(_RIGHTSHOLDER_LABEL.finditer(text))
+    if not labels:
+        return []
+    zones = " ".join(text[m.end() : m.end() + 400] for m in labels).lower()
+    owners: list[str] = []
+    for name in candidates:
+        # Основа фамилии/названия: в выписке они стоят в косвенном падеже
+        # («Шульгиной»), поэтому сравниваем по первым 6 символам.
+        stem = name.split()[0][:6].lower() if name.split() else ""
+        if len(stem) >= 5 and stem in zones:
+            owners.append(name)
+    return owners
+
+
+def _address_key(value: str) -> str:
+    """Сравнение адресов без регистра, пунктуации и лишних пробелов."""
+    return " ".join(re.sub(r"[^\w\s]", " ", str(value or "").lower()).split())
+
+
+def _parse_share(value: Any) -> tuple[int | None, int | None]:
+    """«1/2» из выписки → (1, 2). Пусто → доли по умолчанию (целый объект)."""
+    raw = str(value or "").strip()
+    if "/" not in raw:
+        return None, None
+    numerator, _, denominator = raw.partition("/")
+    try:
+        num, den = int(numerator.strip()), int(denominator.strip())
+    except ValueError:
+        return None, None
+    if num <= 0 or den <= 0:
+        return None, None
+    return num, den
+
+
+def _as_date(value: Any) -> _date | None:
+    """Строка «2026-07-02» → date: asyncpg ждёт date, а не str."""
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        return _date.fromisoformat(raw[:10])
+    except ValueError:
+        return None
+
+
+def _jsonable(value: Any) -> Any:
+    """Значение из БД в JSON-пригодный вид (для отчёта «было → стало»)."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Decimal):
+        return str(value)
+    return str(value)
 
 
 def _positive_decimal(value: Any) -> Decimal | None:
