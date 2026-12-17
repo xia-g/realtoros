@@ -1389,9 +1389,25 @@
         "evidence": [],
         "created_at": "2026-12-17T14:40:00Z",
         "updated_at": "2026-12-17T14:34:07Z"
+      },
+      {
+        "decision_id": "ADR-060-REV2",
+        "title": "ADR-060 ред.2: четыре слоя платёжного учёта вместо флага contour",
+        "context": "Рецензия Owner: contour смешивал движение денег, экономическую сущность и налоговую квалификацию; миграция 124 не запускается до утверждения артефактов.",
+        "decision": "Единый журнал денег; 4 слоя (deal_payments → payment_allocations → payment_tax_assessments → ledger_entries); contour — производное представление; fail-closed к pending_confirmation; переклассификация отдельным событием со сторно; VATTreatmentService отдельно; миграция 124 только после приёмки A1–A12.",
+        "rationale": "Технически безупречная система не должна автоматически и необратимо признавать операцию налоговым доходом по грубой категории.",
+        "status": "approved",
+        "owner_approval": "",
+        "affected_packages": [],
+        "consequences": [],
+        "open_questions": [],
+        "supersedes": "",
+        "evidence": [],
+        "created_at": "2026-12-17T21:18:06Z",
+        "updated_at": "2026-12-17T21:18:06Z"
       }
     ],
-    "last_updated": "2026-12-17T14:34:08Z",
+    "last_updated": "2026-12-17T21:18:06Z",
     "updated_by": "hermes"
   }
 }

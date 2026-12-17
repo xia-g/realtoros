@@ -1613,9 +1613,31 @@
         "verification_date": "2026-12-16T16:45:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "EVID-PAY-124-ACCEPTANCE",
+        "task_id": "PAY-DOMAIN-124",
+        "evidence_type": "integration_test",
+        "description": "A1–A12 + VAT на свежей БД reos_pay124 (bootstrap_test_db): 13 passed; БД и роль после прогона удалены",
+        "source_path_or_reference": "backend/tests/integration/test_payment_migration_124_acceptance.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-17T21:18:06Z",
+        "verification_result": "passed",
+        "verified_by": "opus"
+      },
+      {
+        "evidence_id": "EVID-PAY-124-UNIT",
+        "task_id": "PAY-DOMAIN-124",
+        "evidence_type": "unit_test",
+        "description": "env -u DATABASE_URL pytest backend/tests/unit: 3426 passed, 13 skipped, 1 failed (известный сетевой тест tiktoken в test_context_builder.py::TestTokenCounter::test_count_tokens_caching)",
+        "source_path_or_reference": "backend/tests/unit",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-17T21:18:06Z",
+        "verification_result": "passed_with_known_network_failure",
+        "verified_by": "opus"
       }
     ],
-    "last_updated": "2026-12-16T16:47:13Z",
+    "last_updated": "2026-12-17T21:18:06Z",
     "updated_by": "hermes"
   }
 }

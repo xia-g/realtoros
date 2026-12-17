@@ -4451,9 +4451,52 @@
           "Нужно решить формат хранения агентского договора: отдельная сущность или документ с извлечёнными условиями"
         ],
         "next_action": "Доделать вес номера договора и извлечение адреса в резолвере, затем строить учёт вознаграждения"
+      },
+      {
+        "task_id": "PAY-DOMAIN-124",
+        "title": "Платёжный домен: миграция 124 и доменные сервисы (ADR-060 ред.2)",
+        "description": "Реализовать четыре слоя учёта денег по рецензии Owner: deal_payments, payment_allocations, payment_tax_assessments, payment_reclassification_events; сервисы классификации/проведения/переклассификации/TaxProjection/VATTreatmentService; приёмка A1–A12.",
+        "phase": "Phase 2",
+        "architecture_package": "",
+        "status": "completed",
+        "priority": "high",
+        "dependencies": [],
+        "assigned_agent": "",
+        "created_at": "2026-12-17T21:18:06Z",
+        "updated_at": "2026-12-17T21:18:06Z",
+        "acceptance_criteria": [
+          "A1–A12 зелёные на БД с миграцией 124",
+          "INV-1..INV-20 отражены в коде/тестах",
+          "Миграция 124 не применена к рабочей БД без отдельного разрешения"
+        ],
+        "implementation_summary": "Миграция backend/migrations/ddl/124_payment_domain.sql (4 таблицы + payment_id/tax_assessment_id в app.ledger_entries, уникальный индекс реимпорта, уникальный активный assessment). Сервисы в backend/application/payment_domain/: classification.py (матрица, ККТ ст.346.17, ПКО≠чек, запрет авто-транзита ст.251, fail-closed), recording.py (INV-1/2/3/15/16, идемпотентный реимпорт, атомарное проведение, переклассификация со сторно и событием, производный остаток задатка), projection.py (TaxProjection из активных квалификаций, сумма по аллокации), vattreatment.py (ст.161 отдельно). Миграция добавлена в bootstrap_test_db.py. Приёмочный тест backend/tests/integration/test_payment_migration_124_acceptance.py покрывает A1–A12 + VAT.",
+        "verification_status": "verified",
+        "evidence_references": [
+          "EVID-PAY-124-ACCEPTANCE",
+          "EVID-PAY-124-UNIT"
+        ],
+        "modified_files": [
+          "backend/migrations/ddl/124_payment_domain.sql",
+          "backend/application/payment_domain/__init__.py",
+          "backend/application/payment_domain/classification.py",
+          "backend/application/payment_domain/recording.py",
+          "backend/application/payment_domain/projection.py",
+          "backend/application/payment_domain/vattreatment.py",
+          "backend/scripts/bootstrap_test_db.py",
+          "backend/tests/integration/test_payment_migration_124_acceptance.py",
+          "docs/adr/ADR-060-two-accounting-contours.md",
+          "docs/architecture/payments/"
+        ],
+        "unresolved_issues": [
+          "Миграция 124 не применена к рабочей базе (нужно отдельное разрешение Owner)",
+          "BankStatementService/_apply_payment ещё не переведён на PaymentRecordingService",
+          "VATTreatmentService и TaxProjection не подключены к API/UI отчётов",
+          "A7 закрытая сделка: проверено идемпотентное повторное проведение и корректировка; отдельного запрета повторного закрытия комиссии в коде пока нет"
+        ],
+        "next_action": "Перевести BankStatementService и ручной ввод на PaymentRecordingService; прогнать полный unit-набор и применить 124 к рабочей БД после разрешения"
       }
     ],
-    "last_updated": "2026-12-17T14:33:42Z",
+    "last_updated": "2026-12-17T21:18:06Z",
     "updated_by": "hermes"
   }
 }

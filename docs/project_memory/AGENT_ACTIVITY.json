@@ -1166,9 +1166,22 @@
           "frontend/lib/i18n/ru.ts"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "ACT-PAY-124-IMPL",
+        "task_id": "PAY-DOMAIN-124",
+        "activity_type": "implementation_and_verification",
+        "summary": "Реализованы миграция 124 и платёжные доменные сервисы по ADR-060 ред.2; A1–A12 зелёные; коммит c62e819; тестовая БД удалена.",
+        "timestamp": "2026-12-17T21:18:06Z",
+        "affected_artifacts": [
+          "backend/migrations/ddl/124_payment_domain.sql",
+          "backend/application/payment_domain/",
+          "backend/tests/integration/test_payment_migration_124_acceptance.py"
+        ],
+        "result": "success"
       }
     ],
-    "last_updated": "2026-12-16T16:45:49Z",
+    "last_updated": "2026-12-17T21:18:06Z",
     "updated_by": "hermes"
   }
 }
