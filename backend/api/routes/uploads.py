@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 from typing import Any
 from uuid import UUID, uuid4
@@ -994,6 +995,42 @@ async def apply_upload_job(
     )
 
 
+_ADDRESS_DASHES = str.maketrans({"‑": "-", "–": "-", "—": "-", "−": "-", "\u00a0": " "})
+
+
+def _address_from_text(text: str) -> str:
+    """Адрес из назначения платежа: «Адрес г.СПБ, наб. Петроградская д.18, корп.3…».
+
+    Модель у платёжного поручения оставляет ``properties[]`` пустым, поэтому
+    адрес берём из текста. Отрезаем хвост на словах-маркерах: после адреса в
+    назначении идут «Плательщик», «Получатель», «без НДС».
+    """
+    body = " ".join(str(text or "").translate(_ADDRESS_DASHES).split())
+    if not body:
+        return ""
+    candidate = ""
+    if match := re.search(r"адрес[^\w]{0,4}(.+)$", body, re.IGNORECASE):
+        candidate = match.group(1)
+    if not candidate:
+        # Адрес без слова «адрес» — начинается с типа улицы.
+        if match := re.search(
+            r"((?:ул|наб|просп|пр-т|пер|бул|пл|ш|дор)\.?\s*[А-ЯЁ][\w\-. ]{2,40},?\s*"
+            r"(?:д|дом)\.?\s*\d+.{0,80})",
+            body,
+        ):
+            candidate = match.group(1)
+    if not candidate:
+        return ""
+    cut = re.split(
+        r"\b(плательщик|получател|назначени|без\s+ндс|в\s+т\.ч|ндс)\b",
+        candidate,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
+    cut = cut.strip(" .,;:-")
+    return cut[:200] if len(cut) >= 10 else ""
+
+
 def _is_bank_statement(analysis) -> bool:
     doc_type = str((analysis or {}).get("document_type") or "").lower()
     return doc_type in {"bank_document", "bank_statement"}
@@ -1496,6 +1533,12 @@ async def get_upload_job(
                         address = str(prop["address"]).strip()
                     if cadastral and address:
                         break
+                # У платёжки модель блок properties[] оставляет пустым, но адрес
+                # почти всегда стоит в назначении платежа («Адрес г.СПБ, наб.
+                # Петроградская д.18, корп.3, лит.В, пом.20-Н»). Без него
+                # совпадение по адресу (вес 20) не работает вовсе.
+                if not address:
+                    address = _address_from_text(raw_text or "")
                 for amount in analysed.get("amounts") or []:
                     if isinstance(amount, dict) and amount.get("kind") == "price" and amount.get("amount"):
                         try: amount_val = _Dec(str(amount["amount"]))

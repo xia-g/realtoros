@@ -25,6 +25,10 @@ class SimilarityScorer:
     # Веса конфигурируемы
     WEIGHTS: dict[str, float] = {
         "cadastral_number": 45.0,
+        # Номер договора — самый надёжный признак для платёжного документа: в
+        # назначении платежа его пишут почти всегда, а адреса и кадастра там
+        # может не быть вовсе.
+        "contract_number": 40.0,
         "normalized_address": 20.0,
         "transaction_type": 15.0,
         "transaction_direction": 10.0,
@@ -35,8 +39,12 @@ class SimilarityScorer:
 
     CONFIDENCE_THRESHOLDS = {
         ConfidenceLevel.HIGH: 95.0,
-        ConfidenceLevel.MEDIUM: 80.0,
-        # below 80 = LOW
+        # Платёжные поручения редко несут кадастровый номер, поэтому maximum
+        # достижимый счет для них — договор (40) + адрес (20) + направление (10)
+        # = 70. Порог ревью ставим на 70, чтобы такой платёж шел оператору на
+        # подтверждение, а не порождал дубль сделки.
+        ConfidenceLevel.MEDIUM: 70.0,
+        # below 70 = LOW
     }
 
     def __init__(self, weights: dict[str, float] | None = None):
@@ -53,6 +61,23 @@ class SimilarityScorer:
         """Вычислить схожесть с объяснением."""
         evidence: list[MatchingEvidence] = []
         total_score = 0.0
+
+        # 0. Contract number: сравниваем по цифровой основе, «2182‑НП/И» и
+        # «2182-НШИ» — один договор (суффикс отмечает сторону/помещение).
+        from backend.core.contract_ref import same_contract
+
+        fp_contract = str(getattr(fp, "contract_number", "") or "")
+        c_contract = str(getattr(candidate, "contract_number", "") or "")
+        contract_match = same_contract(fp_contract, c_contract)
+        evidence.append(MatchingEvidence(
+            field="contract_number",
+            document_value=fp_contract,
+            candidate_value=c_contract,
+            weight=self.WEIGHTS["contract_number"],
+            matched=contract_match,
+        ))
+        if contract_match:
+            total_score += self.WEIGHTS["contract_number"]
 
         # 1. Cadastral number (45%)
         cadastral_field = fp.property_identity.cadastral_number if fp.property_identity else ""
