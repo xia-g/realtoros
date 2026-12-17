@@ -24,6 +24,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, Request
 from pydantic import BaseModel
 
+from backend.core.contract_ref import contract_from_text
 from backend.core.native_text import native_text
 from backend.core.one_c_statement import looks_like_1c_exchange
 from backend.services.deal_context_resolution.normalization import normalize_cadastral
@@ -1458,6 +1459,11 @@ async def get_upload_job(
                 }
 
             # Deal Resolution — match to existing deals
+            # tenant_id/user_id нужны резолверу: без них блок падал с
+            # «name 'tenant_id' is not defined» в try/except, и сопоставление
+            # со сделкой не выполнялось НИ РАЗУ — документ всегда «новая сделка».
+            tenant_id = tenant.organization_id
+            user_id = tenant.user_id
             resolution = None
             try:
                 _ensure_accounting_binding_path()
@@ -1532,6 +1538,10 @@ async def get_upload_job(
                     if contract_no and contract_dt:
                         break
 
+                # Номер договора — из назначения платежа, а не номер самой платёжки:
+                # «договор №2182‑НП/И» и «№171788» — разные вещи, и сделка ищется
+                # по первому.
+                contract_no = contract_from_text(raw_text) or contract_no
                 doc_fp = DocumentFingerprint(
                     document_id=job_id, document_type=final_type, document_role=document_role,
                     raw_text=raw_text, amount=amount_val, buyer=buyer, seller=seller,

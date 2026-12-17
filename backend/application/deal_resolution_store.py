@@ -115,10 +115,16 @@ class CanonicalDealStore:
     async def find_by_contract(self, contract_number: str) -> list[dict]:
         if not contract_number:
             return []
-        normalized = contract_number.replace("№", "").strip()
+        from backend.core.contract_ref import contract_core, normalize_contract
+
+        normalized = normalize_contract(contract_number)
         if not normalized:
             return []
-        return await self._fetch("d.deal_number ILIKE '%' || $2 || '%'", [normalized])
+        # Ищем по цифровой основе: в документах номер договора пишут
+        # «2182‑НП/И», а в карточке сделки он может быть «2182-НШИ» — суффикс
+        # меняется, номер остаётся.
+        needle = contract_core(normalized) or normalized
+        return await self._fetch("d.deal_number ILIKE '%' || $2 || '%'", [needle])
 
     async def find_by_date_range(self, doc_date: date | None, days: int = 30) -> list[dict]:
         """No contract date is stored on ``app.deals`` — nothing to search by."""
