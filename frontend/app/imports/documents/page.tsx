@@ -93,6 +93,14 @@ export default function DocumentsImportPage() {
   // Результат применения выписки/справки об объекте: сделки нет, показываем,
   // что именно обновилось в карточке.
   const [extractResult, setExtractResult] = useState<any>(null)
+  // Результат проведения выписки: сколько операций ушло в журнал.
+  const [statementResult, setStatementResult] = useState<any>(null)
+  // Предпросмотр проведения: что будет записано, без записи.
+  const [statementPreview, setStatementPreview] = useState<any>(null)
+  // Выписка по счёту: у неё нет сделки — ни этапов, ни контрагента-покупателя.
+  const isStatement =
+    result?.analysis?.analysis_mode === 'statement' ||
+    result?.analysis?.document_type === 'bank_statement'
 
 // Русификация значений бэкенда: тип сделки и стадия приходят кодами
 // (APARTMENT, DRAFT, ...) и без словаря печатались как есть.
@@ -573,6 +581,19 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
         return
       }
 
+      // Выписка по счёту: сделка не создаётся, операции проводятся в журнал.
+      if (data.status === 'statement_posted') {
+        const st = data.statement || {}
+        setStatementResult(st)
+        toast.success(
+          `Проведено операций: ${st.posted ?? 0}` +
+            (st.deals_linked ? `, привязано к сделкам: ${st.deals_linked}` : '') +
+            (st.drafts_created ? `, черновиков сделок: ${st.drafts_created}` : ''),
+        )
+        if (st.skipped) toast.info(`Пропущено строк: ${st.skipped}`)
+        return
+      }
+
       const docId = lifecycleDocIdRef.current || ''
       if (docId) markDocumentReady(docId).catch(() => {})
       const draft = data.deal_stage === 'DRAFT'
@@ -599,6 +620,28 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
       if (data.deal_id) router.push(`/deals/${data.deal_id}`)
     } catch (e: any) {
       toast.error(e?.message || 'Ошибка применения решения')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  // Предпросмотр проведения выписки: тот же разбор, но без записи в журнал.
+  const previewStatement = async () => {
+    setUploading(true)
+    try {
+      const resp = await authFetch(`/api/v1/upload/job/${result?.job_id}/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'create_deal', dry_run: true }),
+      })
+      const data = await resp.json().catch(() => null)
+      if (!resp.ok || !data) {
+        throw new Error(data?.error?.message || `Не удалось получить план проведения (${resp.status})`)
+      }
+      setStatementPreview(data.statement || {})
+      toast.success('План проведения построен — ничего не записано')
+    } catch (e: any) {
+      toast.error(e?.message || 'Не удалось получить план проведения')
     } finally {
       setUploading(false)
     }
@@ -769,13 +812,21 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                 {/* Deal card */}
                 <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl border border-blue-200 p-6">
                   <div className="flex items-center gap-3 mb-4">
-                    <span className="text-2xl">{pendingDeal ? '📎' : analysis.isNewDeal ? '🆕' : '📋'}</span>
+                    <span className="text-2xl">{isStatement ? '🏦' : pendingDeal ? '📎' : analysis.isNewDeal ? '🆕' : '📋'}</span>
                     <div>
                       <h2 className="text-lg font-semibold">
-                        {pendingDeal ? 'Привязка к сделке' : analysis.isNewDeal ? 'Новая сделка' : 'Существующая сделка'}
+                        {isStatement
+                          ? 'Выписка по счёту'
+                          : pendingDeal
+                            ? 'Привязка к сделке'
+                            : analysis.isNewDeal
+                              ? 'Новая сделка'
+                              : 'Существующая сделка'}
                       </h2>
                       <p className="text-sm text-gray-600">
-                        Тип: {analysis.dealTypeLabel} · Этап: {analysis.suggestedStage}
+                        {isStatement
+                          ? `Операций в файле: ${num(result?.statement?.operations || 0)} · сделка не создаётся`
+                          : `Тип: ${analysis.dealTypeLabel} · Этап: ${analysis.suggestedStage}`}
                       </p>
                     </div>
                   </div>
@@ -802,7 +853,90 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                     </div>
                   )}
 
-                  {/* Stage selector */}
+                  {/* Что даёт подтверждение выписки: проводки, привязка, черновики */}
+                  {isStatement && (
+                    <div className="rounded-lg border border-blue-200 bg-white/60 p-3 text-xs text-gray-700">
+                      <p className="font-medium mb-1">Что будет сделано при подтверждении:</p>
+                      <ul className="space-y-0.5 list-disc list-inside">
+                        <li>каждая операция станет проводкой в журнале (счёт 51 ↔ 60/62/76);</li>
+                        <li>платежи привязываются к сделкам по договору и сумме, если сделка найдена;</li>
+                        <li>черновики сделок создаются только если это включено в настройках;</li>
+                        <li>сделка для самой выписки не создаётся — это не документ сделки.</li>
+                      </ul>
+                      <p className="mt-2 text-[11px] text-gray-500">
+                        Оператор может поправить строки до проведения — они сохраняются в документе.
+                      </p>
+                    </div>
+                  )}
+
+                  {statementPreview && (
+                    <div className="mt-3 rounded-lg border bg-white p-3">
+                      <p className="text-sm font-medium">
+                        План проведения: {num(statementPreview.transactions || 0)} операций
+                        {statementPreview.posted !== undefined
+                          ? ` · к записи ${num(statementPreview.posted)}`
+                          : ''}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Ничего не записано — это предпросмотр. Первые строки и счета проводок:
+                      </p>
+                      <table className="mt-2 w-full text-xs">
+                        <thead className="text-muted-foreground">
+                          <tr>
+                            <th className="py-1 text-left font-medium">Дата</th>
+                            <th className="py-1 text-left font-medium">Контрагент</th>
+                            <th className="py-1 text-left font-medium">Направление</th>
+                            <th className="py-1 text-right font-medium">Сумма</th>
+                            <th className="py-1 text-left font-medium">Счета</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(statementPreview.preview?.plan || []).slice(0, 10).map((row: any, i: number) => (
+                            <tr key={i} className="border-t">
+                              <td className="py-1 whitespace-nowrap">{date(row.date)}</td>
+                              <td className="py-1 max-w-[16rem] truncate" title={row.counterparty}>{row.counterparty}</td>
+                              <td className="py-1">{row.direction === 'IN' ? 'приход' : 'расход'}</td>
+                              <td className="py-1 text-right whitespace-nowrap">{money(Number(row.amount))}</td>
+                              <td className="py-1 font-mono text-[11px]">{row.debit} / {row.credit}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {(statementPreview.preview?.plan || []).length > 10 && (
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          Показаны первые 10 из {num((statementPreview.preview?.plan || []).length)}.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {statementResult && (
+                    <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
+                      <p className="font-medium text-emerald-900">Выписка проведена</p>
+                      <ul className="mt-1 space-y-0.5 text-xs text-emerald-900">
+                        <li>Проведено операций: {num(statementResult.posted ?? 0)}</li>
+                        {statementResult.deals_linked > 0 && (
+                          <li>Привязано к сделкам: {num(statementResult.deals_linked)}</li>
+                        )}
+                        {statementResult.drafts_created > 0 && (
+                          <li>Создано черновиков сделок: {num(statementResult.drafts_created)}</li>
+                        )}
+                        {statementResult.skipped > 0 && (
+                          <li>Пропущено строк: {num(statementResult.skipped)}</li>
+                        )}
+                      </ul>
+                      {(statementResult.errors || []).slice(0, 3).map((e: string, i: number) => (
+                        <p key={i} className="mt-1 text-[11px] text-amber-700">{e}</p>
+                      ))}
+                      <div className="mt-2 flex gap-3 text-xs">
+                        <a href="/ledger/entries" className="text-blue-700 hover:underline">Журнал проводок →</a>
+                        <a href="/reconciliation/runs" className="text-blue-700 hover:underline">Сверка →</a>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Stage selector — у выписки этапов сделки нет */}
+                  {!isStatement && (
                   <div className="mt-4">
                     <h3 className="text-sm font-semibold text-gray-700 mb-2">Этап сделки:</h3>
                     <div className="flex flex-wrap gap-1.5">
@@ -819,6 +953,7 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                       ))}
                     </div>
                   </div>
+                  )}
 
                   {/* Resolution info */}
                   {result.resolution && analysis && (
@@ -952,7 +1087,7 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                   )}
 
                   {/* Исполнение документа — галочки учитываются при нажатии «Создать сделку» */}
-                  {!pendingDeal && analysis?.document_type !== 'egrn' && (
+                  {!pendingDeal && analysis?.document_type !== 'egrn' && !isStatement && (
                     <div className="mb-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
                       <div className="text-[10px] uppercase tracking-wide text-gray-500 mb-1">
                         Документ подписан?
@@ -985,6 +1120,12 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
 
                   {/* Action buttons */}
                   <div className="flex gap-3 mt-4">
+                    {isStatement && !statementResult && (
+                      <button onClick={previewStatement} disabled={uploading}
+                        className="px-4 py-2.5 bg-white border border-blue-300 text-blue-700 rounded-lg text-sm font-medium hover:bg-blue-50 disabled:opacity-50">
+                        🔍 Предпросмотр проведения
+                      </button>
+                    )}
                     {(!pendingDeal) ? (
                       <button onClick={() => goToDeal()} disabled={uploading}
                         className="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50">
@@ -992,7 +1133,9 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                           ? 'Применяю...'
                           : analysis?.document_type === 'egrn'
                             ? '🏠 Применить к объекту'
-                            : '📋 Создать сделку'}
+                            : isStatement
+                              ? '🏦 Подтвердить и провести выписку'
+                              : '📋 Создать сделку'}
                       </button>
                     ) : (
                       <button onClick={() => goToDeal()} disabled={uploading}

@@ -498,6 +498,8 @@ class JobApplyRequest(BaseModel):
     # contract produces a DRAFT deal (migration 114), not a claimed one.
     contract_signed: bool | None = None
     transfer_completed: bool | None = None
+    # Для выписки по счёту: показать, что будет проведено, ничего не записывая.
+    dry_run: bool = False
 
 
 
@@ -578,6 +580,7 @@ async def apply_manual_decision(
     deal_id: str | None = None,
     contract_signed: bool | None = None,
     transfer_completed: bool | None = None,
+    dry_run: bool = False,
 ) -> dict:
     """Apply a recognised document on an explicit human decision.
 
@@ -680,8 +683,25 @@ async def apply_manual_decision(
                     text=_statement_text(metadata),
                     create_drafts=drafts,
                     rows=_statement_rows(metadata),
+                    dry_run=dry_run,
                 )
+                # Шапку выписки (счёт, период, остатки) файл обмена 1С несёт в
+                # заголовке, а разбор текста её не видит — берём из анализа.
+                header = analysis if isinstance(analysis, dict) else {}
+                for key in ("account_number", "opening_balance", "closing_balance"):
+                    if not summary.get(key) and header.get(key):
+                        summary[key] = header[key]
+                if (not summary.get("period") or summary["period"] == ["None", "None"]) and header.get("period_from"):
+                    summary["period"] = [header.get("period_from"), header.get("period_to")]
                 await session.commit()
+                if dry_run:
+                    # Предпросмотр: оператор видит план (какие строки, какие
+                    # счета, что привяжется) до того, как что-то записано.
+                    return {
+                        "applied": False,
+                        "status": "statement_preview",
+                        "statement": summary,
+                    }
                 return {
                     "applied": summary["posted"] > 0,
                     "status": "statement_posted",
@@ -938,6 +958,7 @@ async def apply_upload_job(
         deal_id=payload.deal_id,
         contract_signed=payload.contract_signed,
         transfer_completed=payload.transfer_completed,
+        dry_run=payload.dry_run,
     )
 
 
