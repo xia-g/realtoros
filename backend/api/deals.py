@@ -436,6 +436,57 @@ async def get_deal_overview(
     }
 
 
+@router.get("/missing-documents")
+async def list_missing_deal_documents(
+    session: AsyncSession = Depends(get_bound_deal_session),
+    tenant: TenantContext = Depends(get_active_tenant_context),
+):
+    """Что не хватает по сделкам организации: обязательные, но не приложенные документы."""
+    tenant_id = str(require_tenant_id(tenant))
+    rows = (
+        await session.execute(
+            text(
+                """SELECT d.deal_id, d.deal_number, d.deal_stage,
+                          dp.requirement_id, dp.status AS requirement_status,
+                          COALESCE(r.label, r.document_type, '') AS label,
+                          COALESCE(r.document_type, '') AS document_type
+                   FROM app.deal_document_packages dp
+                   JOIN app.deals d ON d.deal_id = dp.deal_id
+                   LEFT JOIN app.document_requirements r ON r.id = dp.requirement_id
+                   WHERE d.tenant_id = CAST(:tenant_id AS uuid)
+                     AND d.deleted_at IS NULL
+                     AND dp.deleted_at IS NULL
+                     AND COALESCE(r.is_required, true)
+                     AND dp.document_id IS NULL
+                     AND dp.status NOT IN ('verified', 'attached', 'received')
+                   ORDER BY d.created_at, r.sort_order"""
+            ),
+            {"tenant_id": tenant_id},
+        )
+    ).mappings().all()
+    deals: dict[str, dict] = {}
+    for row in rows:
+        deal_key = str(row["deal_id"])
+        bucket = deals.setdefault(
+            deal_key,
+            {
+                "deal_id": deal_key,
+                "deal_number": row["deal_number"],
+                "deal_stage": row["deal_stage"],
+                "missing": [],
+            },
+        )
+        bucket["missing"].append(
+            {
+                "requirement_id": str(row["requirement_id"]) if row["requirement_id"] else "",
+                "label": row["label"],
+                "document_type": row["document_type"],
+                "status": row["requirement_status"],
+            }
+        )
+    return {"deals": list(deals.values()), "total_deals": len(deals)}
+
+
 @router.get("/{deal_id}", response_model=DealResponse)
 async def get_deal(
     deal_id: str,

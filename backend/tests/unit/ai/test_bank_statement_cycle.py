@@ -86,3 +86,53 @@ def test_posting_numbers_are_stable() -> None:
     assert _entry_number("ecf27084-aadb-47a8-8408-b903fabab0b6", 3) == _entry_number(
         "ecf27084-aadb-47a8-8408-b903fabab0b6", 3
     )
+
+
+def test_manual_rows_parse_and_validate() -> None:
+    from backend.application.bank_statement_cycle import transactions_from_dicts
+
+    rows = transactions_from_dicts(
+        [
+            {
+                "number": 7,
+                "operation_date": "15.01.2026",
+                "purpose": "Оплата поставщику по счёту № 5",
+                "debit": "1200.50",
+                "credit": "0",
+            }
+        ]
+    )
+    assert len(rows) == 1
+    assert rows[0].operation_date.isoformat() == "2026-01-15"
+    assert rows[0].debit == Decimal("1200.50")
+    assert rows[0].is_incoming is False
+
+    import pytest
+
+    with pytest.raises(ValueError):
+        transactions_from_dicts([{"operation_date": "2026-01-15", "debit": "0", "credit": "0"}])
+    with pytest.raises(ValueError):
+        transactions_from_dicts([{"operation_date": "bad-date", "debit": "1", "credit": "0"}])
+
+
+def test_dry_run_previews_without_session() -> None:
+    import asyncio
+
+    from backend.application.bank_statement_cycle import BankStatementService
+
+    service = BankStatementService(None)  # no DB access is allowed on preview
+    summary = asyncio.run(
+        service.process(
+            document_id="doc-1",
+            tenant_id="tenant-1",
+            text=STATEMENT,
+            dry_run=True,
+        )
+    )
+    assert summary["posted"] == 0
+    assert summary["transactions"] == 4
+    assert len(summary["preview"]["rows"]) == 4
+    assert len(summary["preview"]["plan"]) == 4
+    assert summary["preview"]["plan"][1]["direction"] == "IN"
+    assert summary["preview"]["plan"][1]["debit"] == "51"
+    assert summary["preview"]["plan"][1]["credit"] == "62"

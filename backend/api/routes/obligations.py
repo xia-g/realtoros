@@ -10,11 +10,21 @@ import uuid
 from datetime import date, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from backend.accounting.db.pool import get_pool
+from backend.api.dependencies import TenantContext, get_active_tenant_context
+from backend.api.tenant_accounting import resolve_accounting_companies
 
 router = APIRouter(prefix="/obligations", tags=["Obligations"])
+
+
+async def _org_company_ids(tenant: TenantContext) -> list[str]:
+    """Все компании организации; пусто → компания не привязана (fail closed)."""
+    mappings = await resolve_accounting_companies(tenant.organization_id)
+    if not mappings:
+        raise HTTPException(status_code=403, detail="ACCOUNTING_TENANT_UNMAPPED")
+    return [cid for cid, _ in mappings]
 
 OBLIGATION_TYPES = [
     "vat_payable",        # НДС к уплате
@@ -39,32 +49,36 @@ async def list_obligations(
     obligation_type: str | None = None,
     deal_id: str | None = None,
     limit: int = 50,
+    tenant: TenantContext = Depends(get_active_tenant_context),
 ):
-    """List obligations with optional filters."""
+    """List obligations with optional filters (scoped to the caller's organization)."""
+    allowed = await _org_company_ids(tenant)
+    if company_id and company_id not in allowed:
+        raise HTTPException(status_code=403, detail="TENANT_COMPANY_MISMATCH")
     pool = await get_pool()
     async with pool.acquire() as conn:
-        where = ["1=1"]
-        params: list[Any] = []
-        idx = 1
+        where = ["o.company_id = ANY($1::uuid[])"]
+        params: list[Any] = [[uuid.UUID(c) for c in allowed]]
+        idx = 2
 
         if company_id:
-            where.append(f"company_id = ${idx}")
+            where.append(f"o.company_id = ${idx}")
             params.append(company_id)
             idx += 1
         if status:
-            where.append(f"status = ${idx}")
+            where.append(f"o.status = ${idx}")
             params.append(status)
             idx += 1
         if obligation_type:
-            where.append(f"obligation_type = ${idx}")
+            where.append(f"o.obligation_type = ${idx}")
             params.append(obligation_type)
             idx += 1
         # Обязанности одной сделки: карточка сделки ссылается сюда, поэтому фильтр
         # нужен и по прямой привязке (linked_entity), и по документам сделки.
         if deal_id:
             where.append(
-                f"(linked_entity_type = 'deal' AND linked_entity_id = ${idx}::uuid"
-                f" OR document_id IN (SELECT document_id FROM app.documents WHERE deal_id = ${idx}::uuid))"
+                f"(o.linked_entity_type = 'deal' AND o.linked_entity_id = ${idx}::uuid"
+                f" OR o.document_id IN (SELECT document_id FROM app.documents WHERE deal_id = ${idx}::uuid))"
             )
             params.append(deal_id)
             idx += 1
@@ -84,12 +98,15 @@ async def list_obligations(
 
 
 @router.post("")
-async def create_obligation(body: dict):
-    """Create a new obligation."""
+async def create_obligation(body: dict, tenant: TenantContext = Depends(get_active_tenant_context)):
+    """Create a new obligation in the caller's organization."""
     required = ["company_id", "obligation_type", "title", "amount", "due_date"]
     for field in required:
         if field not in body:
             raise HTTPException(400, f"Missing required field: {field}")
+    allowed = await _org_company_ids(tenant)
+    if body["company_id"] not in allowed:
+        raise HTTPException(status_code=403, detail="TENANT_COMPANY_MISMATCH")
 
     pool = await get_pool()
     async with pool.acquire() as conn:
@@ -115,10 +132,16 @@ async def create_obligation(body: dict):
 
 
 @router.patch("/{obligation_id}")
-async def update_obligation(obligation_id: str, body: dict):
+async def update_obligation(obligation_id: str, body: dict, tenant: TenantContext = Depends(get_active_tenant_context)):
     """Update obligation status, amount, dates."""
+    allowed = await _org_company_ids(tenant)
     pool = await get_pool()
     async with pool.acquire() as conn:
+        owned = await conn.fetchrow(
+            "SELECT company_id FROM public.obligations WHERE id = $1", obligation_id
+        )
+        if not owned or str(owned["company_id"]) not in allowed:
+            raise HTTPException(404, "Obligation not found")
         # Build SET clause from provided fields
         setters: list[str] = []
         params: list[Any] = []
@@ -147,8 +170,9 @@ async def update_obligation(obligation_id: str, body: dict):
 
 
 @router.get("/overdue")
-async def overdue_obligations(days: int = 30):
-    """Get upcoming and overdue obligations."""
+async def overdue_obligations(days: int = 30, tenant: TenantContext = Depends(get_active_tenant_context)):
+    """Upcoming and overdue obligations across all companies of the organization."""
+    allowed = await _org_company_ids(tenant)
     pool = await get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
@@ -160,21 +184,28 @@ async def overdue_obligations(days: int = 30):
                       END as calendar_status
                FROM public.obligations o
                JOIN public.companies c ON c.id = o.company_id
-               WHERE o.status IN ('pending', 'overdue')
+               WHERE o.company_id = ANY($2::uuid[])
+                 AND o.status IN ('pending', 'overdue')
                  AND o.due_date <= CURRENT_DATE + $1::integer
                ORDER BY o.due_date ASC
             """,
             days,
+            [uuid.UUID(c) for c in allowed],
         )
         return [dict(r) for r in rows]
 
 
 @router.delete("/{obligation_id}", status_code=204)
-async def delete_obligation(obligation_id: str):
-    """Delete an obligation."""
+async def delete_obligation(obligation_id: str, tenant: TenantContext = Depends(get_active_tenant_context)):
+    """Delete an obligation from the caller's organization."""
+    allowed = await _org_company_ids(tenant)
     pool = await get_pool()
     async with pool.acquire() as conn:
-        result = await conn.execute("DELETE FROM public.obligations WHERE id = $1", obligation_id)
+        result = await conn.execute(
+            "DELETE FROM public.obligations WHERE id = $1 AND company_id = ANY($2::uuid[])",
+            obligation_id,
+            [uuid.UUID(c) for c in allowed],
+        )
         if result == "DELETE 0":
             raise HTTPException(404, "Obligation not found")
 

@@ -538,8 +538,11 @@ async def apply_manual_decision(
             metadata = json.loads(metadata or "{}")
         metadata = metadata or {}
         analysis = metadata.get("analysis")
-        if not isinstance(analysis, dict) or analysis.get("analysis_mode") != "llm":
+        is_statement = _is_bank_statement(analysis) or _statement_rows(metadata) is not None
+        if not is_statement and (not isinstance(analysis, dict) or analysis.get("analysis_mode") != "llm"):
             raise HTTPException(status_code=409, detail="ANALYSIS_NOT_READY")
+        if is_statement and not isinstance(analysis, dict):
+            analysis = {"document_type": "bank_statement"}
 
         # Сохраняем решение оператора о подписи/передаче в метаданные документа,
         # чтобы оно могло использоваться при subsequent действиях (снятие обязательств,
@@ -578,6 +581,33 @@ async def apply_manual_decision(
     async with async_session_factory() as session:
         await bind_sqlalchemy_session(session, actor)
         try:
+            if is_statement:
+                from backend.application.bank_statement_cycle import BankStatementService
+                from backend.core.settings import get_setting
+
+                drafts = bool(
+                    await get_setting(
+                        session,
+                        "ai.bank_statement.draft_deals.enabled",
+                        tenant_id=tenant.organization_id,
+                        use_cache=False,
+                    )
+                )
+                summary = await BankStatementService(
+                    session, actor_id=tenant.user_id
+                ).process(
+                    document_id=job_id,
+                    tenant_id=tenant.organization_id,
+                    text=_statement_text(metadata),
+                    create_drafts=drafts,
+                    rows=_statement_rows(metadata),
+                )
+                await session.commit()
+                return {
+                    "applied": summary["posted"] > 0,
+                    "status": "statement_posted",
+                    "statement": summary,
+                }
             policy = await ApplyPolicy.load(
                 session, tenant_id=tenant.organization_id, use_cache=False
             )
@@ -602,6 +632,50 @@ async def apply_manual_decision(
             raise HTTPException(status_code=500, detail=f"APPLY_FAILED: {e}") from e
         finally:
             await clear_sqlalchemy_session(session)
+
+
+class StatementRowsRequest(BaseModel):
+    """Отредактированные оператором строки банковской выписки."""
+
+    rows: list[dict[str, Any]]
+
+
+@router.put("/job/{job_id}/statement")
+async def save_statement_rows(
+    job_id: str,
+    payload: StatementRowsRequest,
+    tenant: AccountingTenant = Depends(get_accounting_tenant),
+):
+    """Сохранить ручные правки строк выписки до проведения."""
+    from backend.application.bank_statement_cycle import transactions_from_dicts
+
+    try:
+        transactions_from_dicts(payload.rows)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"BAD_STATEMENT_ROWS: {exc}") from exc
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT metadata FROM public.document_intake "
+            "WHERE document_id = $1 AND organization_id = $2",
+            job_id,
+            str(tenant.organization_id),
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        metadata = row["metadata"]
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata or "{}")
+        metadata = dict(metadata or {})
+        metadata["statement_rows"] = payload.rows
+        await conn.execute(
+            "UPDATE public.document_intake SET metadata = $3::jsonb, updated_at = now() "
+            "WHERE document_id = $1 AND organization_id = $2",
+            job_id,
+            str(tenant.organization_id),
+            json.dumps(metadata, default=str),
+        )
+    return {"saved": True, "rows": len(payload.rows)}
 
 
 class JobExecutionRequest(BaseModel):
@@ -793,6 +867,24 @@ def _is_bank_statement(analysis) -> bool:
     return doc_type in {"bank_document", "bank_statement"}
 
 
+def _statement_rows(metadata: dict) -> list[dict] | None:
+    rows = (metadata or {}).get("statement_rows")
+    return rows if isinstance(rows, list) else None
+
+
+def _statement_text(metadata: dict) -> str:
+    metadata = metadata or {}
+    if isinstance(metadata.get("statement_text"), str) and metadata["statement_text"]:
+        return metadata["statement_text"]
+    ocr = metadata.get("ocr_result")
+    if isinstance(ocr, dict) and isinstance(ocr.get("raw_text"), str):
+        return ocr["raw_text"]
+    normalized = metadata.get("normalized_document")
+    if isinstance(normalized, dict) and isinstance(normalized.get("raw_text"), str):
+        return normalized["raw_text"]
+    return ""
+
+
 async def _apply_post_ocr_result(
     *,
     document_id: str,
@@ -834,7 +926,24 @@ async def _apply_post_ocr_result(
         async with async_session_factory() as session:
             await bind_sqlalchemy_session(session, actor)
             try:
-                if _is_bank_statement(analysis) and text:
+                statement_meta: dict = {}
+                if _is_bank_statement(analysis):
+                    from sqlalchemy import text as _sql_text
+
+                    meta_row = (
+                        await session.execute(
+                            _sql_text(
+                                "SELECT metadata FROM public.document_intake "
+                                "WHERE document_id = CAST(:id AS uuid) "
+                                "AND organization_id = CAST(:org AS uuid)"
+                            ),
+                            {"id": str(document_id), "org": str(tenant.organization_id)},
+                        )
+                    ).first()
+                    if meta_row and meta_row[0]:
+                        raw_meta = meta_row[0]
+                        statement_meta = json.loads(raw_meta) if isinstance(raw_meta, str) else dict(raw_meta)
+                if _is_bank_statement(analysis) and (text or _statement_rows(statement_meta) is not None):
                     enabled = bool(
                         await get_setting(
                             session,
@@ -843,7 +952,7 @@ async def _apply_post_ocr_result(
                             use_cache=False,
                         )
                     )
-                    if enabled:
+                    if dry_run or enabled:
                         drafts = bool(
                             await get_setting(
                                 session,
@@ -852,14 +961,46 @@ async def _apply_post_ocr_result(
                                 use_cache=False,
                             )
                         )
+                        rows = _statement_rows(statement_meta)
                         summary = await BankStatementService(
                             session, actor_id=tenant.user_id
                         ).process(
                             document_id=document_id,
                             tenant_id=tenant.organization_id,
-                            text=text,
+                            text=text or "",
                             create_drafts=drafts,
+                            dry_run=dry_run,
+                            rows=rows,
                         )
+                        if dry_run:
+                            # Polling only previews parsed rows: nothing is
+                            # posted and no deal appears until the operator
+                            # confirms (and may edit the rows first).
+                            if _statement_rows(statement_meta) is None:
+                                from sqlalchemy import text as _sql_text
+
+                                await session.execute(
+                                    _sql_text(
+                                        "UPDATE public.document_intake "
+                                        "SET metadata = metadata || jsonb_build_object("
+                                        "'statement_rows', CAST(:rows AS jsonb), "
+                                        "'statement_text', CAST(:txt AS text)) "
+                                        "WHERE document_id = CAST(:id AS uuid) "
+                                        "AND organization_id = CAST(:org AS uuid)"
+                                    ),
+                                    {
+                                        "rows": json.dumps(summary["preview"]["rows"]),
+                                        "txt": text or "",
+                                        "id": str(document_id),
+                                        "org": str(tenant.organization_id),
+                                    },
+                                )
+                                await session.commit()
+                            return {
+                                "applied": False,
+                                "status": "statement_preview",
+                                "statement": summary,
+                            }
                         await session.commit()
                         return {
                             "applied": summary["posted"] > 0,

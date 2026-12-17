@@ -137,6 +137,64 @@ def parse_statement(text: str) -> ParsedStatement:
     return parsed
 
 
+def statement_to_dict(statement: ParsedStatement) -> dict[str, Any]:
+    """Serialisable view of a parsed statement (for preview and manual edits)."""
+    return {
+        "account_number": statement.account_number,
+        "period": [
+            str(statement.period_from) if statement.period_from else None,
+            str(statement.period_to) if statement.period_to else None,
+        ],
+        "opening_balance": str(statement.opening_balance) if statement.opening_balance is not None else None,
+        "closing_balance": str(statement.closing_balance) if statement.closing_balance is not None else None,
+        "rows": [
+            {
+                "number": tx.number,
+                "operation_date": str(tx.operation_date),
+                "document_number": tx.document_number,
+                "purpose": tx.purpose,
+                "counterparty": tx.counterparty,
+                "contract_number": tx.contract_number,
+                "debit": str(tx.debit),
+                "credit": str(tx.credit),
+            }
+            for tx in statement.transactions
+        ],
+    }
+
+
+def transactions_from_dicts(rows: list[dict[str, Any]]) -> list[StatementTransaction]:
+    """Build transactions from operator-edited rows; raises ValueError on bad input."""
+    result: list[StatementTransaction] = []
+    for index, row in enumerate(rows, start=1):
+        op_date = row.get("operation_date") or row.get("date")
+        if not op_date:
+            raise ValueError(f"row {index}: operation_date is required")
+        parsed_date = _date(str(op_date))
+        if parsed_date is None:
+            try:
+                parsed_date = date.fromisoformat(str(op_date)[:10])
+            except ValueError as exc:
+                raise ValueError(f"row {index}: bad operation_date {op_date!r}") from exc
+        debit = _amount(str(row.get("debit") or "0"))
+        credit = _amount(str(row.get("credit") or "0"))
+        if (debit == 0) == (credit == 0):
+            raise ValueError(f"row {index}: exactly one of debit/credit must be positive")
+        result.append(
+            StatementTransaction(
+                number=int(row.get("number") or index),
+                operation_date=parsed_date,
+                document_number=str(row.get("document_number") or ""),
+                purpose=str(row.get("purpose") or ""),
+                counterparty=str(row.get("counterparty") or ""),
+                contract_number=str(row.get("contract_number") or ""),
+                debit=debit,
+                credit=credit,
+            )
+        )
+    return result
+
+
 def posting_accounts(tx: StatementTransaction) -> tuple[str, str]:
     """(debit account, credit account) for one operation of the statement."""
     purpose = tx.purpose.lower()
@@ -164,10 +222,14 @@ class BankStatementService:
         *,
         document_id: str,
         tenant_id: str | UUID,
-        text: str,
+        text: str = "",
         create_drafts: bool = True,
+        dry_run: bool = False,
+        rows: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        statement = parse_statement(text)
+        statement = parse_statement(text) if text else ParsedStatement()
+        if rows is not None:
+            statement.transactions = transactions_from_dicts(rows)
         summary: dict[str, Any] = {
             "account_number": statement.account_number,
             "period": [str(statement.period_from), str(statement.period_to)],
@@ -180,7 +242,23 @@ class BankStatementService:
             "drafts_created": 0,
             "entries": [],
             "errors": [],
+            "preview": statement_to_dict(statement),
         }
+        if dry_run:
+            summary["preview"]["plan"] = [
+                {
+                    "number": tx.number,
+                    "date": str(tx.operation_date),
+                    "direction": "IN" if tx.is_incoming else "OUT",
+                    "amount": str(tx.amount),
+                    "debit": posting_accounts(tx)[0],
+                    "credit": posting_accounts(tx)[1],
+                    "counterparty": tx.counterparty,
+                    "contract_number": tx.contract_number,
+                }
+                for tx in statement.transactions
+            ]
+            return summary
         for tx in statement.transactions:
             entry_number = _entry_number(document_id, tx.number)
             if await self._entry_exists(tenant_id, entry_number):

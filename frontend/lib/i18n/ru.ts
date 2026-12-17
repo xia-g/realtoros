@@ -112,6 +112,7 @@ export const RU = {
     taxPolicies: 'Политики',
     taxOptimization: 'Оптимизация',
     reportsDrafts: 'Черновики',
+    reportsTurnover: 'Оборотная ведомость',
     reportsTemplates: 'Шаблоны',
     reportsAudit: 'Аудит',
     reconciliationRuns: 'Запуски',
@@ -129,6 +130,7 @@ export const RU = {
     companies: 'Компании',
     settings: 'Настройки',
     obligations: 'Обязательства',
+    scheduler: 'Шедулер',
   },
 
   deals: {
