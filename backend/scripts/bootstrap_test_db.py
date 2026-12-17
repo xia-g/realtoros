@@ -74,6 +74,7 @@ AFTER_PRIVILEGES = [
     "121_document_calendar_settings.sql",
     "122_deal_tax_settings.sql",
     "123_property_attributes.sql",
+    "124_payment_domain.sql",
 ]
 
 ALEMBIC_REVISION = "001_canonical_schema_baseline"
