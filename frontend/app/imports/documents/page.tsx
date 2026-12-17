@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import { Sidebar } from '@/components/layout/sidebar'
 import { toast } from 'sonner'
 import { ApiError, api, authFetch, endpoints, uploadMultipart } from '@/lib/api-client'
-import { label, money } from '@/lib/i18n'
+import { label, money, num, date } from '@/lib/i18n'
 import { DOCUMENT_TYPE, PARTY_ROLE } from '@/lib/i18n/codes'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
@@ -692,7 +692,7 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                   onDrop={handleDrop}
                   onClick={() => document.getElementById('file-input')?.click()}>
                   <input id="file-input" type="file"
-                    accept=".pdf,.jpg,.jpeg,.png,.zip,.doc,.docx,.xls,.xlsx,.xml,.txt"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv,.md,.log"
                     className="hidden"
                     onChange={e => setFile(e.target.files?.[0] || null)} />
                   <div className="text-4xl mb-2">📤</div>
@@ -865,6 +865,58 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                           ))}
                         </div>
                       </div>
+                    </div>
+                  )}
+
+                  {/* Выписка по счёту (обмен 1С): строки операций из файла */}
+                  {result?.statement?.rows?.length > 0 && (
+                    <div className="mb-4 rounded-lg border overflow-hidden">
+                      <div className="flex items-center justify-between bg-slate-50 px-3 py-2">
+                        <p className="text-sm font-medium">
+                          Выписка по счёту: {num(result.statement.operations)} операций
+                        </p>
+                        {result.analysis?.account_number && (
+                          <p className="text-xs text-muted-foreground">
+                            счёт {result.analysis.account_number}
+                            {result.analysis.period_from && result.analysis.period_to
+                              ? ` · ${date(result.analysis.period_from)} — ${date(result.analysis.period_to)}`
+                              : ''}
+                          </p>
+                        )}
+                      </div>
+                      <table className="w-full text-xs">
+                        <thead className="bg-white text-muted-foreground">
+                          <tr>
+                            <th className="px-3 py-1 text-left font-medium">Дата</th>
+                            <th className="px-3 py-1 text-left font-medium">№</th>
+                            <th className="px-3 py-1 text-left font-medium">Контрагент</th>
+                            <th className="px-3 py-1 text-right font-medium">Приход</th>
+                            <th className="px-3 py-1 text-right font-medium">Расход</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {result.statement.rows.slice(0, 20).map((row: any, i: number) => (
+                            <tr key={i} className="border-t">
+                              <td className="px-3 py-1 whitespace-nowrap">{date(row.operation_date)}</td>
+                              <td className="px-3 py-1 whitespace-nowrap">{row.document_number}</td>
+                              <td className="px-3 py-1 max-w-[22rem] truncate" title={row.purpose}>
+                                {row.counterparty}
+                              </td>
+                              <td className="px-3 py-1 text-right whitespace-nowrap">
+                                {Number(row.credit) > 0 ? money(Number(row.credit)) : ''}
+                              </td>
+                              <td className="px-3 py-1 text-right whitespace-nowrap">
+                                {Number(row.debit) > 0 ? money(Number(row.debit)) : ''}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {result.statement.rows.length > 20 && (
+                        <p className="px-3 py-2 text-[11px] text-muted-foreground">
+                          Показаны первые 20 из {num(result.statement.rows.length)} — файл сохранён целиком.
+                        </p>
+                      )}
                     </div>
                   )}
 

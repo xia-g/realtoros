@@ -16,7 +16,7 @@ const DOCUMENT_TYPES = [
   { value: 'other', label: 'Другое' },
 ]
 
-const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xlsx'
+const ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv,.md,.log'
 
 export default function DocumentUploadPage() {
   const router = useRouter()

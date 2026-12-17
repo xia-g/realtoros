@@ -70,7 +70,14 @@ ALLOWED_EXTENSION_MIME: dict[str, str] = {
     ".webp": "image/webp",
     ".doc": "application/msword",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    # Текстовые документы: выписки и справки часто присылают файлом .txt/.csv.
+    # Читаются как есть, без OCR (backend/core/native_text.py).
+    ".txt": "text/plain",
+    ".csv": "text/csv",
+    ".md": "text/markdown",
+    ".log": "text/plain",
 }
 
 #: Accepted MIME aliases that are equivalent to a canonical entry.
@@ -78,6 +85,15 @@ MIME_EQUIVALENTS: dict[str, str] = {
     "image/jpg": "image/jpeg",
     "image/pjpeg": "image/jpeg",
     "application/x-pdf": "application/pdf",
+    # Браузеры и офисные программы называют одни и те же текстовые форматы
+    # по-разному; без этих пар .txt и .csv отвергались бы как «не тот MIME».
+    "text/x-markdown": "text/markdown",
+    "text/x-log": "text/plain",
+    "text/plain;charset=utf-8": "text/plain",
+    "application/csv": "text/csv",
+    "application/x-csv": "text/csv",
+    "text/x-csv": "text/csv",
+    "application/vnd.ms-excel.sheet.macroenabled.12": "application/vnd.ms-excel",
 }
 
 #: Magic-byte prefixes used as content sniffing (defence in depth).
@@ -89,6 +105,7 @@ _MAGIC_PREFIXES: dict[str, tuple[bytes, ...]] = {
     ".webp": (b"RIFF",),
     ".doc": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",),
     ".docx": (b"PK\x03\x04",),
+    ".xls": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",),
     ".xlsx": (b"PK\x03\x04",),
 }
 

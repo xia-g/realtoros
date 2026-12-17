@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, Request
 from pydantic import BaseModel
 
 from backend.core.native_text import native_text
+from backend.core.one_c_statement import looks_like_1c_exchange
 from backend.services.deal_context_resolution.normalization import normalize_cadastral
 
 from backend.services.document_intake import ACCOUNTING_STATUS_COMPLETED
@@ -1135,6 +1136,7 @@ async def get_upload_job(
         )
         persisted_analysis = None
         stored_ocr = None
+        stored_rows: list[dict[str, Any]] | None = None
         if owned:
             # Polling must not re-run the LLM stage: once a full (llm) analysis is
             # stored for this document, reuse it. The GET used to recompute the
@@ -1164,6 +1166,20 @@ async def get_upload_job(
                     candidate_ocr = None
                 if isinstance(candidate_ocr, dict):
                     stored_ocr = candidate_ocr
+            # Строки выписки по счёту: сохранены первым разбором, при повторном
+            # открытии джобы берём их, а не разбираем файл заново.
+            raw_rows = await conn.fetchval(
+                "SELECT metadata -> 'statement_rows' FROM public.document_intake "
+                "WHERE document_id = $1 AND metadata ? 'statement_rows'",
+                str(job_id),
+            )
+            if raw_rows:
+                try:
+                    candidate_rows = json.loads(raw_rows) if isinstance(raw_rows, str) else raw_rows
+                except ValueError:
+                    candidate_rows = None
+                if isinstance(candidate_rows, list):
+                    stored_rows = candidate_rows
     if not owned:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -1234,6 +1250,40 @@ async def get_upload_job(
             # Post-OCR analysis: Tesseract text → Qwen4 → validated JSON + routing.
             # Degrades to anchors-only when the model endpoint is down; never fails intake.
             doc_analysis: dict | None = persisted_analysis
+
+            # Выписка по счёту в формате обмена 1С — машинный формат на сотни
+            # тысяч символов. Модель тут ничего не добавит: строки разбираются
+            # детерминированно, суммы сходятся с итогами шапки файла.
+            statement_rows: list[dict[str, Any]] | None = stored_rows
+            if doc_analysis is None and looks_like_1c_exchange(raw_text or ""):
+                try:
+                    from backend.application.bank_statement_cycle import statement_to_dict
+                    from backend.core.one_c_statement import parse_1c_exchange
+
+                    parsed_statement = parse_1c_exchange(raw_text or "")
+                    statement_rows = statement_to_dict(parsed_statement)["rows"]
+                    doc_analysis = {
+                        "title": "Выписка по счёту (обмен 1С)",
+                        "document_type": "bank_statement",
+                        "document_role": "bank_statement",
+                        "analysis_mode": "statement",
+                        "overall_confidence": 1.0,
+                        "warnings": ["one_c_statement_parsed"],
+                        "account_number": parsed_statement.account_number,
+                        "period_from": str(parsed_statement.period_from or ""),
+                        "period_to": str(parsed_statement.period_to or ""),
+                        "opening_balance": str(parsed_statement.opening_balance or ""),
+                        "closing_balance": str(parsed_statement.closing_balance or ""),
+                        "operations": len(parsed_statement.transactions),
+                    }
+                    logger.info(
+                        "1C statement parsed: job=%s operations=%d",
+                        job_id[:8],
+                        len(parsed_statement.transactions),
+                    )
+                except Exception as e:  # noqa: BLE001 — анализ документа важнее
+                    logger.warning("1C statement parse failed: %s", e)
+
             try:
                 from backend.ai.document_analysis import DocumentAnalyzer
                 from backend.ai.task_config import load_task_ai_config
@@ -1309,6 +1359,14 @@ async def get_upload_job(
                 logger.info("Document role: %s → %s (conf=%.2f)", final_type, document_role, doc_semantic.confidence)
             except Exception as e:
                 logger.warning("Document role classifier failed: %s", e)
+
+            # Выписка по счёту (обмен 1С) содержит десятки платёжных поручений, и
+            # классификатор по частотности ставит «платёжное поручение» на весь
+            # файл. Документ — выписка, ярлык должен говорить это.
+            if statement_rows is not None:
+                final_type = "bank_statement"
+                final_confidence = 1.0
+                document_role = "bank_statement"
 
             # Party Identity
             company_names = ocr_result.get("entities", {}).get("company", [])
@@ -1716,7 +1774,9 @@ async def get_upload_job(
                                   COALESCE(a.file_hash, ''), COALESCE(a.file_name, ''),
                                   jsonb_build_object('source', 'ocr_poll')
                                     || jsonb_build_object('analysis', COALESCE(CAST($5 AS jsonb), 'null'::jsonb))
-                                    || jsonb_build_object('ocr_result', COALESCE(CAST($6 AS jsonb), 'null'::jsonb)),
+                                    || jsonb_build_object('ocr_result', COALESCE(CAST($6 AS jsonb), 'null'::jsonb))
+                                    || CASE WHEN CAST($7 AS jsonb) IS NULL THEN '{}'::jsonb
+                                            ELSE jsonb_build_object('statement_rows', CAST($7 AS jsonb)) END,
                                   COALESCE(CAST($4 AS jsonb), '{}'::jsonb),
                                   now(), now()
                            FROM accounting.document_intake a
@@ -1741,6 +1801,7 @@ async def get_upload_job(
                                 "normalized_document": data.get("normalized_document") or {},
                             }
                         ),
+                        json.dumps(statement_rows) if statement_rows else None,
                     )
 
             application = await _apply_post_ocr_result(
@@ -1780,6 +1841,13 @@ async def get_upload_job(
                 "v2_1_pipeline": pipeline_result,
                 "analysis": doc_analysis,
                 "application": application,
+                # Строки выписки по счёту (обмен 1С): оператор видит их и может
+                # править до проведения — тот же контракт, что у текстовой выписки.
+                "statement": (
+                    {"rows": statement_rows, "operations": len(statement_rows)}
+                    if statement_rows
+                    else None
+                ),
             }
     except httpx.ConnectError:
         return {"job_id": job_id, "status": "error", "error": "OCR Node недоступен"}
