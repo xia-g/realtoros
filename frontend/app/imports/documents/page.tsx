@@ -97,6 +97,10 @@ export default function DocumentsImportPage() {
   const [statementResult, setStatementResult] = useState<any>(null)
   // Предпросмотр проведения: что будет записано, без записи.
   const [statementPreview, setStatementPreview] = useState<any>(null)
+  // Уже проведённая выписка: показываем итог, а не пустую кнопку.
+  useEffect(() => {
+    if (result?.statement_posting) setStatementResult(result.statement_posting)
+  }, [result?.statement_posting])
   // Выписка по счёту: у неё нет сделки — ни этапов, ни контрагента-покупателя.
   const isStatement =
     result?.analysis?.analysis_mode === 'statement' ||
@@ -543,7 +547,10 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
     // Галочка «подписан» не отдельная кнопка: ответ спрашивается здесь, в момент
     // создания сделки. Нет ответа — показываем всплывающее окно с двумя вариантами.
     const isExtract = analysis?.document_type === 'egrn'
-    if (action === 'create_deal' && signed === null && !isExtract) {
+    const isStatementDoc =
+      result?.analysis?.analysis_mode === 'statement' ||
+      result?.analysis?.document_type === 'bank_statement'
+    if (action === 'create_deal' && signed === null && !isExtract && !isStatementDoc) {
       setAskSignature('create_deal')
       return
     }
@@ -576,21 +583,32 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
         toast.success('Объект обновлён по документу')
         return
       }
-      if (!data.applied) {
-        toast.warning(`Сделка не создана: ${(data.plan?.reasons || [data.status]).join(', ')}`)
+      // Выписка по счёту: сделка не создаётся, операции проводятся в журнал.
+      // Проверка стоит ДО applied: при повторном нажатии проводок уже нет
+      // (posted=0, skipped=85), и предупреждение «Сделка не создана» было бы ложью.
+      if (data.status === 'statement_posted' || data.status === 'statement_preview') {
+        const st = data.statement || {}
+        setStatementResult(st)
+        if (data.status === 'statement_preview') {
+          setStatementPreview(st)
+          toast.success('План проведения построен — ничего не записано')
+          return
+        }
+        if ((st.posted ?? 0) > 0) {
+          toast.success(
+            `Проведено операций: ${st.posted}` +
+              (st.deals_linked ? `, привязано к сделкам: ${st.deals_linked}` : '') +
+              (st.drafts_created ? `, черновиков сделок: ${st.drafts_created}` : ''),
+          )
+        } else {
+          toast.info('Новых операций нет — выписка уже проведена')
+        }
+        if (st.skipped) toast.info(`Пропущено строк: ${st.skipped}`)
         return
       }
 
-      // Выписка по счёту: сделка не создаётся, операции проводятся в журнал.
-      if (data.status === 'statement_posted') {
-        const st = data.statement || {}
-        setStatementResult(st)
-        toast.success(
-          `Проведено операций: ${st.posted ?? 0}` +
-            (st.deals_linked ? `, привязано к сделкам: ${st.deals_linked}` : '') +
-            (st.drafts_created ? `, черновиков сделок: ${st.drafts_created}` : ''),
-        )
-        if (st.skipped) toast.info(`Пропущено строк: ${st.skipped}`)
+      if (!data.applied) {
+        toast.warning(`Действие не выполнено: ${(data.plan?.reasons || [data.status]).join(', ')}`)
         return
       }
 
@@ -1127,14 +1145,16 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                       </button>
                     )}
                     {(!pendingDeal) ? (
-                      <button onClick={() => goToDeal()} disabled={uploading}
+                      <button onClick={() => goToDeal()} disabled={uploading || (isStatement && !!statementResult)}
                         className="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50">
                         {uploading
                           ? 'Применяю...'
                           : analysis?.document_type === 'egrn'
                             ? '🏠 Применить к объекту'
                             : isStatement
-                              ? '🏦 Подтвердить и провести выписку'
+                              ? statementResult
+                                ? '✅ Выписка проведена'
+                                : '🏦 Подтвердить и провести выписку'
                               : '📋 Создать сделку'}
                       </button>
                     ) : (

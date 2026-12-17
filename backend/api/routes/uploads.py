@@ -693,6 +693,37 @@ async def apply_manual_decision(
                         summary[key] = header[key]
                 if (not summary.get("period") or summary["period"] == ["None", "None"]) and header.get("period_from"):
                     summary["period"] = [header.get("period_from"), header.get("period_to")]
+                # Итог проведения сохраняем в документе: иначе после перезагрузки
+                # страницы оператор не увидит, что выписка уже проведена.
+                if not dry_run:
+                    from datetime import datetime, timezone
+
+                    from sqlalchemy import text as _text
+
+                    posting = {
+                        "posted": summary.get("posted", 0),
+                        "skipped": summary.get("skipped", 0),
+                        "deals_linked": summary.get("deals_linked", 0),
+                        "drafts_created": summary.get("drafts_created", 0),
+                        "posted_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    summary["posting"] = posting
+                    await session.execute(
+                        _text(
+                            # Повторное нажатие не должно затирать настоящий итог
+                            # нулями: 85 проводок уже в журнале, и запись «проведено 0»
+                            # читалась бы как «ничего не сделано».
+                            "UPDATE public.document_intake "
+                            "SET metadata = metadata || jsonb_build_object("
+                            "  'statement_posting', "
+                            "  CASE WHEN COALESCE((metadata->'statement_posting'->>'posted')::int, 0) "
+                            "            > CAST(:posted AS int) "
+                            "       THEN metadata->'statement_posting' "
+                            "       ELSE CAST(:posting AS jsonb) END), updated_at = now() "
+                            "WHERE document_id = :job"
+                        ),
+                        {"posting": json.dumps(posting), "posted": posting["posted"], "job": job_id},
+                    )
                 await session.commit()
                 if dry_run:
                     # Предпросмотр: оператор видит план (какие строки, какие
@@ -1158,6 +1189,7 @@ async def get_upload_job(
         persisted_analysis = None
         stored_ocr = None
         stored_rows: list[dict[str, Any]] | None = None
+        stored_posting: dict[str, Any] | None = None
         if owned:
             # Polling must not re-run the LLM stage: once a full (llm) analysis is
             # stored for this document, reuse it. The GET used to recompute the
@@ -1201,6 +1233,22 @@ async def get_upload_job(
                     candidate_rows = None
                 if isinstance(candidate_rows, list):
                     stored_rows = candidate_rows
+            # Итог проведения выписки: чтобы панель после перезагрузки показывала
+            # «уже проведена», а не пустой экран с кнопкой.
+            raw_posting = await conn.fetchval(
+                "SELECT metadata -> 'statement_posting' FROM public.document_intake "
+                "WHERE document_id = $1 AND metadata ? 'statement_posting'",
+                str(job_id),
+            )
+            if raw_posting:
+                try:
+                    candidate_posting = (
+                        json.loads(raw_posting) if isinstance(raw_posting, str) else raw_posting
+                    )
+                except ValueError:
+                    candidate_posting = None
+                if isinstance(candidate_posting, dict):
+                    stored_posting = candidate_posting
     if not owned:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -1869,6 +1917,7 @@ async def get_upload_job(
                     if statement_rows
                     else None
                 ),
+                "statement_posting": stored_posting,
             }
     except httpx.ConnectError:
         return {"job_id": job_id, "status": "error", "error": "OCR Node недоступен"}
