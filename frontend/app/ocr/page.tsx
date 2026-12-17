@@ -30,7 +30,7 @@ const OCR_LAB = '/api/v1/ocr/lab'
 const OCR_LAB_PROMPT = '/api/v1/ocr/lab/prompt'
 
 const ALLOWED_EXT = ['PDF', 'JPG', 'JPEG', 'PNG', 'DOCX', 'XLSX', 'TXT']
-const ACCEPT = '.pdf,.jpg,.jpeg,.png,.docx,.xlsx,.txt'
+const ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv,.md,.log'
 const TEMPLATE_KEY = 'realtor-ocr-templates'
 
 type OcrLanguage = 'rus+eng' | 'rus' | 'eng'

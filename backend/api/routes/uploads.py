@@ -17,13 +17,17 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, Request
 from pydantic import BaseModel
 
+from backend.core.contract_ref import contract_from_text
+from backend.core.native_text import native_text
+from backend.core.one_c_statement import looks_like_1c_exchange
 from backend.services.deal_context_resolution.normalization import normalize_cadastral
 
 from backend.services.document_intake import ACCOUNTING_STATUS_COMPLETED
@@ -323,6 +327,83 @@ async def upload_document(
     if not content:
         raise HTTPException(status_code=400, detail="Empty file")
 
+    # Текстовый файл уже содержит текст документа: OCR-узел вернул бы пусто
+    # (Tesseract читает изображения), и документ прошёл бы конвейер пустым.
+    text_body = native_text(content, file.filename)
+    if text_body is not None:
+        job_id = str(uuid4())
+        native_document = {
+            "raw_text": text_body,
+            "document_type": "unknown",
+            "confidence": {"overall_confidence": 1.0},
+            "entities": {},
+            "profile": None,
+        }
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO accounting.document_intake
+                   (id, company_id, file_name, file_size, mime_type, status, classification, file_hash)
+                   VALUES ($1, $2, $3, $4, $5, 'completed', 'unknown', $6)
+                   ON CONFLICT (id) DO UPDATE
+                   SET status='completed', file_size=$4""",
+                job_id, company_id, file.filename, len(content),
+                file.content_type or "application/octet-stream",
+                hashlib.sha256(content).hexdigest(),
+            )
+            storage_uri = ""
+            try:
+                storage_uri = await _persist_original(
+                    organization_id=str(tenant.organization_id),
+                    job_id=str(job_id),
+                    filename=file.filename or "",
+                    content=content,
+                    mime_type=file.content_type or "application/octet-stream",
+                )
+            except Exception as exc:  # noqa: BLE001 — intake must not die on storage
+                logger.error("Original not persisted for job=%s: %s", job_id[:8], exc)
+
+            await conn.execute(
+                """INSERT INTO public.document_intake
+                   (document_id, organization_id, uploaded_by, uploaded_at, status,
+                    pipeline_stage, storage_uri, mime_type, page_count, size_bytes,
+                    checksum, original_filename, metadata, profile, created_at, updated_at)
+                   VALUES ($1, $2, 'system', now(), 'uploaded', 'ocr_completed', $3, $4,
+                           1, $5, $6, $7,
+                           jsonb_build_object(
+                               'source', 'native_text',
+                               'ocr_result', jsonb_build_object(
+                                   'status', 'completed',
+                                   'original_filename', $7::text,
+                                   'source', 'native_text',
+                                   'normalized_document', CAST($8 AS jsonb)
+                               )
+                           ),
+                           '{}'::jsonb, now(), now())
+                   ON CONFLICT (document_id) DO UPDATE
+                   SET pipeline_stage = EXCLUDED.pipeline_stage,
+                       metadata = public.document_intake.metadata || EXCLUDED.metadata,
+                       updated_at = now()""",
+                str(job_id),
+                str(tenant.organization_id),
+                storage_uri,
+                file.content_type or "application/octet-stream",
+                len(content),
+                hashlib.sha256(content).hexdigest(),
+                file.filename or "",
+                json.dumps(native_document),
+            )
+        logger.info(
+            "Upload accepted as text (no OCR): job=%s chars=%d", job_id[:8], len(text_body)
+        )
+        return {
+            "job_id": job_id,
+            "status": "completed",
+            "filename": file.filename,
+            "file_size": len(content),
+            "message": "Текст принят без распознавания: файл уже содержит текст.",
+        }
+
     # Submit to OCR Node
     logger.info("OCR Node: submitting file...")
     job_id = await _ocr_node_submit(content, file.filename)
@@ -419,6 +500,8 @@ class JobApplyRequest(BaseModel):
     # contract produces a DRAFT deal (migration 114), not a claimed one.
     contract_signed: bool | None = None
     transfer_completed: bool | None = None
+    # Для выписки по счёту: показать, что будет проведено, ничего не записывая.
+    dry_run: bool = False
 
 
 
@@ -499,6 +582,7 @@ async def apply_manual_decision(
     deal_id: str | None = None,
     contract_signed: bool | None = None,
     transfer_completed: bool | None = None,
+    dry_run: bool = False,
 ) -> dict:
     """Apply a recognised document on an explicit human decision.
 
@@ -601,8 +685,56 @@ async def apply_manual_decision(
                     text=_statement_text(metadata),
                     create_drafts=drafts,
                     rows=_statement_rows(metadata),
+                    dry_run=dry_run,
                 )
+                # Шапку выписки (счёт, период, остатки) файл обмена 1С несёт в
+                # заголовке, а разбор текста её не видит — берём из анализа.
+                header = analysis if isinstance(analysis, dict) else {}
+                for key in ("account_number", "opening_balance", "closing_balance"):
+                    if not summary.get(key) and header.get(key):
+                        summary[key] = header[key]
+                if (not summary.get("period") or summary["period"] == ["None", "None"]) and header.get("period_from"):
+                    summary["period"] = [header.get("period_from"), header.get("period_to")]
+                # Итог проведения сохраняем в документе: иначе после перезагрузки
+                # страницы оператор не увидит, что выписка уже проведена.
+                if not dry_run:
+                    from datetime import datetime, timezone
+
+                    from sqlalchemy import text as _text
+
+                    posting = {
+                        "posted": summary.get("posted", 0),
+                        "skipped": summary.get("skipped", 0),
+                        "deals_linked": summary.get("deals_linked", 0),
+                        "drafts_created": summary.get("drafts_created", 0),
+                        "posted_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    summary["posting"] = posting
+                    await session.execute(
+                        _text(
+                            # Повторное нажатие не должно затирать настоящий итог
+                            # нулями: 85 проводок уже в журнале, и запись «проведено 0»
+                            # читалась бы как «ничего не сделано».
+                            "UPDATE public.document_intake "
+                            "SET metadata = metadata || jsonb_build_object("
+                            "  'statement_posting', "
+                            "  CASE WHEN COALESCE((metadata->'statement_posting'->>'posted')::int, 0) "
+                            "            > CAST(:posted AS int) "
+                            "       THEN metadata->'statement_posting' "
+                            "       ELSE CAST(:posting AS jsonb) END), updated_at = now() "
+                            "WHERE document_id = :job"
+                        ),
+                        {"posting": json.dumps(posting), "posted": posting["posted"], "job": job_id},
+                    )
                 await session.commit()
+                if dry_run:
+                    # Предпросмотр: оператор видит план (какие строки, какие
+                    # счета, что привяжется) до того, как что-то записано.
+                    return {
+                        "applied": False,
+                        "status": "statement_preview",
+                        "statement": summary,
+                    }
                 return {
                     "applied": summary["posted"] > 0,
                     "status": "statement_posted",
@@ -859,7 +991,44 @@ async def apply_upload_job(
         deal_id=payload.deal_id,
         contract_signed=payload.contract_signed,
         transfer_completed=payload.transfer_completed,
+        dry_run=payload.dry_run,
     )
+
+
+_ADDRESS_DASHES = str.maketrans({"‑": "-", "–": "-", "—": "-", "−": "-", "\u00a0": " "})
+
+
+def _address_from_text(text: str) -> str:
+    """Адрес из назначения платежа: «Адрес г.СПБ, наб. Петроградская д.18, корп.3…».
+
+    Модель у платёжного поручения оставляет ``properties[]`` пустым, поэтому
+    адрес берём из текста. Отрезаем хвост на словах-маркерах: после адреса в
+    назначении идут «Плательщик», «Получатель», «без НДС».
+    """
+    body = " ".join(str(text or "").translate(_ADDRESS_DASHES).split())
+    if not body:
+        return ""
+    candidate = ""
+    if match := re.search(r"адрес[^\w]{0,4}(.+)$", body, re.IGNORECASE):
+        candidate = match.group(1)
+    if not candidate:
+        # Адрес без слова «адрес» — начинается с типа улицы.
+        if match := re.search(
+            r"((?:ул|наб|просп|пр-т|пер|бул|пл|ш|дор)\.?\s*[А-ЯЁ][\w\-. ]{2,40},?\s*"
+            r"(?:д|дом)\.?\s*\d+.{0,80})",
+            body,
+        ):
+            candidate = match.group(1)
+    if not candidate:
+        return ""
+    cut = re.split(
+        r"\b(плательщик|получател|назначени|без\s+ндс|в\s+т\.ч|ндс)\b",
+        candidate,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
+    cut = cut.strip(" .,;:-")
+    return cut[:200] if len(cut) >= 10 else ""
 
 
 def _is_bank_statement(analysis) -> bool:
@@ -1057,6 +1226,8 @@ async def get_upload_job(
         )
         persisted_analysis = None
         stored_ocr = None
+        stored_rows: list[dict[str, Any]] | None = None
+        stored_posting: dict[str, Any] | None = None
         if owned:
             # Polling must not re-run the LLM stage: once a full (llm) analysis is
             # stored for this document, reuse it. The GET used to recompute the
@@ -1086,6 +1257,36 @@ async def get_upload_job(
                     candidate_ocr = None
                 if isinstance(candidate_ocr, dict):
                     stored_ocr = candidate_ocr
+            # Строки выписки по счёту: сохранены первым разбором, при повторном
+            # открытии джобы берём их, а не разбираем файл заново.
+            raw_rows = await conn.fetchval(
+                "SELECT metadata -> 'statement_rows' FROM public.document_intake "
+                "WHERE document_id = $1 AND metadata ? 'statement_rows'",
+                str(job_id),
+            )
+            if raw_rows:
+                try:
+                    candidate_rows = json.loads(raw_rows) if isinstance(raw_rows, str) else raw_rows
+                except ValueError:
+                    candidate_rows = None
+                if isinstance(candidate_rows, list):
+                    stored_rows = candidate_rows
+            # Итог проведения выписки: чтобы панель после перезагрузки показывала
+            # «уже проведена», а не пустой экран с кнопкой.
+            raw_posting = await conn.fetchval(
+                "SELECT metadata -> 'statement_posting' FROM public.document_intake "
+                "WHERE document_id = $1 AND metadata ? 'statement_posting'",
+                str(job_id),
+            )
+            if raw_posting:
+                try:
+                    candidate_posting = (
+                        json.loads(raw_posting) if isinstance(raw_posting, str) else raw_posting
+                    )
+                except ValueError:
+                    candidate_posting = None
+                if isinstance(candidate_posting, dict):
+                    stored_posting = candidate_posting
     if not owned:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -1095,7 +1296,16 @@ async def get_upload_job(
     import httpx
     try:
         async with httpx.AsyncClient(timeout=5, proxy=None, trust_env=False) as client:
-            from_storage = bool(persisted_analysis and stored_ocr)
+            # Текстовый файл (или уже сохранённый разбор) не спрашиваем у OCR-узла:
+            # его там никогда не было, а ответ 404 выглядел бы как сломанный job.
+            native_stored = False
+            if isinstance(stored_ocr, dict):
+                normalized = stored_ocr.get("normalized_document") or {}
+                native_stored = bool(
+                    stored_ocr.get("source") == "native_text"
+                    or (isinstance(normalized, dict) and normalized.get("raw_text"))
+                )
+            from_storage = bool(persisted_analysis and stored_ocr) or native_stored
             data = None
             if not from_storage:
                 try:
@@ -1147,6 +1357,40 @@ async def get_upload_job(
             # Post-OCR analysis: Tesseract text → Qwen4 → validated JSON + routing.
             # Degrades to anchors-only when the model endpoint is down; never fails intake.
             doc_analysis: dict | None = persisted_analysis
+
+            # Выписка по счёту в формате обмена 1С — машинный формат на сотни
+            # тысяч символов. Модель тут ничего не добавит: строки разбираются
+            # детерминированно, суммы сходятся с итогами шапки файла.
+            statement_rows: list[dict[str, Any]] | None = stored_rows
+            if doc_analysis is None and looks_like_1c_exchange(raw_text or ""):
+                try:
+                    from backend.application.bank_statement_cycle import statement_to_dict
+                    from backend.core.one_c_statement import parse_1c_exchange
+
+                    parsed_statement = parse_1c_exchange(raw_text or "")
+                    statement_rows = statement_to_dict(parsed_statement)["rows"]
+                    doc_analysis = {
+                        "title": "Выписка по счёту (обмен 1С)",
+                        "document_type": "bank_statement",
+                        "document_role": "bank_statement",
+                        "analysis_mode": "statement",
+                        "overall_confidence": 1.0,
+                        "warnings": ["one_c_statement_parsed"],
+                        "account_number": parsed_statement.account_number,
+                        "period_from": str(parsed_statement.period_from or ""),
+                        "period_to": str(parsed_statement.period_to or ""),
+                        "opening_balance": str(parsed_statement.opening_balance or ""),
+                        "closing_balance": str(parsed_statement.closing_balance or ""),
+                        "operations": len(parsed_statement.transactions),
+                    }
+                    logger.info(
+                        "1C statement parsed: job=%s operations=%d",
+                        job_id[:8],
+                        len(parsed_statement.transactions),
+                    )
+                except Exception as e:  # noqa: BLE001 — анализ документа важнее
+                    logger.warning("1C statement parse failed: %s", e)
+
             try:
                 from backend.ai.document_analysis import DocumentAnalyzer
                 from backend.ai.task_config import load_task_ai_config
@@ -1223,6 +1467,14 @@ async def get_upload_job(
             except Exception as e:
                 logger.warning("Document role classifier failed: %s", e)
 
+            # Выписка по счёту (обмен 1С) содержит десятки платёжных поручений, и
+            # классификатор по частотности ставит «платёжное поручение» на весь
+            # файл. Документ — выписка, ярлык должен говорить это.
+            if statement_rows is not None:
+                final_type = "bank_statement"
+                final_confidence = 1.0
+                document_role = "bank_statement"
+
             # Party Identity
             company_names = ocr_result.get("entities", {}).get("company", [])
             person_names = ocr_result.get("entities", {}).get("persons", [])
@@ -1244,6 +1496,11 @@ async def get_upload_job(
                 }
 
             # Deal Resolution — match to existing deals
+            # tenant_id/user_id нужны резолверу: без них блок падал с
+            # «name 'tenant_id' is not defined» в try/except, и сопоставление
+            # со сделкой не выполнялось НИ РАЗУ — документ всегда «новая сделка».
+            tenant_id = tenant.organization_id
+            user_id = tenant.user_id
             resolution = None
             try:
                 _ensure_accounting_binding_path()
@@ -1276,6 +1533,12 @@ async def get_upload_job(
                         address = str(prop["address"]).strip()
                     if cadastral and address:
                         break
+                # У платёжки модель блок properties[] оставляет пустым, но адрес
+                # почти всегда стоит в назначении платежа («Адрес г.СПБ, наб.
+                # Петроградская д.18, корп.3, лит.В, пом.20-Н»). Без него
+                # совпадение по адресу (вес 20) не работает вовсе.
+                if not address:
+                    address = _address_from_text(raw_text or "")
                 for amount in analysed.get("amounts") or []:
                     if isinstance(amount, dict) and amount.get("kind") == "price" and amount.get("amount"):
                         try: amount_val = _Dec(str(amount["amount"]))
@@ -1318,6 +1581,10 @@ async def get_upload_job(
                     if contract_no and contract_dt:
                         break
 
+                # Номер договора — из назначения платежа, а не номер самой платёжки:
+                # «договор №2182‑НП/И» и «№171788» — разные вещи, и сделка ищется
+                # по первому.
+                contract_no = contract_from_text(raw_text) or contract_no
                 doc_fp = DocumentFingerprint(
                     document_id=job_id, document_type=final_type, document_role=document_role,
                     raw_text=raw_text, amount=amount_val, buyer=buyer, seller=seller,
@@ -1629,7 +1896,9 @@ async def get_upload_job(
                                   COALESCE(a.file_hash, ''), COALESCE(a.file_name, ''),
                                   jsonb_build_object('source', 'ocr_poll')
                                     || jsonb_build_object('analysis', COALESCE(CAST($5 AS jsonb), 'null'::jsonb))
-                                    || jsonb_build_object('ocr_result', COALESCE(CAST($6 AS jsonb), 'null'::jsonb)),
+                                    || jsonb_build_object('ocr_result', COALESCE(CAST($6 AS jsonb), 'null'::jsonb))
+                                    || CASE WHEN CAST($7 AS jsonb) IS NULL THEN '{}'::jsonb
+                                            ELSE jsonb_build_object('statement_rows', CAST($7 AS jsonb)) END,
                                   COALESCE(CAST($4 AS jsonb), '{}'::jsonb),
                                   now(), now()
                            FROM accounting.document_intake a
@@ -1654,6 +1923,7 @@ async def get_upload_job(
                                 "normalized_document": data.get("normalized_document") or {},
                             }
                         ),
+                        json.dumps(statement_rows) if statement_rows else None,
                     )
 
             application = await _apply_post_ocr_result(
@@ -1693,6 +1963,14 @@ async def get_upload_job(
                 "v2_1_pipeline": pipeline_result,
                 "analysis": doc_analysis,
                 "application": application,
+                # Строки выписки по счёту (обмен 1С): оператор видит их и может
+                # править до проведения — тот же контракт, что у текстовой выписки.
+                "statement": (
+                    {"rows": statement_rows, "operations": len(statement_rows)}
+                    if statement_rows
+                    else None
+                ),
+                "statement_posting": stored_posting,
             }
     except httpx.ConnectError:
         return {"job_id": job_id, "status": "error", "error": "OCR Node недоступен"}

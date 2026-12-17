@@ -304,7 +304,7 @@ async def test_upload_emits_outbox_and_audit_records(app_engine, admin_engine, t
 @pytest.mark.parametrize(
     "filename,content,content_type,expected_code",
     [
-        ("notes.txt", b"hello", "text/plain", "UNSUPPORTED_FILE_EXTENSION"),
+        ("notes.exe", b"MZ\x90\x00", "application/octet-stream", "UNSUPPORTED_FILE_EXTENSION"),
         ("empty.pdf", b"", "application/pdf", "EMPTY_FILE"),
         ("fake.pdf", b"not a pdf at all", "application/pdf", "FILE_CONTENT_MISMATCH"),
         ("doc.pdf", PDF, "image/png", "MIME_EXTENSION_MISMATCH"),

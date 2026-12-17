@@ -29,6 +29,7 @@ from backend.ai.document_analysis import DocumentAnalyzer
 from backend.ai.document_analysis.prompt import SYSTEM_PROMPT, build_user_prompt
 from backend.ai.task_config import load_task_ai_config
 from backend.api.dependencies import TenantContext, get_active_tenant_context
+from backend.core.native_text import native_text
 from backend.core.logging import get_logger
 
 logger = get_logger("ai")
@@ -330,14 +331,25 @@ async def ocr_lab_recognize(
 
     warnings: list[str] = []
 
-    ocr_started = time.monotonic()
-    job_id, submit_warnings = await _ocr_submit(content, original_name, languages, dpi)
-    warnings.extend(submit_warnings)
-    payload = await _ocr_poll(job_id)
-    ocr_ms = int((time.monotonic() - ocr_started) * 1000)
+    # Текстовый файл несёт текст сам: Tesseract вернул бы для него пустоту.
+    text_from_file = native_text(content, original_name)
+    if text_from_file is not None:
+        ocr_ms = 0
+        pages = 1
+        ocr_confidence: float | None = 1.0
+        text = text_from_file
+        warnings.append("native_text_used")
+    else:
+        ocr_started = time.monotonic()
+        job_id, submit_warnings = await _ocr_submit(content, original_name, languages, dpi)
+        warnings.extend(submit_warnings)
+        payload = await _ocr_poll(job_id)
+        ocr_ms = int((time.monotonic() - ocr_started) * 1000)
 
-    parsed = _parse_ocr_payload(payload)
-    text = parsed["text"]
+        parsed = _parse_ocr_payload(payload)
+        text = parsed["text"]
+        pages = parsed["pages"]
+        ocr_confidence = parsed["ocr_confidence"]
 
     analysis: dict | None = None
     llm_ms: int | None = None
@@ -365,16 +377,17 @@ async def ocr_lab_recognize(
     logger.info(
         "ocr_lab_done",
         token=token,
-        pages=parsed["pages"],
+        pages=pages,
         use_llm=use_llm,
         analysis=analysis is not None,
+        native_text=text_from_file is not None,
     )
     return OcrLabResponse(
         token=token,
         filename=original_name,
         text=text,
-        pages=parsed["pages"],
-        ocr_confidence=parsed["ocr_confidence"],
+        pages=pages,
+        ocr_confidence=ocr_confidence,
         ocr_ms=ocr_ms,
         analysis=analysis,
         llm_ms=llm_ms,

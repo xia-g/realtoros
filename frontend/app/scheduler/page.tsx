@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react'
 import { Sidebar } from '@/components/layout/sidebar'
 import { authFetch } from '@/lib/api-client'
+import { label } from '@/lib/i18n'
+import { DEAL_STAGE, type DealStage } from '@/lib/i18n/codes'
 
 type MissingDeal = {
   deal_id: string
@@ -171,7 +173,7 @@ export default function SchedulerPage() {
               {missingDeals.map((deal) => (
                 <div key={deal.deal_id} className="border rounded-lg p-3 text-sm">
                   <a href={`/deals/${deal.deal_id}`} className="font-medium text-blue-700">
-                    Сделка {deal.deal_number || deal.deal_id.slice(0, 8)} · {deal.deal_stage}
+                    Сделка {deal.deal_number || deal.deal_id.slice(0, 8)} · {label(DEAL_STAGE, deal.deal_stage as DealStage)}
                   </a>
                   <ul className="mt-2 flex flex-wrap gap-2">
                     {deal.missing.map((m, i) => (

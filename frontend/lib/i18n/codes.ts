@@ -613,6 +613,7 @@ export const PROPERTY_ATTRIBUTES: Record<string, { label: string; kind: Attribut
   right_registration_number: { label: 'Номер регистрации права', kind: 'text' },
   right_registration_date: { label: 'Дата регистрации права', kind: 'date' },
   right_kind: { label: 'Вид права', kind: 'text' },
+  right_type: { label: 'Вид права', kind: 'text' },
   encumbrances: { label: 'Обременения', kind: 'list' },
   cadastral_quarter: { label: 'Кадастровый квартал', kind: 'code' },
   previous_cadastral_numbers: { label: 'Ранее присвоенные номера', kind: 'list' },

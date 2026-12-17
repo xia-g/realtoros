@@ -462,3 +462,63 @@ class TestAnalyzerPromptOverride:
         # proves the two paths are distinct.
         assert "Договор купли-продажи нежилого помещения" in provider.prompts[0]
 
+
+class TestRecognizeTextFile:
+    """Текстовый файл не отправляется в OCR-узел: Tesseract вернул бы пусто."""
+
+    @pytest.mark.asyncio
+    async def test_txt_is_read_directly_and_ocr_node_is_not_called(self, lab_dir, monkeypatch) -> None:
+        async def _forbidden_submit(*args, **kwargs):
+            raise AssertionError("текстовый файл не должен уходить в OCR-узел")
+
+        async def _forbidden_poll(*args, **kwargs):
+            raise AssertionError("опрашивать OCR-узел для текстового файла нечего")
+
+        monkeypatch.setattr(ocr_lab, "_ocr_submit", _forbidden_submit)
+        monkeypatch.setattr(ocr_lab, "_ocr_poll", _forbidden_poll)
+
+        body = (
+            "ВЫПИСКА ИЗ ЕДИНОГО ГОСУДАРСТВЕННОГО РЕЕСТРА НЕДВИЖИМОСТИ\n"
+            "Кадастровый номер: 78:07:0003009:1342"
+        ).encode("utf-8")
+        resp = await ocr_lab.ocr_lab_recognize(
+            file=_FakeUpload("выписка.txt", body),
+            languages="rus+eng",
+            dpi=300,
+            use_llm=False,
+            prompt="",
+            document_type_hint="",
+            tenant=object(),
+        )
+
+        assert resp.text == body.decode("utf-8")
+        assert resp.pages == 1
+        assert resp.ocr_confidence == 1.0
+        assert resp.ocr_ms == 0
+        assert "native_text_used" in resp.warnings
+
+    @pytest.mark.asyncio
+    async def test_pdf_still_goes_through_ocr(self, lab_dir, monkeypatch) -> None:
+        called = {"submit": 0}
+
+        async def _submit(*args, **kwargs):
+            called["submit"] += 1
+            return "job-1", []
+
+        monkeypatch.setattr(ocr_lab, "_ocr_submit", _submit)
+        monkeypatch.setattr(ocr_lab, "_ocr_poll", _fake_poll(_completed_payload("Текст из PDF")))
+
+        resp = await ocr_lab.ocr_lab_recognize(
+            file=_FakeUpload("scan.pdf", b"%PDF-1.4"),
+            languages="rus+eng",
+            dpi=300,
+            use_llm=False,
+            prompt="",
+            document_type_hint="",
+            tenant=object(),
+        )
+
+        assert called["submit"] == 1
+        assert resp.text == "Текст из PDF"
+        assert "native_text_used" not in resp.warnings
+
