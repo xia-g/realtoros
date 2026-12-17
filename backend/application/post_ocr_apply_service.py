@@ -828,7 +828,12 @@ class PostOcrApplyService:
 
         # Права: только те, кого документ называет правообладателем. Получатель
         # выписки и представитель собственника в права не попадают.
-        registration_date = _as_date((analysis.get("key_dates") or {}).get("registration_date"))
+        # Дату регистрации берём из key_dates, а если модель положила её в
+        # характеристики объекта — оттуда: без даты право не записать.
+        registration_date = _as_date(
+            (analysis.get("key_dates") or {}).get("registration_date")
+            or (prop.get("attributes") or {}).get("right_registration_date")
+        )
         share_numerator, share_denominator = _parse_share(prop.get("share"))
         raw_text = await self._intake_text(document_id)
         candidates: list[str] = []

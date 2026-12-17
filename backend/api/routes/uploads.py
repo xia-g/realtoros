@@ -19,11 +19,12 @@ import logging
 import os
 import sys
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, Request
 from pydantic import BaseModel
 
+from backend.core.native_text import native_text
 from backend.services.deal_context_resolution.normalization import normalize_cadastral
 
 from backend.services.document_intake import ACCOUNTING_STATUS_COMPLETED
@@ -322,6 +323,83 @@ async def upload_document(
     logger.info("Upload: file=%s size=%d", file.filename, len(content))
     if not content:
         raise HTTPException(status_code=400, detail="Empty file")
+
+    # Текстовый файл уже содержит текст документа: OCR-узел вернул бы пусто
+    # (Tesseract читает изображения), и документ прошёл бы конвейер пустым.
+    text_body = native_text(content, file.filename)
+    if text_body is not None:
+        job_id = str(uuid4())
+        native_document = {
+            "raw_text": text_body,
+            "document_type": "unknown",
+            "confidence": {"overall_confidence": 1.0},
+            "entities": {},
+            "profile": None,
+        }
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO accounting.document_intake
+                   (id, company_id, file_name, file_size, mime_type, status, classification, file_hash)
+                   VALUES ($1, $2, $3, $4, $5, 'completed', 'unknown', $6)
+                   ON CONFLICT (id) DO UPDATE
+                   SET status='completed', file_size=$4""",
+                job_id, company_id, file.filename, len(content),
+                file.content_type or "application/octet-stream",
+                hashlib.sha256(content).hexdigest(),
+            )
+            storage_uri = ""
+            try:
+                storage_uri = await _persist_original(
+                    organization_id=str(tenant.organization_id),
+                    job_id=str(job_id),
+                    filename=file.filename or "",
+                    content=content,
+                    mime_type=file.content_type or "application/octet-stream",
+                )
+            except Exception as exc:  # noqa: BLE001 — intake must not die on storage
+                logger.error("Original not persisted for job=%s: %s", job_id[:8], exc)
+
+            await conn.execute(
+                """INSERT INTO public.document_intake
+                   (document_id, organization_id, uploaded_by, uploaded_at, status,
+                    pipeline_stage, storage_uri, mime_type, page_count, size_bytes,
+                    checksum, original_filename, metadata, profile, created_at, updated_at)
+                   VALUES ($1, $2, 'system', now(), 'uploaded', 'ocr_completed', $3, $4,
+                           1, $5, $6, $7,
+                           jsonb_build_object(
+                               'source', 'native_text',
+                               'ocr_result', jsonb_build_object(
+                                   'status', 'completed',
+                                   'original_filename', $7::text,
+                                   'source', 'native_text',
+                                   'normalized_document', CAST($8 AS jsonb)
+                               )
+                           ),
+                           '{}'::jsonb, now(), now())
+                   ON CONFLICT (document_id) DO UPDATE
+                   SET pipeline_stage = EXCLUDED.pipeline_stage,
+                       metadata = public.document_intake.metadata || EXCLUDED.metadata,
+                       updated_at = now()""",
+                str(job_id),
+                str(tenant.organization_id),
+                storage_uri,
+                file.content_type or "application/octet-stream",
+                len(content),
+                hashlib.sha256(content).hexdigest(),
+                file.filename or "",
+                json.dumps(native_document),
+            )
+        logger.info(
+            "Upload accepted as text (no OCR): job=%s chars=%d", job_id[:8], len(text_body)
+        )
+        return {
+            "job_id": job_id,
+            "status": "completed",
+            "filename": file.filename,
+            "file_size": len(content),
+            "message": "Текст принят без распознавания: файл уже содержит текст.",
+        }
 
     # Submit to OCR Node
     logger.info("OCR Node: submitting file...")
@@ -1095,7 +1173,16 @@ async def get_upload_job(
     import httpx
     try:
         async with httpx.AsyncClient(timeout=5, proxy=None, trust_env=False) as client:
-            from_storage = bool(persisted_analysis and stored_ocr)
+            # Текстовый файл (или уже сохранённый разбор) не спрашиваем у OCR-узла:
+            # его там никогда не было, а ответ 404 выглядел бы как сломанный job.
+            native_stored = False
+            if isinstance(stored_ocr, dict):
+                normalized = stored_ocr.get("normalized_document") or {}
+                native_stored = bool(
+                    stored_ocr.get("source") == "native_text"
+                    or (isinstance(normalized, dict) and normalized.get("raw_text"))
+                )
+            from_storage = bool(persisted_analysis and stored_ocr) or native_stored
             data = None
             if not from_storage:
                 try:

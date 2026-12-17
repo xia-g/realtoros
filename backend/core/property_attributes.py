@@ -50,6 +50,10 @@ PROPERTY_ATTRIBUTES: dict[str, PropertyAttribute] = {
     "right_registration_number": PropertyAttribute("Номер регистрации права", "text", "Права"),
     "right_registration_date": PropertyAttribute("Дата регистрации права", "date", "Права"),
     "right_kind": PropertyAttribute("Вид права", "text", "Права"),
+    # В выписке поле подписано «Вид зарегистрированного права», и модель кладёт его
+    # как right_type; оба ключа ведут к одной подписи, чтобы значение не висело
+    # «без описания».
+    "right_type": PropertyAttribute("Вид права", "text", "Права"),
     "encumbrances": PropertyAttribute("Обременения", "list", "Права"),
     "cadastral_quarter": PropertyAttribute("Кадастровый квартал", "code", "Объект"),
     "previous_cadastral_numbers": PropertyAttribute("Ранее присвоенные номера", "list", "Объект"),
