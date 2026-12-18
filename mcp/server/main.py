@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastmcp import FastMCP
 
 from .tools.project_tools import (
@@ -385,8 +387,8 @@ def pm_update_task_status(task_id: str, status: str):
 
 
 @mcp.tool
-def pm_update_task_progress(task_id: str, progress_update: str):
-    """Record progress on a task in WORK_ITEMS.json (JSON string)."""
+def pm_update_task_progress(task_id: str, progress_update: str | dict[str, Any]):
+    """Record progress on a task in WORK_ITEMS.json (JSON string or object)."""
     import json
     data = json.loads(progress_update) if isinstance(progress_update, str) else progress_update
     return _pm_update_task_progress(task_id, data, store=_pm_store)
