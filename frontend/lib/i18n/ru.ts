@@ -113,6 +113,7 @@ export const RU = {
     taxOptimization: 'Оптимизация',
     reportsDrafts: 'Черновики',
     reportsTurnover: 'Оборотная ведомость',
+    reportsTaxSummary: 'Налоговая сводка',
     reportsTemplates: 'Шаблоны',
     reportsAudit: 'Аудит',
     reconciliationRuns: 'Запуски',

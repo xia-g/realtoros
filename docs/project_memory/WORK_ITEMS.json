@@ -4463,13 +4463,13 @@
         "dependencies": [],
         "assigned_agent": "",
         "created_at": "2026-12-17T21:18:06Z",
-        "updated_at": "2026-12-17T21:18:06Z",
+        "updated_at": "2026-12-18T09:55:46Z",
         "acceptance_criteria": [
           "A1–A12 зелёные на БД с миграцией 124",
           "INV-1..INV-20 отражены в коде/тестах",
           "Миграция 124 не применена к рабочей БД без отдельного разрешения"
         ],
-        "implementation_summary": "Миграция backend/migrations/ddl/124_payment_domain.sql (4 таблицы + payment_id/tax_assessment_id в app.ledger_entries, уникальный индекс реимпорта, уникальный активный assessment). Сервисы в backend/application/payment_domain/: classification.py (матрица, ККТ ст.346.17, ПКО≠чек, запрет авто-транзита ст.251, fail-closed), recording.py (INV-1/2/3/15/16, идемпотентный реимпорт, атомарное проведение, переклассификация со сторно и событием, производный остаток задатка), projection.py (TaxProjection из активных квалификаций, сумма по аллокации), vattreatment.py (ст.161 отдельно). Миграция добавлена в bootstrap_test_db.py. Приёмочный тест backend/tests/integration/test_payment_migration_124_acceptance.py покрывает A1–A12 + VAT.",
+        "implementation_summary": "Миграция backend/migrations/ddl/124_payment_domain.sql (4 таблицы + payment_id/tax_assessment_id в app.ledger_entries, уникальный индекс реимпорта, уникальный активный assessment). Сервисы в backend/application/payment_domain/: classification.py (матрица, ККТ ст.346.17, ПКО≠чек, запрет авто-транзита ст.251, fail-closed), recording.py (INV-1/2/3/15/16, идемпотентный реимпорт, атомарное проведение, переклассификация со сторно и событием, производный остаток задатка, VATTreatmentService ст.161 и запрет повторного close_commission на COMPLETED), projection.py (TaxProjection из активных квалификаций, сумма по аллокации), vattreatment.py (ст.161 отдельно). Миграция добавлена в bootstrap_test_db.py. BankStatementService.process() переведён на PaymentRecordingService.record. GET /api/v1/reports/tax-summary зарегистрирован (backend/api/routes/tax_projection.py, router.py) и подключён к UI: frontend/app/reports/tax-summary/page.tsx + пункт меню «Налоговая сводка». Тесты: backend/tests/integration/test_payment_migration_124_acceptance.py (A1–A12 + VAT), backend/tests/unit/routes/test_tax_summary_route.py (контракт маршрута, 422, tenant 403).",
         "verification_status": "verified",
         "evidence_references": [
           "EVID-PAY-124-ACCEPTANCE",
@@ -4482,19 +4482,25 @@
           "backend/application/payment_domain/recording.py",
           "backend/application/payment_domain/projection.py",
           "backend/application/payment_domain/vattreatment.py",
+          "backend/application/bank_statement_cycle.py",
+          "backend/api/routes/tax_projection.py",
+          "backend/api/router.py",
           "backend/scripts/bootstrap_test_db.py",
           "backend/tests/integration/test_payment_migration_124_acceptance.py",
+          "backend/tests/unit/routes/test_tax_summary_route.py",
+          "frontend/app/reports/tax-summary/page.tsx",
+          "frontend/components/layout/sidebar.tsx",
+          "frontend/lib/i18n/ru.ts",
           "docs/adr/ADR-060-two-accounting-contours.md",
           "docs/architecture/payments/"
         ],
         "unresolved_issues": [
-          "UI страница не вызывает GET /reports/tax-summary (APIendpoint готов, frontend не подключён)",
-          "A7 закрытая сделка: проверено идемпотентное повторное проведение и корректировка; отдельного запрета повторного закрытия комиссии в коде пока нет"
+          "Миграция 124 не применена к рабочей БД (требуется отдельное разрешение Owner)"
         ],
-        "next_action": "Подключить frontend страницу к GET /reports/tax-summary; применить 124 к рабочей БД после разрешения Owner"
+        "next_action": "Применить миграцию 124 к рабочей БД после разрешения Owner"
       }
     ],
-    "last_updated": "2026-12-17T21:18:06Z",
+    "last_updated": "2026-12-18T09:55:46Z",
     "updated_by": "hermes"
   }
 }

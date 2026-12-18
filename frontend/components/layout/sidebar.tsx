@@ -34,6 +34,7 @@ const navItems: NavItem[] = [
   { section: 'tax-optimization', label: RU.nav.taxOptimization, href: '/tax/optimization', icon: '\u26A1', group: G.tax },
   // ── Отчёты ──
   { section: 'reports-turnover', label: RU.nav.reportsTurnover, href: '/reports/turnover', icon: '\u2211', group: G.reports },
+  { section: 'reports-tax-summary', label: RU.nav.reportsTaxSummary, href: '/reports/tax-summary', icon: '\u20BD', group: G.reports },
   { section: 'reports-drafts', label: RU.nav.reportsDrafts, href: '/reports/drafts', icon: '\u2630', group: G.reports },
   { section: 'reports-templates', label: RU.nav.reportsTemplates, href: '/reports/templates', icon: '\u2714', group: G.reports },
   { section: 'reports-audit', label: RU.nav.reportsAudit, href: '/reports/audit', icon: '\u2606', group: G.reports },
