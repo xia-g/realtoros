@@ -1646,9 +1646,20 @@
         "verification_date": "2026-12-17T22:00:00Z",
         "verification_result": "passed",
         "verified_by": "hermes"
+      },
+      {
+        "evidence_id": "EVID-PAY-124-TAX-UI",
+        "task_id": "PAY-DOMAIN-124",
+        "evidence_type": "test_result",
+        "description": "Frontend страница /reports/tax-summary с выбором периода, карточками доходов/расходов/базы УСН/исключённого и счётчиком pending_confirmation_count; пункт «Налоговая сводка» в меню отчётов и ru.ts. API-тесты маршрута GET /reports/tax-summary: успешный ответ и tenant-scoping, 422 при date_to < date_from, 422 без периода, 403 без tenant claim (4 passed). npx tsc --noEmit — 0; npx next build — успешно. Живые данные сводки в превью не проверены — backend на 8090 не запущен, страница показывает AUTH_REQUIRED.",
+        "source_path_or_reference": "commits a6090de; frontend/app/reports/tax-summary/page.tsx; frontend/components/layout/sidebar.tsx; frontend/lib/i18n/ru.ts; backend/tests/unit/routes/test_tax_summary_route.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-18T09:50:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-18T09:48:28Z",
+    "last_updated": "2026-12-18T10:02:08Z",
     "updated_by": "hermes"
   }
 }

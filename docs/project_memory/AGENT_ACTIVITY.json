@@ -1209,9 +1209,25 @@
           "docs/project_memory/BLOCKERS.json"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "ACT-PAY-124-TAX-UI",
+        "task_id": "PAY-DOMAIN-124",
+        "activity_type": "implementation",
+        "summary": "Пункты 1-3 PAY-DOMAIN-124 выполнены и закоммичены в a6090de: миграция 124 применена к рабочей БД; BankStatementService переведён на PaymentRecordingService; VATTreatmentService и TaxProjection подключены к API (GET /reports/tax-summary с pending_confirmation_count); frontend страница налоговой сводки с меню и ru.ts; 4 API-теста маршрута прошли; tsc чисто; next build успешен. Открытым остался только вопрос live-проверки сводки на запущенном backend.",
+        "timestamp": "2026-12-18T09:50:00Z",
+        "affected_artifacts": [
+          "frontend/app/reports/tax-summary/page.tsx",
+          "frontend/components/layout/sidebar.tsx",
+          "frontend/lib/i18n/ru.ts",
+          "backend/tests/unit/routes/test_tax_summary_route.py",
+          "backend/api/routes/tax_projection.py",
+          "backend/api/router.py"
+        ],
+        "result": "success"
       }
     ],
-    "last_updated": "2026-12-18T09:48:28Z",
+    "last_updated": "2026-12-18T10:02:08Z",
     "updated_by": "hermes"
   }
 }

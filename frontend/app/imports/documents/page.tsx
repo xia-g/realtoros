@@ -1404,11 +1404,13 @@ const OBLIGATION_KIND_LABELS: Record<string, string> = {
 }
 
 const TAX_KIND_LABELS: Record<string, string> = {
+  vat: 'НДС',
   vat_agent: 'НДС налогового агента',
   vat_seller: 'НДС продавца',
   vat_exempt: 'НДС не облагается',
   vat_zero: 'НДС 0 %',
   usn: 'УСН',
+  lease: 'Аренда',
   ndfl: 'НДФЛ',
   profit_tax: 'Налог на прибыль',
   property_tax: 'Налог на имущество',
@@ -1434,6 +1436,7 @@ const AMOUNT_KIND_LABELS: Record<string, string> = {
   advance: 'Аванс',
   remainder: 'Остаток к оплате',
   rent: 'Арендная плата',
+  vat: 'НДС',
   deposit_rent: 'Обеспечительный платёж',
   penalty: 'Неустойка (штраф)',
 }
@@ -1455,6 +1458,7 @@ const APPLY_REASON_LABELS: Record<string, string> = {
   property_unresolved: 'объект не найден в базе',
   price_unresolved: 'цена не найдена в документе',
   parties_missing: 'не найдены стороны сделки',
+  auto_create_disabled: 'автосоздание сделки выключено настройкой',
   manual_review_required: 'документ требует проверки человеком',
 }
 
