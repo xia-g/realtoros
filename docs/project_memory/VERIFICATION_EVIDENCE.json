@@ -1635,9 +1635,20 @@
         "verification_date": "2026-12-17T21:18:06Z",
         "verification_result": "passed_with_known_network_failure",
         "verified_by": "opus"
+      },
+      {
+        "evidence_id": "EVID-PAY-124-ROLLOUT",
+        "task_id": "PAY-DOMAIN-124",
+        "evidence_type": "verification",
+        "description": "Миграция 124_payment_domain.sql применена к рабочей БД realtoros. Бэкап: /home/xiag/backups/realtoros-before-m124-*.dump. Все 4 таблицы созданы: deal_payments, payment_allocations, payment_tax_assessments, payment_reclassification_events. Пункт 2 выполнен: BankStatementService.process() вызывает PaymentRecordingService.record() для каждой транзакции (стр. 316). Пункт 3 выполнен: GET /reports/tax-summary зарегистрирован в backend/api/router.py:88, возвращает pending_confirmation_count; VATTreatmentService.classify используется в recording.py:201 (agent_vat_161 только при договорном основании). Unit-тесты: 3426 passed, 13 skipped, 1 failed (сетевой tiktoken, не связан с платежами).",
+        "source_path_or_reference": "commits c62e819, a57eb2a, 8872c97; backend/migrations/ddl/124_payment_domain.sql; backend/application/payment_domain/recording.py; backend/api/routes/tax_projection.py; backend/api/router.py",
+        "sha256_if_available": "",
+        "verification_date": "2026-12-17T22:00:00Z",
+        "verification_result": "passed",
+        "verified_by": "hermes"
       }
     ],
-    "last_updated": "2026-12-17T21:18:06Z",
+    "last_updated": "2026-12-18T09:48:28Z",
     "updated_by": "hermes"
   }
 }

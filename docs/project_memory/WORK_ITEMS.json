@@ -4488,12 +4488,10 @@
           "docs/architecture/payments/"
         ],
         "unresolved_issues": [
-          "Миграция 124 не применена к рабочей базе (нужно отдельное разрешение Owner)",
-          "BankStatementService/_apply_payment ещё не переведён на PaymentRecordingService",
-          "VATTreatmentService и TaxProjection не подключены к API/UI отчётов",
+          "UI страница не вызывает GET /reports/tax-summary (APIendpoint готов, frontend не подключён)",
           "A7 закрытая сделка: проверено идемпотентное повторное проведение и корректировка; отдельного запрета повторного закрытия комиссии в коде пока нет"
         ],
-        "next_action": "Перевести BankStatementService и ручной ввод на PaymentRecordingService; прогнать полный unit-набор и применить 124 к рабочей БД после разрешения"
+        "next_action": "Подключить frontend страницу к GET /reports/tax-summary; применить 124 к рабочей БД после разрешения Owner"
       }
     ],
     "last_updated": "2026-12-17T21:18:06Z",

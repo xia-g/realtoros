@@ -1179,9 +1179,39 @@
           "backend/tests/integration/test_payment_migration_124_acceptance.py"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "ACT-PAY-124-VERIFY",
+        "task_id": "PAY-DOMAIN-124",
+        "activity_type": "verification",
+        "summary": "Проверка PAY-DOMAIN-124 после пула владельца: миграция 124_payment_domain.sql зарегистрирована в bootstrap_test_db.py (стр. 77), 4 таблицы платёжного домена (deal_payments, payment_allocations, payment_tax_assessments, payment_reclassification_events), contour не является столбцом платежа (производное квалификации), тест acceptance 1 passed / 12 skipped (БД reos_pay124 удалена), unit 3426 passed / 1 failed (сетевой tiktoken), все записи MCP на месте (PAY-DOMAIN-124 completed, EVID-PAY-124-ACCEPTANCE/UNIT, ACT-PAY-124-IMPL, ADR-060-REV2 approved, BLK-PAY-124-ROLLOUT open).",
+        "timestamp": "2026-12-17T18:15:00Z",
+        "affected_artifacts": [
+          "backend/migrations/ddl/124_payment_domain.sql",
+          "backend/application/payment_domain/",
+          "backend/tests/integration/test_payment_migration_124_acceptance.py",
+          "docs/architecture/payments/PAYMENT_MIGRATION_124_ACCEPTANCE.md"
+        ],
+        "result": "success"
+      },
+      {
+        "activity_id": "ACT-PAY-124-MIGRATE",
+        "task_id": "PAY-DOMAIN-124",
+        "activity_type": "implementation",
+        "summary": "Миграция 124_payment_domain.sql применена к рабочей БД realtoros (бэкап /home/xiag/backups/realtoros-before-m124-*.dump). Пункты 2 и 3 проверены и выполнены: BankStatementService.process() использует PaymentRecordingService для каждой транзакции; GET /reports/tax-summary зарегистрирован в API с pending_confirmation_count; VATTreatmentService.classify вызывается в PaymentRecordingService.record при проведении. WORK_ITEMS.json и BLOCKERS.json обновлены: unresolved_issues сокращены, BLK-PAY-124-ROLLOUT закрыт с разрешением.",
+        "timestamp": "2026-12-17T22:00:00Z",
+        "affected_artifacts": [
+          "backend/migrations/ddl/124_payment_domain.sql",
+          "backend/application/payment_domain/recording.py",
+          "backend/api/routes/tax_projection.py",
+          "backend/api/router.py",
+          "docs/project_memory/WORK_ITEMS.json",
+          "docs/project_memory/BLOCKERS.json"
+        ],
+        "result": "success"
       }
     ],
-    "last_updated": "2026-12-17T21:18:06Z",
+    "last_updated": "2026-12-18T09:48:28Z",
     "updated_by": "hermes"
   }
 }

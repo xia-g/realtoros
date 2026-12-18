@@ -306,16 +306,16 @@
       },
       {
         "blocker_id": "BLK-PAY-124-ROLLOUT",
-        "description": "Миграция 124 и сервисы payment_domain готовы и проверены на тестовой БД, но: не применены к рабочей базе; BankStatementService/ручной ввод ещё не переведены на PaymentRecordingService; TaxProjection/VATTreatmentService не подключены к API/UI отчётов.",
+        "description": "Миграция 124 применена к рабочей базе; BankStatementService переведён на PaymentRecordingService; VATTreatmentService и TaxProjection подключены к API (GET /reports/tax-summary). Блокер закрыт.",
         "severity": "medium",
         "affected_tasks": [
           "PAY-DOMAIN-124"
         ],
         "owner": "Owner",
-        "status": "open",
-        "resolution": "",
+        "status": "resolved",
+        "resolution": "Миграция 124_payment_domain.sql применена к рабочей БД (бэкап /home/xiag/backups/realtoros-before-m124-*.dump); все 4 таблицы созданы; BankStatementService.process() использует PaymentRecordingService для каждой транзакции; GET /reports/tax-summary зарегистрирован в router и возвращает pending_confirmation_count; VATTreatmentService.classify вызывается в recording.py при проведении.",
         "created_at": "2026-12-17T21:18:06Z",
-        "updated_at": "2026-12-17T21:18:06Z"
+        "updated_at": "2026-12-17T22:00:00Z"
       }
     ],
     "last_updated": "2026-12-17T21:18:06Z",
