@@ -526,6 +526,71 @@ async def test_a12_reclassification_report(ctx):
     assert n == 2
 
 
+async def test_a7b_close_commission_twice(ctx):
+    session, service = ctx["session"], ctx["service"]
+    first = await service.close_commission(
+        tenant_id=ctx["tenant_id"], deal_id=ctx["deal_id"], actor_id=ctx["actor_id"]
+    )
+    await session.commit()
+    assert first["deal_stage"] == "COMPLETED"
+    with pytest.raises(DomainInvariantError):
+        await service.close_commission(
+            tenant_id=ctx["tenant_id"], deal_id=ctx["deal_id"], actor_id=ctx["actor_id"]
+        )
+    await session.rollback()
+
+
+async def test_vat_161_wired_into_assessment(ctx):
+    session, service = ctx["session"], ctx["service"]
+    res = await service.record(
+        _base(
+            ctx,
+            amount=Decimal("50000"),
+            payment_type="expense",
+            direction="out",
+            contract_id="GOV-1",
+            vat_operation="purchase_from_government",
+            vat_counterparty_is_government_lessor=True,
+        )
+    )
+    await session.commit()
+    treatment = (
+        await session.execute(
+            text(
+                "SELECT tax_treatment FROM app.payment_tax_assessments "
+                "WHERE payment_id = CAST(:id AS uuid) AND status = 'active'"
+            ),
+            {"id": str(res.payment_id)},
+        )
+    ).scalar()
+    assert treatment == "agent_vat_161"
+
+
+def test_payment_type_for_statement_row():
+    from datetime import date as _date
+
+    from backend.application.bank_statement_cycle import StatementTransaction, payment_type_for
+
+    commission = StatementTransaction(
+        number=1, operation_date=_date(2026, 12, 1), document_number="1",
+        debit=Decimal("0"), credit=Decimal("5000"), purpose="Комиссия по договору №1",
+        counterparty="ООО Ромашка", contract_number="1",
+    )
+    assert payment_type_for(commission) == "commission_income"
+    transit = StatementTransaction(
+        number=2, operation_date=_date(2026, 12, 1), document_number="2",
+        debit=Decimal("0"), credit=Decimal("500000"), purpose="Оплата по договору №2182",
+        counterparty="Покупатель", contract_number="2182",
+    )
+    assert payment_type_for(transit) == "principal_transit"
+    out = StatementTransaction(
+        number=3, operation_date=_date(2026, 12, 1), document_number="3",
+        debit=Decimal("1000"), credit=Decimal("0"), purpose="Оплата поставщику по счёту 5",
+        counterparty="Поставщик", contract_number="5",
+    )
+    assert payment_type_for(out) == "supplier_payment"
+
+
 def test_vat_separate_model():
     svc = VATTreatmentService
     assert svc.classify(operation="agent_fee").kind == "agent_fee"

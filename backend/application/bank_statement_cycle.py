@@ -27,6 +27,11 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.application.payment_domain.recording import (
+    AllocationInput,
+    PaymentInput,
+    PaymentRecordingService,
+)
 from backend.domains.accounting.models import LedgerEntry
 from backend.infrastructure.accounting.ledger_repository import PostgresLedgerEntryRepository
 
@@ -207,6 +212,18 @@ def posting_accounts(tx: StatementTransaction) -> tuple[str, str]:
     return OTHER, CASH
 
 
+def payment_type_for(tx: StatementTransaction) -> str:
+    """Экономическая сущность строки выписки для слоя deal_payments (fail-closed)."""
+    purpose = tx.purpose.lower()
+    if tx.is_incoming:
+        if "комисс" in purpose or "вознагражд" in purpose:
+            return "commission_income"
+        return "principal_transit"
+    if "поставщик" in purpose or "оплата по счет" in purpose or "по счёту" in purpose or "по счету" in purpose:
+        return "supplier_payment"
+    return "expense"
+
+
 class BankStatementService:
     """Post a parsed statement to the ledger and link the deals it pays for."""
 
@@ -237,6 +254,7 @@ class BankStatementService:
             "closing_balance": str(statement.closing_balance) if statement.closing_balance is not None else None,
             "transactions": len(statement.transactions),
             "posted": 0,
+            "pending": 0,
             "skipped": 0,
             "deals_linked": 0,
             "drafts_created": 0,
@@ -259,6 +277,8 @@ class BankStatementService:
                 for tx in statement.transactions
             ]
             return summary
+        if not self._actor_id:
+            raise ValueError("actor_id is required to record statement payments")
         for tx in statement.transactions:
             entry_number = _entry_number(document_id, tx.number)
             if await self._entry_exists(tenant_id, entry_number):
@@ -268,36 +288,68 @@ class BankStatementService:
                 async with self._session.begin_nested():
                     deal_id, draft_created = await self._deal_for(tx, tenant_id, create_drafts)
                     debit_account, credit_account = posting_accounts(tx)
-                    entry = LedgerEntry(
+                    payment_type = payment_type_for(tx)
+                    payload = PaymentInput(
                         tenant_id=UUID(str(tenant_id)),
-                        entry_number=entry_number,
-                        deal_id=UUID(deal_id) if deal_id else None,
+                        actor_id=UUID(str(self._actor_id)),
+                        amount=Decimal(tx.credit) if tx.is_incoming else Decimal(tx.debit),
+                        paid_at=tx.operation_date,
+                        direction="in" if tx.is_incoming else "out",
+                        method="bank_transfer",
+                        payment_type=payment_type,
+                        source_type="bank_statement",
+                        source_line_id=str(tx.number),
+                        source_document_id=str(document_id),
+                        contract_id=tx.contract_number,
                         description=tx.purpose[:500],
-                        posting_date=datetime.combine(tx.operation_date, datetime.min.time(), tzinfo=timezone.utc),
+                        allocations=[
+                            AllocationInput(
+                                amount=Decimal(tx.credit) if tx.is_incoming else Decimal(tx.debit),
+                                deal_id=UUID(deal_id) if deal_id else None,
+                                allocation_type=payment_type,
+                                contract_ref=tx.contract_number,
+                            )
+                        ],
+                        debit_account=debit_account,
+                        credit_account=credit_account,
                     )
-                    amount = float(tx.amount)
-                    entry.add_leg(debit_account, debit=amount, credit=0.0)
-                    entry.add_leg(credit_account, debit=0.0, credit=amount)
-                    entry.validate_double_entry_balance()
-                    await self._ledger.save(entry)
-                    if tx.is_incoming:
-                        await self._apply_payment(deal_id, tx, tenant_id, entry_number)
-                        summary["deals_linked"] += 1
-                    if draft_created:
-                        summary["drafts_created"] += 1
-                summary["posted"] += 1
-                summary["entries"].append(
-                    {
-                        "entry_number": entry_number,
-                        "date": str(tx.operation_date),
-                        "amount": str(tx.amount),
-                        "direction": "IN" if tx.is_incoming else "OUT",
-                        "debit": debit_account,
-                        "credit": credit_account,
-                        "deal_id": deal_id,
-                        "counterparty": tx.counterparty,
-                    }
-                )
+                    result = await PaymentRecordingService(self._session).record(payload)
+                    if result.state == "posted":
+                        if tx.is_incoming:
+                            await self._apply_payment(deal_id, tx, tenant_id, entry_number)
+                            summary["deals_linked"] += 1
+                        if draft_created:
+                            summary["drafts_created"] += 1
+                        summary["posted"] += 1
+                        summary["entries"].append(
+                            {
+                                "entry_number": entry_number,
+                                "date": str(tx.operation_date),
+                                "amount": str(tx.amount),
+                                "direction": "IN" if tx.is_incoming else "OUT",
+                                "debit": debit_account,
+                                "credit": credit_account,
+                                "deal_id": deal_id,
+                                "counterparty": tx.counterparty,
+                                "payment_id": str(result.payment_id),
+                                "payment_type": payment_type,
+                            }
+                        )
+                    elif result.state == "classified":
+                        summary["pending"] += 1
+                        summary["entries"].append(
+                            {
+                                "entry_number": entry_number,
+                                "date": str(tx.operation_date),
+                                "amount": str(tx.amount),
+                                "direction": "IN" if tx.is_incoming else "OUT",
+                                "deal_id": deal_id,
+                                "counterparty": tx.counterparty,
+                                "payment_id": str(result.payment_id),
+                                "payment_type": payment_type,
+                                "state": "pending_confirmation",
+                            }
+                        )
             except Exception as exc:  # noqa: BLE001 — one bad row must not stop the statement
                 logger.warning("bank statement row %s/%s failed: %s", document_id, tx.number, exc)
                 summary["errors"].append({"row": tx.number, "error": f"{type(exc).__name__}: {exc}"})

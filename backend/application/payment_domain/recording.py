@@ -19,6 +19,7 @@ from backend.application.payment_domain.classification import (
     AssessmentDecision,
     classify_payment,
 )
+from backend.application.payment_domain.vattreatment import VATTreatmentService
 from backend.platform.errors.base import DomainInvariantError
 
 State = Literal["imported", "classified", "posted"]
@@ -71,6 +72,11 @@ class PaymentInput:
     approved_treatment: str | None = None
     approved_tax_date: date | None = None
     approved_tax_basis: str | None = None
+    debit_account: str | None = None
+    credit_account: str | None = None
+    vat_operation: str | None = None
+    vat_acts_in_own_name: bool = False
+    vat_counterparty_is_government_lessor: bool = False
 
 
 @dataclass
@@ -191,6 +197,16 @@ class PaymentRecordingService:
                     contract_id=contract_id, kkt_document_ref=payload.kkt_document_ref,
                     kkt_required=payload.kkt_required, document_ref=payload.document_ref,
                 )
+                if payload.vat_operation:
+                    vat = VATTreatmentService.classify(
+                        operation=payload.vat_operation,
+                        is_agent=bool(contract_id),
+                        acts_in_own_name=payload.vat_acts_in_own_name,
+                        counterparty_is_government_lessor=payload.vat_counterparty_is_government_lessor,
+                        contract_basis=contract_id,
+                    )
+                    if vat.kind == "agent_161":
+                        decision = AssessmentDecision("agent_vat_161", payload.paid_at, vat.basis)
                 if payload.approved_treatment:
                     decision = AssessmentDecision(
                         payload.approved_treatment,
@@ -349,7 +365,19 @@ class PaymentRecordingService:
             },
         )
         legs: list[tuple[str, str, Decimal]] = []
-        for _alloc_id, a_type, _decision, amount in decisions:
+        if payload.debit_account and payload.credit_account and len(decisions) == 1:
+            total = sum((d[3] for d in decisions), Decimal("0"))
+            if payload.direction == "out":
+                legs = [
+                    (payload.debit_account, "DEBIT", total),
+                    (payload.credit_account, "CREDIT", total),
+                ]
+            else:
+                legs = [
+                    (payload.debit_account, "DEBIT", total),
+                    (payload.credit_account, "CREDIT", total),
+                ]
+        for _alloc_id, a_type, _decision, amount in ([] if legs else decisions):
             if a_type in _OUT_TYPES:
                 legs.append((_OUTGOING_DEBIT_ACCOUNT.get(a_type, "76"), "DEBIT", amount))
                 legs.append((_OUTGOING_CREDIT_ACCOUNT.get(a_type, "51"), "CREDIT", amount))
@@ -373,6 +401,32 @@ class PaymentRecordingService:
                 },
             )
         return entry_id
+
+    async def close_commission(self, *, tenant_id: UUID, deal_id: UUID, actor_id: UUID) -> dict[str, Any]:
+        """Закрытие комиссии сделки: повторное закрытие уже закрытой сделки запрещено (A7)."""
+        async with self._session.begin_nested():
+            row = await self._session.execute(
+                text(
+                    "SELECT deal_stage FROM app.deals "
+                    "WHERE deal_id = CAST(:id AS uuid) AND tenant_id = CAST(:tenant_id AS uuid) "
+                    "AND deleted_at IS NULL FOR UPDATE"
+                ),
+                {"id": str(deal_id), "tenant_id": str(tenant_id)},
+            )
+            stage = row.scalar()
+            if stage is None:
+                raise DomainInvariantError("Сделка не найдена")
+            if stage == "COMPLETED":
+                raise DomainInvariantError("A7: повторное закрытие комиссии по закрытой сделке запрещено")
+            await self._session.execute(
+                text(
+                    "UPDATE app.deals SET deal_stage = 'COMPLETED', updated_at = clock_timestamp(), "
+                    "updated_by = CAST(:actor AS uuid) "
+                    "WHERE deal_id = CAST(:id AS uuid) AND tenant_id = CAST(:tenant_id AS uuid)"
+                ),
+                {"id": str(deal_id), "tenant_id": str(tenant_id), "actor": str(actor_id)},
+            )
+            return {"deal_id": deal_id, "deal_stage": "COMPLETED", "closed_by": actor_id}
 
     async def reclassify(
         self, *, tenant_id: UUID, payment_id: UUID, new_treatment: str,

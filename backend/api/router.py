@@ -33,6 +33,7 @@ from backend.accounting.ledger.api.routes import router as ledger_router
 from backend.accounting.tax.api.routes import router as tax_router
 from backend.accounting.report.routes import router as report_router
 from backend.api.routes.reports_canonical import router as reports_canonical_router
+from backend.api.routes.tax_projection import router as tax_projection_router
 from backend.accounting.reconciliation.routes import router as reconciliation_router
 from backend.accounting.control.routes import router as control_router
 from backend.api.routes.organizations_v2 import router as org_v2_router
@@ -84,6 +85,7 @@ api_router.include_router(timeline_router, prefix="", tags=["Deal Timeline"])
 api_router.include_router(resolution_router, prefix="", tags=["Deal Resolution"])
 api_router.include_router(accounting_router, prefix="", tags=["Accounting"])
 api_router.include_router(ledger_router, prefix="", tags=["Ledger"])
+api_router.include_router(tax_projection_router, prefix="", tags=["Reports"])
 api_router.include_router(tax_router, prefix="", tags=["Tax"])
 api_router.include_router(reports_canonical_router, prefix="", tags=["Reports"])
 api_router.include_router(report_router, prefix="", tags=["Reports"])
