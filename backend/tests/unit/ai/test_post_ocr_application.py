@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -406,3 +407,69 @@ class TestPropertyExtract:
         assert apply_module._address_key("д. 18, корп. 3, литера. В") == apply_module._address_key(
             "Д. 18 корп 3 ЛИТЕРА В"
         )
+
+
+@pytest.mark.asyncio
+async def test_signed_document_promotes_existing_draft_deal():
+    class _Res:
+        def __init__(self, row):
+            self._row = row
+
+        def mappings(self):
+            return self
+
+        def first(self):
+            return self._row
+
+    class _Session:
+        def __init__(self):
+            self.statements: list[str] = []
+
+        async def execute(self, stmt, params=None):
+            sql = str(stmt)
+            self.statements.append(sql)
+            if "SELECT deal_id" in sql:
+                return _Res({"deal_id": "d1", "deal_number": "2182-НШИ", "deal_stage": "DRAFT"})
+            if "UPDATE app.deals" in sql:
+                assert params["deal_id"] == "d1"
+                return _Res({"deal_stage": "INITIATION"})
+            raise AssertionError(sql)
+
+    session = _Session()
+    deal_id, number, stage = await apply_module.PostOcrApplyService(session)._create_deal(
+        tenant_id="t1",
+        user_id="u1",
+        property_id="p1",
+        price=Decimal("18178000"),
+        deal_number="2182-НШИ",
+        draft=False,
+    )
+    assert (deal_id, number, stage) == ("d1", "2182-НШИ", "INITIATION")
+    assert any("deal_stage = 'INITIATION'" in s for s in session.statements)
+
+
+@pytest.mark.asyncio
+async def test_unsigned_draft_deal_keeps_draft_stage():
+    class _Res:
+        def __init__(self, row):
+            self._row = row
+
+        def mappings(self):
+            return self
+
+        def first(self):
+            return self._row
+
+    class _Session:
+        async def execute(self, stmt, params=None):
+            return _Res({"deal_id": "d1", "deal_number": "2182-НШИ", "deal_stage": "DRAFT"})
+
+    deal_id, number, stage = await apply_module.PostOcrApplyService(_Session())._create_deal(
+        tenant_id="t1",
+        user_id="u1",
+        property_id="p1",
+        price=Decimal("18178000"),
+        deal_number="2182-НШИ",
+        draft=True,
+    )
+    assert (deal_id, number, stage) == ("d1", "2182-НШИ", "DRAFT")

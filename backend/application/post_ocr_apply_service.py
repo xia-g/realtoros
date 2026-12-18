@@ -92,7 +92,7 @@ _STATE_SQL = text(
 
 _DEAL_BY_NUMBER_SQL = text(
     """
-    SELECT deal_id::text AS deal_id, deal_number
+    SELECT deal_id::text AS deal_id, deal_number, deal_stage::text AS deal_stage
       FROM app.deals
      WHERE tenant_id = CAST(:tenant_id AS uuid)
        AND deal_number = :deal_number
@@ -430,7 +430,7 @@ class PostOcrApplyService:
 
         try:
             if decision.action.value == "create_deal":
-                deal_id, number = await self._create_deal(
+                deal_id, number, actual_stage = await self._create_deal(
                     tenant_id=tenant_id,
                     user_id=user_id,
                     property_id=str(property_id),
@@ -448,7 +448,7 @@ class PostOcrApplyService:
                 )
                 result.update(
                     status="created", deal_id=deal_id, deal_number=number,
-                    deal_stage="DRAFT" if as_draft else "INITIATION",
+                    deal_stage=actual_stage,
                 )
             else:
                 deal_id = str(decision.deal_id)
@@ -653,7 +653,7 @@ class PostOcrApplyService:
         price: Decimal,
         deal_number: str,
         draft: bool = False,
-    ) -> tuple[str, str]:
+    ) -> tuple[str, str, str]:
         existing = (
             await self._session.execute(
                 _DEAL_BY_NUMBER_SQL,
@@ -661,7 +661,28 @@ class PostOcrApplyService:
             )
         ).mappings().first()
         if existing:
-            return str(existing["deal_id"]), str(existing["deal_number"])
+            stage = str(existing.get("deal_stage") or ("DRAFT" if draft else "INITIATION"))
+            if not draft and stage == "DRAFT":
+                # A draft deal created before the signature was confirmed must not
+                # stay a draft once the operator confirms the signed document.
+                row = (
+                    await self._session.execute(
+                        text(
+                            """
+                            UPDATE app.deals
+                               SET deal_stage = 'INITIATION', updated_at = now(),
+                                   updated_by = CAST(:user AS uuid), version = version + 1
+                             WHERE deal_id = CAST(:deal_id AS uuid)
+                               AND deal_stage = 'DRAFT'
+                            RETURNING deal_stage::text AS deal_stage
+                            """
+                        ),
+                        {"deal_id": str(existing["deal_id"]), "user": str(user_id)},
+                    )
+                ).mappings().first()
+                if row:
+                    stage = str(row["deal_stage"])
+            return str(existing["deal_id"]), str(existing["deal_number"]), stage
 
         if draft:
             # Unsigned document: the deal is a draft (migration 114), it keeps the
@@ -699,8 +720,8 @@ class PostOcrApplyService:
                 )
             ).mappings().first()
             if row:
-                return str(row["deal_id"]), str(row["deal_number"])
-            return deal_id, deal_number
+                return str(row["deal_id"]), str(row["deal_number"]), str(row.get("deal_stage") or "DRAFT")
+            return deal_id, deal_number, "DRAFT"
 
         tenant_uuid = UUID(str(tenant_id))
         user_uuid = UUID(str(user_id))
@@ -716,7 +737,11 @@ class PostOcrApplyService:
                     transaction_price=price,
                     property_id=UUID(str(property_id)),
                 )
-            return str(deal.id), deal.deal_number
+            return (
+                str(deal.id),
+                deal.deal_number,
+                str(getattr(deal, "deal_stage", None) or ("DRAFT" if draft else "INITIATION")),
+            )
         except IntegrityError:
             # Concurrent retry created the same business key: reuse it.
             existing = (
@@ -726,7 +751,11 @@ class PostOcrApplyService:
                 )
             ).mappings().first()
             if existing:
-                return str(existing["deal_id"]), str(existing["deal_number"])
+                return (
+                    str(existing["deal_id"]),
+                    str(existing["deal_number"]),
+                    str(existing.get("deal_stage") or "INITIATION"),
+                )
             raise
 
     async def _intake_text(self, document_id: str | UUID) -> str:

@@ -141,7 +141,7 @@ export default function DealWorkspacePage() {
             {card('Адрес', orDash(property.address_raw))}
             {card('Кадастровый номер', orDash(property.cadastral_number))}
             {card('Площадь, м²', orDash(property.total_area))}
-            {card('Тип / статус', [label(PROPERTY_TYPE, property.property_type), label(PROPERTY_STATUS, property.status)].filter((v) => v && v !== '—').join(' · ') || '—')}
+            {card('Тип и статус объекта', [label(PROPERTY_TYPE, property.property_type), label(PROPERTY_STATUS, property.status)].filter((v) => v && v !== '—').join(' · ') || '—')}
           </div>
         ) : (
           <p className="text-sm text-gray-500">Объект не привязан к сделке.</p>
