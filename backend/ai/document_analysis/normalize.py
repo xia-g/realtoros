@@ -382,6 +382,7 @@ def extract_tax_notes(text: str) -> list[dict]:
     folded = refold_lines(text)
     notes: list[dict] = []
     seen: set[str] = set()
+    vat_amount = _find_vat_amount(folded)
     for match in _TAX_AGENT_RE.finditer(folded):
         window = folded[max(0, match.start() - 250) : match.end() + 500]
         quote = _tax_quote(window)
@@ -396,10 +397,25 @@ def extract_tax_notes(text: str) -> list[dict]:
                 "kind": "vat_agent",
                 "payer": "buyer",
                 "legal_basis": "п. 3 ст. 161 НК РФ",
+                "amount": vat_amount,
                 "quote": quote[:600],
             }
         )
     return notes
+
+
+def _find_vat_amount(text: str) -> Decimal | None:
+    """Explicit VAT amount stated in the document, if any."""
+    for pattern in (
+        r"НДС[^\d]{0,80}?составляет\s+([\d\s\u00a0]{4,})",
+        r"в\s+том\s+числе[^\d]{0,160}?([\d\s\u00a0]{7,})\s*рубл",
+    ):
+        m = re.search(pattern, text, re.IGNORECASE)
+        if m:
+            amount = parse_amount(m.group(1))
+            if amount is not None:
+                return amount
+    return None
 
 
 def _tax_quote(window: str) -> str:

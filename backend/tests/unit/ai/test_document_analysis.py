@@ -417,6 +417,7 @@ class TestTaxNotes:
         assert note["legal_basis"] == "п. 3 ст. 161 НК РФ"
         assert "Покупателем" in note["quote"]
         assert "161" in note["quote"]
+        assert note["amount"] == 3278000
 
     def test_plain_vat_without_agent_rule_is_not_a_note(self):
         anchors = extract_anchors("Цена 1 200 000 рублей, в том числе НДС 200 000 рублей.")

@@ -741,6 +741,17 @@ def _build_tax_notes(raw_llm: list[dict], raw_anchors: list[dict]) -> list[TaxNo
             continue
         key = (kind, payer)
         if key in seen:
+            # A note with a figure beats an amountless duplicate of the same duty.
+            if item_amount := parse_amount(item.get("amount")):
+                for i, existing in enumerate(out):
+                    if (existing.kind, existing.payer) == key and existing.amount is None:
+                        out[i] = TaxNote(
+                            kind=kind,
+                            payer=payer,
+                            legal_basis=clean_text_value(item.get("legal_basis") or "")[:200],
+                            amount=item_amount,
+                            quote=clean_text_value(item.get("quote") or "")[:600],
+                        )
             continue
         seen.add(key)
         out.append(
