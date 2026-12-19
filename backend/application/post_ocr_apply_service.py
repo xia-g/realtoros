@@ -349,8 +349,15 @@ class PostOcrApplyService:
                     "deal_stage": None,
                     "error": None,
                 }
+            attach_deal_id = None
+            if (resolution or {}).get("decision") == "auto_attach":
+                attach_deal_id = str((resolution or {}).get("matched_deal_id") or "") or None
             return await self._apply_property_extract(
-                tenant_id=tenant_id, user_id=user_id, analysis=analysis, document_id=document_id
+                tenant_id=tenant_id,
+                user_id=user_id,
+                analysis=analysis,
+                document_id=document_id,
+                deal_id=attach_deal_id,
             )
 
         price = _as_decimal(transaction_price if transaction_price is not None else _price_from(analysis))
@@ -771,6 +778,7 @@ class PostOcrApplyService:
         user_id: str | UUID,
         analysis: Mapping[str, Any],
         document_id: str | UUID,
+        deal_id: str | UUID | None = None,
     ) -> dict[str, Any]:
         """Применить выписку/справку об объекте: карточка + зарегистрированные права.
 
@@ -973,6 +981,53 @@ class PostOcrApplyService:
                 "Колонки app.properties.attributes ещё нет (миграция 123) — "
                 "характеристики показаны в отчёте применения"
             )
+
+        if deal_id:
+            try:
+                canonical_document_id = await ensure_canonical_document(
+                    self._session,
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    document_id=str(document_id),
+                    document_type=str(analysis.get("document_type") or "") or None,
+                    title=str(analysis.get("title") or "") or None,
+                )
+                if canonical_document_id:
+                    await DocumentService(self._session).promote_to_deal(
+                        tenant_id=UUID(str(tenant_id)),
+                        user_id=UUID(str(user_id)),
+                        document_id=canonical_document_id,
+                        deal_id=str(deal_id),
+                    )
+                    await self._session.execute(
+                        text(
+                            "UPDATE accounting.document_intake SET promoted_deal_id = CAST(:deal AS uuid) "
+                            "WHERE id = CAST(:document_id AS uuid)"
+                        ),
+                        {"deal": str(deal_id), "document_id": str(document_id)},
+                    )
+                    head = (
+                        await self._session.execute(
+                            text(
+                                "SELECT deal_number, deal_stage::text AS deal_stage "
+                                "FROM app.deals WHERE deal_id = CAST(:deal AS uuid)"
+                            ),
+                            {"deal": str(deal_id)},
+                        )
+                    ).mappings().first()
+                    result.update(
+                        deal_id=str(deal_id),
+                        deal_number=(head or {}).get("deal_number"),
+                        deal_stage=(head or {}).get("deal_stage"),
+                        document_attached=True,
+                    )
+                else:
+                    result["warnings"].append(
+                        "Документ не прикреплён к сделке: у загрузки нет сохранённого файла"
+                    )
+            except Exception as exc:  # noqa: BLE001 — карточка уже обновлена, привязку показываем предупреждением
+                logger.warning("property extract attach failed for %s: %s", document_id, exc)
+                result["warnings"].append(f"Документ не прикреплён к сделке: {exc}")
 
         result.update(applied=True, status="property_updated")
         return result

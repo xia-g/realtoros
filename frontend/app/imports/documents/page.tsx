@@ -1078,6 +1078,12 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
                     <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
                       <p className="font-medium text-emerald-900">Объект обновлён по документу</p>
                       <ul className="mt-1 space-y-0.5 text-xs text-emerald-900">
+                        {extractResult.deal_id && (
+                          <li>
+                            Документ прикреплён к сделке{' '}
+                            {extractResult.deal_number || extractResult.deal_id.slice(0, 8)}
+                          </li>
+                        )}
                         {Object.entries(extractResult.property_updates || {}).map(([field, change]: any) => (
                           <li key={field}>
                             {PROPERTY_FIELD_LABELS[field] || field}: {String(change?.from ?? '—')}

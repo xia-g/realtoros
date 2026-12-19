@@ -116,6 +116,9 @@ class _FakeResult:
     def first(self):
         return self._row
 
+    def all(self):
+        return []
+
 
 class _FakeSession:
     def __init__(self, state_row=None) -> None:
@@ -225,6 +228,42 @@ async def test_executor_attaches_to_the_matched_deal(canonical) -> None:
         {"document_id": "22222222-2222-4222-8222-222222222222", "deal_id": deal}
     ]
     assert _StubDealService.calls == []
+
+
+@pytest.mark.asyncio
+async def test_property_extract_attaches_document_to_the_chosen_deal(canonical, monkeypatch) -> None:
+    class _Session(_FakeSession):
+        async def execute(self, statement, params=None):
+            if "SELECT deal_number, deal_stage" in str(statement):
+                self.statements.append(str(statement))
+                return _FakeResult({"deal_number": "D-1", "deal_stage": "INITIATION"})
+            return await super().execute(statement, params)
+
+    session = _Session()
+    deal = "66666666-6666-4666-8666-666666666666"
+    monkeypatch.setattr(
+        PostOcrApplyService,
+        "_property_from_analysis",
+        AsyncMock(return_value="55555555-5555-4555-8555-555555555555"),
+    )
+    result = await PostOcrApplyService(session).apply(
+        document_id="doc-egrn",
+        tenant_id=TENANT,
+        user_id=USER,
+        analysis={
+            "document_type": "egrn",
+            "properties": [{"cadastral_number": "78:07:0003009:0871"}],
+        },
+        resolution={"decision": "auto_attach", "score": 100.0, "matched_deal_id": deal},
+        policy=ApplyPolicy(mode="apply"),
+    )
+    assert result["status"] == "property_updated"
+    assert result["deal_id"] == deal
+    assert result["deal_number"] == "D-1"
+    assert result["document_attached"] is True
+    assert _StubDocumentService.promoted == [
+        {"document_id": "22222222-2222-4222-8222-222222222222", "deal_id": deal}
+    ]
 
 
 @pytest.mark.asyncio
