@@ -47,6 +47,17 @@ def test_registry_kinds_are_known_values():
     assert {attr.kind for attr in PROPERTY_ATTRIBUTES.values()} <= allowed
 
 
+def test_egrn_extract_attributes_are_described():
+    for key in (
+        "base_document",
+        "cadastre_district",
+        "cadastre_number_assigned_date",
+        "name",
+        "status",
+    ):
+        assert is_known(key) is True
+
+
 def test_vehicle_attributes_are_scoped_to_vehicle():
     assert "VEHICLE" in PROPERTY_ATTRIBUTES["vin"].for_types
     assert "VEHICLE" not in PROPERTY_ATTRIBUTES["cadastral_value"].for_types

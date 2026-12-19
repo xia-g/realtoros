@@ -57,6 +57,12 @@ PROPERTY_ATTRIBUTES: dict[str, PropertyAttribute] = {
     "encumbrances": PropertyAttribute("Обременения", "list", "Права"),
     "cadastral_quarter": PropertyAttribute("Кадастровый квартал", "code", "Объект"),
     "previous_cadastral_numbers": PropertyAttribute("Ранее присвоенные номера", "list", "Объект"),
+    # Поля выписки ЕГРН, которые модель кладёт в attributes как есть.
+    "base_document": PropertyAttribute("Документ-основание", "text", "Объект"),
+    "cadastre_district": PropertyAttribute("Кадастровый округ", "code", "Объект"),
+    "cadastre_number_assigned_date": PropertyAttribute("Дата присвоения кадастрового номера", "date", "Объект"),
+    "name": PropertyAttribute("Наименование объекта", "text", "Объект"),
+    "status": PropertyAttribute("Статус объекта", "text", "Объект"),
     # ── Транспорт ──
     "vin": PropertyAttribute("VIN", "code", "Транспорт", ("VEHICLE",)),
     "vehicle_make_model": PropertyAttribute("Марка и модель", "text", "Транспорт", ("VEHICLE",)),
