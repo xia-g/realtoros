@@ -540,7 +540,7 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
     if (!result?.job_id) return
     const pending = pendingDealRef.current
     const proposed = result?.application?.proposed_action
-    const action = pending ? 'attach_to_deal' : proposed === 'attach_to_deal' ? 'attach_to_deal' : 'create_deal'
+    const action = pending ? 'attach_to_deal' : 'create_deal'
     const dealId = pending || result?.resolution?.matched_deal_id || null
     let signed = signedOverride ?? signature ?? (result?.analysis?.execution?.contract_signed ?? null)
 
