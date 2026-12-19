@@ -869,6 +869,7 @@ async def confirm_job_execution(
             json.dumps(metadata),
         )
 
+        deal_stage = None
         async with conn.transaction():
             # app.documents / app.properties закрыты RLS: пул контекст не ставит, и без
             # этого deal_id «не находится», а обновление объекта молча делает 0 строк.
@@ -968,12 +969,28 @@ async def confirm_job_execution(
                     if updated:
                         property_status = target
 
+            # Подписанный акт передаёт объект: сделка переходит в закрытие
+            # (CLOSING), если ещё не дошла туда и не завершена/отменена.
+            if execution.get("transfer_completed") and deal_id:
+                stage_row = await conn.fetchrow(
+                    """
+                    UPDATE app.deals
+                       SET deal_stage = 'CLOSING', updated_at = now()
+                     WHERE deal_id = CAST($1 AS uuid)
+                       AND deal_stage IN ('INITIATION', 'VERIFICATION', 'MORTGAGE', 'REGISTRATION')
+                    RETURNING deal_stage::text AS deal_stage
+                    """,
+                    deal_id,
+                )
+                if stage_row:
+                    deal_stage = stage_row["deal_stage"]
 
     return {
         "job_id": job_id,
         "execution": execution,
         "removed_entries": len(removed),
         "property_status": property_status,
+        "deal_stage": deal_stage,
     }
 
 

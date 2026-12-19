@@ -3,8 +3,10 @@
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from backend.ai.document_analysis.obligations import extract_key_dates, extract_obligations
-from backend.application.document_obligations import build_entries
+from backend.application.document_obligations import build_entries, mark_execution_outcome
 
 DKP_TEXT = """ДОГОВОР КУПЛИ-ПРОДАЖИ НЕЖИЛОГО ПОМЕЩЕНИЯ № 2182-НШИ
 Санкт-Петербург 26 мая 2026 г.
@@ -96,6 +98,50 @@ EXECUTED_ANALYSIS = {
     ],
     "key_dates": {"contract_date": "2026-05-26", "transfer_deadline": "2026-06-10"},
 }
+
+
+class _Rows:
+    def __init__(self, row):
+        self._row = row
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self._row
+
+
+class _Session:
+    def __init__(self):
+        self.statements: list[str] = []
+
+    async def execute(self, statement, params=None):
+        sql = str(statement)
+        self.statements.append(sql)
+        if "UPDATE app.properties" in sql:
+            return _Rows({"property_id": "55555555-5555-4555-8555-555555555555"})
+        if "UPDATE app.deals" in sql:
+            return _Rows({"deal_stage": "CLOSING"})
+        return _Rows(None)
+
+
+@pytest.mark.asyncio
+async def test_signed_act_moves_the_deal_to_closing():
+    session = _Session()
+    outcome = await mark_execution_outcome(
+        session,
+        deal_id="66666666-6666-4666-8666-666666666666",
+        analysis={
+            "execution": {"contract_signed": True, "transfer_completed": True},
+            "our_participation": {"side": "BUYER"},
+        },
+    )
+    assert outcome["property_status"] == "ACTIVE"
+    assert outcome["deal_stage"] == "CLOSING"
+    deal_sql = next(s for s in session.statements if "UPDATE app.deals" in s)
+    assert "deal_stage = 'CLOSING'" in deal_sql
+    assert "'INITIATION', 'VERIFICATION', 'MORTGAGE', 'REGISTRATION'" in deal_sql
+    assert "COMPLETED" not in deal_sql
 
 
 def test_signed_act_leaves_no_acceptance_duty_on_the_calendar():

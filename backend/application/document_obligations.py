@@ -364,6 +364,10 @@ async def mark_execution_outcome(
     ACTIVE требует известных типа и площади (``ck_properties_type_known_when_active``,
     ``ck_properties_area``). Недостающее берём из документа; если и документ его не
     называет, объект остаётся DRAFT с явной причиной, а не падает на constraint.
+
+    Переданный по подписанному акту объект переводит сделку в CLOSING (если она
+    ещё в подготовке/проверке/ипотеке/регистрации); завершённые и отменённые
+    стадии не трогаем.
     """
     if not deal_id:
         return {}
@@ -408,22 +412,40 @@ async def mark_execution_outcome(
             },
         )
     ).mappings().first()
+    outcome: dict[str, Any] = {}
     if row is not None:
-        return {"property_status": status, "property_id": row["property_id"]}
-    blocked = (
+        outcome.update(property_status=status, property_id=row["property_id"])
+    else:
+        blocked = (
+            await session.execute(
+                text(
+                    """
+                    SELECT p.property_type::text AS property_type, p.total_area::text AS total_area
+                      FROM app.properties p
+                      JOIN app.deals d ON d.property_id = p.property_id
+                     WHERE d.deal_id = CAST(:deal_id AS uuid)
+                    """
+                ),
+                {"deal_id": deal_id},
+            )
+        ).mappings().first()
+        if blocked is not None:
+            reason = "PROPERTY_TYPE_UNKNOWN" if (blocked["property_type"] or "UNKNOWN") == "UNKNOWN" else "PROPERTY_AREA_UNKNOWN"
+            outcome.update(property_status="DRAFT", property_reason=reason)
+    stage_row = (
         await session.execute(
             text(
                 """
-                SELECT p.property_type::text AS property_type, p.total_area::text AS total_area
-                  FROM app.properties p
-                  JOIN app.deals d ON d.property_id = p.property_id
-                 WHERE d.deal_id = CAST(:deal_id AS uuid)
+                UPDATE app.deals
+                   SET deal_stage = 'CLOSING', updated_at = now()
+                 WHERE deal_id = CAST(:deal_id AS uuid)
+                   AND deal_stage IN ('INITIATION', 'VERIFICATION', 'MORTGAGE', 'REGISTRATION')
+                RETURNING deal_stage::text AS deal_stage
                 """
             ),
             {"deal_id": deal_id},
         )
     ).mappings().first()
-    if blocked is None:
-        return {}
-    reason = "PROPERTY_TYPE_UNKNOWN" if (blocked["property_type"] or "UNKNOWN") == "UNKNOWN" else "PROPERTY_AREA_UNKNOWN"
-    return {"property_status": "DRAFT", "property_reason": reason}
+    if stage_row is not None:
+        outcome["deal_stage"] = stage_row["deal_stage"]
+    return outcome
