@@ -1239,9 +1239,22 @@
           "frontend/app/imports/documents/page.tsx"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "act-imports-apply-navigate-timeline",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "activity_type": "implementation",
+        "summary": "Imports wizard: property_updated apply now navigates to /deals/{deal_id} (like create/attach) instead of staying on the import page; PostOcrApplyService writes applied result into app.deal_timeline_events (PROPERTY_UPDATED for EGRN extracts: property_updates/rights_added/attributes/warnings; DOCUMENT_APPLIED for created/attached: deal stage, property status, parties, calendar, taxes). Commit 714fd76.",
+        "timestamp": "2026-12-20T17:10:00Z",
+        "affected_artifacts": [
+          "backend/application/post_ocr_apply_service.py",
+          "backend/tests/unit/ai/test_post_ocr_application.py",
+          "frontend/app/imports/documents/page.tsx"
+        ],
+        "result": "success"
       }
     ],
-    "last_updated": "2026-12-20T14:00:37Z",
+    "last_updated": "2026-12-20T14:10:53Z",
     "updated_by": "hermes"
   }
 }
