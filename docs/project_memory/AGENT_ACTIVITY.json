@@ -1280,9 +1280,22 @@
           "backend/tests/unit/api/test_statement_text.py"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "act-llm-endpoint-local-qwen4-reanalysis",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "activity_type": "operations",
+        "summary": "Switched post-OCR LLM endpoint to local Qwen4 server: ai.post_ocr.endpoint http://127.0.0.1:8088/v1, ai.post_ocr.model qwen4 (Qwen4-35B-A3B llama-server). API restarted. Re-ran analysis for document 4405a636 (payment order check (4).pdf): mode llm, model qwen4, doc_type bank_document -> final payment_order, number 171788, date 2026-06-22, amount 13082200 RUB, persons Шульгина (other, ИП), organizations СПБ ГКУ Имущество Санкт-Петербурга (7840066803), tokens 2613+523=3136, llm_ms 162922 (162.9 s), confidence 0.891, warning type_disagreement: pattern=contract, llm=bank_document.",
+        "timestamp": "2026-12-20T21:05:00Z",
+        "affected_artifacts": [
+          "public.system_settings:ai.post_ocr.endpoint",
+          "public.system_settings:ai.post_ocr.model",
+          "public.document_intake:4405a636-1e60-4440-a44b-3758aeef5327"
+        ],
+        "result": "success"
       }
     ],
-    "last_updated": "2026-12-20T15:58:10Z",
+    "last_updated": "2026-12-20T21:04:09Z",
     "updated_by": "hermes"
   }
 }
