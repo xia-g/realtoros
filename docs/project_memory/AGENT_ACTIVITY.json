@@ -1263,9 +1263,26 @@
           "backend/migrations/ddl/125_payment_order_source.sql"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "act-payment-order-apply-fix",
+        "task_id": "PAY-DOMAIN-124",
+        "activity_type": "bugfix",
+        "summary": "Fixed PAYMENT_ORDER_AMOUNT_NOT_FOUND on payment-order apply: _statement_text now reads ocr_result.normalized_document.raw_text (poll path); parse_payment_order handles OCR 0401060 blank layout (amount with dash kopecks, date from Дата field, number line above ПЛАТЕЖНОЕ ПОРУЧЕНИЕ, purpose block before Назначение платежа, payer/recipient); qwen provider re-sends chat_template_kwargs enable_thinking=false (analysis 900s timeout -> 35s, mode llm); canonical bridge re-links soft-deleted canonical doc to a live one of the same file; import wizard allows payment order/statement apply without LLM mode. Verified live on doc 4405a636: payment 13082200.00 22.06.2026 recorded and attached to deal 2182-НШИ (payment_recorded, ledger entry, timeline). Commit 1b864c1.",
+        "timestamp": "2026-12-20T19:05:00Z",
+        "affected_artifacts": [
+          "backend/api/routes/uploads.py",
+          "backend/application/payment_order_cycle.py",
+          "backend/ai/providers/qwen.py",
+          "backend/application/canonical_document_bridge.py",
+          "frontend/app/imports/documents/page.tsx",
+          "backend/tests/unit/ai/test_payment_order_cycle.py",
+          "backend/tests/unit/api/test_statement_text.py"
+        ],
+        "result": "success"
       }
     ],
-    "last_updated": "2026-12-20T14:50:46Z",
+    "last_updated": "2026-12-20T15:58:10Z",
     "updated_by": "hermes"
   }
 }
