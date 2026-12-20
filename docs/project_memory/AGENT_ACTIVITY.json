@@ -1252,9 +1252,20 @@
           "frontend/app/imports/documents/page.tsx"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "act-migration-125-applied",
+        "task_id": "PAY-DOMAIN-124",
+        "activity_type": "migration",
+        "summary": "Applied backend/migrations/ddl/125_payment_order_source.sql to realtoros DB via psql --single-transaction. Verified deal_payments_source_type_check now allows source_type in (bank_statement, manual, payment_order). Spot-checked earlier migrations 092/097/100/109/113/114/118/120/123/124 are present. Unit tests test_payment_order_cycle.py: 3 passed.",
+        "timestamp": "2026-12-20T17:40:00Z",
+        "affected_artifacts": [
+          "backend/migrations/ddl/125_payment_order_source.sql"
+        ],
+        "result": "success"
       }
     ],
-    "last_updated": "2026-12-20T14:10:53Z",
+    "last_updated": "2026-12-20T14:50:46Z",
     "updated_by": "hermes"
   }
 }
