@@ -31,6 +31,9 @@ type Overview = {
     available: boolean
     reason: string
     deal_value_from_app_deals: number
+    payments?: { count: number; incoming_total: number; outgoing_total: number }
+    ledger?: { entries: number; debit_total: number; credit_total: number }
+    taxes?: { assessments: number; pending_confirmation: number }
   }
 }
 
@@ -257,9 +260,44 @@ export default function DashboardPage() {
                   </div>
                 </div>
                 {data.money.available ? (
-                  <p className="text-xs text-muted-foreground">
-                    Данные главной книги и отчётов включены.
-                  </p>
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <div className="text-muted-foreground">Платежей проведено</div>
+                      <div className="text-base font-semibold">
+                        {data.money.payments?.count ?? 0}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">Поступило</div>
+                      <div className="text-base font-semibold">
+                        {formatCurrency(data.money.payments?.incoming_total ?? 0)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">Исходящие платежи</div>
+                      <div className="text-base font-semibold">
+                        {formatCurrency(data.money.payments?.outgoing_total ?? 0)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">Проводок в книге</div>
+                      <div className="text-base font-semibold">
+                        {data.money.ledger?.entries ?? 0}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">Налоговых решений</div>
+                      <div className="text-base font-semibold">
+                        {data.money.taxes?.assessments ?? 0}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-muted-foreground">Ждут подтверждения</div>
+                      <div className="text-base font-semibold">
+                        {data.money.taxes?.pending_confirmation ?? 0}
+                      </div>
+                    </div>
+                  </div>
                 ) : (
                   <div className="text-xs rounded-lg bg-amber-50 border border-amber-300 text-amber-950 p-3">
                     <p className="font-semibold mb-1">Данные бухгалтерии пока недоступны</p>

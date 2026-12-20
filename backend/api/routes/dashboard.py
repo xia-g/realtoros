@@ -12,12 +12,11 @@ their deals). Any other code falls back to the narrow scope. The answer reports
 which scope was applied so the screen never presents an agent's own numbers as
 the organization's.
 
-The money block is intentionally reported as unavailable: postings live in the
-separate ``accounting.*`` schema, which the canonical bootstrap does not create
-and the repository cannot reproduce (see INVENTORY_A: 33 of 41 tables missing
-from ``backend/accounting/ddl/accounting_full_schema.sql``). It is a temporary
-placeholder until the money schema is settled; deal value from ``app.deals`` is
-real and is reported separately.
+The money block reads the canonical payment domain (``app.deal_payments``,
+``app.payment_allocations``, ``app.payment_tax_assessments``) and the ledger
+(``app.ledger_entries`` / ``app.posting_legs``). When the payment-domain
+migration is absent the block reports itself unavailable with the concrete
+reason instead of failing the whole dashboard.
 """
 
 from __future__ import annotations
@@ -145,6 +144,82 @@ async def dashboard_overview(
                 "  WHERE tenant_id = $1 AND deleted_at IS NULL AND lead_agent_id = $3))",
                 tenant_id, list(AWAITING_REVIEW_STATES), owner_id,
             )
+            money_available = bool(
+                await conn.fetchval("SELECT to_regclass('app.deal_payments') IS NOT NULL")
+                and await conn.fetchval(
+                    "SELECT to_regclass('app.payment_allocations') IS NOT NULL"
+                )
+            )
+            money: dict[str, Any]
+            if money_available:
+                payment_row = await conn.fetchrow(
+                    "SELECT COUNT(*) AS cnt, "
+                    "COALESCE(SUM(amount) FILTER (WHERE direction = 'in'), 0) AS incoming, "
+                    "COALESCE(SUM(amount) FILTER (WHERE direction = 'out'), 0) AS outgoing "
+                    "FROM app.deal_payments p WHERE p.tenant_id = $1 "
+                    "AND ($2::uuid IS NULL OR p.created_by = $2 OR p.payment_id IN ("
+                    "  SELECT pa.payment_id FROM app.payment_allocations pa "
+                    "  JOIN app.deals d ON d.deal_id = pa.deal_id AND d.tenant_id = pa.tenant_id "
+                    "  WHERE d.lead_agent_id = $2))",
+                    tenant_id, owner_id,
+                )
+                ledger_row = await conn.fetchrow(
+                    "SELECT (SELECT COUNT(*) FROM app.ledger_entries le "
+                    "        WHERE le.tenant_id = $1 "
+                    "        AND ($2::uuid IS NULL OR le.posted_by = $2 OR le.deal_id IN ("
+                    "          SELECT deal_id FROM app.deals "
+                    "          WHERE tenant_id = $1 AND deleted_at IS NULL AND lead_agent_id = $2))) AS entries, "
+                    "COALESCE(SUM(pl.amount) FILTER (WHERE pl.direction = 'debit'), 0) AS debit_total, "
+                    "COALESCE(SUM(pl.amount) FILTER (WHERE pl.direction = 'credit'), 0) AS credit_total "
+                    "FROM app.posting_legs pl JOIN app.ledger_entries le "
+                    "  ON le.ledger_entry_id = pl.ledger_entry_id AND le.tenant_id = pl.tenant_id "
+                    "WHERE pl.tenant_id = $1 "
+                    "AND ($2::uuid IS NULL OR le.posted_by = $2 OR le.deal_id IN ("
+                    "  SELECT deal_id FROM app.deals "
+                    "  WHERE tenant_id = $1 AND deleted_at IS NULL AND lead_agent_id = $2))",
+                    tenant_id, owner_id,
+                )
+                tax_row = await conn.fetchrow(
+                    "SELECT COUNT(*) AS cnt, "
+                    "COUNT(*) FILTER (WHERE status = 'pending_confirmation') AS pending "
+                    "FROM app.payment_tax_assessments a WHERE a.tenant_id = $1 "
+                    "AND ($2::uuid IS NULL OR a.assessed_by = $2 OR a.payment_id IN ("
+                    "  SELECT p.payment_id FROM app.deal_payments p "
+                    "  WHERE p.created_by = $2 OR p.payment_id IN ("
+                    "    SELECT pa.payment_id FROM app.payment_allocations pa "
+                    "    JOIN app.deals d ON d.deal_id = pa.deal_id AND d.tenant_id = pa.tenant_id "
+                    "    WHERE d.lead_agent_id = $2)))",
+                    tenant_id, owner_id,
+                )
+                money = {
+                    "available": True,
+                    "reason": "",
+                    "payments": {
+                        "count": int(payment_row["cnt"] or 0),
+                        "incoming_total": float(payment_row["incoming"] or 0),
+                        "outgoing_total": float(payment_row["outgoing"] or 0),
+                    },
+                    "ledger": {
+                        "entries": int(ledger_row["entries"] or 0),
+                        "debit_total": float(ledger_row["debit_total"] or 0),
+                        "credit_total": float(ledger_row["credit_total"] or 0),
+                    },
+                    "taxes": {
+                        "assessments": int(tax_row["cnt"] or 0),
+                        "pending_confirmation": int(tax_row["pending"] or 0),
+                    },
+                }
+            else:
+                money = {
+                    "available": False,
+                    "reason": (
+                        "payment domain tables are missing: apply migrations 124/125 "
+                        "(app.deal_payments, app.payment_allocations)"
+                    ),
+                    "payments": {"count": 0, "incoming_total": 0.0, "outgoing_total": 0.0},
+                    "ledger": {"entries": 0, "debit_total": 0.0, "credit_total": 0.0},
+                    "taxes": {"assessments": 0, "pending_confirmation": 0},
+                }
     finally:
         await clear_asyncpg_connection(conn)
         await _release_connection(conn)
@@ -211,11 +286,7 @@ async def dashboard_overview(
             "awaiting_review": doc_row["awaiting_review"],
         },
         "money": {
-            "available": False,
-            "reason": (
-                "accounting.* schema is not part of the canonical bootstrap and "
-                "cannot be reproduced from the repository; postings are not included"
-            ),
+            **money,
             "deal_value_from_app_deals": deal_value,
         },
     }

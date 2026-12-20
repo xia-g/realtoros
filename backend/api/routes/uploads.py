@@ -622,8 +622,15 @@ async def apply_manual_decision(
             metadata = json.loads(metadata or "{}")
         metadata = metadata or {}
         analysis = metadata.get("analysis")
-        is_statement = _is_bank_statement(analysis) or _statement_rows(metadata) is not None
-        if not is_statement and (not isinstance(analysis, dict) or analysis.get("analysis_mode") != "llm"):
+        statement_text = _statement_text(metadata)
+        is_payment_order = _is_payment_order(analysis, statement_text)
+        is_statement = (not is_payment_order) and (
+            _is_bank_statement(analysis, statement_text)
+            or _statement_rows(metadata) is not None
+        )
+        if not (is_statement or is_payment_order) and (
+            not isinstance(analysis, dict) or analysis.get("analysis_mode") != "llm"
+        ):
             raise HTTPException(status_code=409, detail="ANALYSIS_NOT_READY")
         if is_statement and not isinstance(analysis, dict):
             analysis = {"document_type": "bank_statement"}
@@ -665,6 +672,34 @@ async def apply_manual_decision(
     async with async_session_factory() as session:
         await bind_sqlalchemy_session(session, actor)
         try:
+            if is_payment_order:
+                from backend.application.payment_order_cycle import record_payment_order
+
+                outcome = await record_payment_order(
+                    session,
+                    document_id=job_id,
+                    tenant_id=tenant.organization_id,
+                    user_id=tenant.user_id,
+                    text_value=statement_text,
+                    analysis=analysis,
+                    resolution=resolution,
+                    deal_id=deal_id,
+                    dry_run=dry_run,
+                )
+                if outcome.get("applied") and outcome.get("deal_id"):
+                    try:
+                        await _attach_document_to_deal(
+                            session,
+                            tenant=tenant,
+                            document_id=job_id,
+                            deal_id=outcome["deal_id"],
+                            document_type="payment_order",
+                        )
+                    except Exception as e:  # noqa: BLE001 — платёж уже проведён
+                        logger.warning("payment order attach failed for %s: %s", job_id, e)
+                        outcome["attach_error"] = str(e)
+                await session.commit()
+                return outcome
             if is_statement:
                 from backend.application.bank_statement_cycle import BankStatementService
                 from backend.core.settings import get_setting
@@ -1048,9 +1083,63 @@ def _address_from_text(text: str) -> str:
     return cut[:200] if len(cut) >= 10 else ""
 
 
-def _is_bank_statement(analysis) -> bool:
-    doc_type = str((analysis or {}).get("document_type") or "").lower()
-    return doc_type in {"bank_document", "bank_statement"}
+def _is_payment_order(analysis, text: str = "") -> bool:
+    from backend.application.payment_order_cycle import looks_like_payment_order
+
+    info = analysis if isinstance(analysis, dict) else {}
+    role = str(info.get("document_role") or "").lower()
+    final = str(info.get("final_document_type") or "").lower()
+    doc_type = str(info.get("document_type") or "").lower()
+    if role == "payment_order" or final == "payment_order" or doc_type == "payment_order":
+        return True
+    if doc_type in {"bank_document", "bank_statement"} and looks_like_payment_order(text):
+        return True
+    return False
+
+
+def _is_bank_statement(analysis, text: str = "") -> bool:
+    if _is_payment_order(analysis, text):
+        return False
+    info = analysis if isinstance(analysis, dict) else {}
+    doc_type = str(info.get("document_type") or "").lower()
+    final = str(info.get("final_document_type") or "").lower()
+    role = str(info.get("document_role") or "").lower()
+    if final == "bank_statement" or role == "bank_statement" or doc_type == "bank_statement":
+        return True
+    if doc_type == "bank_document" or final == "bank_document":
+        return bool(
+            re.search(r"выписк\w*\s+по\s+сч[её]т|оборот\w*\s+по\s+сч[её]т", text or "", re.IGNORECASE)
+        )
+    return False
+
+
+async def _attach_document_to_deal(
+    session,
+    *,
+    tenant,
+    document_id: str,
+    deal_id: str,
+    document_type: str | None = None,
+) -> str | None:
+    from backend.application.canonical_document_bridge import ensure_canonical_document
+    from backend.application.document_service import DocumentService
+
+    canonical_id = await ensure_canonical_document(
+        session,
+        tenant_id=tenant.organization_id,
+        user_id=tenant.user_id,
+        document_id=document_id,
+        document_type=document_type,
+    )
+    if not canonical_id:
+        return None
+    await DocumentService(session).promote_to_deal(
+        tenant_id=UUID(str(tenant.organization_id)),
+        user_id=UUID(str(tenant.user_id)),
+        document_id=canonical_id,
+        deal_id=deal_id,
+    )
+    return canonical_id
 
 
 def _statement_rows(metadata: dict) -> list[dict] | None:
@@ -1112,8 +1201,35 @@ async def _apply_post_ocr_result(
         async with async_session_factory() as session:
             await bind_sqlalchemy_session(session, actor)
             try:
+                if _is_payment_order(analysis, text):
+                    from backend.application.payment_order_cycle import record_payment_order
+
+                    outcome = await record_payment_order(
+                        session,
+                        document_id=document_id,
+                        tenant_id=tenant.organization_id,
+                        user_id=tenant.user_id,
+                        text_value=text or "",
+                        analysis=analysis,
+                        resolution=resolution,
+                        dry_run=dry_run,
+                    )
+                    if outcome.get("applied") and outcome.get("deal_id"):
+                        try:
+                            await _attach_document_to_deal(
+                                session,
+                                tenant=tenant,
+                                document_id=document_id,
+                                deal_id=outcome["deal_id"],
+                                document_type="payment_order",
+                            )
+                        except Exception as e:  # noqa: BLE001 — платёж уже проведён
+                            logger.warning("payment order attach failed for %s: %s", document_id, e)
+                            outcome["attach_error"] = str(e)
+                    await session.commit()
+                    return outcome
                 statement_meta: dict = {}
-                if _is_bank_statement(analysis):
+                if _is_bank_statement(analysis, text):
                     from sqlalchemy import text as _sql_text
 
                     meta_row = (
@@ -1129,7 +1245,7 @@ async def _apply_post_ocr_result(
                     if meta_row and meta_row[0]:
                         raw_meta = meta_row[0]
                         statement_meta = json.loads(raw_meta) if isinstance(raw_meta, str) else dict(raw_meta)
-                if _is_bank_statement(analysis) and (text or _statement_rows(statement_meta) is not None):
+                if _is_bank_statement(analysis, text) and (text or _statement_rows(statement_meta) is not None):
                     enabled = bool(
                         await get_setting(
                             session,
@@ -1491,6 +1607,10 @@ async def get_upload_job(
                 final_type = "bank_statement"
                 final_confidence = 1.0
                 document_role = "bank_statement"
+
+            if isinstance(doc_analysis, dict) and doc_analysis:
+                doc_analysis["final_document_type"] = final_type
+                doc_analysis["document_role"] = document_role
 
             # Party Identity
             company_names = ocr_result.get("entities", {}).get("company", [])
