@@ -29,23 +29,30 @@ _PAYMENT_ORDER_RE = re.compile(
     r"плат[её]жн\w*\s+поручени|поручени\w*\s*(?:№|N\s*)?\s*\d",
     re.IGNORECASE,
 )
-_DATE_RE = re.compile(r"(?<!\d)(\d{2})[.\-/](\d{2})[.\-/](\d{4})(?!\d)")
+_DATE_TOKEN_RE = re.compile(r"(?<!\d)(\d{2})[.\-/](\d{2})[.\-/](\d{4})(?!\d)")
+_DATE_RE = _DATE_TOKEN_RE
 _NUMBER_RE = re.compile(
     r"(?:поручени[ея]\s*(?:№|N)?|№)\s*([\w\u0400-\u04ff\-/]+)", re.IGNORECASE
 )
+_NUMBER_LINE_RE = re.compile(r"плат[её]жн\w*\s+поручени[ея]", re.IGNORECASE)
+_PURPOSE_LABEL_RE = re.compile(r"назначени[ея]\s+платежа", re.IGNORECASE)
+_PARTY_HINT_RE = re.compile(
+    r"\b(?:ООО|ОАО|ЗАО|ПАО|АО|ИП|ГКУ|ГБУ|ГУП|МУП|МБУ|ФГБУ|ФГУП|АНО|НКО|ТСЖ|ЖСК)\b"
+)
+_FIO_LINE_RE = re.compile(r"[А-ЯЁ][а-яё\-]+(?:\s+[А-ЯЁ][а-яё\-]+){1,2}")
 _PURPOSE_RE = re.compile(
     r"назначени[ея]\s+платежа\s*:?\s*(.+?)(?="
     r"\n\s*(?:подпис|м\.?\s*п|отметк|поступ\.?\s+в\s+банк|банк\s+плательщика)|$)",
     re.IGNORECASE | re.DOTALL,
 )
 _PAYER_RE = re.compile(
-    r"плательщик\s*:?\s*(.+?)(?=\n|сч[её]т|бин|инн|кпп|банк|$)", re.IGNORECASE
+    r"(?<!банк )плательщик\s*:?\s*(.+?)(?=\n|сч[её]т|бин|инн|кпп|банк|$)", re.IGNORECASE
 )
 _RECIPIENT_RE = re.compile(
-    r"получател[ья]\s*:?\s*(.+?)(?=\n|сч[её]т|бин|инн|кпп|банк|$)", re.IGNORECASE
+    r"(?<!банк )получател[ья]\s*:?\s*(.+?)(?=\n|сч[её]т|бин|инн|кпп|банк|$)", re.IGNORECASE
 )
 _SUM_RE = re.compile(
-    r"сумма(?:\s+платежа)?\s*:?\s*([0-9][0-9\s\u00a0.,]{1,24})", re.IGNORECASE
+    r"сумма(?:\s+платежа)?\s*:?\s*([0-9][0-9\s\u00a0.,\-\u2010-\u2015]{1,24})", re.IGNORECASE
 )
 _AMOUNT_RE = re.compile(
     r"(?<!\d)(\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d{2})?|\d+[.,]\d{2})(?!\d)"
@@ -85,7 +92,10 @@ def _to_decimal(raw: Any) -> Decimal | None:
         value = Decimal(str(raw))
         return value if value > 0 else None
     body = str(raw).replace("\u00a0", " ").strip()
-    body = re.sub(r"[^\d,.\-]", "", body).replace(",", ".")
+    body = re.sub(r"[^\d,.\-\u2010-\u2015]", "", body)
+    # Бланк пишет рубли и копейки через тире: «13082200-00» / «13082200‑00»
+    body = re.sub(r"(?<=\d)[\-\u2010-\u2015](?=\d{2}$)", ".", body)
+    body = body.replace(",", ".")
     if body.count(".") > 1:
         head, _, tail = body.rpartition(".")
         body = head.replace(".", "") + "." + tail
@@ -157,6 +167,87 @@ def _parties_from_analysis(analysis: Mapping[str, Any]) -> tuple[str, str]:
         if not recipient and ("получател" in role or role in {"recipient", "seller", "landlord"}):
             recipient = name
     return payer, recipient
+
+
+def _date_near_label(body: str) -> date | None:
+    """Дата из поля «Дата» бланка 0401060 (метка может стоять до и после даты)."""
+    for match in _DATE_TOKEN_RE.finditer(body):
+        after = body[match.end():match.end() + 24]
+        before = body[max(0, match.start() - 24):match.start()]
+        if re.match(r"\s*Дата\b", after, re.IGNORECASE) or re.search(
+            r"(?:^|\n)\s*Дата\s*:?\s*$", before, re.IGNORECASE
+        ):
+            try:
+                return date(int(match.group(3)), int(match.group(2)), int(match.group(1)))
+            except ValueError:
+                continue
+    return None
+
+
+def _number_from_body(body: str) -> str:
+    """Номер поручения: OCR бланка ставит его строкой выше метки."""
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        if not _NUMBER_LINE_RE.search(line):
+            continue
+        inline = re.search(r"№\s*([0-9A-Za-zА-Яа-яЁё\-/]+)", line)
+        if inline:
+            return _clean(inline.group(1))[:100]
+        for prev in range(index - 1, max(-1, index - 4), -1):
+            candidate = lines[prev].strip()
+            if not candidate or _DATE_TOKEN_RE.fullmatch(candidate):
+                continue
+            if re.fullmatch(r"[0-9A-Za-zА-Яа-яЁё\-/]{1,30}", candidate) and re.search(r"\d", candidate):
+                return candidate
+    return ""
+
+
+def _purpose_from_body(body: str) -> str:
+    """Назначение платежа: в бланке метка стоит после текста поля."""
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        match = _PURPOSE_LABEL_RE.search(line)
+        if not match:
+            continue
+        inline = _clean(line[match.end():].lstrip(" :"))
+        if len(inline) >= 4:
+            return inline[:1000]
+        collected: list[str] = []
+        for prev in reversed(lines[:index]):
+            stripped = prev.strip()
+            if not stripped:
+                if collected:
+                    break
+                continue
+            if not re.search(r"[A-Za-zА-Яа-яЁё]", stripped):
+                break
+            collected.append(stripped)
+            if len(collected) >= 8:
+                break
+        if collected:
+            return _clean(" ".join(reversed(collected)))[:1000]
+    return ""
+
+
+def _party_from_body(body: str, label: str) -> str:
+    """Плательщик/получатель: значение на той же строке или выше метки."""
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        if re.search(r"банк\w*\s+" + label, line, re.IGNORECASE):
+            continue
+        match = re.search(label, line, re.IGNORECASE)
+        if not match:
+            continue
+        inline = _clean(line[match.end():].lstrip(" :"))
+        if len(inline) >= 3:
+            return inline[:200]
+        for prev in range(index - 1, max(-1, index - 10), -1):
+            candidate = _clean(lines[prev])
+            if not candidate:
+                continue
+            if _PARTY_HINT_RE.search(candidate) or _FIO_LINE_RE.fullmatch(candidate):
+                return candidate[:200]
+    return ""
 
 
 def _direction(analysis: Mapping[str, Any], payer: str, recipient: str) -> str:
@@ -232,11 +323,12 @@ def parse_payment_order(
     if amount is None:
         errors.append("PAYMENT_ORDER_AMOUNT_NOT_FOUND")
 
-    paid_at = None
-    for key in ("date", "document_date", "payment_date"):
-        paid_at = _parse_date(analysis.get(key))
-        if paid_at is not None:
-            break
+    paid_at = _date_near_label(body)
+    if paid_at is None:
+        for key in ("date", "document_date", "payment_date"):
+            paid_at = _parse_date(analysis.get(key))
+            if paid_at is not None:
+                break
     if paid_at is None:
         match = _DATE_RE.search(body)
         if match:
@@ -247,19 +339,28 @@ def parse_payment_order(
     if paid_at is None:
         errors.append("PAYMENT_ORDER_DATE_NOT_FOUND")
 
-    purpose_match = _PURPOSE_RE.search(body)
-    purpose = _clean(purpose_match.group(1))[:1000] if purpose_match else _clean(
-        analysis.get("purpose")
-    )[:1000]
+    purpose = _purpose_from_body(body)
+    if not purpose:
+        purpose_match = _PURPOSE_RE.search(body)
+        purpose = _clean(purpose_match.group(1))[:1000] if purpose_match else _clean(
+            analysis.get("purpose")
+        )[:1000]
 
-    number = _clean(analysis.get("document_number") or analysis.get("number"))[:100]
+    # Номер поручения: бланк надёжнее модели — та иногда ставит в номер дату.
+    number = _number_from_body(body)
+    if not number:
+        number = _clean(analysis.get("document_number") or analysis.get("number"))[:100]
     if not number:
         number_match = _NUMBER_RE.search(body)
         if number_match:
             number = _clean(number_match.group(1))[:100]
 
-    payer = _party_from_text(_PAYER_RE, body)
-    recipient = _party_from_text(_RECIPIENT_RE, body)
+    payer = _party_from_body(body, r"плательщик\w*")
+    recipient = _party_from_body(body, r"получател[ья]")
+    if not payer:
+        payer = _party_from_text(_PAYER_RE, body)
+    if not recipient:
+        recipient = _party_from_text(_RECIPIENT_RE, body)
     if not payer or not recipient:
         analysis_payer, analysis_recipient = _parties_from_analysis(analysis)
         payer = payer or analysis_payer

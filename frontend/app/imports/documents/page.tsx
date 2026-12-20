@@ -588,9 +588,17 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
     const dealId = pending || result?.resolution?.matched_deal_id || null
     let signed = signedOverride ?? signature ?? (result?.analysis?.execution?.contract_signed ?? null)
 
-    // Анализ должен быть готов (LLM-разбор сохранён в метаданных job), иначе
-    // бэкенд вернёт 409 ANALYSIS_NOT_READY и ничего не произойдёт.
-    if (!result?.analysis || result?.analysis?.analysis_mode !== 'llm') {
+    // Анализ должен быть готов: обычным документам нужен LLM-разбор, иначе
+    // бэкенд вернёт 409 ANALYSIS_NOT_READY. Платёжное поручение и выписка
+    // разбираются по правилам — им LLM не обязателен (бэкенд это разрешает).
+    const analysisMode = result?.analysis?.analysis_mode
+    const isPaymentOrderDoc =
+      result?.analysis?.document_role === 'payment_order' ||
+      result?.analysis?.final_document_type === 'payment_order' ||
+      result?.analysis?.document_type === 'payment_order'
+    const isStatementDoc =
+      analysisMode === 'statement' || result?.analysis?.document_type === 'bank_statement'
+    if (!result?.analysis || (analysisMode !== 'llm' && !isPaymentOrderDoc && !isStatementDoc)) {
       toast.error('Анализ документа ещё не готов. Подождите завершения распознавания.')
       return
     }
@@ -598,10 +606,13 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
     // Галочка «подписан» не отдельная кнопка: ответ спрашивается здесь, в момент
     // создания сделки. Нет ответа — показываем всплывающее окно с двумя вариантами.
     const isExtract = analysis?.document_type === 'egrn'
-    const isStatementDoc =
-      result?.analysis?.analysis_mode === 'statement' ||
-      result?.analysis?.document_type === 'bank_statement'
-    if (action === 'create_deal' && signed === null && !isExtract && !isStatementDoc) {
+    if (
+      action === 'create_deal' &&
+      signed === null &&
+      !isExtract &&
+      !isStatementDoc &&
+      !isPaymentOrderDoc
+    ) {
       setAskSignature('create_deal')
       return
     }

@@ -93,6 +93,10 @@ class QwenProvider(AIProvider):
             # document, which dominates wall time on a CPU host.
             "cache_prompt": True,
         }
+        if not thinking:
+            # Qwen3/4 chat template: без этого флага модель тратит весь max_tokens
+            # на reasoning_content, а JSON-ответа нет — вызов упирается в timeout_s.
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
 

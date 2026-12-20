@@ -83,6 +83,14 @@ _UPDATE_LINK = text(
     """
 )
 
+_DOCUMENT_ALIVE = text(
+    """
+    SELECT 1 FROM app.documents
+     WHERE document_id = CAST(:canonical_document_id AS uuid)
+       AND deleted_at IS NULL
+    """
+)
+
 
 #: The import wizard creates the card at upload time, when the type is still
 #: unknown ("other"). The analysis knows the real type later, so a placeholder is
@@ -150,15 +158,29 @@ async def ensure_canonical_document(
     ).mappings().first()
     if row is None:
         return None
-    if row["canonical_document_id"]:
-        await _refresh_identity(
-            session,
-            canonical_id=str(row["canonical_document_id"]),
-            document_type=document_type or row["final_type"],
-            title=title,
-            user_id=user_id,
+    linked_id = row["canonical_document_id"]
+    if linked_id:
+        alive = (
+            await session.execute(
+                _DOCUMENT_ALIVE, {"canonical_document_id": str(linked_id)}
+            )
+        ).scalar()
+        if alive:
+            await _refresh_identity(
+                session,
+                canonical_id=str(linked_id),
+                document_type=document_type or row["final_type"],
+                title=title,
+                user_id=user_id,
+            )
+            return str(linked_id)
+        # Ссылка ведёт на удалённую карточку: документ могли удалить из
+        # списка (soft delete), а intake остался. Ищем живую карточку того же
+        # файла или создаём новую — иначе прикрепление к сделке падает
+        # «Document ... not found».
+        logger.info(
+            "intake %s canonical link %s is deleted; re-linking", document_id, linked_id
         )
-        return str(row["canonical_document_id"])
 
     storage_path = row["storage_uri"]
     if not storage_path:

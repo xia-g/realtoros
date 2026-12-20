@@ -1152,8 +1152,13 @@ def _statement_text(metadata: dict) -> str:
     if isinstance(metadata.get("statement_text"), str) and metadata["statement_text"]:
         return metadata["statement_text"]
     ocr = metadata.get("ocr_result")
-    if isinstance(ocr, dict) and isinstance(ocr.get("raw_text"), str):
-        return ocr["raw_text"]
+    if isinstance(ocr, dict):
+        if isinstance(ocr.get("raw_text"), str) and ocr["raw_text"]:
+            return ocr["raw_text"]
+        # poll-путь кладёт текст OCR-узла в ocr_result.normalized_document.raw_text
+        nested = ocr.get("normalized_document")
+        if isinstance(nested, dict) and isinstance(nested.get("raw_text"), str) and nested["raw_text"]:
+            return nested["raw_text"]
     normalized = metadata.get("normalized_document")
     if isinstance(normalized, dict) and isinstance(normalized.get("raw_text"), str):
         return normalized["raw_text"]
