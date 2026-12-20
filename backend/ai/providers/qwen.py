@@ -93,11 +93,6 @@ class QwenProvider(AIProvider):
             # document, which dominates wall time on a CPU host.
             "cache_prompt": True,
         }
-        if not thinking:
-            # Qwen4 chat template: skip the reasoning block entirely. With it on,
-            # the model spends the whole max_tokens budget on reasoning_content
-            # and the JSON answer never closes (finish_reason=length).
-            payload["chat_template_kwargs"] = {"enable_thinking": False}
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
 
