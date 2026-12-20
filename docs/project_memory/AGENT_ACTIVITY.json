@@ -1225,9 +1225,23 @@
           "backend/api/router.py"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "act-imports-instruction-telemetry",
+        "task_id": "ocr-qwen4-dev-acceptance-finetune",
+        "activity_type": "implementation",
+        "summary": "Imports page: replaced static 'Как работает импорт' block with live 'Текущая инструкция' from /platform/settings (model, endpoint, temperature, max_tokens, timeout, enabled) and /ocr/lab/prompt; added analysis telemetry card (job ID, model, analysis time, LLM time, prompt+completion=total tokens, tok/s). Backend AnalysisResult got llm_ms, prompt_tokens, completion_tokens, total_tokens populated from qwen provider last_raw_meta. Commit ee06313.",
+        "timestamp": "2026-12-20T16:55:00Z",
+        "affected_artifacts": [
+          "backend/ai/document_analysis/analyzer.py",
+          "backend/ai/document_analysis/schema.py",
+          "backend/ai/providers/qwen.py",
+          "frontend/app/imports/documents/page.tsx"
+        ],
+        "result": "success"
       }
     ],
-    "last_updated": "2026-12-18T10:02:08Z",
+    "last_updated": "2026-12-20T14:00:37Z",
     "updated_by": "hermes"
   }
 }
