@@ -208,6 +208,7 @@ async def test_executor_creates_a_canonical_deal(canonical) -> None:
     assert _StubDealService.calls[0]["transaction_price"] == "3500000"
     assert _StubDocumentService.promoted[0]["document_id"] == "22222222-2222-4222-8222-222222222222"
     assert canonical[0]["tenant_id"] == TENANT
+    assert any("deal_timeline_events" in s for s in session.statements)
 
 
 @pytest.mark.asyncio
@@ -264,6 +265,8 @@ async def test_property_extract_attaches_document_to_the_chosen_deal(canonical, 
     assert _StubDocumentService.promoted == [
         {"document_id": "22222222-2222-4222-8222-222222222222", "deal_id": deal}
     ]
+    # Применение выписки пишется в журнал (таймлайн) сделки.
+    assert any("deal_timeline_events" in s for s in session.statements)
 
 
 @pytest.mark.asyncio

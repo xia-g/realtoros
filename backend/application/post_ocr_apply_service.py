@@ -591,6 +591,26 @@ class PostOcrApplyService:
                 await self._session.rollback()
                 await self._bind(tenant_id, user_id)
                 result["parties_error"] = f"{type(exc).__name__}: {exc}"
+
+            await self._log_deal_event(
+                tenant_id=tenant_id,
+                deal_id=result.get("deal_id"),
+                user_id=user_id,
+                event_type="DOCUMENT_APPLIED",
+                title=_applied_title(analysis, result),
+                description=_applied_summary(result),
+                metadata={
+                    "document_id": str(document_id),
+                    "deal_id": result.get("deal_id"),
+                    "status": result.get("status"),
+                    "deal_stage": result.get("deal_stage"),
+                    "property_status": result.get("property_status"),
+                    "calendar": result.get("calendar"),
+                    "retired_entries": result.get("retired_entries"),
+                    "taxes": result.get("taxes"),
+                    "parties": result.get("parties"),
+                },
+            )
         except Exception as exc:  # noqa: BLE001 — the caller must still answer the poll
             logger.warning("post-OCR application failed for %s: %s", document_id, exc)
             await self._session.rollback()
@@ -650,6 +670,53 @@ class PostOcrApplyService:
                 actor_type="USER",
             ),
         )
+
+    async def _log_deal_event(
+        self,
+        *,
+        tenant_id: str | UUID,
+        deal_id: str | None,
+        user_id: str | UUID | None,
+        event_type: str,
+        title: str,
+        description: str = "",
+        metadata: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Записать событие в журнал сделки (``app.deal_timeline_events``).
+
+        Журнал показывает оператору, что именно сделал загруженный документ:
+        какие свойства объекта изменились, сколько прав добавлено, что
+        начислено. Ошибка записи не отменяет применение документа.
+        """
+        if not deal_id:
+            return
+        try:
+            await self._session.execute(
+                text(
+                    """
+                    INSERT INTO app.deal_timeline_events (
+                        id, tenant_id, deal_id, event_type, source_component,
+                        actor_id, title, description, metadata
+                    ) VALUES (
+                        CAST(:id AS uuid), CAST(:tenant_id AS uuid), CAST(:deal_id AS uuid),
+                        :event_type, 'post_ocr_apply', CAST(:actor AS uuid),
+                        :title, :description, CAST(:meta AS jsonb)
+                    )
+                    """
+                ),
+                {
+                    "id": str(uuid4()),
+                    "tenant_id": str(tenant_id),
+                    "deal_id": str(deal_id),
+                    "event_type": event_type,
+                    "actor": str(user_id) if user_id else None,
+                    "title": title[:255],
+                    "description": description or None,
+                    "meta": json.dumps(dict(metadata or {}), ensure_ascii=False, default=str),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 — журнал не должен отменять применение
+            logger.warning("deal timeline event failed for %s: %s", deal_id, exc)
 
     async def _create_deal(
         self,
@@ -1030,6 +1097,27 @@ class PostOcrApplyService:
                 result["warnings"].append(f"Документ не прикреплён к сделке: {exc}")
 
         result.update(applied=True, status="property_updated")
+        await self._log_deal_event(
+            tenant_id=tenant_id,
+            deal_id=result.get("deal_id"),
+            user_id=user_id,
+            event_type="PROPERTY_UPDATED",
+            title="Объект обновлён по документу: "
+            + str(
+                analysis.get("title")
+                or analysis.get("document_type")
+                or document_id
+            ),
+            description=_property_extract_summary(result),
+            metadata={
+                "document_id": str(document_id),
+                "property_id": result.get("property_id"),
+                "property_updates": result.get("property_updates") or {},
+                "rights_added": result.get("rights_added") or 0,
+                "attributes_saved": result.get("attributes_saved") or [],
+                "warnings": result.get("warnings") or [],
+            },
+        )
         return result
 
     async def _property_from_analysis(
@@ -1266,3 +1354,80 @@ def _status_for_non_write(mode: str, action: str) -> str:
     if mode == "dry_run":
         return "dry_run"
     return "review"
+
+
+_PROPERTY_FIELD_LABELS: dict[str, str] = {
+    "property_type": "тип объекта",
+    "total_area": "площадь, м²",
+    "floor": "этаж",
+    "address_raw": "адрес",
+}
+
+
+def _property_extract_summary(result: Mapping[str, Any]) -> str:
+    """Что изменила выписка в карточке объекта и правах — одной строкой."""
+    parts: list[str] = []
+    updates = result.get("property_updates")
+    if isinstance(updates, Mapping) and updates:
+        changes = ", ".join(
+            f"{_PROPERTY_FIELD_LABELS.get(field, field)}: "
+            f"{change.get('from') or '—'} → {change.get('to') or '—'}"
+            for field, change in updates.items()
+            if isinstance(change, Mapping)
+        )
+        if changes:
+            parts.append(changes)
+    rights = int(result.get("rights_added") or 0)
+    if rights:
+        parts.append(f"добавлено правообладателей: {rights}")
+    attrs = result.get("attributes_saved") or []
+    if attrs:
+        parts.append("характеристики: " + ", ".join(str(a) for a in attrs))
+    warnings = [str(w) for w in (result.get("warnings") or []) if str(w)]
+    if warnings:
+        parts.append("; ".join(warnings))
+    return " · ".join(parts)
+
+
+def _applied_title(analysis: Mapping[str, Any], result: Mapping[str, Any]) -> str:
+    doc = str(
+        analysis.get("title")
+        or analysis.get("number")
+        or analysis.get("document_type")
+        or "документ"
+    )
+    if result.get("status") == "created":
+        return f"Сделка создана по документу: {doc}"
+    return f"Документ добавлен в сделку: {doc}"
+
+
+def _applied_summary(result: Mapping[str, Any]) -> str:
+    parts: list[str] = []
+    if result.get("deal_stage"):
+        parts.append(f"стадия сделки: {result['deal_stage']}")
+    if result.get("property_status"):
+        parts.append(f"статус объекта: {result['property_status']}")
+    parties = result.get("parties")
+    if isinstance(parties, Mapping):
+        linked = parties.get("deal_parties") or []
+        if linked:
+            parts.append(f"сторон в сделке: {len(linked)}")
+        created = int(parties.get("clients_created") or 0) + int(
+            parties.get("counterparties_created") or 0
+        )
+        if created:
+            parts.append(f"заведено новых: {created}")
+    calendar = result.get("calendar")
+    if isinstance(calendar, Mapping) and calendar.get("created"):
+        parts.append(f"записей в календаре: {calendar['created']}")
+    retired = result.get("retired_entries")
+    if isinstance(retired, Mapping) and retired.get("removed"):
+        parts.append(f"снято устаревших записей: {retired['removed']}")
+    taxes = result.get("taxes")
+    if isinstance(taxes, Mapping):
+        charges = taxes.get("charges")
+        if isinstance(charges, list) and charges:
+            parts.append(f"начислено налогов: {len(charges)}")
+        if taxes.get("task_id"):
+            parts.append("создана задача по налогам")
+    return " · ".join(parts)

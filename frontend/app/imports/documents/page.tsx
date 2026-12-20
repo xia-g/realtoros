@@ -629,9 +629,19 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
         return
       }
       // Выписка ЕГРН не создаёт сделку: она уточняет карточку объекта и права.
+      // Если документ добавлен к сделке — сразу открываем её (как и при обычной
+      // привязке): оператор видит обновлённую карточку и журнал, а не остаётся
+      // на импорте с кнопкой, которую можно нажать второй раз.
       if (data.status === 'property_updated') {
         setExtractResult(data)
         toast.success('Объект обновлён по документу')
+        if (data.deal_id) {
+          const docId = lifecycleDocIdRef.current || ''
+          if (docId) markDocumentReady(docId).catch(() => {})
+          setPendingDeal(null)
+          pendingDealRef.current = null
+          router.push(`/deals/${data.deal_id}`)
+        }
         return
       }
       // Выписка по счёту: сделка не создаётся, операции проводятся в журнал.
