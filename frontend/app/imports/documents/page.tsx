@@ -544,6 +544,13 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
     const dealId = pending || result?.resolution?.matched_deal_id || null
     let signed = signedOverride ?? signature ?? (result?.analysis?.execution?.contract_signed ?? null)
 
+    // Анализ должен быть готов (LLM-разбор сохранён в метаданных job), иначе
+    // бэкенд вернёт 409 ANALYSIS_NOT_READY и ничего не произойдёт.
+    if (!result?.analysis || result?.analysis?.analysis_mode !== 'llm') {
+      toast.error('Анализ документа ещё не готов. Подождите завершения распознавания.')
+      return
+    }
+
     // Галочка «подписан» не отдельная кнопка: ответ спрашивается здесь, в момент
     // создания сделки. Нет ответа — показываем всплывающее окно с двумя вариантами.
     const isExtract = analysis?.document_type === 'egrn'
