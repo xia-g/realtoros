@@ -173,6 +173,7 @@ class DocumentAnalyzer:
         llm_payload: dict | None = None
         model_name = ""
         mode = "anchors_only"
+        llm_meta: dict = {}
 
         if self._enabled:
             params = self._params or get_llm_params("doc_analysis")
@@ -210,6 +211,7 @@ class DocumentAnalyzer:
                     prompt=prompt,
                     meta=getattr(self.provider, "last_raw_meta", {}) or {},
                 )
+                llm_meta = dict(getattr(self.provider, "last_raw_meta", {}) or {})
                 mode = "llm"
                 model_name = self.provider.model_name
             except asyncio.TimeoutError:
@@ -249,6 +251,11 @@ class DocumentAnalyzer:
         if result.needs_review and "manual_review_required" not in result.warnings:
             result.warnings.append("manual_review_required")
         result.latency_ms = int((time.monotonic() - started) * 1000)
+        if mode == "llm":
+            result.llm_ms = int(llm_meta.get("latency_ms") or 0)
+            result.prompt_tokens = int(llm_meta.get("prompt_tokens") or 0)
+            result.completion_tokens = int(llm_meta.get("completion_tokens") or 0)
+            result.total_tokens = int(llm_meta.get("total_tokens") or 0)
         return result
 
     # ── merge ────────────────────────────────────────────────────

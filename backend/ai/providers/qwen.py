@@ -137,7 +137,9 @@ class QwenProvider(AIProvider):
         self.last_raw_meta = {
             "finish_reason": choice.get("finish_reason") or "",
             "latency_ms": latency_ms,
+            "prompt_tokens": int(usage.get("prompt_tokens") or 0),
             "completion_tokens": int(usage.get("completion_tokens") or 0),
+            "total_tokens": int(usage.get("total_tokens") or 0),
         }
         return AIProviderResponse(
             content=content,

@@ -201,6 +201,10 @@ class AnalysisResult(BaseModel):
     page_count: int = 0
     model: str = ""
     latency_ms: int = 0
+    llm_ms: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
 
     def to_json_dict(self) -> dict:
         return self.model_dump(mode="json")

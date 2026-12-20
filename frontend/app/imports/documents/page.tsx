@@ -97,6 +97,17 @@ export default function DocumentsImportPage() {
   const [statementResult, setStatementResult] = useState<any>(null)
   // Предпросмотр проведения: что будет записано, без записи.
   const [statementPreview, setStatementPreview] = useState<any>(null)
+  // Текущие настройки post-OCR и промт — берём из платформы, а не пишем руками.
+  const [postOcrConfig, setPostOcrConfig] = useState<{
+    model?: string
+    endpoint?: string
+    temperature?: number
+    max_tokens?: number
+    timeout_s?: number
+    enabled?: boolean
+  } | null>(null)
+  const [analysisPrompt, setAnalysisPrompt] = useState('')
+  const [promptOpen, setPromptOpen] = useState(false)
   // Уже проведённая выписка: показываем итог, а не пустую кнопку.
   useEffect(() => {
     if (result?.statement_posting) setStatementResult(result.statement_posting)
@@ -126,6 +137,39 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
   const lifecycleDocIdRef = useRef<string | null>(null)
 
   useEffect(() => { fetchCompanies() }, [])
+
+  // Настройки post-OCR и текущий промт: показываем в инструкции реальные
+  // значения платформы (модель, адрес, температура, лимиты), а не статичный текст.
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const r = await authFetch('/api/v1/platform/settings')
+        if (r.ok) {
+          const d = await r.json()
+          const s = d?.settings || {}
+          if (!cancelled) {
+            setPostOcrConfig({
+              model: s['ai.post_ocr.model'],
+              endpoint: s['ai.post_ocr.endpoint'],
+              temperature: s['ai.post_ocr.temperature'],
+              max_tokens: s['ai.post_ocr.max_tokens'],
+              timeout_s: s['ai.post_ocr.timeout_s'],
+              enabled: s['ai.post_ocr.enabled'],
+            })
+          }
+        }
+      } catch {}
+      try {
+        const r = await authFetch('/api/v1/ocr/lab/prompt')
+        if (r.ok) {
+          const d = await r.json()
+          if (!cancelled && typeof d?.prompt === 'string') setAnalysisPrompt(d.prompt)
+        }
+      } catch {}
+    })()
+    return () => { cancelled = true }
+  }, [])
 
   // Check URL params for pending deal context
   useEffect(() => {
@@ -1310,44 +1354,92 @@ const DEAL_STAGE_LABELS: Record<string, string> = {
 
           {/* ── Sidebar ── */}
           <div className="space-y-6">
-            <div className="bg-white rounded-xl border p-6">
-              <h2 className="text-lg font-semibold mb-4">💡 Как работает импорт</h2>
-              <ol className="text-sm space-y-3 text-gray-600">
-                <li className="flex gap-2">
-                  <span className="font-bold text-blue-600">1</span>
-                  <span>Вы загружаете файл (PDF, JPG, DOCX, XLSX)</span>
+            <div className="bg-white rounded-xl border p-6 space-y-3">
+              <h2 className="text-lg font-semibold">📋 Текущая инструкция</h2>
+              <ol className="text-sm space-y-2.5 text-gray-600 list-decimal pl-4">
+                <li>Загрузите файл (PDF, JPG, DOCX, XLSX, TXT).</li>
+                <li>OCR (Tesseract, rus+eng) распознаёт текст.</li>
+                <li>
+                  Модель{' '}
+                  <code className="text-[11px] bg-gray-100 rounded px-1">
+                    {postOcrConfig?.model || '—'}
+                  </code>{' '}
+                  разбирает текст в JSON: тип, стороны, реквизиты, суммы, обязанности, маршрут.
                 </li>
-                <li className="flex gap-2">
-                  <span className="font-bold text-blue-600">2</span>
-                  <span>OCR (Tesseract) распознаёт текст</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="font-bold text-blue-600">3</span>
-                  <span>Извлекаются: суммы, даты, ИНН, контрагенты</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="font-bold text-blue-600">4</span>
-                  <span>Документ классифицируется (договор, счёт, акт...)</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="font-bold text-blue-600">5</span>
-                  <span>Система определяет контекст сделки и недостающие документы</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="font-bold text-blue-600">6</span>
-                  <span>Вы переходите к сделке или загружаете следующий документ</span>
-                </li>
+                <li>Проверьте данные и подтвердите — сделка создаётся или документ привязывается.</li>
               </ol>
+
+              {postOcrConfig && (
+                <div className="rounded-lg border bg-gray-50 p-3 text-xs text-gray-600 space-y-1">
+                  <p className="font-semibold text-gray-800">Настройки разбора (текущие)</p>
+                  <p className="break-all">
+                    адрес:{' '}
+                    <code className="text-[11px]">{postOcrConfig.endpoint || '—'}</code>
+                  </p>
+                  <p>
+                    температура: {postOcrConfig.temperature ?? '—'} · max_tokens:{' '}
+                    {postOcrConfig.max_tokens ?? '—'} · таймаут: {postOcrConfig.timeout_s ?? '—'} с
+                  </p>
+                  <p>ИИ-этап: {postOcrConfig.enabled ? 'включён' : 'выключен'}</p>
+                </div>
+              )}
+
+              {analysisPrompt && (
+                <div className="text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setPromptOpen((v) => !v)}
+                    className="text-blue-600 hover:underline"
+                  >
+                    {promptOpen ? '▾ Скрыть промт' : '▸ Показать промт'} ({analysisPrompt.length} симв.)
+                  </button>
+                  {promptOpen && (
+                    <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-gray-50 p-2 text-[10px] leading-relaxed">
+                      {analysisPrompt}
+                    </pre>
+                  )}
+                </div>
+              )}
             </div>
 
-            {result && analysis && (
-              <div className="bg-green-50 rounded-xl border border-green-200 p-4">
-                <h3 className="text-sm font-semibold text-green-800 mb-1">✅ Готово</h3>
-                <p className="text-xs text-green-700">
-                  {analysis.currentDocLabel} — {analysis.dealTypeLabel}
-                  <br />
-                  ID: <code className="text-[10px]">{result.document_id?.slice(0, 12)}...</code>
+            {result && (
+              <div className="bg-white rounded-xl border p-4 space-y-1 text-xs text-gray-600">
+                <h3 className="text-sm font-semibold text-gray-800 mb-1">📊 Факт анализа</h3>
+                <p className="break-all">
+                  ID: <code className="text-[10px]">{result.job_id || '—'}</code>
                 </p>
+                <p>
+                  модель: <code className="text-[11px]">{result.analysis?.model || '—'}</code>
+                  {result.analysis?.analysis_mode && (
+                    <> · режим: {result.analysis.analysis_mode === 'llm' ? 'модель' : 'только якоря'}</>
+                  )}
+                </p>
+                {result.analysis?.latency_ms > 0 && (
+                  <p>
+                    время: {(result.analysis.latency_ms / 1000).toFixed(1)} с
+                    {result.analysis.llm_ms > 0 && (
+                      <> · LLM: {(result.analysis.llm_ms / 1000).toFixed(1)} с</>
+                    )}
+                  </p>
+                )}
+                {result.analysis?.total_tokens > 0 && (
+                  <p>
+                    токены: {result.analysis.prompt_tokens} + {result.analysis.completion_tokens} ={' '}
+                    {result.analysis.total_tokens}
+                    {result.analysis.llm_ms > 0 && result.analysis.completion_tokens > 0 && (
+                      <>
+                        {' '}· скорость:{' '}
+                        {(result.analysis.completion_tokens / (result.analysis.llm_ms / 1000)).toFixed(1)}{' '}
+                        ток/с
+                      </>
+                    )}
+                  </p>
+                )}
+                {analysis && (
+                  <p className="text-green-700 pt-1">
+                    ✅ {analysis.currentDocLabel} — {analysis.dealTypeLabel}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -1689,11 +1781,31 @@ function DocumentDataPanel({
         </section>
       )}
 
-      <p className="text-xs text-gray-500">
-        Страниц: {a.page_count || '—'} · символов: {a.text_chars || '—'}
-        {a.model ? ` · модель: ${a.model}` : ''}
-        {a.latency_ms ? ` · ${(a.latency_ms / 1000).toFixed(1)} с` : ''}
-      </p>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        <Field label="ID задачи" value={job?.job_id} mono />
+        <Field label="Модель" value={a.model} mono />
+        <Field label="Страниц" value={a.page_count || '—'} />
+        <Field label="Символов" value={a.text_chars || '—'} />
+        <Field label="Время анализа" value={a.latency_ms ? `${(a.latency_ms / 1000).toFixed(1)} с` : '—'} />
+        <Field label="Время LLM" value={a.llm_ms ? `${(a.llm_ms / 1000).toFixed(1)} с` : '—'} />
+        <Field
+          label="Токены"
+          value={
+            a.total_tokens
+              ? `${a.prompt_tokens} + ${a.completion_tokens} = ${a.total_tokens}`
+              : '—'
+          }
+          mono
+        />
+        <Field
+          label="Скорость"
+          value={
+            a.llm_ms > 0 && a.completion_tokens > 0
+              ? `${(a.completion_tokens / (a.llm_ms / 1000)).toFixed(1)} ток/с`
+              : '—'
+          }
+        />
+      </div>
 
       {Array.isArray(a.routing?.steps) && a.routing.steps.length > 0 && (
         <section>
