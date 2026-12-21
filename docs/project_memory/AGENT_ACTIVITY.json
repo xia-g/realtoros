@@ -1293,9 +1293,21 @@
           "public.document_intake:4405a636-1e60-4440-a44b-3758aeef5327"
         ],
         "result": "success"
+      },
+      {
+        "activity_id": "act-document-title-from-analysis",
+        "task_id": "p0-6-frontend-p1-p2-closure",
+        "activity_type": "bugfix",
+        "summary": "Fixed filename-based document titles ('check (4)'): _refresh_identity now replaces a title equal to the file stem (or empty) with the analysed title even when the type is already set; _attach_document_to_deal in the payment-order path now passes analysis title. Re-applied doc 4405a636, deal card now 'Платёжное поручение' (document 142e55c3, type payment_order, deal 2182-НШИ). Commit 052b242.",
+        "timestamp": "2026-12-20T21:50:00Z",
+        "affected_artifacts": [
+          "backend/application/canonical_document_bridge.py",
+          "backend/api/routes/uploads.py"
+        ],
+        "result": "success"
       }
     ],
-    "last_updated": "2026-12-20T21:04:09Z",
+    "last_updated": "2026-12-21T15:06:21Z",
     "updated_by": "hermes"
   }
 }
