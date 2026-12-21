@@ -694,6 +694,7 @@ async def apply_manual_decision(
                             document_id=job_id,
                             deal_id=outcome["deal_id"],
                             document_type="payment_order",
+                            title=str((analysis or {}).get("title") or "") or None,
                         )
                     except Exception as e:  # noqa: BLE001 — платёж уже проведён
                         logger.warning("payment order attach failed for %s: %s", job_id, e)
@@ -1120,6 +1121,7 @@ async def _attach_document_to_deal(
     document_id: str,
     deal_id: str,
     document_type: str | None = None,
+    title: str | None = None,
 ) -> str | None:
     from backend.application.canonical_document_bridge import ensure_canonical_document
     from backend.application.document_service import DocumentService
@@ -1130,6 +1132,7 @@ async def _attach_document_to_deal(
         user_id=tenant.user_id,
         document_id=document_id,
         document_type=document_type,
+        title=title,
     )
     if not canonical_id:
         return None
@@ -1227,6 +1230,7 @@ async def _apply_post_ocr_result(
                                 document_id=document_id,
                                 deal_id=outcome["deal_id"],
                                 document_type="payment_order",
+                                title=str((analysis or {}).get("title") or "") or None,
                             )
                         except Exception as e:  # noqa: BLE001 — платёж уже проведён
                             logger.warning("payment order attach failed for %s: %s", document_id, e)

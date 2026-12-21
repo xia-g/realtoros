@@ -13,6 +13,7 @@ path. The link is kept in ``accounting.document_intake.canonical_document_id``
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -93,18 +94,30 @@ _DOCUMENT_ALIVE = text(
 
 
 #: The import wizard creates the card at upload time, when the type is still
-#: unknown ("other"). The analysis knows the real type later, so a placeholder is
-#: replaced with what the document actually is — otherwise an ЕГРН extract stays
-#: «Другое» forever and looks like a contract in the deal.
+#: unknown ("other") and the title is the file name ("check (4)"). The analysis
+#: knows the real type/title later, so the placeholder type is replaced with what
+#: the document actually is, and a filename title is replaced with the analysed
+#: one — otherwise an ЕГРН extract stays «Другое» and a payment order stays
+#: «check (4)» in the deal.
+_SELECT_IDENTITY = text(
+    """
+    SELECT d.document_type, d.title, v.file_name
+      FROM app.documents d
+      LEFT JOIN app.document_versions v ON v.document_id = d.document_id
+     WHERE d.document_id = CAST(:canonical_document_id AS uuid)
+     ORDER BY v.version_number
+     LIMIT 1
+    """
+)
+
 _REFRESH_IDENTITY = text(
     """
     UPDATE app.documents
-       SET document_type = :document_type,
-           title = COALESCE(NULLIF(:title, ''), title),
+       SET document_type = COALESCE(CAST(:document_type AS text), document_type),
+           title = COALESCE(CAST(:title AS text), title),
            updated_at = now(),
            updated_by = CAST(:user_id AS uuid)
      WHERE document_id = CAST(:canonical_document_id AS uuid)
-       AND (document_type IS NULL OR document_type IN ('other', 'unknown'))
     """
 )
 
@@ -117,21 +130,49 @@ async def _refresh_identity(
     title: str | None,
     user_id: str | UUID,
 ) -> None:
-    """Best-effort: replace a placeholder type with the analysed one."""
-    if not document_type or document_type in ("other", "unknown"):
+    """Best-effort: заменить placeholder-тип и название из имени файла на разобранные.
+
+    Тип меняем, пока он placeholder («other»/«unknown»). Название — пока оно
+    пустое или совпадает с именем файла (значит, его никто не задавал вручную).
+    """
+    title = (title or "").strip()
+    type_is_real = bool(document_type) and document_type not in ("other", "unknown")
+    if not type_is_real and not title:
         return
     try:
+        row = (
+            await session.execute(
+                _SELECT_IDENTITY, {"canonical_document_id": canonical_id}
+            )
+        ).mappings().first()
+        if row is None:
+            return
+        current_type = (row["document_type"] or "").strip()
+        current_title = (row["title"] or "").strip()
+        file_stem = Path(str(row["file_name"] or "")).stem.strip()
+
+        new_type = None
+        if type_is_real and (not current_type or current_type in ("other", "unknown")):
+            new_type = str(document_type)[:64]
+        new_title = None
+        title_is_fallback = (not current_title) or (
+            bool(file_stem) and current_title == file_stem
+        )
+        if title and title_is_fallback:
+            new_title = title[:500]
+        if new_type is None and new_title is None:
+            return
         await session.execute(
             _REFRESH_IDENTITY,
             {
                 "canonical_document_id": canonical_id,
-                "document_type": document_type[:64],
-                "title": (title or "")[:500],
+                "document_type": new_type,
+                "title": new_title,
                 "user_id": str(user_id),
             },
         )
     except Exception as exc:  # noqa: BLE001 — never fail the apply over a label
-        logger.warning("canonical type refresh failed for %s: %s", canonical_id, exc)
+        logger.warning("canonical identity refresh failed for %s: %s", canonical_id, exc)
 
 
 async def ensure_canonical_document(
