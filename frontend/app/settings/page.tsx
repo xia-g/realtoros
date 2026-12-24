@@ -149,11 +149,11 @@ export default function SettingsPage() {
   const [newKeyScopes, setNewKeyScopes] = useState<string[]>([])
   const [issuedToken, setIssuedToken] = useState<string>('')
 
-  const { data: values } = useQuery<{ settings: Values }>({
+  const { data: values, error: valuesError } = useQuery<{ settings: Values }>({
     queryKey: ['platform-settings'],
     queryFn: () => api.get(endpoints.platformSettings),
   })
-  const { data: registry } = useQuery<{ items: Spec[] }>({
+  const { data: registry, error: registryError } = useQuery<{ items: Spec[] }>({
     queryKey: ['platform-registry'],
     queryFn: () => api.get(endpoints.platformRegistry),
   })
@@ -246,6 +246,21 @@ export default function SettingsPage() {
               .
             </p>
           </div>
+
+          {(valuesError || registryError) && (
+            <div className="p-3 rounded-lg border border-red-300 bg-red-50 text-sm text-red-700 space-y-1">
+              {valuesError && (
+                <p className="break-words">
+                  Настройки не загружены: {valuesError instanceof Error ? valuesError.message : String(valuesError)}
+                </p>
+              )}
+              {registryError && (
+                <p className="break-words">
+                  Реестр настроек не загружен: {registryError instanceof Error ? registryError.message : String(registryError)}
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-1 border-b">
             {TABS.map((t) => (

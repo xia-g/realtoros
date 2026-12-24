@@ -155,6 +155,7 @@ export const endpoints = {
   // Platform
   platformSettings: '/api/v1/platform/settings',
   platformRegistry: '/api/v1/platform/settings/registry',
+  platformLlm: '/api/v1/platform/llm',
   // Платформенные API-ключи (X-API-Key auth для агентов и интеграций).
   apiKeys: '/api/v1/api-keys',
   apiKey: (id: string) => `/api/v1/api-keys/${id}`,

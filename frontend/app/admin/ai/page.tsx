@@ -54,17 +54,21 @@ export default function AdminAIPage() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  const { data: values } = useQuery<{ settings: Values }>({
+  const { data: values, error: valuesError } = useQuery<{ settings: Values }>({
     queryKey: ['platform-settings'],
     queryFn: () => api.get(endpoints.platformSettings),
   })
-  const { data: registry } = useQuery<{ items: Spec[] }>({
+  const { data: registry, error: registryError } = useQuery<{ items: Spec[] }>({
     queryKey: ['platform-registry'],
-    queryFn: () => api.get(`${endpoints.platformSettings}/registry`),
+    queryFn: () => api.get(endpoints.platformRegistry),
   })
-  const { data: llmStatus, refetch: refetchLlm } = useQuery<LlmStatus>({
+  const {
+    data: llmStatus,
+    refetch: refetchLlm,
+    error: llmQueryError,
+  } = useQuery<LlmStatus>({
     queryKey: ['platform-llm-status'],
-    queryFn: () => api.get(`${endpoints.platformSettings}/llm/status`),
+    queryFn: () => api.get(`${endpoints.platformLlm}/status`),
     refetchInterval: 3000,
     retry: false,
   })
@@ -74,7 +78,7 @@ export default function AdminAIPage() {
     setLlmBusy(action)
     setError('')
     try {
-      await api.post(`${endpoints.platformSettings}/llm/${action}`)
+      await api.post(`${endpoints.platformLlm}/${action}`)
       await refetchLlm()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось выполнить действие')
@@ -85,6 +89,11 @@ export default function AdminAIPage() {
 
   const specs: Spec[] = Array.isArray(registry?.items) ? registry.items : []
   const aiSpecs = specs.filter((s) => s.key.startsWith('ai.'))
+  const queryErrors = [
+    valuesError ? `Настройки не загружены: ${valuesError instanceof Error ? valuesError.message : String(valuesError)}` : '',
+    registryError ? `Реестр настроек не загружен: ${registryError instanceof Error ? registryError.message : String(registryError)}` : '',
+    llmQueryError ? `Состояние LLM не получено: ${llmQueryError instanceof Error ? llmQueryError.message : String(llmQueryError)}` : '',
+  ].filter(Boolean)
 
   const valueOf = (key: string, fallback: unknown) =>
     key in draft ? draft[key] : (values?.settings as Values | undefined)?.[key] ?? fallback
@@ -121,7 +130,17 @@ export default function AdminAIPage() {
             </button>
           )}
         </div>
-        {error && <p className="text-red-600 text-sm mb-4">{error}</p>}
+        {(error || queryErrors.length > 0 || llmStatus?.error) && (
+          <div className="mb-4 p-3 rounded-lg border border-red-300 bg-red-50 text-sm text-red-700 space-y-1">
+            {error && <p className="whitespace-pre-wrap">Ошибка действия: {error}</p>}
+            {queryErrors.map((message) => (
+              <p key={message} className="whitespace-pre-wrap">{message}</p>
+            ))}
+            {llmStatus?.error && !error && (
+              <p className="whitespace-pre-wrap">Ошибка LLM-сервера: {llmStatus.error}</p>
+            )}
+          </div>
+        )}
 
         <section className="mb-8 p-4 bg-white rounded-xl border">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -169,6 +188,12 @@ export default function AdminAIPage() {
             <p className="mt-2 text-xs text-muted-foreground">Журнал сервера: {llmStatus.log_file}</p>
           )}
         </section>
+
+        {!registryError && aiSpecs.length === 0 && (
+          <p className="text-sm text-muted-foreground mb-4">
+            {registry ? 'В реестре нет настроек ai.*' : 'Загрузка настроек…'}
+          </p>
+        )}
 
         {TASKS.map((task) => {
           const prefix = `ai.${task.id}.`
