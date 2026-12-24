@@ -73,33 +73,33 @@ echo
 
 FAIL=0
 
-# ── 1. Сборка ─────────────────────────────────────────────────────────────────
-cd "$FRONTEND"
-if [[ "$FAST" != "1" ]]; then
-  echo "1/4  Чистый билд: удаляю старые артефакты…"
-  rm -rf .next out dist
-  rm -rf node_modules/.cache/next 2>/dev/null || true
-else
-  echo "1/4  Инкрементальный билд (--fast)…"
-fi
-
-echo "     npm run build…"
-BACKEND_ORIGIN="$BACKEND" NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-}" \
-  npm run build 2>&1 | tail -8
-echo "     сборка завершена"
-echo
-
-# ── 2. Перезапуск бэкенда ─────────────────────────────────────────────────────
+# ── 1. Перезапуск бэкенда (в начало, чтобы новые настройки подхватились до билда) ─
 if [[ "$RESTART_API" == "1" ]]; then
-  echo "2/4  Перезапуск realtoros-api…"
+  echo "1/4  Перезапуск realtoros-api…"
   restart_unit realtoros-api || true
   api_code="$(wait_http_200 "http://127.0.0.1:${API_PORT}/health")"
   api_pid="$(systemctl show realtoros-api -p MainPID --value 2>/dev/null || echo '?')"
   echo "     API отвечает: $api_code (pid $api_pid)"
   [[ "$api_code" == "200" ]] || { echo "     ⚠ бэкенд не поднялся, смотрите: journalctl -u realtoros-api -n 50" >&2; FAIL=1; }
 else
-  echo "2/4  Перезапуск realtoros-api пропущен (--no-backend)"
+  echo "1/4  Перезапуск realtoros-api пропущен (--no-backend)"
 fi
+echo
+
+# ── 2. Сборка фронтенда ───────────────────────────────────────────────────────
+cd "$FRONTEND"
+if [[ "$FAST" != "1" ]]; then
+  echo "2/4  Чистый билд: удаляю старые артефакты…"
+  rm -rf .next out dist
+  rm -rf node_modules/.cache/next 2>/dev/null || true
+else
+  echo "2/4  Инкрементальный билд (--fast)…"
+fi
+
+echo "     npm run build…"
+BACKEND_ORIGIN="$BACKEND" NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-}" \
+  npm run build 2>&1 | tail -8
+echo "     сборка завершена"
 echo
 
 # ── 3. Перезапуск фронтенда ───────────────────────────────────────────────────
