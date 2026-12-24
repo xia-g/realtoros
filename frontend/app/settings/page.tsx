@@ -24,6 +24,7 @@ type Spec = {
   minimum?: number | null
   maximum?: number | null
   secret?: boolean
+  choices?: string[]
 }
 
 type Values = Record<string, unknown>
@@ -113,6 +114,18 @@ function FieldRow({
               step="any"
               onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
             />
+          ) : Array.isArray(spec.choices) && spec.choices.length > 0 ? (
+            <select
+              className={inputClass}
+              value={value === null || value === undefined ? '' : String(value)}
+              onChange={(e) => onChange(e.target.value)}
+            >
+              {spec.choices.map((choice) => (
+                <option key={choice} value={choice}>
+                  {choice}
+                </option>
+              ))}
+            </select>
           ) : (
             <input
               type={spec.secret ? 'password' : 'text'}
@@ -163,7 +176,12 @@ export default function SettingsPage() {
       const taken: string[] = Array.from(new Set(Object.values(TAB_PREFIXES).flat()))
       return specs.filter((s) => !taken.some((p) => s.key.startsWith(p)) && !s.key.startsWith('ai.'))
     }
-    return specs.filter((s) => prefixes.some((p) => s.key.startsWith(p)))
+    return specs.filter(
+      (s) =>
+        prefixes.some((p) => s.key.startsWith(p)) &&
+        // Профили моделей и запуск LLM живут только на странице «ИИ и задачи».
+        !['ai.post_ocr.', 'ai.business.', 'ai.llm.'].some((p) => s.key.startsWith(p))
+    )
   }
 
   const current = (key: string) => (key in draft ? draft[key] : settings[key])
@@ -392,6 +410,15 @@ export default function SettingsPage() {
 
           {tab !== 'company' && tab !== 'agents' && (
             <div className="bg-white rounded-xl border p-5">
+              {tab === 'recognition' && (
+                <p className="text-xs text-gray-500 mb-3">
+                  Провайдеры моделей, лимиты вызовов и запуск локального LLM задаются на странице{' '}
+                  <a href="/admin/ai" className="text-blue-600 underline">
+                    ИИ и задачи
+                  </a>
+                  .
+                </p>
+              )}
               {specsFor(tab).length === 0 && <p className="text-sm text-gray-500">Параметров этой группы нет.</p>}
               {specsFor(tab).map((spec) => (
                 <FieldRow

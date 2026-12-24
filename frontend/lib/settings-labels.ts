@@ -119,7 +119,7 @@ export const SETTING_LABELS: Record<string, SettingLabel> = {
   },
   'ai.post_ocr.endpoint': {
     title: 'Адрес модели (документы)',
-    hint: 'Базовый адрес, совместимый с OpenAI; пусто — адрес из окружения',
+    hint: 'Базовый адрес, совместимый с OpenAI; пусто — адрес и порт из раздела «Запуск LLM»',
   },
   'ai.post_ocr.api_key': {
     title: 'Ключ доступа к модели (документы)',
@@ -188,7 +188,7 @@ export const SETTING_LABELS: Record<string, SettingLabel> = {
   'ai.business.model': { title: 'Модель (задачи)', hint: 'Имя модели (только для qwen)' },
   'ai.business.endpoint': {
     title: 'Адрес модели (задачи)',
-    hint: 'Базовый адрес, совместимый с OpenAI; пусто — адрес из окружения',
+    hint: 'Базовый адрес, совместимый с OpenAI; пусто — адрес и порт из раздела «Запуск LLM»',
   },
   'ai.business.api_key': {
     title: 'Ключ доступа к модели (задачи)',
@@ -197,6 +197,87 @@ export const SETTING_LABELS: Record<string, SettingLabel> = {
   'ai.business.max_tokens': { title: 'Предел длины ответа (задачи)', hint: 'Токенов на один ответ' },
   'ai.business.temperature': { title: 'Температура (задачи)', hint: 'Разброс ответа модели, 0..2' },
   'ai.business.timeout_s': { title: 'Таймаут вызова (задачи)', hint: 'Секунд на один вызов модели' },
+
+  'ai.llm.launch_mode': {
+    title: 'Кто запускает LLM-сервер',
+    hint: 'managed — запускает бэкенд при старте и останавливает при выходе; external — сервер уже запущен отдельно (systemd); off — не запускать и не проверять',
+  },
+  'ai.llm.engine': {
+    title: 'Движок вывода',
+    hint: 'Поддерживается llama.cpp (llama-server)',
+  },
+  'ai.llm.binary_path': {
+    title: 'Путь к llama-server',
+    hint: 'Исполняемый файл движка на этой машине',
+  },
+  'ai.llm.model_path': {
+    title: 'Файл модели (GGUF)',
+    hint: 'Путь к модели; для составной модели — первый шард -00001-of-0000N',
+  },
+  'ai.llm.host': {
+    title: 'Адрес прослушивания',
+    hint: '127.0.0.1 — только локально (рекомендуется: API обращается к серверу на этой же машине); 0.0.0.0 открывает порт всей сети без пароля',
+  },
+  'ai.llm.port': {
+    title: 'Порт LLM-сервера',
+    hint: 'Пустой адрес в профилях задач тоже ведёт на этот порт',
+  },
+  'ai.llm.threads': {
+    title: 'Потоки генерации (-t)',
+    hint: '0 — llama.cpp сам выбирает физические ядра; брать число физических ядер, без SMT',
+  },
+  'ai.llm.context_size': {
+    title: 'Контекст, токенов (-c)',
+    hint: 'Размер окна; KV-кэш занимает память пропорционально контексту и числу слотов',
+  },
+  'ai.llm.parallel': {
+    title: 'Параллельных запросов (-np)',
+    hint: 'Каждый слот умножает размер KV-кэша; для одного оператора достаточно 1',
+  },
+  'ai.llm.batch_size': {
+    title: 'Батч подсказки (-b)',
+    hint: 'Логический размер батча при обработке запроса',
+  },
+  'ai.llm.ubatch_size': {
+    title: 'Микро-батч (-ub)',
+    hint: 'Физический размер батча; больше — быстрее prefill, больше пиковая память',
+  },
+  'ai.llm.gpu_layers': {
+    title: 'Слоёв на GPU (-ngl)',
+    hint: '0 — только CPU, -1 — все слои на GPU',
+  },
+  'ai.llm.numa': {
+    title: 'Размещение по NUMA',
+    hint: 'numactl — привязка к узлу cpu_node (как в прежнем systemd-юните); interleave — память вперемешку по всем узлам (медленнее); distribute — встроенный режим llama.cpp; off — без управления',
+  },
+  'ai.llm.cpu_node': {
+    title: 'NUMA-узел',
+    hint: 'Для numa=numactl: CPU и память на этом узле; -1 — без привязки',
+  },
+  'ai.llm.cache_type_k': {
+    title: 'Тип KV-кэша ключей',
+    hint: 'q8_0 сжимает кэш примерно вдвое; f16 — без сжатия',
+  },
+  'ai.llm.cache_type_v': {
+    title: 'Тип KV-кэша значений',
+    hint: 'q8_0 сжимает кэш примерно вдвое; f16 — без сжатия',
+  },
+  'ai.llm.jinja': {
+    title: 'Чат-шаблон из модели (--jinja)',
+    hint: 'Нужен для инструментов и шаблонов Qwen в метаданных GGUF',
+  },
+  'ai.llm.warm_mmap': {
+    title: 'Прогрев кэша страниц',
+    hint: 'Прочитать файл модели перед стартом, чтобы первый запрос не ждал диск',
+  },
+  'ai.llm.extra_args': {
+    title: 'Дополнительные аргументы',
+    hint: 'Строка как в командной оболочке, но без shell; MTP-флаги по умолчанию годятся только для моделей с MTP-головами — для обычных GGUF очистите поле',
+  },
+  'ai.llm.startup_timeout_s': {
+    title: 'Ожидание старта, сек',
+    hint: 'Сколько ждать ответа /health после запуска сервера',
+  },
 }
 
 export function settingLabel(key: string, fallback: string): SettingLabel {

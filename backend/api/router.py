@@ -18,6 +18,7 @@ from backend.api.routes.knowledge_query import router as knowledge_query_router
 from backend.api.routes.knowledge_explorer import router as explorer_router
 from backend.api.routes.knowledge_sessions import router as sessions_router
 from backend.api.routes.platform_settings import router as platform_router
+from backend.api.routes.platform_llm import router as platform_llm_router
 from backend.api.routes.auth import router as auth_router
 from backend.api.routes.setup import router as setup_router
 from backend.api.routes.companies import router as companies_router
@@ -68,6 +69,7 @@ api_router.include_router(knowledge_query_router, prefix="", tags=["Knowledge"])
 api_router.include_router(explorer_router, tags=["Knowledge Explorer"])
 api_router.include_router(sessions_router, prefix="/agent/sessions", tags=["Knowledge Sessions"])
 api_router.include_router(platform_router, prefix="/platform", tags=["Platform"])
+api_router.include_router(platform_llm_router, prefix="/platform", tags=["Platform LLM"])
 api_router.include_router(auth_router, prefix="/auth", tags=["Auth"])
 # First-run wizard: public by design, refuses to run once the installation exists.
 api_router.include_router(setup_router, prefix="/setup", tags=["Setup"])

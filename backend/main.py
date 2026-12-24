@@ -62,6 +62,21 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("database_unavailable", error=db_result.get("error"))
 
+    # ── Local LLM server: launched from the ai.llm.* settings ─────
+    # Non-fatal: a missing binary/model is reported in GET /platform/llm/status
+    # and the rest of the backend keeps working.
+    try:
+        from backend.ai.llm_launcher import llm_launcher
+        from backend.core.settings import get_effective_settings
+        from backend.database import async_session_factory
+
+        async with async_session_factory() as llm_session:
+            llm_values = await get_effective_settings(llm_session, use_cache=False)
+        await llm_launcher.start_from_settings(llm_values)
+        logger.info("llm_launcher_configured", state=llm_launcher.status()["state"])
+    except Exception as e:
+        logger.warning("llm_launcher_start_failed", error=str(e))
+
     # ── S3 storage fail-closed startup probe (S3-04, FD-06) ──────────
     # Runs ONLY when STORAGE_S3_WRITES_ENABLED is True. On failure it raises
     # and aborts application startup — there is NO fallback to local storage
@@ -699,6 +714,14 @@ async def lifespan(app: FastAPI):
 
     # ── Shutdown ───────────────────────────────────────────────
     logger.info("application_stopping")
+
+    # ── Shutdown: managed local LLM server (only if the backend owns it) ──
+    try:
+        from backend.ai.llm_launcher import llm_launcher
+
+        await llm_launcher.on_shutdown()
+    except Exception as e:
+        logger.warning("llm_launcher_shutdown_failed", error=str(e))
 
     # ── Shutdown: Accounting Workers (Phase 2C) ────────────────────
     # Stop worker loops first, waiting for in-flight tasks up to bounded timeout

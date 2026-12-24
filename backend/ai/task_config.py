@@ -33,7 +33,7 @@ class TaskAIConfig:
     enabled: bool
     provider: str
     model: str
-    endpoint: str  # "" → provider's env-configured endpoint
+    endpoint: str  # "" → local LLM launch host/port (qwen) or provider's env endpoint
     api_key: str  # "" → provider default (env or none)
     max_tokens: int
     temperature: float
@@ -49,12 +49,19 @@ async def get_task_ai_config(session, task: str) -> TaskAIConfig:
     provider = str(values[f"{prefix}provider"])
     if provider not in _PROVIDERS:
         provider = "qwen"
+    endpoint = str(values[f"{prefix}endpoint"]).strip()
+    if not endpoint and provider == "qwen" and values.get("ai.llm.launch_mode", "managed") != "off":
+        # The local server is configured from the panel: host/port of its
+        # launch settings are the single source for the endpoint as well.
+        from backend.ai.llm_launcher import LlmLaunchConfig
+
+        endpoint = LlmLaunchConfig.from_settings(values).base_url + "/v1"
     return TaskAIConfig(
         task=task,
         enabled=bool(values[f"{prefix}enabled"]),
         provider=provider,
         model=str(values[f"{prefix}model"]),
-        endpoint=str(values[f"{prefix}endpoint"]),
+        endpoint=endpoint,
         api_key=str(values[f"{prefix}api_key"]),
         max_tokens=int(values[f"{prefix}max_tokens"]),
         temperature=float(values[f"{prefix}temperature"]),

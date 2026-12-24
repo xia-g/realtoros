@@ -76,6 +76,7 @@ AFTER_PRIVILEGES = [
     "123_property_attributes.sql",
     "124_payment_domain.sql",
     "125_payment_order_source.sql",
+    "126_llm_runtime_settings.sql",
 ]
 
 ALEMBIC_REVISION = "001_canonical_schema_baseline"

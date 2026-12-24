@@ -42,6 +42,8 @@ class SettingSpec:
     tenant_overridable: bool = True
     #: Secret values are never returned by the API.
     secret: bool = False
+    #: Allowed values for a closed string set (empty tuple = free-form string).
+    choices: tuple[str, ...] = ()
 
     def coerce(self, raw: Any) -> Any:
         """Validate and normalise a stored/API value; raises ``SettingValueError``."""
@@ -76,6 +78,10 @@ class SettingSpec:
         if self.value_type == "string":
             if not isinstance(raw, str):
                 raise SettingValueError(f"{self.key}: expected string, got {raw!r}")
+            if self.choices and raw not in self.choices:
+                raise SettingValueError(
+                    f"{self.key}: {raw!r} is not one of {', '.join(self.choices)}"
+                )
             return raw
 
         if self.value_type == "json":
@@ -97,6 +103,7 @@ def _spec(
     maximum: int | float | None = None,
     tenant_overridable: bool = True,
     secret: bool = False,
+    choices: tuple[str, ...] = (),
 ) -> SettingSpec:
     return SettingSpec(
         key=key,
@@ -108,6 +115,7 @@ def _spec(
         maximum=maximum,
         tenant_overridable=tenant_overridable,
         secret=secret,
+        choices=choices,
     )
 
 
@@ -546,6 +554,188 @@ _SPECS: tuple[SettingSpec, ...] = (
         "Per-call timeout in seconds for business calls",
         minimum=5,
         maximum=1800,
+    ),
+    # ── ai.llm: local llama.cpp server launched with the backend ────────────
+    _spec(
+        "ai.llm.launch_mode",
+        "string",
+        "managed",
+        "ai",
+        "Who runs the LLM server: managed = backend starts it, external = already running (systemd), off = do not launch or check",
+        tenant_overridable=False,
+        choices=("managed", "external", "off"),
+    ),
+    _spec(
+        "ai.llm.engine",
+        "string",
+        "llama.cpp",
+        "ai",
+        "Inference engine used for the managed server",
+        tenant_overridable=False,
+        choices=("llama.cpp",),
+    ),
+    _spec(
+        "ai.llm.binary_path",
+        "string",
+        "/home/xiag/llama.cpp/build/bin/llama-server",
+        "ai",
+        "Path to the llama-server binary",
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.model_path",
+        "string",
+        "/home/xiag/models/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+        "ai",
+        "Path to the GGUF model file (first shard for a split model)",
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.host",
+        "string",
+        "127.0.0.1",
+        "ai",
+        "Interface the LLM server listens on (keep 127.0.0.1 while the API calls it locally)",
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.port",
+        "int",
+        8088,
+        "ai",
+        "Port the LLM server listens on; an empty task endpoint uses it too",
+        minimum=1,
+        maximum=65535,
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.threads",
+        "int",
+        0,
+        "ai",
+        "CPU threads for generation (-t); 0 = llama.cpp picks physical cores",
+        minimum=0,
+        maximum=1024,
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.context_size",
+        "int",
+        32768,
+        "ai",
+        "Context window in tokens (-c)",
+        minimum=256,
+        maximum=2097152,
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.parallel",
+        "int",
+        1,
+        "ai",
+        "Parallel request slots (-np); every extra slot multiplies the KV cache size",
+        minimum=1,
+        maximum=64,
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.batch_size",
+        "int",
+        2048,
+        "ai",
+        "Logical prompt batch size (-b)",
+        minimum=32,
+        maximum=65536,
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.ubatch_size",
+        "int",
+        1024,
+        "ai",
+        "Physical micro-batch size (-ub)",
+        minimum=32,
+        maximum=65536,
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.gpu_layers",
+        "int",
+        0,
+        "ai",
+        "Layers offloaded to GPU (-ngl); 0 = CPU only, -1 = all layers",
+        minimum=-1,
+        maximum=1000,
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.numa",
+        "string",
+        "numactl",
+        "ai",
+        "NUMA placement: off, numactl (bind to cpu_node), interleave (all nodes), distribute (llama.cpp native)",
+        tenant_overridable=False,
+        choices=("off", "numactl", "interleave", "distribute"),
+    ),
+    _spec(
+        "ai.llm.cpu_node",
+        "int",
+        0,
+        "ai",
+        "NUMA node used by numa=numactl (--cpunodebind/--membind); -1 = do not bind",
+        minimum=-1,
+        maximum=1023,
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.cache_type_k",
+        "string",
+        "q8_0",
+        "ai",
+        "KV cache type for keys (--cache-type-k); f16 = no quantisation",
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.cache_type_v",
+        "string",
+        "q8_0",
+        "ai",
+        "KV cache type for values (--cache-type-v); f16 = no quantisation",
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.jinja",
+        "bool",
+        True,
+        "ai",
+        "Use the chat template from the model metadata (--jinja)",
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.warm_mmap",
+        "bool",
+        True,
+        "ai",
+        "Read the model files into page cache before start so the first prompt is not disk-bound",
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.extra_args",
+        "string",
+        "--spec-type draft-mtp --spec-draft-n-max 4",
+        "ai",
+        "Extra llama-server arguments (split like a shell line, no shell). Remove the MTP draft flags for models without MTP heads",
+        tenant_overridable=False,
+    ),
+    _spec(
+        "ai.llm.startup_timeout_s",
+        "int",
+        300,
+        "ai",
+        "Seconds the launcher waits for /health after starting the server",
+        minimum=5,
+        maximum=3600,
+        tenant_overridable=False,
     ),
 )
 

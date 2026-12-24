@@ -65,6 +65,26 @@ FROM (
         ('ai.business.api_key', '""'::jsonb, 'API key for the endpoint; empty means no key or env-configured key'),
         ('ai.business.max_tokens', '4096'::jsonb, 'Completion token cap per business call'),
         ('ai.business.temperature', '0.3'::jsonb, 'Sampling temperature for business calls (JSON number 0..2)'),
-        ('ai.business.timeout_s', '65'::jsonb, 'Per-call timeout in seconds for business calls')
+        ('ai.business.timeout_s', '65'::jsonb, 'Per-call timeout in seconds for business calls'),
+        ('ai.llm.launch_mode', '"managed"'::jsonb, 'Who runs the local LLM server: managed (backend starts it), external or off'),
+        ('ai.llm.engine', '"llama.cpp"'::jsonb, 'Inference engine used for the managed LLM server'),
+        ('ai.llm.binary_path', '"/home/xiag/llama.cpp/build/bin/llama-server"'::jsonb, 'Path to the llama-server binary'),
+        ('ai.llm.model_path', '"/home/xiag/models/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"'::jsonb, 'Path to the GGUF model file'),
+        ('ai.llm.host', '"127.0.0.1"'::jsonb, 'Interface the LLM server listens on'),
+        ('ai.llm.port', '8088'::jsonb, 'Port the LLM server listens on'),
+        ('ai.llm.threads', '0'::jsonb, 'Generation threads (-t); 0 = auto'),
+        ('ai.llm.context_size', '32768'::jsonb, 'Context window in tokens (-c)'),
+        ('ai.llm.parallel', '1'::jsonb, 'Parallel request slots (-np)'),
+        ('ai.llm.batch_size', '2048'::jsonb, 'Logical prompt batch size (-b)'),
+        ('ai.llm.ubatch_size', '1024'::jsonb, 'Physical micro-batch size (-ub)'),
+        ('ai.llm.gpu_layers', '0'::jsonb, 'GPU layers (-ngl); 0 = CPU only, -1 = all'),
+        ('ai.llm.numa', '"numactl"'::jsonb, 'NUMA placement: off, numactl, interleave or distribute'),
+        ('ai.llm.cpu_node', '0'::jsonb, 'NUMA node for numa=numactl; -1 = do not bind'),
+        ('ai.llm.cache_type_k', '"q8_0"'::jsonb, 'KV cache type for keys'),
+        ('ai.llm.cache_type_v', '"q8_0"'::jsonb, 'KV cache type for values'),
+        ('ai.llm.jinja', 'true'::jsonb, 'Use the chat template from the model metadata'),
+        ('ai.llm.warm_mmap', 'true'::jsonb, 'Warm the page cache with model files before start'),
+        ('ai.llm.extra_args', '"--spec-type draft-mtp --spec-draft-n-max 4"'::jsonb, 'Extra llama-server arguments'),
+        ('ai.llm.startup_timeout_s', '300'::jsonb, 'Seconds to wait for /health after starting the server')
 ) AS v(key, value, description)
 ON CONFLICT (setting_key) DO NOTHING;

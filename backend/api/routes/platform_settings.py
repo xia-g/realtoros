@@ -102,6 +102,7 @@ async def settings_registry(
                 "maximum": spec.maximum,
                 "tenant_overridable": spec.tenant_overridable,
                 "secret": spec.secret,
+                "choices": list(spec.choices),
             }
             for spec in REGISTRY.values()
         ],
@@ -136,6 +137,20 @@ async def update_settings(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"code": "INVALID_SETTING_VALUE", "message": str(exc)},
         ) from exc
+    if any(str(key).startswith("ai.llm.") for key in updated):
+        from backend.ai.llm_launcher import llm_launcher
+        from backend.ai.task_config import invalidate_task_ai_config
+        from backend.core.settings import get_effective_settings
+
+        invalidate_task_ai_config()
+        try:
+            effective = await get_effective_settings(session, use_cache=False)
+            await llm_launcher.apply_settings_change(effective)
+        except Exception as exc:  # noqa: BLE001 — settings are saved; report the launch error
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail={"code": "LLM_RESTART_FAILED", "message": str(exc)},
+            ) from exc
     return {"updated": updated, "scope": payload.scope, "count": len(updated)}
 
 
