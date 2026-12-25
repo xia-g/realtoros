@@ -23,6 +23,7 @@ const navItems: NavItem[] = [
   { section: 'accounting-events', label: RU.nav.accountingEvents, href: '/accounting/events', icon: '\u25A3', group: G.accounting },
   { section: 'accounting-decisions', label: RU.nav.accountingDecisions, href: '/accounting/decisions', icon: '\u25C7', group: G.accounting },
   { section: 'accounting-replay', label: RU.nav.accountingReplay, href: '/accounting/replay', icon: '\u21BB', group: G.accounting },
+  { section: 'accounting-operations', label: RU.nav.accountingOperations, href: '/accounting/operations', icon: '\u2691', group: G.accounting },
   // ── Главная книга ──
   { section: 'ledger-entries', label: RU.nav.ledgerEntries, href: '/ledger/entries', icon: '\u25C8', group: G.ledger },
   { section: 'ledger-accounts', label: RU.nav.ledgerAccounts, href: '/ledger/accounts', icon: '\u25A1', group: G.ledger },

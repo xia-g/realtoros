@@ -27,6 +27,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.application.operation_review import OperationReviewService
 from backend.application.payment_domain.recording import (
     AllocationInput,
     PaymentInput,
@@ -314,6 +315,21 @@ class BankStatementService:
                         credit_account=credit_account,
                     )
                     result = await PaymentRecordingService(self._session).record(payload)
+                    await OperationReviewService(self._session).record_operation(
+                        tenant_id=tenant_id,
+                        source_type="bank_statement",
+                        source_document_id=str(document_id),
+                        line_number=tx.number,
+                        operation_date=tx.operation_date,
+                        direction="in" if tx.is_incoming else "out",
+                        amount=tx.amount,
+                        counterparty=tx.counterparty,
+                        purpose=tx.purpose,
+                        contract_number=tx.contract_number,
+                        payment_type=payment_type,
+                        deal_id=deal_id,
+                        actor_id=self._actor_id,
+                    )
                     if result.state == "posted":
                         if tx.is_incoming:
                             await self._apply_payment(deal_id, tx, tenant_id, entry_number)

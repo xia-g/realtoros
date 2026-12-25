@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from urllib.parse import urlparse
 
 import httpx
 
@@ -60,6 +61,10 @@ class QwenProvider(AIProvider):
         except Exception:
             return False
 
+    def _is_local_endpoint(self) -> bool:
+        host = (urlparse(self._endpoint).hostname or "").lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
         if self._api_key:
@@ -88,11 +93,13 @@ class QwenProvider(AIProvider):
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
+        }
+        if self._is_local_endpoint():
             # Reuse the server-side KV cache for the unchanged prompt prefix
             # (system rules + schema). Without it every call re-prefills the whole
-            # document, which dominates wall time on a CPU host.
-            "cache_prompt": True,
-        }
+            # document, which dominates wall time on a CPU host. Hosted gateways
+            # (NVIDIA) reject this llama.cpp-only field with HTTP 422.
+            payload["cache_prompt"] = True
         if not thinking:
             # Qwen3/4 chat template: без этого флага модель тратит весь max_tokens
             # на reasoning_content, а JSON-ответа нет — вызов упирается в timeout_s.
@@ -106,12 +113,13 @@ class QwenProvider(AIProvider):
                 resp = await client.post(
                     f"{self._endpoint}/chat/completions", json=payload, headers=self._headers()
                 )
-                if resp.status_code == 400 and (
+                if resp.status_code in (400, 422) and (
                     "response_format" in payload or "chat_template_kwargs" in payload
                     or "cache_prompt" in payload
                 ):
-                    # Older llama.cpp builds reject response_format,
-                    # chat_template_kwargs and/or cache_prompt; retry plainly.
+                    # Older llama.cpp builds and hosted gateways reject
+                    # response_format, chat_template_kwargs and/or cache_prompt;
+                    # retry plainly.
                     payload.pop("response_format", None)
                     payload.pop("chat_template_kwargs", None)
                     payload.pop("cache_prompt", None)

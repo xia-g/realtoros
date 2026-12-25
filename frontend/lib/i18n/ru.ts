@@ -104,6 +104,7 @@ export const RU = {
     accountingEvents: 'События',
     accountingDecisions: 'Решения',
     accountingReplay: 'Пересчёт',
+    accountingOperations: 'Разбор операций',
     ledgerEntries: 'Проводки',
     ledgerAccounts: 'Счета',
     ledgerPeriods: 'Периоды',

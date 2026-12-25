@@ -1,0 +1,8 @@
+{"id":"commission_deal","question":"Какая комиссия начислена по сделке 77-EVAL?","expect_sources":["deal"],"expect_keywords":["120000"],"expect_not_found":false}
+{"id":"commission_total","question":"Сколько всего комиссий?","expect_sources":[],"expect_keywords":["120000"],"expect_not_found":false}
+{"id":"deal_price","question":"Какая сумма и стадия сделки 77-EVAL?","expect_sources":["deal"],"expect_keywords":["5000000"],"expect_not_found":false}
+{"id":"property_address","question":"Покажи объект Ясная 12","expect_sources":["property"],"expect_keywords":["Ясная"],"expect_not_found":false}
+{"id":"client_phone","question":"Какие данные по клиенту Сидоров?","expect_sources":["client"],"expect_keywords":["+79995556677"],"expect_not_found":false}
+{"id":"deal_documents","question":"Какие документы есть по сделке 77-EVAL?","expect_sources":["deal","document"],"expect_keywords":["Договор"],"expect_not_found":false}
+{"id":"review_contour","question":"Какие операции ждут ответа по контуру?","expect_sources":["operation_review"],"expect_keywords":[],"expect_not_found":false}
+{"id":"unknown_deal","question":"Расскажи про сделку 999888 Абракадабра","expect_sources":[],"expect_keywords":["не найдено"],"expect_not_found":true}

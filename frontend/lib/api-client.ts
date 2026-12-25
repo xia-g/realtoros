@@ -146,6 +146,7 @@ export const endpoints = {
 
   // AI — the copilot answers from the knowledge graph
   aiAsk: '/api/v1/knowledge/explain',
+  assistantAsk: '/api/v1/assistant/ask',
 
   // Knowledge
   knowledgeSearch: '/api/v1/knowledge/search',
@@ -167,6 +168,10 @@ export const endpoints = {
   accountingEvent: (id: string) => `/api/v1/accounting/events/${id}`,
   accountingDecision: (id: string) => `/api/v1/accounting/events/${id}/decision`,
   accountingReplay: '/api/v1/accounting/replay',
+  operationReviewTasks: '/api/v1/accounting/operations/review',
+  operationReviewAnswer: (taskId: string) =>
+    `/api/v1/accounting/operations/review/${taskId}/answer`,
+  operationUncreatedDeals: '/api/v1/accounting/operations/uncreated-deals',
 
   // ── Ledger ──
   ledgerEntries: '/api/v1/ledger/entries',

@@ -90,6 +90,12 @@ api_router.include_router(ledger_router, prefix="", tags=["Ledger"])
 api_router.include_router(tax_projection_router, prefix="", tags=["Reports"])
 api_router.include_router(tax_router, prefix="", tags=["Tax"])
 api_router.include_router(reports_canonical_router, prefix="", tags=["Reports"])
+from backend.api.routes.operation_review import router as operation_review_router
+
+api_router.include_router(operation_review_router, prefix="", tags=["Accounting Operations"])
+from backend.api.routes.assistant import router as assistant_router
+
+api_router.include_router(assistant_router, prefix="", tags=["Assistant"])
 api_router.include_router(report_router, prefix="", tags=["Reports"])
 api_router.include_router(reconciliation_router, prefix="", tags=["Reconciliation"])
 api_router.include_router(control_router, prefix="", tags=["Control"])

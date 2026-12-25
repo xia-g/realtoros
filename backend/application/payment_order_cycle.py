@@ -23,6 +23,7 @@ from backend.application.payment_domain.recording import (
     PaymentInput,
     PaymentRecordingService,
 )
+from backend.application.operation_review import OperationReviewService
 from backend.core.contract_ref import contract_from_text
 
 _PAYMENT_ORDER_RE = re.compile(
@@ -497,6 +498,23 @@ async def record_payment_order(
             "payment_order": summary,
             "error": f"{type(exc).__name__}: {exc}",
         }
+    await OperationReviewService(session).record_operation(
+        tenant_id=tenant_id,
+        source_type="payment_order",
+        source_document_id=str(document_id),
+        line_number=1,
+        operation_date=data.paid_at,
+        direction=data.direction,
+        amount=data.amount,
+        counterparty=data.payer if data.direction == "in" else data.recipient,
+        purpose=data.purpose,
+        contract_number=data.contract_number,
+        payment_type=data.payment_type,
+        deal_id=resolved_deal_id,
+        payer=data.payer,
+        recipient=data.recipient,
+        actor_id=user_id,
+    )
     summary["payment_id"] = str(result.payment_id)
     summary["state"] = str(result.state)
     summary["duplicate"] = bool(result.duplicate)
