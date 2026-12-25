@@ -91,7 +91,7 @@ class AssistantDataService:
             clauses.append(
                 f"({_fold('d.deal_number')} LIKE :{key} OR {_fold('p.address_raw')} LIKE :{key} "
                 f"OR {_fold('c.last_name')} LIKE :{key} OR {_fold('c.first_name')} LIKE :{key} "
-                f"OR {_fold('c.phone')} LIKE :{key})"
+                f"OR {_fold('c.phone')} LIKE :{key} OR CAST(d.deal_id AS text) LIKE :{key})"
             )
         rows = (
             await self._session.execute(
